@@ -8,6 +8,8 @@ A terminal tool to manage your environment: **named profiles of environment vari
 
 More clips (config server, hosts file, dotfiles, TUI): [`docs/showcase`](docs/showcase/README.md).
 
+Project page: <https://dev-vinicius-andrade.github.io/environment-manager/> (source in [`site/`](site)).
+
 ## What it does
 
 1. **Environment profiles.** A profile (`local`, `dev`, `external`, `test1`...) holds environment variables, hosts entries, or both. Activating one changes the current shell session only, and `deactivate` restores what was there before. Useful for several cloud accounts, several API keys, several environments of the same service.

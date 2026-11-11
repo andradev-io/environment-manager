@@ -21,6 +21,8 @@ Second goal: one machine controlling another. Hub model: a **parent** (`envmgr p
 
 Third goal: dotfiles. The user's dotfiles repo stays the source of truth; `envmgr dotfiles clone|register|status|link|unlink|pull` links its files into place from the `links` manifest in its `.dotfiles.config.json`, backing up anything in the way (`.claude/docs/dotfiles.md`).
 
+Public face: the README, scripted showcase GIFs (`docs/showcase/`, `.claude/docs/showcase.md`) and a GitHub Pages landing page (`site/`, Vite + React + MUI like nvim-skill-arcade-challenges; `.claude/docs/site.md`).  
+
 The app is a terminal app with a TUI (`envmgr tui`, also bare `envmgr` in a terminal); it renders on stderr so stdout can carry activation shell code (`.claude/docs/tui.md`).
 
 ## Current state

@@ -1,0 +1,117 @@
+// All page copy and data lives here so components stay presentational. Media names must exist in
+// docs/showcase/media (content.test.ts checks it).
+
+export const REPO = 'https://github.com/dev-vinicius-andrade/environment-manager'
+const RAW = 'https://raw.githubusercontent.com/dev-vinicius-andrade/environment-manager/main/scripts'
+
+export type InstallId = 'unix' | 'windows' | 'source'
+
+export interface InstallTab {
+  id: InstallId
+  label: string
+  command: string
+}
+
+export const INSTALL_TABS: InstallTab[] = [
+  { id: 'unix', label: 'Linux / macOS', command: `curl -fsSL ${RAW}/install.sh | sh` },
+  { id: 'windows', label: 'Windows', command: `irm ${RAW}/install.ps1 | iex` },
+  {
+    id: 'source',
+    label: 'From source',
+    command: 'go install github.com/dev-vinicius-andrade/environment-manager@latest',
+  },
+]
+
+/** Pick the install tab that fits the visitor's OS; Linux/macOS when unknown. */
+export function detectInstall(userAgent: string): InstallId {
+  return /windows/i.test(userAgent) ? 'windows' : 'unix'
+}
+
+export interface Feature {
+  id: string
+  title: string
+  body: string
+  bullets: string[]
+  media: string
+  alt: string
+}
+
+export const FEATURES: Feature[] = [
+  {
+    id: 'profiles',
+    title: 'Profiles, per shell',
+    body:
+      'A profile (local, dev, external...) holds variables, hosts entries, or both. Activate one and only that shell ' +
+      'changes; deactivate puts back what was there.',
+    bullets: [
+      'Several cloud accounts, API keys, environments of one service',
+      'bash, zsh, fish, PowerShell and cmd',
+      'envmgr run dev -- cmd for a one-off: nothing changes in your shell',
+    ],
+    media: 'tui.gif',
+    alt: 'The envmgr terminal UI browsing and activating a profile',
+  },
+  {
+    id: 'config',
+    title: 'Variables from your config server',
+    body:
+      'A profile can pull its values, read-only, from a config server. The API key lives in the OS credential store, ' +
+      'never in the profile, and the last good answer is cached for offline use.',
+    bullets: ['HTTPS only (localhost excepted), short timeout', 'Local envmgr set values override remote ones'],
+    media: 'config-server.gif',
+    alt: 'A profile fetched from the config server, then served from the cache while the server is down',
+  },
+  {
+    id: 'hosts',
+    title: 'A hosts file you can trust',
+    body:
+      'envmgr only edits the lines between BEGIN envmgr and END envmgr. Everything else stays byte for byte, and a ' +
+      'backup is written before every change. --dry-run shows the diff first.',
+    bullets: ['Profiles can carry hosts entries, applied only when you ask', 'It never elevates itself'],
+    media: 'hosts.gif',
+    alt: 'A dry-run diff, then the real write of the managed hosts block',
+  },
+  {
+    id: 'dotfiles',
+    title: 'Dotfiles, linked from a manifest',
+    body:
+      'Your dotfiles repo stays the source of truth. Describe where each file goes in .dotfiles.config.json; envmgr ' +
+      'links it and moves whatever was in the way to a dated backup.',
+    bullets: ['unlink restores the backups', 'On Windows, --copy when symlinks are not allowed'],
+    media: 'dotfiles.gif',
+    alt: 'Cloning a dotfiles repo and linking its files, with a backup of the replaced file',
+  },
+]
+
+export interface Extra {
+  title: string
+  body: string
+}
+
+export const EXTRAS: Extra[] = [
+  {
+    title: 'Another machine',
+    body:
+      'A parent issues a single-use, expiring join code. The child dials out over pinned TLS and takes orders only ' +
+      'from that parent; read-only on request. No remote command execution, ever.',
+  },
+  {
+    title: 'Tray and prompt hook',
+    body:
+      'envmgr select dev (or the Windows tray icon) picks a machine-wide profile; open shells with the hook follow ' +
+      'it on their next prompt.',
+  },
+  {
+    title: 'Self-updating',
+    body:
+      'envmgr update fetches the newest release, verifies its SHA-256 and swaps the binary. Linux, macOS and ' +
+      'Windows on amd64 and arm64.',
+  },
+]
+
+export const HOW_SNIPPET = `# bash, zsh
+eval "$(envmgr use dev)"
+eval "$(envmgr deactivate)"
+
+# PowerShell
+envmgr use dev --shell powershell | Invoke-Expression`

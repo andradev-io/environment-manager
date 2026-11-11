@@ -403,3 +403,8 @@ FodyWeavers.xsd
 .bin/e2e/
 .bin/
 .idea/
+
+# landing page (site/)
+site/node_modules/
+site/dist/
+site/public/media/
