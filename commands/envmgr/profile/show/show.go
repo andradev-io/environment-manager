@@ -35,6 +35,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return err
 	}
 	stderr := cmd.ErrOrStderr()
+	if p.Source != nil {
+		fmt.Fprintf(stderr, "envmgr: profile %q pulls variables from %s (%s/%s); showing only its local overrides (the remote values are fetched by \"use\" / \"run\")\n", p.Name, p.Source.Server, p.Source.App, p.Source.Env)
+	}
 	switch c.section {
 	case profile.SectionVars:
 		if len(p.Vars) == 0 {

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+
+	"github.com/dev-vinicius-andrade/environment-manager/internal/configsrc"
 )
 
 var (
@@ -27,6 +29,39 @@ type Profile struct {
 	Name  string            `json:"name"`
 	Vars  map[string]string `json:"vars"`
 	Hosts []HostEntry       `json:"hosts,omitempty"`
+	// Source, when set, makes the profile pull variables from a config server
+	// at activation time; Vars then holds local overrides only. The API key is
+	// never stored here (see internal/configsrc).
+	Source *Source `json:"source,omitempty"`
+}
+
+// SourceConfigServer is the only Source.Type.
+const SourceConfigServer = "config-server"
+
+// Source says where a profile's remote variables come from.
+type Source struct {
+	Type   string `json:"type"`
+	Server string `json:"server"`
+	App    string `json:"app"`
+	Env    string `json:"env"`
+}
+
+// Validate checks the source (HTTPS-only server URL, app/env names).
+func (s Source) Validate() error {
+	if s.Type != SourceConfigServer {
+		return fmt.Errorf("unknown source type %q", s.Type)
+	}
+	norm, err := configsrc.NormalizeServer(s.Server)
+	if err != nil {
+		return err
+	}
+	if norm != s.Server {
+		return fmt.Errorf("source server %q is not in normalized form %q", s.Server, norm)
+	}
+	if !configsrc.ValidSegment(s.App) || !configsrc.ValidSegment(s.Env) {
+		return fmt.Errorf("invalid source target %q/%q", s.App, s.Env)
+	}
+	return nil
 }
 
 // ValidName reports whether s is a valid profile name (safe as a file name).
@@ -47,6 +82,11 @@ func (p Profile) Validate() error {
 	}
 	if _, err := NormalizeHosts(p.Hosts); err != nil {
 		return fmt.Errorf("profile %q: %w", p.Name, err)
+	}
+	if p.Source != nil {
+		if err := p.Source.Validate(); err != nil {
+			return fmt.Errorf("profile %q: %w", p.Name, err)
+		}
 	}
 	return nil
 }

@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/dev-vinicius-andrade/environment-manager/internal/hostsapply"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/hostspec"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/dev-vinicius-andrade/environment-manager/internal/resolve"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
 )
 
@@ -269,6 +271,11 @@ func (s *profilesScreen) activateBoth() tea.Cmd {
 	p, err := s.env.store.Get(name)
 	if err != nil {
 		s.setStatus(fmt.Sprintf("profile %q: %v", name, err), true)
+		return nil
+	}
+	p, err = resolve.ForStore(s.env.store, nil).Resolve(context.Background(), p)
+	if err != nil {
+		s.setStatus(err.Error(), true)
 		return nil
 	}
 	code, err := shell.Use(s.env.kind, s.env.lookup, p)

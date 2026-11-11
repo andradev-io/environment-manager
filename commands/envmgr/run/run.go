@@ -10,6 +10,7 @@ import (
 
 	"github.com/dev-vinicius-andrade/environment-manager/helpers"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/dev-vinicius-andrade/environment-manager/internal/resolve"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
 	"github.com/dev-vinicius-andrade/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -43,6 +44,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return fmt.Errorf("profile %q not found", name)
 	}
 	if err != nil {
+		return err
+	}
+	if p, err = resolve.ForStore(store, cmd.ErrOrStderr()).Resolve(cmd.Context(), p); err != nil {
 		return err
 	}
 	keys := make([]string, 0, len(p.Vars))

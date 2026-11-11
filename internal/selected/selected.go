@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -69,6 +70,9 @@ type fileSelection struct {
 // Selector reads and writes the selection next to a profile store.
 type Selector struct {
 	Profiles *profile.Store
+	// Warn receives non-fatal notices from resolving config-server profiles
+	// (nil: silent).
+	Warn io.Writer
 	// now is the clock (tests).
 	now func() time.Time
 }

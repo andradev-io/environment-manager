@@ -35,6 +35,7 @@ func Run(cmd *cobra.Command, shellName string, follow bool) error {
 	if err != nil {
 		return err
 	}
+	s.Warn = cmd.ErrOrStderr()
 	res, err := s.Sync(kind, shell.OSLookup, follow)
 	if err != nil {
 		return err

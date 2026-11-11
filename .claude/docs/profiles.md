@@ -76,3 +76,7 @@ Limits: values containing NUL are rejected for every shell. cmd only accepts pri
 `go test ./internal/shell` has table tests per shell (exact output, injection payloads, A to B switching, deactivate) and real round trips that evaluate the output the way a user would: bash (`eval "$(...)"`), PowerShell (`Get-Content | Invoke-Expression`, line by line), cmd (`call` of a .cmd file, Windows only) and fish (`| source`). Each round trip skips when the shell is not available. Command tests use a temp `ENVMGR_HOME` via `t.Setenv`.
 
 Hosts in profiles: `internal/profile/profile_test.go` (old file loads and re-saves byte for byte, round trip with hosts, hosts-only and empty profiles, validation table: newline/`#`/space injection in names, bad/zone/leading-zero IPs, comment injection, too many names/entries, duplicates; store helpers), `internal/hostsapply` (apply, A replaced by B, unapply, unmanaged lines byte for byte with LF and CRLF, dry run, state file, permission error, scope parsing, sync hint), `commands/envmgr/use` and `deactivate` (`*_hosts_test.go`: the flag matrix, failing hosts write leaves stdout empty and exits 1, `--best-effort`, `--dry-run`, `--file`), `commands/envmgr/profile` (`profile hosts`, `show --section`). Every one of these packages points `ENVMGR_HOSTS_FILE` at a missing temp file in `TestMain`.
+
+## Config-server source
+
+A profile may carry a `source` (config server app/env); `use`/`run`/sync/TUI then merge the remote variables under the profile's local ones. See `config-server.md`.

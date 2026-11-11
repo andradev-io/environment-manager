@@ -5,6 +5,7 @@ import (
 	"os"
 
 	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/agent"
+	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/config"
 	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/current"
 	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/deactivate"
 	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/dotfiles"
@@ -93,6 +94,7 @@ func (c *commandDefinition) defineSubCommands() {
 	agent.CreateCommand(c.context, c.cmd)
 	tui.CreateCommand(c.context, c.cmd)
 	dotfiles.CreateCommand(c.context, c.cmd)
+	config.CreateCommand(c.context, c.cmd)
 	update.CreateCommand(c.context, c.cmd)
 	version.CreateCommand(c.context, c.cmd)
 	hosts.CreateCommand(c.context, c.cmd)

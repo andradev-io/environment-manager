@@ -79,6 +79,16 @@ A program cannot change its parent shell's environment, so `use` and `deactivate
 | PowerShell | `envmgr use dev --shell powershell \| Invoke-Expression` | `envmgr deactivate --shell powershell \| Invoke-Expression` |
 | cmd | `envmgr use dev --shell cmd > "%TEMP%\envmgr.cmd" && "%TEMP%\envmgr.cmd"` | same with `deactivate` |
 
+A profile can also pull its variables from your config server (read-only; the API key goes in the OS credential store, never in the profile):
+
+```bash
+envmgr config login billing-service/dev --server https://config.demo.andradev.io   # hidden prompt
+envmgr profile add dev --from-config billing-service/dev --server https://config.demo.andradev.io
+eval "$(envmgr use dev)"      # exports the server's values (local `envmgr set` overrides win)
+```
+
+The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
+
 `envmgr current` shows the active profile. Details, quoting rules and limits: [`.claude/docs/profiles.md`](.claude/docs/profiles.md).
 
 ### Pick a profile for every open shell (tray and hook)
@@ -162,6 +172,7 @@ envmgr update              # download it and replace this binary
 - No remote command execution: a parent can only list, read, write and delete profiles (and edit the child's hosts block when the child was invited with `--allow-hosts`).
 - Join codes are single-use and expire; the transport is TLS 1.3 with the parent's certificate pinned by SHA-256 fingerprint.
 - The hosts file is only changed inside the envmgr block, with a backup; envmgr never elevates itself.
+- Config-server profiles: the API key lives only in the OS credential store (or `ENVMGR_CONFIG_API_KEY`), the server must be `https` (plain `http` only for localhost), redirects are not followed, and a rejected key or a missing env never falls back to the cache.
 - Dotfiles never delete a file envmgr did not create; what is in the way is backed up first.
 - Profile files are stored with mode `0600` in `$ENVMGR_HOME` (default: your user config directory, `envmgr/`). They hold values in plain text: do not put secrets you would not keep in a file readable by your account.
 

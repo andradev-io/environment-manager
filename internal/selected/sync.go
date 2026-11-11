@@ -1,10 +1,12 @@
 package selected
 
 import (
+	"context"
 	"errors"
 	"fmt"
 
 	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/dev-vinicius-andrade/environment-manager/internal/resolve"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
 )
 
@@ -115,6 +117,9 @@ func (s *Selector) Sync(k shell.Kind, lookup shell.LookupFunc, follow bool) (Res
 	var ops []shell.Op
 	switch d.Action {
 	case Activate:
+		if p, err = resolve.ForStore(s.Profiles, s.Warn).Resolve(context.Background(), p); err != nil {
+			return Result{Decision: d}, err
+		}
 		ops, err = shell.FollowUseOps(lookup, p)
 		if err != nil {
 			return Result{Decision: d}, fmt.Errorf("profile %q: %w", p.Name, err)

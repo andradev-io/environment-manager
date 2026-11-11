@@ -4,6 +4,7 @@ Check here before starting a task. Add one line per doc: `file — what it cover
 
 - `goals.md` — product goals (env profiles, remote control between machines) and open design questions
 - `hosts.md` — hosts-file management (`envmgr hosts`, `parent hosts`): managed block safety model and format, backups/lock/atomic write, validation, profile groups (`hosts apply`), the remote `--allow-hosts` grant and threat model, privileges per OS, tests
+- `config-server.md` — profiles sourced from the config server (`profile add --from-config`, `config login`): contract, merge rule, OS credential store, HTTPS rule, offline cache, tests, limits
 - `profiles.md` — profiles (variables and/or hosts entries): `use`/`deactivate` shell code and scopes (env/hosts/both), `ENVMGR_*` state variables, shell support and quoting, profile commands, tests
 - `dotfiles.md` — `envmgr dotfiles`: clone a dotfiles repo and link its files (manifest in `.dotfiles.config.json`, backup/unlink safety model, Windows symlink limits, tests, what is not done)
 - `releases.md` — release contract (tag, six targets, asset names, `checksums.txt`, version ldflags), CI and release workflows, `scripts/package.sh`, how `envmgr update` and the install scripts find assets, limits

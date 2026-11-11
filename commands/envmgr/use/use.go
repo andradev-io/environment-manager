@@ -9,6 +9,7 @@ import (
 	"github.com/dev-vinicius-andrade/environment-manager/internal/hosts"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/hostsapply"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/dev-vinicius-andrade/environment-manager/internal/resolve"
 	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
 	"github.com/dev-vinicius-andrade/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -51,6 +52,12 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return err
 	}
 	stderr := cmd.ErrOrStderr()
+	// Remote (config server) variables are fetched before anything is written.
+	if scope.Env {
+		if p, err = resolve.ForStore(store, stderr).Resolve(cmd.Context(), p); err != nil {
+			return err
+		}
+	}
 	// Render everything before writing so a failure leaves stdout empty.
 	code := ""
 	if scope.Env {
