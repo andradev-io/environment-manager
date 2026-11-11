@@ -12,6 +12,7 @@ Add one line per file: `file — what it explains`.
 - `profiles-with-hosts.md` — define a profile with environment and hosts entries, apply env / hosts / both (`use --hosts`, `--only`, `hosts apply`), elevation notes, safe trial with temp files
 
 - `config-server.md` — create a profile sourced from the config server, store its API key, use/deactivate, troubleshoot, try it against a local fake server
+- `record-showcase.md` — regenerate the showcase GIFs with `docs/showcase/render.sh` (VHS via nix/WSL), add or edit a tape, manual shot list for the tray and remote
 - `dotfiles.md` — set up the `links` manifest, clone/register a dotfiles repo, status/link/pull/unlink, Windows `--copy`, trying it with a temp home
 
 - `cut-a-release.md` — tag and publish a release, check assets/checksums, try the install scripts and `envmgr update`, roll back a bad release

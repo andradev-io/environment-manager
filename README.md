@@ -2,12 +2,11 @@
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-```text
-$ envmgr set dev MY_API_URL https://api.dev.example.com
-$ envmgr set local MY_API_URL http://localhost:8080
-$ eval "$(envmgr use dev)"        # this shell now has MY_API_URL=https://api.dev...
-$ eval "$(envmgr deactivate)"     # and the previous value is back
-```
+![envmgr profiles demo](docs/showcase/media/profiles.gif)
+
+<p align="center"><img src="docs/showcase/media/tui.png" alt="envmgr terminal UI" width="720"></p>
+
+More clips (config server, hosts file, dotfiles, TUI): [`docs/showcase`](docs/showcase/README.md).
 
 ## What it does
 
