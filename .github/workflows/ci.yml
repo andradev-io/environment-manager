@@ -25,6 +25,10 @@ jobs:
         run: go vet ./...
       - name: test
         run: go test ./...
+      - name: test install.ps1 PATH handling
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.test.ps1
 
   site:
     # the landing page in site/: lint, typecheck, tests and a production build

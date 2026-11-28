@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+- Windows install script: adding the install directory to your user `PATH` no longer expands `%VAR%` references or changes the registry value type. (The script is downloaded from `main`, so this already applies to new installs.)
+
 ## 1.0.0-beta.1
 
 The first public release of **envmgr**, a terminal tool that manages your environment: named profiles of environment variables per shell session, the hosts file, other machines you control, and your dotfiles.

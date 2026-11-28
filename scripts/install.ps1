@@ -21,6 +21,31 @@ $repo = 'andradev-io/environment-manager'
 function Say($m) { Write-Host "envmgr-install: $m" }
 function Fail($m) { throw "envmgr-install: $m" }
 
+# Append $dir to the Path value under HKCU:\$subKey and report whether it was
+# added. The registry is used directly because [Environment]::Get/Set
+# EnvironmentVariable expand %VAR% references and save Path back as a plain
+# string; here the existing text and value type are kept as they are.
+function Add-UserPath($dir, $subKey = 'Environment') {
+  $key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($subKey)
+  try {
+    $raw = [string]$key.GetValue('Path', '', [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+    $want = $dir.TrimEnd('\')
+    $present = $raw -split ';' | Where-Object { $_ -and [Environment]::ExpandEnvironmentVariables($_).TrimEnd('\') -eq $want }
+    if ($present) { return $false }
+    $kind = if ($key.GetValueNames() -contains 'Path') { $key.GetValueKind('Path') } else { [Microsoft.Win32.RegistryValueKind]::ExpandString }
+    $new = if (-not $raw) { $dir } elseif ($raw.EndsWith(';')) { "$raw$dir" } else { "$raw;$dir" }
+    $key.SetValue('Path', $new, $kind)
+  }
+  finally { $key.Close() }
+  # A registry write does not tell running programs that the environment changed;
+  # setting and removing a throwaway user variable makes Windows broadcast it.
+  if ($subKey -eq 'Environment') {
+    [Environment]::SetEnvironmentVariable('ENVMGR_PATH_REFRESH', '1', 'User')
+    [Environment]::SetEnvironmentVariable('ENVMGR_PATH_REFRESH', $null, 'User')
+  }
+  return $true
+}
+
 $arch = switch ($env:PROCESSOR_ARCHITECTURE) {
   'AMD64' { 'amd64' }
   'ARM64' { 'arm64' }
@@ -77,10 +102,7 @@ try {
   Copy-Item $exe $dest -Force
   Say "installed envmgr $version to $dest"
 
-  $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-  $parts = @($userPath -split ';' | Where-Object { $_ })
-  if ($parts -notcontains $installDir) {
-    [Environment]::SetEnvironmentVariable('Path', (($parts + $installDir) -join ';'), 'User')
+  if (Add-UserPath $installDir) {
     $env:Path = "$env:Path;$installDir"
     Say "added $installDir to your user PATH (open a new terminal for other windows)"
   }
