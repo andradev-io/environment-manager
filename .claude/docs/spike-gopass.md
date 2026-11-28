@@ -4,7 +4,8 @@ Answers plan section 5 [verify] (`.claude/plans/roadmap-setup-packages-secrets.m
 `.claude/tools/spikes/gopass/` (`bash nix-run.sh [all|t-output.sh|t-sync.sh|t-gpg-locked.sh|t-age.sh]`;
 self-sandboxing, generated keys, fake secrets). **Tested** = run on Linux (WSL Arch, nixpkgs): gopass
 1.17.4, GnuPG 2.4.9, pinentry-curses 1.3.2, age 1.3.2. **Source** = read in gopass 1.17.4 source/docs
-(v1.17.5 and `main` checked for `show`), not run. Latest release: 1.17.5. Windows/macOS: nothing run.
+(v1.17.5 and `main` checked for `show`), not run. Latest release: 1.17.5. Windows: partly run later,
+see "Windows" below (`win_*.py`, gopass 1.17.3, age and Gpg4win). macOS: nothing run.
 
 ## Verdict
 
@@ -12,8 +13,9 @@ Feasible with conditions. Run `gopass show` with stdout captured; never-prompt w
 (`--pinentry-mode=error`) and age (wrong sentinel `GOPASS_AGE_PASSWORD`), tested on Linux. But: exit
 codes cannot tell "not found" from "cannot decrypt"; a folder name returns rc 0 with a listing; some
 env/config must be neutralised; and **a hard timeout stays mandatory**, because a gpg-agent busy with
-another unanswered pinentry blocks even never-prompt calls. Not guaranteed: anything on Windows/macOS,
-and using a passphrase cached only by a pinentry (macOS Keychain) or the OS keyring (age).
+another unanswered pinentry blocks even never-prompt calls (also on Windows). Not guaranteed: a real
+terminal or pinentry window on Windows, anything on macOS, and using a passphrase cached only by a pinentry (macOS
+Keychain) or the OS keyring (age).
 
 ## Output and exit codes (tested; stdout a pipe, stdin /dev/null)
 
@@ -107,11 +109,59 @@ the group; `GOPASS_GPG_OPTS="<user's GOPASS_GPG_OPTS, else PASSWORD_STORE_GPG_OP
 `GOPASS_AGE_STDIN_PASSPHRASE`. Then reads succeed only with an unprotected or agent-cached GPG key or
 an unlocked age agent, else fail in about 1 s (or hit the timeout if the agent is busy).
 
+## Windows (tested, Windows 11, gopass 1.17.3 from winget)
+
+Run from PowerShell: `python -B win_age.py`, `python -B win_gpg.py` (needs Gpg4win and Go),
+`python -B win_kill_and_gpg.py`. Stdin NUL, no console window
+(`CREATE_NO_WINDOW`), stdout/stderr pipes. Isolation: `GOPASS_HOMEDIR` moves config, store, cache and
+the age agent socket (source, `pkg/appdir`); `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `GNUPGHOME` are
+redirected too. GnuPG builds its socket folder from `USERPROFILE` (it ignored `LOCALAPPDATA`), and
+`gpg-agent` fails when that path is too long ("socket name ... is too long"), so the sandbox is short. The real gopass and `.gnupg` folders were unchanged afterwards (paths, sizes, times).
+
+- **Same as Linux** (age backend): no trailing newline, spaces and UTF-8 kept, rc 11 for missing,
+  no-password and unknown field, rc 6 no store, folder = rc 0 with a tree, `-- -dash` works, no fuzzy
+  match with captured stdout, `core.follow-references` follows, `GOPASS_DEBUG` +
+  `GOPASS_DEBUG_LOG_SECRETS` leaks the secret.
+- CRLF in an entry: password and field come back without `\r`.
+- `work\api\dev` and `WORK/API/DEV` both read `work/api/dev` (rc 0); `ls --flat` prints only the stored
+  spelling, so the exact-line pre-check rejects both. Keep it exact: same reference, same result on
+  every OS. A trailing dot or space is rc 11.
+- **age never-prompt works**: wrong sentinel `GOPASS_AGE_PASSWORD` fails in ~1 s, pinentry not started;
+  `GOPASS_AGE_STDIN_PASSPHRASE=1` fails fast. Empty value, or nothing set, **blocks** on a configured
+  pinentry. With no pinentry and no console: fails fast ("The handle is invalid").
+- age agent (`age.agent-enabled`, default false): once started, reads succeed even with the sentinel;
+  after `lock`, the sentinel fails fast and a plain read blocks.
+- Speed: each age read took ~0.6 s with a passphrase-protected identity (~0.0 s from the agent), so
+  N references cost about N times that.
+- **Killing only gopass leaves its pinentry running** (output pipes did close). envmgr must kill the
+  process tree on timeout (job object), not just `gopass.exe`, which is all Go's exec does by default.
+- **GPG without Gpg4win**: `no gpg binary found`, even with Git for Windows installed, because
+  `Git\usr\bin` is not on PATH. With it added, Git's MSYS gpg worked for init, insert and show with an
+  **unprotected** key (`GNUPGHOME` in `/c/...` form). Not a recommended setup; protected keys untried.
+- Not tested: a real terminal (prompts, fuzzy search, autosync), a real GUI pinentry (a fake modelled
+  it), clipboard options (the clipboard cannot be sandboxed), gitfs storage, smartcards.
+
+### GPG with Gpg4win (tested: Gpg4win 5.1.2 from winget, GnuPG 2.5.24)
+
+- gopass finds gpg **through PATH**: with Gpg4win installed but not on PATH, `no gpg binary found`
+  (the install wrote `HKLM\SOFTWARE\GnuPG`; gopass 1.17.3 reads the 32-bit registry view, which was
+  absent). Terminals and a tray started before the install need a restart.
+- **never-prompt works**: `--pinentry-mode=error` (also through `PASSWORD_STORE_GPG_OPTS`, and with
+  `pinentry-mode loopback` in gpg.conf) is rc 11 and pinentry gets no request; usually ~0.2 s, ~4 s
+  once after an agent was force-ended. Cached passphrase: rc 0; after `gpgconf --reload`: rc 11.
+  Unprotected key: rc 0. Secret key absent: rc 11.
+- Nothing set, or `GOPASS_GPG_OPTS=--batch`: **blocks** on pinentry; gopass gives up after 60 s.
+- A never-prompt call that has to start gpg-agent returned at once (agent did not hold the pipes).
+- **Busy agent** blocks never-prompt calls, as on Linux.
+- Killing a call while pinentry waits: killing **only `gopass.exe`** leaves pinentry running and the
+  next never-prompt call **blocks**. Killing the **process tree** removed the pinentry and the next
+  call returned, both when the agent was already running (it survived) and when the killed call had
+  started it (the agent was killed too, losing its cache).
+
 ## Windows and macOS (from docs/source, not tested)
 
-- Windows: gpg is found via the Gpg4win registry key, then PATH; gopass never sets `GPG_TTY`. The
-  Gpg4win pinentry is a GUI dialog, so a tray/hook read without the flag would pop a dialog and wait
-  up to the deadline; `--pinentry-mode=error` is a gpg option and should behave as on Linux. For age,
+- Windows: gopass never sets `GPG_TTY`. The Gpg4win pinentry is a GUI dialog, so a tray/hook read
+  without the flag would pop a dialog and wait up to the deadline. For age,
   go-pinentry looks in `~/.gnupg/gpg-agent.conf`, not `%APPDATA%\gnupg`. The age agent has a Windows client.
 - macOS: Homebrew's gopass depends on gnupg; docs advise `pinentry-mac`, which can keep the passphrase
   in the Keychain. With `--pinentry-mode=error` the pinentry is never asked, so a Keychain-only
@@ -131,7 +181,7 @@ an unlocked age agent, else fail in about 1 s (or hit the timeout if the agent i
 
 ## Not verified
 
-Windows, macOS; gopass other than 1.17.4; age SSH/plugin/hardware identities; `age.usekeychain`;
+Windows items listed above; macOS; gopass other than 1.17.4 (1.17.3 on Windows); age SSH/plugin/hardware identities; `age.usekeychain`;
 smartcards; remotes needing credentials or host-key answers; storage other than fs/gitfs; a real GUI
 pinentry (a fake modelled it); Chocolatey/Fedora/Arch versions.
 
@@ -142,7 +192,8 @@ pinentry (a fake modelled it); Chocolatey/Fedora/Arch versions.
 2. No terminal: can fail instead of prompting, GPG via `--pinentry-mode=error`, age via a wrong
    sentinel `GOPASS_AGE_PASSWORD` (tested); cannot be made non-blocking against a busy gpg-agent.
 3. Network: only autosync, only with a terminal stdout; captured stdout plus `--nosync`: none seen.
-4. Windows/macOS: not run. Minimum 1.17.0 by CHANGELOG; 1.17.4 tested.
+4. Windows: age and Gpg4win tested without a console or real pinentry window; macOS: not run. Minimum 1.17.0 by CHANGELOG; 1.17.3
+   (Windows) and 1.17.4 (Linux) tested.
 
 Sandbox note for envmgr's own tests: `GNUPGHOME=$HOME/.gnupg` is GnuPG's *default* homedir, so gpg
 uses the real per-user agent socket (`/run/user/<uid>/gnupg`, systemd-activated with the real

@@ -124,14 +124,16 @@ This part can ship with a small built-in catalog plus local mappings, before the
 - Limit to state in docs: this protects secrets on disk only; after `use` the value is in the shell's environment (`run` narrows that to one command).
 - Possibly: config-server API key read from gopass.
 
-**[verified]** (spike, Linux only, gopass 1.17.4)
+**[verified]** (spike: Linux with gopass 1.17.4; Windows with 1.17.3, age and Gpg4win: same output and exit codes with age, never-prompt works with both)
 - Every `show` failure exits 11 (missing, undecryptable, locked); a folder name exits 0 with a listing. Check `gopass ls --flat` for an exact line first.
 - Run with stdout captured and `--nosync --nofuzzysearch --alsoclip=false`; accept only exit 0. Remove the `GOPASS_DEBUG*` variables (they can log the secret). Minimum 1.17.0 (from the changelog).
 - Never prompting works: GPG with `--pinentry-mode=error`, age with a wrong random `GOPASS_AGE_PASSWORD`.
 - **A hard timeout stays mandatory** for hook and tray: a gpg-agent busy with another prompt blocks even then. So "never blocks" means "gives up after a timeout".
 - Resolve references with the environment from before the profile is applied.
 
-**[verify]** Windows and macOS (nothing run; blocks phase 1's "all three OSes"), other gopass versions, a real GUI pinentry, macOS Keychain, OS keyring and hardware identities for age.
+- Windows: on timeout kill the **process tree** (job object); killing only `gopass.exe` leaves its pinentry running, and with GPG that blocks the next read. Each age read took about 0.6 s, so many references make `use` and the hook slow. gopass finds gpg only through PATH here: without Gpg4win it finds none (even with Git for Windows installed), and programs started before installing it need a restart.
+
+**[verify]** Windows in a real terminal and with the real pinentry window, macOS (nothing run; blocks phase 1's "all three OSes"). Also other gopass versions, a real GUI pinentry, macOS Keychain, OS keyring and hardware identities for age.
 
 ## 6. Installing gopass (menu and wizard step)
 
