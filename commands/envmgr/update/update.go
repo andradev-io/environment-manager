@@ -7,10 +7,10 @@ import (
 	"os"
 	"strings"
 
-	"github.com/dev-vinicius-andrade/environment-manager/helpers"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/buildinfo"
-	iupdate "github.com/dev-vinicius-andrade/environment-manager/internal/update"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/buildinfo"
+	iupdate "github.com/andradev-io/environment-manager/internal/update"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

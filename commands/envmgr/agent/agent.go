@@ -12,11 +12,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/dev-vinicius-andrade/environment-manager/helpers"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	remote "github.com/dev-vinicius-andrade/environment-manager/internal/remote"
-	"github.com/dev-vinicius-andrade/environment-manager/types"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	remote "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/types"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hostsapply"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 // syncBuf is a goroutine-safe log sink.

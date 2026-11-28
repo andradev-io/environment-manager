@@ -17,9 +17,9 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hosts"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/selected"
+	"github.com/andradev-io/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/selected"
 )
 
 const (

@@ -3,7 +3,7 @@ package helpers
 import (
 	"fmt"
 
-	"github.com/dev-vinicius-andrade/environment-manager/types"
+	"github.com/andradev-io/environment-manager/types"
 	"github.com/fatih/color"
 	"github.com/spf13/cobra"
 )

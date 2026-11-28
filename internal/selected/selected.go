@@ -19,7 +19,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 // FileName is the selection file inside the envmgr home directory.

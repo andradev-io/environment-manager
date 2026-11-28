@@ -4,9 +4,9 @@ package version
 import (
 	"fmt"
 
-	"github.com/dev-vinicius-andrade/environment-manager/helpers"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/buildinfo"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/buildinfo"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

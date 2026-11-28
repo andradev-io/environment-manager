@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/dev-vinicius-andrade/environment-manager/helpers"
-	ihook "github.com/dev-vinicius-andrade/environment-manager/internal/hook"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/helpers"
+	ihook "github.com/andradev-io/environment-manager/internal/hook"
+	"github.com/andradev-io/environment-manager/internal/shell"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

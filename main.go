@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr"
+	"github.com/andradev-io/environment-manager/commands/envmgr"
 )
 
 func main() {

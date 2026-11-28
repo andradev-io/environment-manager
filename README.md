@@ -2,13 +2,15 @@
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
+> **Beta.** The current release is `1.0.0-beta.1`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
 <p align="center"><img src="docs/showcase/media/tui.png" alt="envmgr terminal UI" width="720"></p>
 
 More clips (config server, hosts file, dotfiles, TUI): [`docs/showcase`](docs/showcase/README.md).
 
-Project page: <https://dev-vinicius-andrade.github.io/environment-manager/> (source in [`site/`](site)).
+Project page: <https://envmgr.cli.andradev.io> (source in [`site/`](site)).
 
 ## What it does
 
@@ -20,26 +22,28 @@ Plus a terminal UI, a Windows tray icon to pick the machine-wide profile (open s
 
 ## Install
 
+While there is no stable release, the install scripts and `envmgr update` take the newest beta.
+
 **Linux and macOS**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dev-vinicius-andrade/environment-manager/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts/install.sh | sh
 ```
 
 **Windows (PowerShell)**
 
 ```powershell
-irm https://raw.githubusercontent.com/dev-vinicius-andrade/environment-manager/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts/install.ps1 | iex
 ```
 
-The scripts download the archive for your OS and architecture from the latest [release](https://github.com/dev-vinicius-andrade/environment-manager/releases), verify its SHA-256 against `checksums.txt`, and install `envmgr`. Settings, as environment variables:
+The scripts download the archive for your OS and architecture from the latest [release](https://github.com/andradev-io/environment-manager/releases), verify its SHA-256 against `checksums.txt`, and install `envmgr`. Settings, as environment variables:
 
 | Variable | Meaning | Default |
 | --- | --- | --- |
 | `ENVMGR_VERSION` | version to install, for example `1.2.0` | latest |
 | `ENVMGR_INSTALL_DIR` | where to put the binary | `~/.local/bin` (Linux, macOS); `%LOCALAPPDATA%\envmgr\bin` (Windows, added to your user `PATH`) |
 
-**Manual download.** Pick `envmgr_<version>_<os>_<arch>.tar.gz` (Linux, macOS) or `.zip` (Windows) from the [Releases](https://github.com/dev-vinicius-andrade/environment-manager/releases) page (`os`: `linux`, `darwin`, `windows`; `arch`: `amd64`, `arm64`), check it against `checksums.txt`, extract `envmgr` (`envmgr.exe`) and put it on your `PATH`:
+**Manual download.** Pick `envmgr_<version>_<os>_<arch>.tar.gz` (Linux, macOS) or `.zip` (Windows) from the [Releases](https://github.com/andradev-io/environment-manager/releases) page (`os`: `linux`, `darwin`, `windows`; `arch`: `amd64`, `arm64`), check it against `checksums.txt`, extract `envmgr` (`envmgr.exe`) and put it on your `PATH`:
 
 ```bash
 sha256sum -c --ignore-missing checksums.txt
@@ -55,7 +59,7 @@ Expand-Archive .\envmgr_1.2.0_windows_amd64.zip -DestinationPath $env:LOCALAPPDA
 
 ```bash
 go build -o envmgr .                 # or: make build
-go install github.com/dev-vinicius-andrade/environment-manager@latest   # version shows "dev"
+go install github.com/andradev-io/environment-manager@latest   # binary is named environment-manager; version shows "dev"
 ```
 
 ## Quick start
@@ -166,7 +170,7 @@ envmgr update --check      # is there a newer release?
 envmgr update              # download it and replace this binary
 ```
 
-`update` asks GitHub Releases for the latest version, downloads the archive for your OS and architecture, verifies its SHA-256 against the release's `checksums.txt`, and replaces the running binary. If `envmgr` is a symlink the real file is replaced and the link stays. On Windows the old `envmgr.exe` is renamed aside first, since a running executable cannot be overwritten. Set `GITHUB_TOKEN` to avoid API rate limits or to update from a private fork. Releases are cut by pushing a `vX.Y.Z` tag: see [`.claude/docs/releases.md`](.claude/docs/releases.md).
+`update` asks GitHub Releases for the latest version (the newest beta while no stable release exists), downloads the archive for your OS and architecture, verifies its SHA-256 against the release's `checksums.txt`, and replaces the running binary. If `envmgr` is a symlink the real file is replaced and the link stays. On Windows the old `envmgr.exe` is renamed aside first, since a running executable cannot be overwritten. Set `GITHUB_TOKEN` to avoid API rate limits. Releases are cut by pushing a `vX.Y.Z` tag: see [`.claude/docs/releases.md`](.claude/docs/releases.md).
 
 ## Security notes
 

@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/hosts"
 )
 
 // No test in this package may reach the real hosts file: the default

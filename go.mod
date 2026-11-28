@@ -1,4 +1,4 @@
-module github.com/dev-vinicius-andrade/environment-manager
+module github.com/andradev-io/environment-manager
 
 go 1.24.2
 

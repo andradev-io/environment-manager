@@ -131,6 +131,7 @@ type fakeGitHub struct {
 	assets   map[string][]byte
 	checksum string // override the checksum line content for the archive
 	skipSums bool
+	noStable bool // releases/latest answers 404, as when only pre-releases exist
 }
 
 func newFake(t *testing.T, tag, goos, goarch, binary string, drafts ...Release) *fakeGitHub {
@@ -171,7 +172,13 @@ func newFake(t *testing.T, tag, goos, goarch, binary string, drafts ...Release) 
 		{Name: checksumsAsset, DownloadURL: f.srv.URL + "/dl/" + checksumsAsset},
 	}}
 	f.release = rel
-	mux.HandleFunc("/repos/o/r/releases/latest", func(w http.ResponseWriter, r *http.Request) { json.NewEncoder(w).Encode(f.release) })
+	mux.HandleFunc("/repos/o/r/releases/latest", func(w http.ResponseWriter, r *http.Request) {
+		if f.noStable {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode(f.release)
+	})
 	mux.HandleFunc("/repos/o/r/releases/tags/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.TrimPrefix(r.URL.Path, "/repos/o/r/releases/tags/") != tag {
 			http.NotFound(w, r)
@@ -239,6 +246,16 @@ func TestRunCheckOnlyAndUpToDate(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(tgt); string(b) != "OLD" {
 		t.Fatal("target changed without an update")
+	}
+}
+
+func TestRunFallsBackToPrereleaseWithoutStable(t *testing.T) {
+	f := newFake(t, "v1.0.0-beta.2", "linux", "amd64", "NEWBIN", Release{Tag: "v9.0.0", Draft: true})
+	f.noStable = true
+	tgt := target(t)
+	res, err := Run(context.Background(), opts(f, tgt, "1.0.0-beta.1"))
+	if err != nil || !res.Updated || res.Latest != "1.0.0-beta.2" {
+		t.Fatalf("res=%+v err=%v", res, err)
 	}
 }
 

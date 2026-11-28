@@ -18,8 +18,8 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hostsapply"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/selected"
+	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/selected"
 )
 
 const (

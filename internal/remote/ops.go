@@ -7,9 +7,9 @@ import (
 	"log"
 	"strings"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hosts"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hostsapply"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 // Role is what the parent may do on a child.

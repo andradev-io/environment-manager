@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/configsrc"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/configsrc"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 func newResolver(t *testing.T, warn *bytes.Buffer) *Resolver {

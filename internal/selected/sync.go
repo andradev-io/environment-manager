@@ -5,9 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/resolve"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/resolve"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 // Action is what a following session must do to match the selection.

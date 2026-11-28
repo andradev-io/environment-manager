@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 // Render turns ops into code for shell k, one statement per line.

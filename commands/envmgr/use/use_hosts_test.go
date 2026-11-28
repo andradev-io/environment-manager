@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hosts"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hostsapply"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 // Never touch the real hosts file from these tests.

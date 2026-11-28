@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

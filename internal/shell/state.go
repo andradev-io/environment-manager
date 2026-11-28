@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 // State variable names kept in the shell's environment.

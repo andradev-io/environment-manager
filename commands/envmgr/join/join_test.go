@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	agentcmd "github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/agent"
-	remote "github.com/dev-vinicius-andrade/environment-manager/internal/remote"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	agentcmd "github.com/andradev-io/environment-manager/commands/envmgr/agent"
+	remote "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

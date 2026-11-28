@@ -17,7 +17,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 var (

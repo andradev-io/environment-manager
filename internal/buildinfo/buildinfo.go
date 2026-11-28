@@ -8,7 +8,7 @@ import (
 )
 
 // Repo is the GitHub repository whose Releases `envmgr update` reads.
-const Repo = "dev-vinicius-andrade/environment-manager"
+const Repo = "andradev-io/environment-manager"
 
 // Version is the release version without the leading "v"; "dev" for a build
 // that was not stamped (go run, go build, go install).

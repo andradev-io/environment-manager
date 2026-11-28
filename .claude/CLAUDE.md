@@ -11,7 +11,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project goal
 
-Binary/identity name: **envmgr** (repo `environment-manager`, module `github.com/dev-vinicius-andrade/environment-manager`).
+Binary/identity name: **envmgr** (repo `environment-manager`, module `github.com/andradev-io/environment-manager`).
 
 CLI to manage the user's environment (hosts, environment variables, dotfiles). Intended core feature: **named profiles of environment variables** (`local`, `dev`, `external`, `test1`...), where activating a profile makes a variable like `MY_API_URL` take that profile's value in the current shell session only (multiple GCP accounts, multiple auth keys, etc.). Implemented (see Current state).
 
@@ -29,14 +29,14 @@ The app is a terminal app with a TUI (`envmgr tui`, also bare `envmgr` in a term
 
 Implemented and tested: profiles (`use`, `deactivate`, `list`, `current`, `set`, `unset`, `run`, `profile show|delete|hosts`) with bash/zsh/fish/powershell/cmd emitters (`.claude/docs/profiles.md`); a profile holds variables, hosts entries or both, applied by scope (`use --hosts`, `--only env|hosts|all`, `hosts apply|unapply|applied`; `.claude/instructions/profiles-with-hosts.md`), an on-disk store (`ENVMGR_HOME` overrides the dir), the parent/child remote model (`parent`, `join`, `agent`), hosts-file management through an envmgr-managed block (`envmgr hosts`, and `parent hosts` behind the explicit `invite --allow-hosts` grant; `.claude/docs/hosts.md`), the profiles TUI, and a machine-wide profile selection followed by open shells: Windows tray icon (`envmgr tray`), `select`/`selected`/`sync`/`follow`, a prompt hook (`envmgr hook <shell> [--install]`), sessions pinned by `use`/TUI via `ENVMGR_PINNED` (`.claude/docs/tray.md`). dotfiles management (`envmgr dotfiles`; `.claude/docs/dotfiles.md`). profiles sourced from the config server (`profile add --from-config`, `config login|logout`; `.claude/docs/config-server.md`). releases and self-update (`envmgr version`, `envmgr update`, install scripts, tag-triggered release workflow; `.claude/docs/releases.md`, `.claude/docs/self-update.md`). Run `go test -buildvcs=false ./...` (symlink tests skip on Windows without Developer Mode; run them in WSL); manual walkthrough in `.claude/instructions/e2e-demo.md`. The module needs Go 1.24+ (Charm libraries).
 
-Not done: release signatures and a passive update notice (the workflow has not run on GitHub yet; first tag should be a prerelease); dotfiles `adopt`, profiles choosing links and parent control of dotfiles; a TUI tab for the raw hosts block (profile hosts are edited/applied in the profiles TUI); remote command execution (by design); TUI screens for parent/children; running parent/child as background services; the fish round trip never ran (fish not installed). `services/` is empty. `.bin/` holds stale committed `nioscli` linux binaries (the `.gitignore` is a Visual Studio template). `types/context.EnvContext` is an empty shared context.
+Not done: release signatures and a passive update notice (first release: `v1.0.0-beta.1`, a prerelease; `CHANGELOG.md` holds release notes); dotfiles `adopt`, profiles choosing links and parent control of dotfiles; a TUI tab for the raw hosts block (profile hosts are edited/applied in the profiles TUI); remote command execution (by design); TUI screens for parent/children; running parent/child as background services; the fish round trip never ran (fish not installed). `services/` is empty. `.bin/` holds stale committed `nioscli` linux binaries (the `.gitignore` is a Visual Studio template). `types/context.EnvContext` is an empty shared context.
 
 ## Commands
 
 - Build current platform: `make build` (output `.bin/<GOARCH>/<GOOS>/<BINARY_NAME>`; `GOOS`/`GOARCH` are make vars and are empty if not passed, giving `.bin//`). Version is injected via `-X .../internal/buildinfo.Version=$(VERSION)` (`make build VERSION=1.2.3`).
 - Cross-build: `make build_linux`, `build_windows`, `build_darwin`, `build_freebsd`, `build_all`; `make clean`.
 - Run without building: `go run -buildvcs=false main.go` (`-buildvcs=false` is needed while git reports "dubious ownership" on this folder).
-- No lint config or tests exist yet; use `go vet ./...` and `go test ./...` (single test: `go test ./pkg -run TestName`).
+- No lint config for Go; use `go vet ./...` and `go test ./...` (single test: `go test ./pkg -run TestName`).
 
 ## Architecture
 
@@ -47,4 +47,4 @@ Not done: release signatures and a passive update notice (the workflow has not r
 
 ## Git
 
-Local repo was initialized fresh; remote is named `upstream` (`git@github.com:dev-vinicius-andrade/environment-manager.git`), there is no `origin`. Git reports "dubious ownership" until `safe.directory` is added to the global git config.
+The GitHub repo is `andradev-io/environment-manager` (moved from `dev-vinicius-andrade` in November 2026; the local folder path did not move). Local repo was initialized fresh; remote is named `upstream` (`git@github.com:andradev-io/environment-manager.git`), there is no `origin`. Git reports "dubious ownership" until `safe.directory` is added to the global git config.

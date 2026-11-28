@@ -12,7 +12,7 @@ Prints version, commit, build date, Go version and platform from `internal/build
 
 Flow (`update.Run`):
 
-1. Find the release: `GET /repos/<repo>/releases/latest` (stable only), or the newest non-draft of `releases?per_page=20` with `--pre`, or `releases/tags/vX.Y.Z` with `--version`.
+1. Find the release: `GET /repos/<repo>/releases/latest` (stable only; while that is 404 because no stable release exists, fall back to the prerelease lookup), or the newest non-draft of `releases?per_page=20` with `--pre`, or `releases/tags/vX.Y.Z` with `--version`.
 2. Compare with the running version using semver precedence (`ParseVersion`/`Compare`: a pre-release is lower than its release). `--check` stops here and says whether a newer release exists.
 3. Not newer: nothing happens ("already up to date") unless `--force` or `--version`. A `dev` build is never replaced without `--force` or `--version` (it has no version to compare).
 4. Pick the asset `envmgr_<version>_<os>_<arch>.{tar.gz|zip}` for this OS/arch and the release's `checksums.txt`. No `checksums.txt`, or no entry for the archive: refuse (an unverified binary is never installed).
@@ -33,7 +33,7 @@ Replacement (`internal/update/replace.go`): the target is the running executable
 
 ## Install scripts
 
-`scripts/install.sh` (`curl -fsSL https://raw.githubusercontent.com/dev-vinicius-andrade/environment-manager/main/scripts/install.sh | sh`) and `scripts/install.ps1` (`irm .../scripts/install.ps1 | iex`). Both resolve the latest release (or `ENVMGR_VERSION`), download the archive for the OS/arch and `checksums.txt`, verify the SHA-256, and install to `ENVMGR_INSTALL_DIR` (default `~/.local/bin`, or `%LOCALAPPDATA%\envmgr\bin` added to the user PATH). No sudo or administrator rights. The Windows script renames a running `envmgr.exe` aside, like the updater. Syntax checked with `sh -n` and the PowerShell parser; run them against a real release when the first tag exists.
+`scripts/install.sh` (`curl -fsSL https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts/install.sh | sh`) and `scripts/install.ps1` (`irm .../scripts/install.ps1 | iex`). Both resolve the latest release, falling back to the newest prerelease while no stable one exists (or `ENVMGR_VERSION`), download the archive for the OS/arch and `checksums.txt`, verify the SHA-256, and install to `ENVMGR_INSTALL_DIR` (default `~/.local/bin`, or `%LOCALAPPDATA%\envmgr\bin` added to the user PATH). No sudo or administrator rights. The Windows script renames a running `envmgr.exe` aside, like the updater. Syntax checked with `sh -n` and the PowerShell parser; re-run them against each new release (`cut-a-release.md`).
 
 ## Tests
 

@@ -2,7 +2,7 @@
 .SYNOPSIS
   Install envmgr from the latest GitHub release (Windows).
 .DESCRIPTION
-  irm https://raw.githubusercontent.com/dev-vinicius-andrade/environment-manager/main/scripts/install.ps1 | iex
+  irm https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts/install.ps1 | iex
 
   Environment:
     ENVMGR_VERSION      version to install, e.g. 1.2.0 (default: latest release)
@@ -17,7 +17,7 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-$repo = 'dev-vinicius-andrade/environment-manager'
+$repo = 'andradev-io/environment-manager'
 function Say($m) { Write-Host "envmgr-install: $m" }
 function Fail($m) { throw "envmgr-install: $m" }
 
@@ -33,7 +33,14 @@ if (-not $version) {
   $headers = @{ 'User-Agent' = 'envmgr-install' }
   if ($env:GITHUB_TOKEN) { $headers['Authorization'] = "Bearer $($env:GITHUB_TOKEN)" }
   try { $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers $headers }
-  catch { Fail 'could not find a release (has one been published?)' }
+  catch {
+    # No stable release yet: take the newest pre-release (the list is newest first).
+    try { $list = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases?per_page=5" -Headers $headers }
+    catch { Fail 'could not find a release (has one been published?)' }
+    $rel = $list | ForEach-Object { $_ } | Where-Object { -not $_.draft } | Select-Object -First 1
+    if (-not $rel) { Fail 'could not find a release (has one been published?)' }
+    Say "no stable release yet; using pre-release $($rel.tag_name)"
+  }
   $version = $rel.tag_name
 }
 $version = $version.TrimStart('v')

@@ -1,13 +1,13 @@
 package profile
 
 import (
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/profile/add"
-	deletecmd "github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/profile/delete"
-	hostscmd "github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/profile/hosts"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/profile/show"
-	"github.com/dev-vinicius-andrade/environment-manager/helpers"
-	"github.com/dev-vinicius-andrade/environment-manager/types"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/commands/envmgr/profile/add"
+	deletecmd "github.com/andradev-io/environment-manager/commands/envmgr/profile/delete"
+	hostscmd "github.com/andradev-io/environment-manager/commands/envmgr/profile/hosts"
+	"github.com/andradev-io/environment-manager/commands/envmgr/profile/show"
+	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/types"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

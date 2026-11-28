@@ -6,12 +6,12 @@ import (
 	"io"
 	"strings"
 
-	"github.com/dev-vinicius-andrade/environment-manager/helpers"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hosts"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hostsapply"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/shell"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

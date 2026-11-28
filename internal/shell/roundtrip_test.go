@@ -18,7 +18,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 // runner evaluates a prelude and code chunks in a fresh shell and returns the

@@ -10,11 +10,11 @@ import (
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
-	"github.com/dev-vinicius-andrade/environment-manager/helpers"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
-	tuiapp "github.com/dev-vinicius-andrade/environment-manager/internal/tui"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/shell"
+	tuiapp "github.com/andradev-io/environment-manager/internal/tui"
+	"github.com/andradev-io/environment-manager/types/context"
 )
 
 type commandDefinition struct {

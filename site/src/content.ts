@@ -1,8 +1,11 @@
 // All page copy and data lives here so components stay presentational. Media names must exist in
 // docs/showcase/media (content.test.ts checks it).
 
-export const REPO = 'https://github.com/dev-vinicius-andrade/environment-manager'
-const RAW = 'https://raw.githubusercontent.com/dev-vinicius-andrade/environment-manager/main/scripts'
+/** The release the page announces; update it with each release (see .claude/instructions/cut-a-release.md). */
+export const RELEASE = '1.0.0-beta.1'
+
+export const REPO = 'https://github.com/andradev-io/environment-manager'
+const RAW = 'https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts'
 
 export type InstallId = 'unix' | 'windows' | 'source'
 
@@ -18,7 +21,7 @@ export const INSTALL_TABS: InstallTab[] = [
   {
     id: 'source',
     label: 'From source',
-    command: 'go install github.com/dev-vinicius-andrade/environment-manager@latest',
+    command: 'go install github.com/andradev-io/environment-manager@latest',
   },
 ]
 

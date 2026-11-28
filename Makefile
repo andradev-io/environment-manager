@@ -1,6 +1,6 @@
 VERSION=dev
 COMMIT=$(shell git rev-parse --short HEAD 2>/dev/null || echo none)
-LDFLAGS=-X 'github.com/dev-vinicius-andrade/environment-manager/internal/buildinfo.Version=$(VERSION)' -X 'github.com/dev-vinicius-andrade/environment-manager/internal/buildinfo.Commit=$(COMMIT)'
+LDFLAGS=-X 'github.com/andradev-io/environment-manager/internal/buildinfo.Version=$(VERSION)' -X 'github.com/andradev-io/environment-manager/internal/buildinfo.Commit=$(COMMIT)'
 BINARY_NAME=envmgr
 OUTPUT_DIR=.bin
 ifeq ($(OS),Windows_NT)

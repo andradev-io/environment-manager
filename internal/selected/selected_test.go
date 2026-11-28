@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 func newSelector(t *testing.T, profiles map[string]map[string]string) *Selector {

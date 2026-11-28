@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hosts"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	agent "github.com/dev-vinicius-andrade/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	agent "github.com/andradev-io/environment-manager/internal/remote"
 )
 
 // Never touch the real hosts file from these tests.

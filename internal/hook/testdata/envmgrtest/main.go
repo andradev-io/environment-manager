@@ -7,14 +7,14 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/follow"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/hook"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/selectcmd"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/selected"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/synccmd"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/tray"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/commands/envmgr"
+	"github.com/andradev-io/environment-manager/commands/envmgr/follow"
+	"github.com/andradev-io/environment-manager/commands/envmgr/hook"
+	"github.com/andradev-io/environment-manager/commands/envmgr/selectcmd"
+	"github.com/andradev-io/environment-manager/commands/envmgr/selected"
+	"github.com/andradev-io/environment-manager/commands/envmgr/synccmd"
+	"github.com/andradev-io/environment-manager/commands/envmgr/tray"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

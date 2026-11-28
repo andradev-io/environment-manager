@@ -22,11 +22,14 @@ Files: `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/pac
 
 ## How the updater finds things
 
-`envmgr update` asks the GitHub API (`releases/latest`, which skips prereleases and drafts) for the newest release, compares versions as semver against the running one, picks the asset named for its own GOOS/GOARCH, downloads it and `checksums.txt`, verifies the SHA-256 and replaces the running binary. The install scripts (`install.sh`, `install.ps1`) use the same asset names and checksum file; they honor `ENVMGR_VERSION` (default latest) and `ENVMGR_INSTALL_DIR`. `GITHUB_TOKEN` is used for API requests when set. Behavior and limits of the updater itself: `self-update.md`.
+`envmgr update` asks the GitHub API (`releases/latest`, which skips prereleases and drafts; if that finds nothing because no stable release exists yet, the newest non-draft prerelease) for the newest release, compares versions as semver against the running one, picks the asset named for its own GOOS/GOARCH, downloads it and `checksums.txt`, verifies the SHA-256 and replaces the running binary. The install scripts (`install.sh`, `install.ps1`) use the same asset names and checksum file; they honor `ENVMGR_VERSION` (default latest) and `ENVMGR_INSTALL_DIR`. `GITHUB_TOKEN` is used for API requests when set. Behavior and limits of the updater itself: `self-update.md`.
+
+## Versions and release notes
+
+First release: `v1.0.0-beta.1` (2026-11-28), a prerelease; `1.0.0` is reserved for the first stable release. The text of each release lives in the root `CHANGELOG.md`, one `## <version>` section; after the workflow publishes (with generated notes), replace title and notes with that section (`.claude/instructions/cut-a-release.md`).
 
 ## Limits
 
-- The workflow has never run on GitHub until the first tag is pushed; the first release should be a prerelease (`v0.1.0-rc.1`) to check it.
 - Archives are not code-signed or notarized (macOS Gatekeeper and Windows SmartScreen may warn on a browser download); integrity is the SHA-256 from the same release, which protects against corruption, not against someone who can edit the release.
 - Only the six targets above; 32-bit and BSD builds from the Makefile are not released.
 - A tag cannot be reused for different content: delete the release and tag and cut a new patch version.

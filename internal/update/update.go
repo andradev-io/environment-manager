@@ -61,6 +61,11 @@ func Run(ctx context.Context, o Options) (Result, error) {
 		rel, err = o.Client.ByTag(ctx, o.Version)
 	} else {
 		rel, err = o.Client.Latest(ctx, o.Prerelease)
+		// While no stable release exists (the beta phase), the newest pre-release
+		// is the latest one. Once a stable release exists it wins.
+		if !o.Prerelease && errors.Is(err, ErrNoRelease) {
+			rel, err = o.Client.Latest(ctx, true)
+		}
 	}
 	if errors.Is(err, ErrNoRelease) {
 		if o.Version != "" {

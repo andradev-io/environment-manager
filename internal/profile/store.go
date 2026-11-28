@@ -12,7 +12,7 @@ import (
 	"regexp"
 	"sort"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/configsrc"
+	"github.com/andradev-io/environment-manager/internal/configsrc"
 )
 
 var (

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 var update = flag.Bool("update", false, "rewrite the golden files in testdata/")

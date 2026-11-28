@@ -8,7 +8,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 // Markers delimit the block that --install adds and --uninstall removes.

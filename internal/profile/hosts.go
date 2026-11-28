@@ -4,7 +4,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hostspec"
+	"github.com/andradev-io/environment-manager/internal/hostspec"
 )
 
 // MaxHostEntries caps the hosts entries of one profile.

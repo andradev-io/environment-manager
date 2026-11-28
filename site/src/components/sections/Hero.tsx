@@ -1,13 +1,25 @@
 import Button from '@mui/material/Button'
+import Chip from '@mui/material/Chip'
 import Stack from '@mui/material/Stack'
 import Typography from '@mui/material/Typography'
-import { REPO } from '../../content'
+import { RELEASE, REPO } from '../../content'
 import { Shot } from '../common/Shot'
 
 /** Headline, the two calls to action and the profiles recording. */
 export function Hero() {
   return (
     <Stack id="top" sx={{ alignItems: 'center', textAlign: 'center', pt: { xs: 5, md: 8 }, pb: 6, gap: 3 }}>
+      <Chip
+        component="a"
+        clickable
+        href={`${REPO}/releases/tag/v${RELEASE}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        variant="outlined"
+        color="primary"
+        size="small"
+        label={`Beta · ${RELEASE}`}
+      />
       <Typography variant="h1" sx={{ fontSize: { xs: 34, sm: 48, md: 60 }, maxWidth: 900 }}>
         One terminal tool for your <Typography component="span" variant="inherit" color="primary">environment</Typography>
       </Typography>

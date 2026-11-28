@@ -11,8 +11,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/hostspec"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/hostspec"
+	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
 const (

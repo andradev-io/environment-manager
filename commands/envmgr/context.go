@@ -1,7 +1,7 @@
 package envmgr
 
 import (
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/types/context"
 )
 
 func createContext() *context.EnvContext {

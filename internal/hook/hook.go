@@ -17,8 +17,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/dev-vinicius-andrade/environment-manager/internal/selected"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/shell"
+	"github.com/andradev-io/environment-manager/internal/selected"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 // ErrCmdUnsupported is returned for cmd, which has no prompt hook.

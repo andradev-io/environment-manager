@@ -6,12 +6,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/follow"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/selectcmd"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/selected"
-	"github.com/dev-vinicius-andrade/environment-manager/commands/envmgr/synccmd"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/commands/envmgr/follow"
+	"github.com/andradev-io/environment-manager/commands/envmgr/selectcmd"
+	"github.com/andradev-io/environment-manager/commands/envmgr/selected"
+	"github.com/andradev-io/environment-manager/commands/envmgr/synccmd"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

@@ -10,11 +10,11 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/dev-vinicius-andrade/environment-manager/helpers"
-	idot "github.com/dev-vinicius-andrade/environment-manager/internal/dotfiles"
-	"github.com/dev-vinicius-andrade/environment-manager/internal/profile"
-	"github.com/dev-vinicius-andrade/environment-manager/types"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	"github.com/andradev-io/environment-manager/helpers"
+	idot "github.com/andradev-io/environment-manager/internal/dotfiles"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/types"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

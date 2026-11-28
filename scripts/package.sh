@@ -35,7 +35,7 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 mkdir -p "$stage/$name"
 
-pkg="github.com/dev-vinicius-andrade/environment-manager/internal/buildinfo"
+pkg="github.com/andradev-io/environment-manager/internal/buildinfo"
 commit="$(git -c safe.directory='*' -C "$root" rev-parse HEAD 2>/dev/null || echo unknown)"
 date="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 ldflags="-s -w -X ${pkg}.Version=${version} -X ${pkg}.Commit=${commit} -X ${pkg}.Date=${date}"

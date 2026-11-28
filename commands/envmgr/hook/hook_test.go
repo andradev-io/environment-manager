@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	ihook "github.com/dev-vinicius-andrade/environment-manager/internal/hook"
-	"github.com/dev-vinicius-andrade/environment-manager/types/context"
+	ihook "github.com/andradev-io/environment-manager/internal/hook"
+	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
 

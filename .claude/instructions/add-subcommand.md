@@ -1,6 +1,6 @@
 # Add a cobra subcommand
 
-Names: binary `envmgr`, module `github.com/dev-vinicius-andrade/environment-manager`. The canonical template is the VS Code snippet `create-new-command` in `.vscode/command.code-snippets`; follow it.
+Names: binary `envmgr`, module `github.com/andradev-io/environment-manager`. The canonical template is the VS Code snippet `create-new-command` in `.vscode/command.code-snippets`; follow it.
 
 ## Pattern
 
