@@ -1,6 +1,6 @@
 # Plan: machine setup (packages, shared setups, wizard) and gopass secrets
 
-Status: **planning only, nothing implemented.** From the design discussion of 2026-11-28.
+Status: **nothing implemented; phase 0 spikes done** (2026-11-28, `.claude/docs/spike-gopass.md`, `.claude/docs/spike-package-mapping.md`). From the design discussion of 2026-11-28.
 
 Marks used below: **[idea]** asked for by the owner · **[decided]** confirmed by the owner · **[proposed]** recommended in discussion, not yet confirmed · **[verify]** a fact or behavior that has not been checked and must be before the design depends on it.
 
@@ -26,7 +26,12 @@ A user can set up a machine on Linux (several distributions), macOS or Windows: 
 - Site submissions build the file and open a PR (pattern of `nvim-skill-arcade-challenges`, no backend).
 - envmgr reads a built index pinned to a version and cached.
 
-**[verify]** Repology coverage of winget/choco/scoop, its API usage rules; each manager's index access.
+**[verified]** (spike, 54 packages)
+- Repology has **no winget and no Flathub data**. Repology plus a homepage check fills 75% of installable pairs with no human (86% with each manager's own index as fallback); about 3% of accepted ids are wrong.
+- So auto-mapping only **suggests**. The CI install plus binary check is mandatory, winget needs its own mapper, and versioned tools (python, dotnet, go, node, kubectl) need per-manager rules or manual entries.
+- API: at most 1 request/second, a User-Agent linking the source repository. No licence is stated for the data: publish only ids confirmed in each manager's own index, credit Repology, do not redistribute its data, ask the maintainer before bulk use.
+
+**[verify]** Nothing was installed (binaries unchecked); terms of the other managers' indexes; AUR and Flathub (sample too small).
 
 ## 2. Package file and install
 
@@ -119,11 +124,14 @@ This part can ship with a small built-in catalog plus local mappings, before the
 - Limit to state in docs: this protects secrets on disk only; after `use` the value is in the shell's environment (`run` narrows that to one command).
 - Possibly: config-server API key read from gopass.
 
-**[verify]** (not tested yet; a throwaway-store test in WSL was started and stopped after printing help)
-- Command and flags to read a password or a named field; output format and trailing newline; exit codes; errors for missing secret, missing key, locked key.
-- Behavior without a terminal: can it be made to fail instead of prompting, for both GPG and age backends.
-- Whether a read triggers network sync, and how to avoid blocking.
-- All of it on Windows, Linux and macOS; minimum supported version.
+**[verified]** (spike, Linux only, gopass 1.17.4)
+- Every `show` failure exits 11 (missing, undecryptable, locked); a folder name exits 0 with a listing. Check `gopass ls --flat` for an exact line first.
+- Run with stdout captured and `--nosync --nofuzzysearch --alsoclip=false`; accept only exit 0. Remove the `GOPASS_DEBUG*` variables (they can log the secret). Minimum 1.17.0 (from the changelog).
+- Never prompting works: GPG with `--pinentry-mode=error`, age with a wrong random `GOPASS_AGE_PASSWORD`.
+- **A hard timeout stays mandatory** for hook and tray: a gpg-agent busy with another prompt blocks even then. So "never blocks" means "gives up after a timeout".
+- Resolve references with the environment from before the profile is applied.
+
+**[verify]** Windows and macOS (nothing run; blocks phase 1's "all three OSes"), other gopass versions, a real GUI pinentry, macOS Keychain, OS keyring and hardware identities for age.
 
 ## 6. Installing gopass (menu and wizard step)
 
@@ -136,13 +144,15 @@ This part can ship with a small built-in catalog plus local mappings, before the
 - **One installer:** the menu and step call the packages feature; no separate install logic.
 - If a platform needs gopass's own package repository, use manual instructions (or later a pinned release), because extra repositories are out of the first version.
 
-**[verify]** Package names per manager (and that each really is this gopass, from a trusted source, recent enough); runtime dependencies per OS and backend; install, store creation, unlock and non-interactive behavior on Windows.
+**[verified]** from docs and indexes, not installed: commands per OS are in `spike-gopass.md`. On Debian and Ubuntu the distro package named `gopass` is **an unrelated tool**, so there the menu shows manual instructions.
+
+**[verify]** That each package installs and runs; runtime dependencies per OS and backend; install, store creation, unlock and non-interactive behavior on Windows.
 
 ## Phases (proposed order)
 
 | # | Phase | Needs | Done when |
 |---|---|---|---|
-| 0 | Spikes: gopass behavior; auto-mapping of about 50 packages the owner uses | — | results written down, hit rate measured |
+| 0 | **Done.** Spikes: gopass behavior (Linux only); auto-mapping of 54 packages | — | results written down, hit rate measured |
 | 1 | gopass references (`set`, `use`, `run`, `profile show`) plus parent restrictions | 0 | a profile resolves a secret on all three OSes; a parent is refused |
 | 2 | gopass in TUI; safe hook and tray behavior | 1 | hook and tray never block |
 | 3 | Wizard with existing features (check, dotfiles, profiles, hook, secrets without install) | 1 | re-runnable on a fresh machine |

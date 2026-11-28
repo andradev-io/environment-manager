@@ -1,0 +1,709 @@
+{
+ "aur_entries_when_official_arch_has_it": 47,
+ "combined": {
+  "per_manager": {
+   "arch": {
+    "absent_ok": 1,
+    "auto_correct": 51,
+    "gap": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.963,
+    "to_review": 1,
+    "wrong_with_no_human": 0.0
+   },
+   "aur": {
+    "pairs": 1,
+    "right_with_no_human": 0.0,
+    "to_review": 1,
+    "wrong_with_no_human": 0.0
+   },
+   "brew": {
+    "absent_ok": 11,
+    "auto_correct": 43,
+    "pairs": 54,
+    "right_with_no_human": 1.0,
+    "wrong_with_no_human": 0.0
+   },
+   "cask": {
+    "absent_ok": 44,
+    "auto_correct": 6,
+    "auto_wrong": 1,
+    "gap": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.926,
+    "to_review": 2,
+    "wrong_with_no_human": 0.019
+   },
+   "choco": {
+    "absent_ok": 9,
+    "auto_correct": 38,
+    "auto_wrong": 2,
+    "gap": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.87,
+    "to_review": 4,
+    "wrong_with_no_human": 0.037
+   },
+   "debian": {
+    "absent_ok": 16,
+    "auto_correct": 30,
+    "auto_wrong": 2,
+    "gap": 2,
+    "pairs": 54,
+    "right_with_no_human": 0.852,
+    "to_review": 4,
+    "wrong_with_no_human": 0.037
+   },
+   "fedora": {
+    "absent_ok": 12,
+    "auto_correct": 29,
+    "auto_wrong": 2,
+    "gap": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.759,
+    "to_review": 10,
+    "wrong_with_no_human": 0.037
+   },
+   "flatpak": {
+    "absent_ok": 2,
+    "gap": 5,
+    "pairs": 7,
+    "right_with_no_human": 0.286,
+    "wrong_with_no_human": 0.0
+   },
+   "nix": {
+    "absent_ok": 2,
+    "auto_correct": 47,
+    "auto_wrong": 2,
+    "gap": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.907,
+    "to_review": 2,
+    "wrong_with_no_human": 0.037
+   },
+   "scoop": {
+    "absent_ok": 8,
+    "auto_correct": 41,
+    "pairs": 54,
+    "right_with_no_human": 0.907,
+    "to_review": 5,
+    "wrong_with_no_human": 0.0
+   },
+   "ubuntu": {
+    "absent_ok": 15,
+    "auto_correct": 31,
+    "auto_wrong": 2,
+    "gap": 2,
+    "pairs": 54,
+    "right_with_no_human": 0.852,
+    "to_review": 4,
+    "wrong_with_no_human": 0.037
+   },
+   "winget": {
+    "absent_ok": 2,
+    "auto_correct": 35,
+    "auto_wrong": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.685,
+    "to_review": 16,
+    "wrong_with_no_human": 0.019
+   }
+  },
+  "pipeline_all": {
+   "absent_ok": 122,
+   "auto_correct": 351,
+   "auto_wrong": 12,
+   "gap": 14,
+   "pairs": 548,
+   "right_with_no_human": 0.863,
+   "to_review": 49,
+   "wrong_with_no_human": 0.022
+  },
+  "raw": {
+   "correct": 370,
+   "correct_absent": 122,
+   "false_positive": 17,
+   "miss": 14,
+   "wrong": 25
+  }
+ },
+ "errors_by_type": {
+  "other_program": {
+   "caught": 7
+  },
+  "stale": {
+   "kept_wrong": 2
+  },
+  "subpackage": {
+   "caught": 2,
+   "kept_wrong": 5
+  },
+  "versioned": {
+   "caught": 2,
+   "kept_wrong": 4
+  }
+ },
+ "heuristic": {
+  "catch_rate": 0.5,
+  "caught": 11,
+  "correct_picks": 325,
+  "false_reject_rate": 0.052,
+  "kept_correct": 308,
+  "kept_wrong": 11,
+  "precision_after": 0.966,
+  "rejected_correct": 17,
+  "wrong_picks": 22
+ },
+ "heuristic_3way": {
+  "accept_correct": 308,
+  "accept_wrong": 11,
+  "reject_correct": 8,
+  "reject_wrong": 9,
+  "review_correct": 9,
+  "review_wrong": 2
+ },
+ "name_only_baseline": {
+  "per_manager": {
+   "arch": {
+    "absent_ok": 1,
+    "auto_correct": 46,
+    "gap": 6,
+    "pairs": 54,
+    "right_with_no_human": 0.87,
+    "to_review": 1,
+    "wrong_with_no_human": 0.0
+   },
+   "aur": {
+    "pairs": 1,
+    "right_with_no_human": 0.0,
+    "to_review": 1,
+    "wrong_with_no_human": 0.0
+   },
+   "brew": {
+    "absent_ok": 11,
+    "auto_correct": 43,
+    "pairs": 54,
+    "right_with_no_human": 1.0,
+    "wrong_with_no_human": 0.0
+   },
+   "cask": {
+    "absent_ok": 44,
+    "auto_correct": 5,
+    "auto_wrong": 1,
+    "gap": 2,
+    "pairs": 54,
+    "right_with_no_human": 0.907,
+    "to_review": 2,
+    "wrong_with_no_human": 0.019
+   },
+   "choco": {
+    "absent_ok": 9,
+    "auto_correct": 35,
+    "auto_wrong": 2,
+    "gap": 5,
+    "pairs": 54,
+    "right_with_no_human": 0.815,
+    "to_review": 3,
+    "wrong_with_no_human": 0.037
+   },
+   "debian": {
+    "absent_ok": 16,
+    "auto_correct": 27,
+    "gap": 8,
+    "pairs": 54,
+    "right_with_no_human": 0.796,
+    "to_review": 3,
+    "wrong_with_no_human": 0.0
+   },
+   "fedora": {
+    "absent_ok": 12,
+    "auto_correct": 26,
+    "auto_wrong": 1,
+    "gap": 9,
+    "pairs": 54,
+    "right_with_no_human": 0.704,
+    "to_review": 6,
+    "wrong_with_no_human": 0.019
+   },
+   "flatpak": {
+    "absent_ok": 2,
+    "gap": 5,
+    "pairs": 7,
+    "right_with_no_human": 0.286,
+    "wrong_with_no_human": 0.0
+   },
+   "nix": {
+    "absent_ok": 2,
+    "auto_correct": 43,
+    "gap": 6,
+    "pairs": 54,
+    "right_with_no_human": 0.833,
+    "to_review": 3,
+    "wrong_with_no_human": 0.0
+   },
+   "scoop": {
+    "absent_ok": 8,
+    "auto_correct": 39,
+    "gap": 3,
+    "pairs": 54,
+    "right_with_no_human": 0.87,
+    "to_review": 4,
+    "wrong_with_no_human": 0.0
+   },
+   "ubuntu": {
+    "absent_ok": 15,
+    "auto_correct": 27,
+    "gap": 8,
+    "pairs": 54,
+    "right_with_no_human": 0.778,
+    "to_review": 4,
+    "wrong_with_no_human": 0.0
+   },
+   "winget": {
+    "absent_ok": 2,
+    "auto_correct": 35,
+    "auto_wrong": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.685,
+    "to_review": 16,
+    "wrong_with_no_human": 0.019
+   }
+  },
+  "per_manager_raw": {
+   "arch": {
+    "correct": 46,
+    "correct_absent": 1,
+    "miss": 6,
+    "wrong": 1
+   },
+   "aur": {
+    "wrong": 1
+   },
+   "brew": {
+    "correct": 43,
+    "correct_absent": 11
+   },
+   "cask": {
+    "correct": 5,
+    "correct_absent": 44,
+    "false_positive": 2,
+    "miss": 2,
+    "wrong": 1
+   },
+   "choco": {
+    "correct": 35,
+    "correct_absent": 9,
+    "false_positive": 3,
+    "miss": 5,
+    "wrong": 2
+   },
+   "debian": {
+    "correct": 28,
+    "correct_absent": 16,
+    "false_positive": 1,
+    "miss": 8,
+    "wrong": 1
+   },
+   "fedora": {
+    "correct": 32,
+    "correct_absent": 12,
+    "miss": 9,
+    "wrong": 1
+   },
+   "flatpak": {
+    "correct_absent": 2,
+    "miss": 5
+   },
+   "nix": {
+    "correct": 44,
+    "correct_absent": 2,
+    "miss": 6,
+    "wrong": 2
+   },
+   "scoop": {
+    "correct": 41,
+    "correct_absent": 8,
+    "false_positive": 2,
+    "miss": 3
+   },
+   "ubuntu": {
+    "correct": 29,
+    "correct_absent": 15,
+    "false_positive": 1,
+    "miss": 8,
+    "wrong": 1
+   },
+   "winget": {
+    "correct": 37,
+    "correct_absent": 2,
+    "false_positive": 8,
+    "wrong": 7
+   }
+  },
+  "pipeline_all": {
+   "absent_ok": 122,
+   "auto_correct": 326,
+   "auto_wrong": 5,
+   "gap": 52,
+   "pairs": 548,
+   "right_with_no_human": 0.818,
+   "to_review": 43,
+   "wrong_with_no_human": 0.009
+  },
+  "raw": {
+   "correct": 340,
+   "correct_absent": 122,
+   "false_positive": 17,
+   "miss": 52,
+   "pairs": 548,
+   "wrong": 17
+  }
+ },
+ "overall": {
+  "correct": 325,
+  "correct_absent": 135,
+  "correct_share_of_available": 0.795,
+  "false_positive": 4,
+  "miss": 66,
+  "picked": 347,
+  "precision_of_picked": 0.937,
+  "right_with_no_human_all_pairs": 0.839,
+  "truth_available": 409,
+  "wrong": 18
+ },
+ "pairs": 548,
+ "per_manager": {
+  "arch": {
+   "correct": 51,
+   "correct_absent": 1,
+   "covered_of_available": 52,
+   "false_positive": 0,
+   "miss": 1,
+   "pairs": 54,
+   "precision": 0.981,
+   "recall": 0.962,
+   "repology_has_entry": 52,
+   "truth_absent": 1,
+   "truth_available": 53,
+   "wrong": 1
+  },
+  "aur": {
+   "correct": 0,
+   "correct_absent": 0,
+   "covered_of_available": 1,
+   "false_positive": 0,
+   "miss": 0,
+   "pairs": 1,
+   "precision": 0.0,
+   "recall": 0.0,
+   "repology_has_entry": 1,
+   "truth_absent": 0,
+   "truth_available": 1,
+   "wrong": 1
+  },
+  "brew": {
+   "correct": 42,
+   "correct_absent": 11,
+   "covered_of_available": 42,
+   "false_positive": 0,
+   "miss": 1,
+   "pairs": 54,
+   "precision": 1.0,
+   "recall": 0.977,
+   "repology_has_entry": 42,
+   "truth_absent": 11,
+   "truth_available": 43,
+   "wrong": 0
+  },
+  "cask": {
+   "correct": 6,
+   "correct_absent": 45,
+   "covered_of_available": 6,
+   "false_positive": 1,
+   "miss": 2,
+   "pairs": 54,
+   "precision": 0.857,
+   "recall": 0.75,
+   "repology_has_entry": 7,
+   "truth_absent": 46,
+   "truth_available": 8,
+   "wrong": 0
+  },
+  "choco": {
+   "correct": 36,
+   "correct_absent": 11,
+   "covered_of_available": 39,
+   "false_positive": 1,
+   "miss": 3,
+   "pairs": 54,
+   "precision": 0.9,
+   "recall": 0.857,
+   "repology_has_entry": 40,
+   "truth_absent": 12,
+   "truth_available": 42,
+   "wrong": 3
+  },
+  "debian": {
+   "correct": 32,
+   "correct_absent": 16,
+   "covered_of_available": 35,
+   "false_positive": 1,
+   "miss": 2,
+   "pairs": 54,
+   "precision": 0.889,
+   "recall": 0.865,
+   "repology_has_entry": 36,
+   "truth_absent": 17,
+   "truth_available": 37,
+   "wrong": 3
+  },
+  "fedora": {
+   "correct": 36,
+   "correct_absent": 12,
+   "covered_of_available": 40,
+   "false_positive": 0,
+   "miss": 2,
+   "pairs": 54,
+   "precision": 0.9,
+   "recall": 0.857,
+   "repology_has_entry": 40,
+   "truth_absent": 12,
+   "truth_available": 42,
+   "wrong": 4
+  },
+  "flatpak": {
+   "correct": 0,
+   "correct_absent": 2,
+   "covered_of_available": 0,
+   "false_positive": 0,
+   "miss": 5,
+   "pairs": 7,
+   "precision": null,
+   "recall": 0.0,
+   "repology_has_entry": 0,
+   "truth_absent": 2,
+   "truth_available": 5,
+   "wrong": 0
+  },
+  "nix": {
+   "correct": 48,
+   "correct_absent": 2,
+   "covered_of_available": 51,
+   "false_positive": 0,
+   "miss": 1,
+   "pairs": 54,
+   "precision": 0.941,
+   "recall": 0.923,
+   "repology_has_entry": 51,
+   "truth_absent": 2,
+   "truth_available": 52,
+   "wrong": 3
+  },
+  "scoop": {
+   "correct": 41,
+   "correct_absent": 9,
+   "covered_of_available": 41,
+   "false_positive": 1,
+   "miss": 3,
+   "pairs": 54,
+   "precision": 0.976,
+   "recall": 0.932,
+   "repology_has_entry": 42,
+   "truth_absent": 10,
+   "truth_available": 44,
+   "wrong": 0
+  },
+  "ubuntu": {
+   "correct": 33,
+   "correct_absent": 16,
+   "covered_of_available": 36,
+   "false_positive": 0,
+   "miss": 2,
+   "pairs": 54,
+   "precision": 0.917,
+   "recall": 0.868,
+   "repology_has_entry": 36,
+   "truth_absent": 16,
+   "truth_available": 38,
+   "wrong": 3
+  },
+  "winget": {
+   "correct": 0,
+   "correct_absent": 10,
+   "covered_of_available": 0,
+   "false_positive": 0,
+   "miss": 44,
+   "pairs": 54,
+   "precision": null,
+   "recall": 0.0,
+   "repology_has_entry": 0,
+   "truth_absent": 10,
+   "truth_available": 44,
+   "wrong": 0
+  }
+ },
+ "pipeline": {
+  "all_managers": {
+   "absent_ok": 135,
+   "auto_correct": 308,
+   "auto_wrong": 11,
+   "gap": 66,
+   "pairs": 548,
+   "right_with_no_human": 0.808,
+   "to_review": 28,
+   "wrong_with_no_human": 0.02
+  },
+  "per_manager": {
+   "arch": {
+    "absent_ok": 1,
+    "auto_correct": 51,
+    "gap": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.963,
+    "to_review": 1,
+    "wrong_with_no_human": 0.0
+   },
+   "aur": {
+    "pairs": 1,
+    "right_with_no_human": 0.0,
+    "to_review": 1,
+    "wrong_with_no_human": 0.0
+   },
+   "brew": {
+    "absent_ok": 11,
+    "auto_correct": 42,
+    "gap": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.981,
+    "wrong_with_no_human": 0.0
+   },
+   "cask": {
+    "absent_ok": 45,
+    "auto_correct": 5,
+    "auto_wrong": 1,
+    "gap": 2,
+    "pairs": 54,
+    "right_with_no_human": 0.926,
+    "to_review": 1,
+    "wrong_with_no_human": 0.019
+   },
+   "choco": {
+    "absent_ok": 11,
+    "auto_correct": 36,
+    "auto_wrong": 2,
+    "gap": 3,
+    "pairs": 54,
+    "right_with_no_human": 0.87,
+    "to_review": 2,
+    "wrong_with_no_human": 0.037
+   },
+   "debian": {
+    "absent_ok": 16,
+    "auto_correct": 30,
+    "auto_wrong": 2,
+    "gap": 2,
+    "pairs": 54,
+    "right_with_no_human": 0.852,
+    "to_review": 4,
+    "wrong_with_no_human": 0.037
+   },
+   "fedora": {
+    "absent_ok": 12,
+    "auto_correct": 28,
+    "auto_wrong": 2,
+    "gap": 2,
+    "pairs": 54,
+    "right_with_no_human": 0.741,
+    "to_review": 10,
+    "wrong_with_no_human": 0.037
+   },
+   "flatpak": {
+    "absent_ok": 2,
+    "gap": 5,
+    "pairs": 7,
+    "right_with_no_human": 0.286,
+    "wrong_with_no_human": 0.0
+   },
+   "nix": {
+    "absent_ok": 2,
+    "auto_correct": 47,
+    "auto_wrong": 2,
+    "gap": 1,
+    "pairs": 54,
+    "right_with_no_human": 0.907,
+    "to_review": 2,
+    "wrong_with_no_human": 0.037
+   },
+   "scoop": {
+    "absent_ok": 9,
+    "auto_correct": 38,
+    "gap": 3,
+    "pairs": 54,
+    "right_with_no_human": 0.87,
+    "to_review": 4,
+    "wrong_with_no_human": 0.0
+   },
+   "ubuntu": {
+    "absent_ok": 16,
+    "auto_correct": 31,
+    "auto_wrong": 2,
+    "gap": 2,
+    "pairs": 54,
+    "right_with_no_human": 0.87,
+    "to_review": 3,
+    "wrong_with_no_human": 0.037
+   },
+   "winget": {
+    "absent_ok": 10,
+    "gap": 44,
+    "pairs": 54,
+    "right_with_no_human": 0.185,
+    "wrong_with_no_human": 0.0
+   }
+  },
+  "repology_managers_only": {
+   "absent_ok": 123,
+   "auto_correct": 308,
+   "auto_wrong": 11,
+   "gap": 17,
+   "pairs": 487,
+   "right_with_no_human": 0.885,
+   "to_review": 28,
+   "wrong_with_no_human": 0.023
+  }
+ },
+ "projects": {
+  "outcomes_by_strategy": {
+   "S1": {
+    "correct": 244,
+    "correct_absent": 111,
+    "false_positive": 3,
+    "miss": 44,
+    "wrong": 14
+   },
+   "S2": {
+    "correct": 81,
+    "correct_absent": 24,
+    "false_positive": 1,
+    "miss": 22,
+    "wrong": 4
+   }
+  },
+  "packages": 54,
+  "strategy": {
+   "S1": 41,
+   "S2": 13
+  },
+  "verdicts": {
+   "fragment": 1,
+   "mixed": 2,
+   "right": 50,
+   "wrong": 1
+  }
+ },
+ "truth_homepage_state": {
+  "match": 387,
+  "mismatch": 13,
+  "unknown": 9
+ }
+}
