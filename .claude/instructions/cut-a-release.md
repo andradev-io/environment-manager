@@ -27,6 +27,7 @@ Background and the asset contract: `.claude/docs/releases.md`. Remote is `upstre
 
 ## If something goes wrong
 
+- `package` fails with exit code 126: a script lost its executable bit (committing from Windows does not set it); fix with `git update-index --chmod=+x scripts/package.sh` and commit.
 - A build job fails: fix on `main`, delete the tag and any draft/partial release, tag again (below). Nothing is published until the `release` job runs.
 - A bad release is out: `gh release delete v0.2.0 --cleanup-tag --yes --repo andradev-io/environment-manager`, then cut the fix as a new patch version. Do not move a tag that users may already have installed.
 - Locally remove a tag: `git tag -d v0.2.0`.
