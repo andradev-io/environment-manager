@@ -106,7 +106,7 @@ func TestDiff(t *testing.T) {
 	if d := Diff(m4, Build(st)); !reflect.DeepEqual(d, []Change{{-1, "autostart"}}) {
 		t.Fatalf("autostart: %v", d)
 	}
-	if n := len(AllChanges()); n != MaxProfiles+6 {
+	if n := len(AllChanges()); n != MaxProfiles+7 {
 		t.Fatalf("AllChanges = %d", n)
 	}
 }
@@ -126,6 +126,7 @@ func TestReact(t *testing.T) {
 		{Target{Kind: TargetHosts, Slot: -1}, Action{}},
 		{Target{Kind: TargetApplyHosts, Slot: MaxProfiles}, Action{}},
 		{Target{Kind: TargetNone}, Action{Kind: ActClear}},
+		{Target{Kind: TargetRetry}, Action{Kind: ActRetry, Profile: "a", Env: true}},
 		{Target{Kind: TargetOpenTUI}, Action{Kind: ActOpenTUI}},
 		{Target{Kind: TargetOpenFolder}, Action{Kind: ActOpenFolder}},
 		{Target{Kind: TargetAutostart}, Action{Kind: ActSetAutostart, Enable: true}},

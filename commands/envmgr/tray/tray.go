@@ -97,7 +97,13 @@ Each profile has a submenu: "Environment" and "Hosts" toggle the selected
 scopes (the same as "envmgr select <p> --only env|hosts|all"), and
 "Apply hosts (asks for administrator)..." runs "envmgr hosts apply <p>" in a
 new elevated window after Windows' UAC prompt. "None (deactivate)" clears the
-selection.
+selection. "Retry in open shells" writes the current selection again with the
+same scopes, so following shells try once more at their next prompt (for
+example after a secret could not be read); it is disabled when nothing is
+selected.
+
+The tray never reads secrets and never starts gopass: shells resolve the
+selected profile in their own hook.
 
 The tray does not change any process's environment and needs no admin rights;
 it never writes the hosts file itself and never elevates silently.
