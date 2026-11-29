@@ -64,6 +64,13 @@ func BuildPlan(m Manifest, goos string, g Guard, env func(string) string, applie
 			continue
 		}
 		d, err := ExpandDest(l.Dest, g.Home, env)
+		var refused *refusedDest
+		if errors.As(err, &refused) {
+			// shown as written: the manifest's text, never a variable's value
+			it.State, it.Dest, it.Detail = StateRefused, l.Dest, refused.Error()
+			items = append(items, it)
+			continue
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", l.Src, err)
 		}
@@ -93,7 +100,13 @@ func (g Guard) examine(it *Item, applied Applied) {
 		it.State, it.Detail = StateInterrupted, interruptedDetail(applied.Links[i])
 		return
 	}
-	if _, err := os.Lstat(it.Src); err != nil {
+	// before anything looks the source up: a link in it to the network is
+	// not followed
+	if err := g.checkLinks(it.Src); err != nil {
+		it.State, it.Detail = StateRefused, "src "+err.Error()
+		return
+	}
+	if _, err := lstat(it.Src); err != nil {
 		it.State, it.Detail = StateSrcGone, "not in the repository"
 		return
 	}
@@ -113,7 +126,7 @@ func interruptedDetail(rec AppliedLink) string {
 }
 
 func inspect(src, dest string, applied Applied) (State, string) {
-	fi, err := os.Lstat(dest)
+	fi, err := lstat(dest)
 	if errors.Is(err, os.ErrNotExist) {
 		return StateMissing, ""
 	}
@@ -124,7 +137,7 @@ func inspect(src, dest string, applied Applied) (State, string) {
 		if linksTo(dest, src) {
 			return StateOK, ""
 		}
-		t, _ := os.Readlink(dest)
+		t, _ := readlink(dest)
 		return StateWrongLink, "points to " + t
 	}
 	if i := applied.find(dest); i >= 0 && applied.Links[i].Mode == "copy" {
@@ -133,14 +146,18 @@ func inspect(src, dest string, applied Applied) (State, string) {
 	return StateConflict, "exists and was not created by envmgr"
 }
 
-// linksTo reports whether the symlink at dest resolves to src.
+// linksTo reports whether the symlink at dest resolves to src. Links are
+// followed only when none of them leads to a network or device path;
+// otherwise the link's target as written is compared.
 func linksTo(dest, src string) bool {
-	a, errA := filepath.EvalSymlinks(dest)
-	b, errB := filepath.EvalSymlinks(src)
-	if errA == nil && errB == nil {
-		return samePath(a, b)
+	if remoteLink(dest, noRemote) == nil && remoteLink(src, noRemote) == nil {
+		a, errA := evalSymlinks(dest)
+		b, errB := evalSymlinks(src)
+		if errA == nil && errB == nil {
+			return samePath(a, b)
+		}
 	}
-	t, err := os.Readlink(dest)
+	t, err := readlink(dest)
 	if err != nil {
 		return false
 	}
@@ -151,7 +168,7 @@ func linksTo(dest, src string) bool {
 }
 
 func exists(p string) bool {
-	_, err := os.Lstat(p)
+	_, err := lstat(p)
 	return err == nil
 }
 
@@ -519,7 +536,7 @@ func settle(g Guard, rec AppliedLink, dry bool) (out AppliedLink, keep bool, not
 		}
 	}
 	present, ours := false, false
-	if fi, err := os.Lstat(rec.Dest); err == nil {
+	if fi, err := lstat(rec.Dest); err == nil {
 		present = true
 		isLink := fi.Mode()&os.ModeSymlink != 0
 		switch in.Mode {
@@ -569,7 +586,7 @@ func fingerprint(p string) (string, error) {
 		rel = filepath.ToSlash(rel)
 		switch {
 		case d.Type()&fs.ModeSymlink != 0:
-			t, err := os.Readlink(q)
+			t, err := readlink(q)
 			if err != nil {
 				return err
 			}
@@ -615,7 +632,7 @@ func backupName(dest string, now time.Time) string {
 	base := dest + ".envmgr-bak-" + now.Format("20060102-150405")
 	name := base
 	for i := 2; ; i++ {
-		if _, err := os.Lstat(name); err != nil {
+		if _, err := lstat(name); err != nil {
 			return name // free (or unreadable: the rename then reports it)
 		}
 		name = fmt.Sprintf("%s-%d", base, i)
@@ -682,7 +699,7 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 		a.Op, a.Note = "kept", "a parent folder now leads to "+loc.String()+"; leaving it alone"
 		return a
 	}
-	fi, err := os.Lstat(rec.Dest)
+	fi, err := lstat(rec.Dest)
 	isLink := err == nil && fi.Mode()&os.ModeSymlink != 0
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -760,7 +777,7 @@ func (l *linker) copyTree(src, dest string) error {
 			return err
 		}
 		if d.Type()&fs.ModeSymlink != 0 {
-			t, err := os.Readlink(p)
+			t, err := readlink(p)
 			if err != nil {
 				return err
 			}

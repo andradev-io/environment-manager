@@ -130,47 +130,178 @@ func checkSrc(src string) error {
 	return nil
 }
 
+// pathVars are the variables a destination may use besides ~, $HOME and
+// $USERPROFILE (which always mean the --home folder). Any other variable
+// refuses its entry: a manifest must not be able to print or write the value
+// of an arbitrary variable (a token, say).
+var pathVars = []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "APPDATA", "LOCALAPPDATA"}
+
+// refusedDest is an expansion error that refuses only its entry (BuildPlan
+// marks it refused) instead of the whole manifest.
+type refusedDest struct{ msg string }
+
+func (e *refusedDest) Error() string { return e.msg }
+
+func refuse(format string, a ...any) error { return &refusedDest{fmt.Sprintf(format, a...)} }
+
 // ExpandDest expands ~, $VAR and ${VAR} in dest and requires the result to be
 // absolute. ~, $HOME and $USERPROFILE always mean home (the --home folder), so
-// that one entry cannot write to another home than the one being checked.
+// that one entry cannot write to another home than the one being checked; the
+// other variables expanded are pathVars. Any other variable, any other
+// syntax after a "$" that names something ($1, $$, ${A:-b}, an unclosed
+// "${"...), and a network (UNC) or device path (\\host\share, //host/share,
+// \\?\..., \\.\...; also when a variable produced it), unless it lies inside a
+// home that is itself on one, is an error naming what was refused, never a
+// variable's value. A lone "$" (before "/" or at the end) is kept.
 func ExpandDest(dest, home string, env func(string) string) (string, error) {
 	if env == nil {
 		env = os.Getenv
 	}
+	prefix, rest := "", dest
 	switch {
 	case dest == "~":
-		dest = home
+		prefix, rest = home, ""
 	case strings.HasPrefix(dest, "~/") || strings.HasPrefix(dest, `~\`):
-		dest = home + dest[1:]
+		prefix, rest = home, dest[1:]
 	}
-	var missing string
-	dest = os.Expand(dest, func(name string) string {
-		if isHomeVar(name) {
-			return home
-		}
-		if v := env(name); v != "" {
-			return v
-		}
-		missing = name
-		return ""
-	})
-	if missing != "" {
-		return "", fmt.Errorf("dest uses $%s, which is not set", missing)
+	rest, err := expandVars(rest, home, env)
+	if err != nil {
+		return "", err
+	}
+	dest = prefix + rest
+	// before Clean: on Unix it turns a leading "//" into "/"
+	if err := remoteRefusal(dest, home); err != nil {
+		return "", err
 	}
 	dest = filepath.Clean(filepath.FromSlash(dest))
+	if err := remoteRefusal(dest, home); err != nil {
+		return "", err
+	}
 	if !filepath.IsAbs(dest) {
 		return "", fmt.Errorf("dest %q is not absolute (start it with ~ or a variable)", dest)
 	}
 	return dest, nil
 }
 
+// expandVars replaces $NAME and ${NAME} in s (see ExpandDest).
+func expandVars(s, home string, env func(string) string) (string, error) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '$' || i+1 >= len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+		var name, shown string
+		switch c := s[i+1]; {
+		case c == '{':
+			end := strings.IndexByte(s[i+2:], '}')
+			if end < 0 {
+				return "", refuse("dest has a \"${\" without its \"}\"; envmgr expands only %s", allowedVars())
+			}
+			name, shown = s[i+2:i+2+end], "${"+s[i+2:i+2+end]+"}"
+			i += 2 + end
+			if !validVarName(name) {
+				return "", refuse("dest uses %s, which envmgr does not expand (only %s)", Printable(shown), allowedVars())
+			}
+		case isVarStart(c):
+			j := i + 1
+			for j < len(s) && isVarChar(s[j]) {
+				j++
+			}
+			name, shown = s[i+1:j], "$"+s[i+1:j]
+			i = j - 1
+		case c >= '0' && c <= '9' || strings.IndexByte("*#$@!?-", c) >= 0:
+			return "", refuse("dest uses $%c, which envmgr does not expand (only %s)", c, allowedVars())
+		default:
+			b.WriteByte('$') // not followed by a name: a plain "$"
+			continue
+		}
+		v, err := pathVar(name, shown, home, env)
+		if err != nil {
+			return "", err
+		}
+		b.WriteString(v)
+	}
+	return b.String(), nil
+}
+
+// pathVar is the value of an allowed variable; any other one is refused by
+// name (its value is never read).
+func pathVar(name, shown, home string, env func(string) string) (string, error) {
+	if isHomeVar(name) {
+		return home, nil
+	}
+	for _, p := range pathVars {
+		if sameVar(name, p) {
+			if v := env(p); v != "" {
+				return v, nil
+			}
+			return "", fmt.Errorf("dest uses $%s, which is not set", p)
+		}
+	}
+	return "", refuse("dest uses %s, which envmgr does not expand (only %s)", Printable(shown), allowedVars())
+}
+
+func allowedVars() string {
+	return "~, $HOME, $USERPROFILE, $" + strings.Join(pathVars, ", $")
+}
+
+func isVarStart(c byte) bool { return c == '_' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+func isVarChar(c byte) bool  { return isVarStart(c) || c >= '0' && c <= '9' }
+
+func validVarName(n string) bool {
+	if n == "" || !isVarStart(n[0]) {
+		return false
+	}
+	for i := 1; i < len(n); i++ {
+		if !isVarChar(n[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+// sameVar compares variable names the way the OS does (any case on Windows).
+func sameVar(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
 // isHomeVar reports whether name is HOME or USERPROFILE (any case on Windows,
 // where variable names are case-insensitive).
 func isHomeVar(name string) bool {
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(name, "HOME") || strings.EqualFold(name, "USERPROFILE")
+	return sameVar(name, "HOME") || sameVar(name, "USERPROFILE")
+}
+
+// isRemotePath reports whether p starts with two separators: a network (UNC)
+// path (\\host\share, //host/share) or a device path (\\?\..., \\.\...).
+// Looking one up on Windows can open an SMB connection to its host.
+func isRemotePath(p string) bool {
+	return len(p) >= 2 && isSep(p[0]) && isSep(p[1])
+}
+
+func isSep(c byte) bool { return c == '/' || c == '\\' }
+
+// remoteRefusal refuses a network or device path unless it lies inside one of
+// homes that is itself such a path (a home on a network share).
+func remoteRefusal(p string, homes ...string) error {
+	if !isRemotePath(p) || insideRemote(p, homes...) {
+		return nil
 	}
-	return name == "HOME" || name == "USERPROFILE"
+	return refuse("dest %s is a network (UNC) or device path; envmgr does not look such paths up", Printable(p))
+}
+
+// insideRemote reports whether p lies, by name, inside one of roots that is a
+// network or device path.
+func insideRemote(p string, roots ...string) bool {
+	for _, r := range roots {
+		if r != "" && isRemotePath(r) && hasPrefix(split(filepath.Clean(filepath.FromSlash(p))), split(filepath.Clean(filepath.FromSlash(r)))) {
+			return true
+		}
+	}
+	return false
 }
 
 // appliesTo reports whether the link is meant for goos.

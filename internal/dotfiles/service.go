@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -152,6 +153,12 @@ func (s Service) Clone(ctx context.Context, source, dest string, out io.Writer, 
 	if err != nil {
 		return Config{}, err
 	}
+	if remoteHelper.MatchString(source) || remoteHelper.MatchString(strings.TrimSpace(source)) {
+		return Config{}, ErrRemoteHelper
+	}
+	if err := s.CheckRepoDir(dest); err != nil {
+		return Config{}, err
+	}
 	if err := Clone(ctx, source, dest, out, opt); err != nil {
 		return Config{}, err
 	}
@@ -159,10 +166,50 @@ func (s Service) Clone(ctx context.Context, source, dest string, out io.Writer, 
 	return cfg, s.saveConfig(cfg)
 }
 
-// Register makes dir the registered repository after its manifest loads.
+// CheckRepoDir refuses a folder for the repository (Clone, Register) that is
+// a filesystem root, a home (Home or RealHome) or above one, or that is, is
+// inside or contains ENVMGR_HOME or the envmgr tools folder: there, a
+// repository's files would become envmgr's own state (a profile, say) or
+// cover the home. The real path counts (links and junctions resolved,
+// folders compared by identity). A folder inside home is fine. The error
+// starts with "refused".
+func (s Service) CheckRepoDir(dir string) error {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return err
+	}
+	home, err := s.HomeDir()
+	if err != nil {
+		return err
+	}
+	em := s.Store.Dir
+	if em != "" {
+		if em, err = filepath.Abs(em); err != nil {
+			return err
+		}
+	}
+	g := NewGuard("", home, s.realHome(), em, runtime.GOOS, s.Env)
+	if err := checkName(abs); err != nil {
+		return fmt.Errorf("refused: the repository folder %s: %w", Printable(abs), err)
+	}
+	d, err := resolve(abs)
+	if err != nil {
+		return fmt.Errorf("refused: the repository folder %s: %w", Printable(abs), err)
+	}
+	if err := g.checkDest(d); err != nil {
+		return fmt.Errorf("refused: the repository folder %s %w; choose a folder inside your home", Printable(abs), err)
+	}
+	return nil
+}
+
+// Register makes dir the registered repository after its manifest loads. A
+// folder CheckRepoDir refuses is refused before anything is read in it.
 func (s Service) Register(dir string) (Config, error) {
 	abs, err := filepath.Abs(dir)
 	if err != nil {
+		return Config{}, err
+	}
+	if err := s.CheckRepoDir(abs); err != nil {
 		return Config{}, err
 	}
 	if _, err := LoadManifest(abs); err != nil {
@@ -188,7 +235,11 @@ func (s Service) Pull(ctx context.Context, dir string, out io.Writer, opt GitOpt
 	if err != nil {
 		return "", err
 	}
-	return repo, Pull(ctx, repo, out, opt)
+	var sources []string // the registered source is redacted in git's output too
+	if cfg, ok, _ := s.Store.LoadConfig(); ok && samePath(cfg.Dir, repo) && cfg.Source != "" {
+		sources = append(sources, cfg.Source)
+	}
+	return repo, pull(ctx, repo, out, opt, sources...)
 }
 
 // LinkOptions change what Link does.

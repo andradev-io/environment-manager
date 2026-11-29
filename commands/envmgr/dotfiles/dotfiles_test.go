@@ -199,6 +199,39 @@ func TestRelinkKeepsBackupThroughCommands(t *testing.T) {
 	}
 }
 
+// Security round 2: a destination using another variable than the path ones
+// is refused by name in status and link, and its value is never printed or
+// used as a name; a remote-helper clone source and a register into
+// ENVMGR_HOME are refused.
+func TestUntrustedManifestAndSources(t *testing.T) {
+	sandbox(t)
+	const value = "CmdVarSecret11"
+	t.Setenv("MYTOKEN", value)
+	home := t.TempDir()
+	r := manifestRepo(t, `{"src": ".zshrc", "dest": "~/x-$MYTOKEN"}, {"src": "d", "dest": "~/ok"}`)
+	must(t, "register", r)
+	out, _, _ := run(t, "status", "--home", home)
+	if strings.Contains(out, value) || !strings.Contains(out, "refused") || !strings.Contains(out, "$MYTOKEN") {
+		t.Errorf("status:\n%s", out)
+	}
+	out, errOut, err := run(t, "link", "--home", home, "--copy")
+	if err == nil || strings.Contains(out+errOut, value) {
+		t.Errorf("link: %v\n%s%s", err, out, errOut)
+	}
+	if ents, _ := os.ReadDir(home); len(ents) != 1 || ents[0].Name() != "ok" {
+		t.Errorf("home after link: %v", ents)
+	}
+
+	if _, _, err := run(t, "clone", "fd::17", filepath.Join(t.TempDir(), "c")); err == nil || !strings.Contains(err.Error(), "remote helper") {
+		t.Errorf("clone fd::17: %v", err)
+	}
+	em := os.Getenv("ENVMGR_HOME")
+	os.WriteFile(filepath.Join(em, ".dotfiles.config.json"), []byte(`{"links": [{"src": "a", "dest": "~/a"}]}`), 0o644)
+	if _, _, err := run(t, "register", em); err == nil || !strings.Contains(err.Error(), "refused") {
+		t.Errorf("register ENVMGR_HOME: %v", err)
+	}
+}
+
 // F4: with --home different from $HOME, "$HOME" means --home, and the home
 // $HOME names (here a fake one) is protected as well.
 func TestHomeFlagGovernsHomeVariables(t *testing.T) {

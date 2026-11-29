@@ -21,7 +21,7 @@ func finalPath(p string) (string, error) {
 	if s, ok := handlePath(p); ok {
 		return s, nil
 	}
-	real, err := filepath.EvalSymlinks(p)
+	real, err := evalSymlinks(p)
 	if err != nil {
 		return "", err
 	}
@@ -37,6 +37,9 @@ func finalPath(p string) (string, error) {
 // handlePath opens p (following every link and junction) and asks for the
 // final path of the handle; ok is false when either fails.
 func handlePath(p string) (string, bool) {
+	if gate(p) != nil {
+		return "", false
+	}
 	name, err := windows.UTF16PtrFromString(p)
 	if err != nil {
 		return "", false
@@ -70,11 +73,76 @@ func handlePath(p string) (string, bool) {
 	return s, true
 }
 
+// remoteLink returns an error when p, or where an existing link or junction
+// in it leads, is a network (UNC) or device path that allowed does not accept.
+// It reads each element from the top down with Lstat and Readlink, which do
+// not follow the element itself, so a link to \\host\share is found before
+// anything opens it (that would connect to host and may send the user's
+// credentials). A link to a local device path (\\?\C:\..., \\?\Volume{...})
+// is not followed further here; finalPath resolves it.
+func remoteLink(p string, allowed func(string) bool) error {
+	return walkLinks(filepath.Clean(p), allowed, 0)
+}
+
+func walkLinks(p string, allowed func(string) bool, hops int) error {
+	if hops > 63 {
+		return fmt.Errorf("%s: too many links", p)
+	}
+	if isRemotePath(p) && !allowed(p) {
+		return fmt.Errorf("%s is a network (UNC) or device path; envmgr does not look such paths up", p)
+	}
+	vol := filepath.VolumeName(p)
+	names := strings.Split(p[len(vol):], `\`)
+	cur := vol
+	for i, n := range names {
+		if n == "" {
+			continue
+		}
+		cur += `\` + n
+		fi, err := lstat(cur)
+		if err != nil {
+			return nil // missing (or unreadable): nothing below it is followed
+		}
+		if fi.Mode()&(os.ModeSymlink|os.ModeIrregular) == 0 {
+			continue
+		}
+		t, err := readlink(cur)
+		if err != nil {
+			continue // not a link Go can read (finalPath decides)
+		}
+		if strings.HasPrefix(t, `\??\`) { // an NT path Go did not translate
+			return fmt.Errorf("%s is a link to %s, a device path; envmgr does not follow it", cur, t)
+		}
+		if isRemotePath(t) {
+			if localDevice(t) {
+				return nil
+			}
+			if !allowed(t) {
+				return fmt.Errorf("%s is a link to %s, a network (UNC) or device path; envmgr does not follow it", cur, t)
+			}
+		} else if !filepath.IsAbs(t) {
+			t = filepath.Join(filepath.Dir(cur), t)
+		}
+		return walkLinks(filepath.Join(append([]string{t}, names[i+1:]...)...), allowed, hops+1)
+	}
+	return nil
+}
+
+// localDevice reports whether a device path names a local drive or volume.
+func localDevice(p string) bool {
+	s := strings.ToLower(filepath.ToSlash(p))
+	if !strings.HasPrefix(s, "//?/") && !strings.HasPrefix(s, "//./") {
+		return false
+	}
+	s = s[4:]
+	return strings.HasPrefix(s, "volume{") || len(s) >= 2 && s[1] == ':' && s[0] >= 'a' && s[0] <= 'z'
+}
+
 // reparseIn returns the first element of p that is a link or another reparse
 // point (a junction is ModeIrregular since Go 1.23), or "" when there is none.
 func reparseIn(p string) string {
 	for a := filepath.Clean(p); ; {
-		if fi, err := os.Lstat(a); err == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+		if fi, err := lstat(a); err == nil && fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
 			return a
 		}
 		up := filepath.Dir(a)
@@ -104,7 +172,7 @@ func checkName(dest string) error {
 			return fmt.Errorf("name %q holds a character Windows does not allow in names (or a data stream)", e)
 		}
 	}
-	if _, err := os.Lstat(p); err != nil {
+	if _, err := lstat(p); err != nil {
 		return nil // nothing there: the name is created as written
 	}
 	name, err := windows.UTF16PtrFromString(p)
