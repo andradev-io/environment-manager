@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog"
@@ -119,6 +120,11 @@ type Querier interface {
 	// unblock the query, such as winget's agreements). An answer that was cut
 	// (Result.Overflow), a runner error, an unexpected exit code or any output
 	// the driver cannot read exactly is unknown, never "not installed".
+	// NotInstalled needs positive evidence: a complete listing of what is
+	// installed without the name, a documented "not found" code, or a
+	// documented "not found" text in the C locale on the captured standard
+	// error. A non-zero exit alone (which most tools also give for any
+	// error) is unknown.
 	Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error)
 	// PreflightRequired reports whether an install needs Available first
 	// (apt, dnf, pacman: names that are not exact may install other things).
@@ -152,19 +158,27 @@ var (
 	// ErrNoPreflight: the manager has no preflight (PreflightRequired is
 	// false); Available is not to be called.
 	ErrNoPreflight = errors.New("this manager has no exact-name preflight")
+	// ErrManagerUnusable: the manager itself cannot be used by envmgr (choco
+	// older than 2.0); every query of it will fail the same way, so the
+	// engine may stop the manager for the run. Such an error also matches
+	// ErrUnknown.
+	ErrManagerUnusable = errors.New("manager not usable")
 )
 
 // QueryError is every error Installed and Available return. It matches
 // ErrUnknown unless NotFound is set (then ErrNotFound), ErrNeedsPerson when
-// NeedsPerson is set, and whatever Err matches (ErrUnsafe or ErrUnavailable
-// for refused input, context.Canceled when the run was interrupted).
+// NeedsPerson is set, ErrManagerUnusable when Unusable is set, and whatever
+// Err matches (ErrUnsafe or ErrUnavailable for refused input,
+// context.Canceled when the run was interrupted).
 type QueryError struct {
 	Manager     pkgid.Manager
 	Reason      string // envmgr's own text; never raw program output
 	Hint        string
 	NeedsPerson bool
 	NotFound    bool
-	Err         error
+	// Unusable: the manager cannot be used at all (ErrManagerUnusable).
+	Unusable bool
+	Err      error
 }
 
 func (e *QueryError) Error() string {
@@ -193,6 +207,8 @@ func (e *QueryError) Is(target error) bool {
 		return e.NotFound
 	case ErrNeedsPerson:
 		return e.NeedsPerson
+	case ErrManagerUnusable:
+		return e.Unusable
 	}
 	return false
 }
@@ -245,21 +261,99 @@ func cleanWindowsDir(p string) bool {
 		!strings.ContainsAny(p, `"/*?<>|`) && !strings.Contains(p[2:], ":") && !strings.Contains(p, `\..\`) && !strings.HasSuffix(p, `\..`)
 }
 
-// run starts one query and turns a runner error or cut output into a
-// QueryError. Stdin is the null device, output other than stdout discarded.
-func (q Query) run(ctx context.Context, m pkgid.Manager, path string, args, env []string) (proc.Result, *QueryError) {
+// maxQueryStderr caps the standard error a query keeps. More than that is
+// not an answer envmgr can read: the query is unknown.
+const maxQueryStderr = 64 << 10
+
+// stderrBuffer keeps at most maxQueryStderr bytes of a query's standard
+// error and swallows the rest (so the program never blocks), noting that it
+// was cut. The runner copies into it from its own goroutine.
+type stderrBuffer struct {
+	mu       sync.Mutex
+	data     []byte
+	overflow bool
+}
+
+func (b *stderrBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	kept := p
+	if room := maxQueryStderr - len(b.data); len(p) > room {
+		b.overflow = true
+		kept = p[:max(room, 0)]
+	}
+	b.data = append(b.data, kept...)
+	return len(p), nil
+}
+
+func (b *stderrBuffer) result() ([]byte, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]byte(nil), b.data...), b.overflow
+}
+
+// queryOutput is what one query answered: its exit code and both outputs,
+// complete (a cut output never gets here).
+type queryOutput struct {
+	ExitCode int
+	Stdout   []byte
+	Stderr   []byte
+}
+
+// run starts one query and turns a runner error or a cut output (standard
+// output or error) into a QueryError. Stdin is the null device; standard
+// error is captured (bounded) so that a failure can be told from a
+// documented "not found".
+func (q Query) run(ctx context.Context, m pkgid.Manager, path string, args, env []string) (queryOutput, *QueryError) {
 	if env == nil {
 		env = []string{}
 	}
-	spec := proc.Spec{Path: path, Args: args, Env: env, Dir: q.Dir}
+	errOut := &stderrBuffer{}
+	spec := proc.Spec{Path: path, Args: args, Env: env, Dir: q.Dir, Stderr: errOut}
 	res, err := q.Runner.Query(ctx, spec, QueryLimit)
 	if err != nil {
-		return proc.Result{}, &QueryError{Manager: m, Reason: "the query did not finish", Err: err}
+		return queryOutput{}, &QueryError{Manager: m, Reason: "the query did not finish", Err: err}
 	}
-	if res.Overflow {
-		return proc.Result{}, unknownf(m, "the query's output was too long to read")
+	stderr, cut := errOut.result()
+	if res.Overflow || cut {
+		return queryOutput{}, unknownf(m, "the query's output was too long to read")
 	}
-	return res, nil
+	return queryOutput{ExitCode: res.ExitCode, Stdout: res.Stdout, Stderr: stderr}, nil
+}
+
+// onlyLines reports whether out holds at least one non-blank line and every
+// non-blank line (trimmed) is want.
+func onlyLines(out []byte, want string) bool {
+	lines := outputLines(out, false)
+	if len(lines) == 0 {
+		return false
+	}
+	for _, l := range lines {
+		if l != want {
+			return false
+		}
+	}
+	return true
+}
+
+// nameListing returns the lines of a program's list of installed names, or
+// false when any line cannot be a name (holds a space or a character outside
+// printable ASCII): an error message or a table, not a listing. skip names
+// header lines to ignore.
+func nameListing(out []byte, skip ...string) ([]string, bool) {
+	var names []string
+	for _, l := range outputLines(out, false) {
+		if inList(skip, l) {
+			continue
+		}
+		for i := 0; i < len(l); i++ {
+			if c := l[i]; c <= ' ' || c > '~' {
+				return nil, false
+			}
+		}
+		names = append(names, l)
+	}
+	return names, true
 }
 
 // RootQueryEnv is the whole environment of the root managers' query tools:
@@ -358,4 +452,13 @@ func failedVerdict(program string, exit int, hint string) Verdict {
 
 func successVerdict(program string) Verdict {
 	return Verdict{Class: Success, Reason: program + " exited 0"}
+}
+
+func inList(list []string, s string) bool {
+	for _, v := range list {
+		if v == s {
+			return true
+		}
+	}
+	return false
 }
