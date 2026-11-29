@@ -78,6 +78,9 @@ func (r *Result) Lines() []string {
 	for _, n := range r.Notes {
 		out = append(out, "Note: "+n)
 	}
+	if off := r.OffPath(); off != "" {
+		out = append(out, "Note: "+off+" (`"+StatusCommand+"`).")
+	}
 	// The parts that need a person are in the preview already; only the
 	// longer setup text is added.
 	return append(out, r.extra...)
