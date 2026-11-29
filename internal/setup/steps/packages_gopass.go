@@ -156,25 +156,11 @@ func gopassWithoutSteps(r *gopassinstall.Result) error {
 // before planning did not find it on this PATH: nothing to install, but not
 // done either. nil otherwise.
 func presentOffPath(r *gopassinstall.Result, items []install.Item) *setup.Leftover {
-	if r.Before.State != secretcheck.NotInstalled {
+	text := gopassinstall.OffPathText(r.Before, items)
+	if text == "" {
 		return nil
 	}
-	for _, it := range items {
-		if it.Name != gopassinstall.Gopass || it.Outcome != install.Already {
-			continue
-		}
-		by := "the package check"
-		if it.Manager != "" {
-			by = string(it.Manager)
-		}
-		text := "gopass is installed by " + by + ", but not found on this PATH"
-		if it.Reason != "" {
-			text += " (" + it.Reason + ")"
-		}
-		text += ": open a new terminal (on Windows, programs started before an install do not see the new PATH), or add its folder to PATH, then check it"
-		return &setup.Leftover{Text: text, Command: "envmgr secrets status"}
-	}
-	return nil
+	return &setup.Leftover{Text: text, Command: gopassinstall.StatusCommand}
 }
 
 // debianSetupText is the gopass setup text of Result.Manual (the lines from

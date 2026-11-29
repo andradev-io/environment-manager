@@ -336,7 +336,7 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, _ []string) error {
 	if !p.Runnable() {
 		rep := res.FixReport(install.Report{Items: p.Items()})
 		_ = rep.WriteSummary(stderr)
-		return done(rep.ExitCode())
+		return done(offPathCode(stderr, res.OffPath(), rep.ExitCode()))
 	}
 	if attended && c.f.expectPlan == "" {
 		yes, err := c.ask(ctx, stderr, "Run these commands?")
@@ -363,7 +363,26 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, _ []string) error {
 	for _, l := range after.Lines {
 		fmt.Fprintln(stderr, l)
 	}
-	return done(rep.ExitCode())
+	off := ""
+	if res.OffPathAfter(after) {
+		off = res.OffPath()
+	}
+	return done(offPathCode(stderr, off, rep.ExitCode()))
+}
+
+// offPathCode prints the off-PATH text (gopass installed by a manager but
+// not found on this PATH) and turns a finished run's 0 into 3: gopass is
+// not usable here yet. Other codes (1 failed, 3, 130) are kept. off "" changes
+// nothing.
+func offPathCode(w io.Writer, off string, code int) int {
+	if off == "" {
+		return code
+	}
+	fmt.Fprintf(w, "%s: %s\n", off, gopassinstall.StatusCommand)
+	if code == exitcode.OK {
+		return exitcode.NeedsPerson
+	}
+	return code
 }
 
 // ask discards typed-ahead input and asks (default no). A cancel is 130,
