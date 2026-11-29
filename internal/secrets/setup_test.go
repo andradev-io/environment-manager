@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -88,6 +89,75 @@ func TestSetupCommandWithoutGopass(t *testing.T) {
 	for _, env := range [][]string{nil, {"PATH=" + t.TempDir()}, {"PATH=relative" + string(filepath.ListSeparator) + "."}} {
 		if _, err := SetupCommand(context.Background(), "", Options{Env: env}); !errors.Is(err, ErrNotInstalled) {
 			t.Fatalf("SetupCommand with %q = %v, want ErrNotInstalled", env, err)
+		}
+	}
+}
+
+func TestSetupCommandRefusesRiskyCloneURLs(t *testing.T) {
+	f := newFake(t)
+	risky := []string{
+		"   ",                          // only spaces
+		"\u00a0\u3000",                 // only Unicode spaces
+		" --upload-pack=x",             // a dash behind a space
+		"\t-u=x",                       // a dash behind a tab
+		"https://h/x ",                 // trailing space
+		" https://h/x",                 // leading space
+		"https://h/x\u00a0",            // trailing no-break space
+		"https://h/a b.git",            // embedded space in a URL
+		"git@h:a b.git",                // embedded space, scp form
+		"https://h/a\u2028b",           // line separator
+		"https://h/a\u2029b",           // paragraph separator
+		"https://h/a\u3000b",           // ideographic space
+		"ext::sh -c touch% /tmp/pwned", // git remote helper
+		"ext::sh",                      // remote helper without spaces
+		"fd::17",                       // fd remote helper
+		"FD::17/x",                     // any case
+		"my-helper.v2+x::addr",         // any helper name
+		"-",                            // a lone dash
+	}
+	if runtime.GOOS == "windows" {
+		risky = append(risky, `C:\Users\me\my store`+"\u2028")
+	} else {
+		risky = append(risky, "/home/me/my\u00a0store")
+	}
+	for _, url := range risky {
+		cmd, err := SetupCommand(context.Background(), url, Options{Env: f.env()})
+		if cmd != nil || !errors.Is(err, ErrCloneURL) {
+			t.Errorf("SetupCommand(%q) = %v, %v; want ErrCloneURL", url, cmd, err)
+			continue
+		}
+		if trimmed := strings.TrimSpace(url); len(trimmed) > 3 && strings.Contains(err.Error(), trimmed) {
+			t.Errorf("error %q repeats the URL", err)
+		}
+	}
+	if len(f.calls()) != 0 {
+		t.Fatal("gopass ran")
+	}
+}
+
+func TestSetupCommandAcceptsNormalCloneURLs(t *testing.T) {
+	f := newFake(t)
+	normal := []string{
+		"https://user:tok@git.example.invalid/me/store.git",
+		"ssh://git@git.example.invalid:2222/me/store.git",
+		"git@git.example.invalid:me/store.git",
+		"ssh://git@[::1]/me/store.git",
+		"git@[::1]:me/store.git",
+		"file:///srv/git/store.git",
+		"../stores/pass",
+		"./pass",
+	}
+	if runtime.GOOS == "windows" {
+		// Local paths with spaces are common on Windows: plain spaces are
+		// allowed in absolute and ./ or ../ paths only.
+		normal = append(normal, `C:\srv\store.git`, `C:\Users\Me\My Stores\pass`, `\\server\share\my store`, `.\my store`)
+	} else {
+		normal = append(normal, "/srv/git/store.git", "/home/me/My Stores/pass", "./my store", "../my store")
+	}
+	for _, url := range normal {
+		cmd, err := SetupCommand(context.Background(), url, Options{Env: f.env()})
+		if err != nil || !slices.Equal(cmd.Args[1:], []string{"clone", url}) {
+			t.Errorf("SetupCommand(%q) = %v, %v; want gopass clone with it", url, cmd, err)
 		}
 	}
 }

@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"unicode"
 )
@@ -20,8 +23,11 @@ var ErrCloneURL = errors.New("the clone URL cannot be used")
 // adds no never-prompt settings, keeps the user's GOPASS_CONFIG_* layer, and
 // has no time limit and no process tree: the user is typing. Only Env of opts
 // is used. ctx ending kills gopass. A clone URL that is only white space,
-// starts with "-" or holds control characters fails with ErrCloneURL; gopass
-// missing fails with ErrNotInstalled. Nothing is started here.
+// starts or ends with white space, starts with "-", holds control, invisible
+// or separator characters, uses a git remote helper ("ext::", "fd::", any
+// "<name>::"), or holds white space inside (plain spaces are allowed in local
+// paths only, see checkCloneURL) fails with ErrCloneURL; gopass missing fails
+// with ErrNotInstalled. Nothing is started here.
 func SetupCommand(ctx context.Context, cloneURL string, opts Options) (*exec.Cmd, error) {
 	args := []string{"setup"}
 	if cloneURL != "" {
@@ -40,20 +46,53 @@ func SetupCommand(ctx context.Context, cloneURL string, opts Options) (*exec.Cmd
 	return cmd, nil
 }
 
+// remoteHelper matches git's "<transport>::<address>" form (ext::, fd::, any
+// helper), which can run commands or use file descriptors.
+var remoteHelper = regexp.MustCompile(`^[A-Za-z0-9+.-]+::`)
+
+// checkCloneURL refuses what git could take as an option or a command, and
+// what is likely a paste mistake. White space of any kind is refused at the
+// ends and inside, except plain spaces inside a local path (absolute, or
+// starting with ./ or ../; also .\ and ..\ on Windows), where folder names
+// with spaces are common. A URL must encode its spaces (%20).
 func checkCloneURL(url string) error {
 	switch {
-	case strings.TrimSpace(url) == "":
+	case strings.TrimFunc(url, unicode.IsSpace) == "":
 		return newError(ErrCloneURL, "it is empty", "")
+	case strings.TrimFunc(url, unicode.IsSpace) != url:
+		return newError(ErrCloneURL, "it starts or ends with white space", "")
 	case strings.HasPrefix(url, "-"):
 		return newError(ErrCloneURL, "it starts with \"-\"", "")
 	case strings.IndexFunc(url, isControlOrFormat) >= 0:
-		return newError(ErrCloneURL, "it contains control characters", "")
+		return newError(ErrCloneURL, "it contains control or invisible characters", "")
+	case remoteHelper.MatchString(url):
+		return newError(ErrCloneURL, "it uses a git remote helper (\"<name>::\"), which can run commands", "")
+	case strings.IndexFunc(url, func(r rune) bool { return unicode.IsSpace(r) && r != ' ' }) >= 0,
+		strings.Contains(url, " ") && !isLocalPath(url):
+		return newError(ErrCloneURL, "it contains white space (encode spaces in a URL as %20)", "")
 	default:
 		return nil
 	}
 }
 
-func isControlOrFormat(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }
+// isControlOrFormat: control and format characters, and the line and
+// paragraph separators.
+func isControlOrFormat(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+func isLocalPath(url string) bool {
+	prefixes := []string{"./", "../"}
+	if runtime.GOOS == "windows" {
+		prefixes = append(prefixes, `.\`, `..\`)
+	}
+	for _, p := range prefixes {
+		if strings.HasPrefix(url, p) {
+			return true
+		}
+	}
+	return filepath.IsAbs(url)
+}
 
 // setupEnv is base without the variables that make gopass log secrets or
 // write profiles. Never nil, so exec never falls back to envmgr's own

@@ -3,6 +3,7 @@ package secrets
 import (
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -106,7 +107,7 @@ type RefError struct {
 
 func (e *RefError) Error() string {
 	if e.msg == "" && e.Cause != nil {
-		return e.Var + " (" + e.Ref.Describe() + "): " + e.Cause.Error()
+		return refPrefix(e.Var, e.Ref) + e.Cause.Error()
 	}
 	return e.msg
 }
@@ -133,14 +134,42 @@ func newRefError(name string, ref profile.SecretRef, cause error, detail, hint s
 }
 
 func refPrefix(name string, ref profile.SecretRef) string {
-	return name + " (" + ref.Describe() + "): "
+	return describeRef(name, ref) + ": "
 }
+
+// describeRef is "NAME (gopass path [field f])" with every character that is
+// not printable escaped (escapeText): a name or path may come from any caller
+// (a TUI form, a synced store) and must not drive the terminal.
+func describeRef(name string, ref profile.SecretRef) string {
+	return escapeText(name) + " (" + escapeText(ref.Describe()) + ")"
+}
+
+// escapeText returns s with control, format, separator and other non-printable
+// characters (all but the plain space) written as Go escapes such as \x1b or
+// ‮; printable text is unchanged.
+func escapeText(s string) string {
+	if strings.IndexFunc(s, needsEscape) < 0 {
+		return s
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if !needsEscape(r) {
+			b.WriteRune(r)
+			continue
+		}
+		quoted := strconv.QuoteRuneToASCII(r)
+		b.WriteString(quoted[1 : len(quoted)-1])
+	}
+	return b.String()
+}
+
+func needsEscape(r rune) bool { return r != ' ' && !strconv.IsPrint(r) }
 
 // newMissingError reports several references whose paths are not secrets.
 func newMissingError(refs []*RefError, hint string) *Error {
 	described := make([]string, len(refs))
 	for i, r := range refs {
-		described[i] = r.Var + " (" + r.Ref.Describe() + ")"
+		described[i] = describeRef(r.Var, r.Ref)
 	}
 	detail := strings.Join(described, ", ")
 	msg := "gopass has no secret at these paths: " + detail + "; " + hint

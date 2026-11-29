@@ -305,3 +305,54 @@ func TestOptionsWaitDelayOverridesTheDefault(t *testing.T) {
 	killProcess(holder)
 	waitUntilGone(t, holder, 10*time.Second)
 }
+
+// A reference typed in the TUI, or passed by any caller, may hold terminal
+// escapes or invisible characters: errors show them escaped, never raw.
+func TestErrorsEscapeHostileNamesAndPaths(t *testing.T) {
+	f := newFake(t, versionRule(goodVersion), listRule("a"))
+	refs := []NamedRef{
+		{ID: "A\x1b[2J", Ref: passwordRef("a\x1b[31mx")},
+		{ID: "B", Ref: fieldRef("a", "f\x07")},
+		{ID: "C\u202e", Ref: passwordRef("gone\u202ex\u2028y")},
+	}
+	results, err := testGopass().Verify(context.Background(), refs, Options{Env: f.env()})
+	if err != nil || len(results) != 3 {
+		t.Fatalf("Verify = %v, %v", results, err)
+	}
+	assertEscaped := func(t *testing.T, msg string) {
+		t.Helper()
+		if strings.ContainsAny(msg, "\x1b\x07\u202e\u2028") {
+			t.Fatalf("error %q holds raw control or invisible characters", msg)
+		}
+	}
+	for _, r := range results {
+		if r.Err == nil {
+			t.Fatalf("%q was readable", r.ID)
+		}
+		assertEscaped(t, r.Err.Error())
+	}
+	if msg := results[0].Err.Error(); !strings.Contains(msg, `A\x1b[2J (gopass a\x1b[31mx)`) {
+		t.Fatalf("error %q does not show the escaped name and path", msg)
+	}
+	if msg := results[2].Err.Error(); !strings.Contains(msg, `C\u202e (gopass gone\u202ex\u2028y)`) {
+		t.Fatalf("error %q does not show the escaped name and path", msg)
+	}
+
+	_, readErr := testGopass().Read(context.Background(), map[string]profile.SecretRef{
+		"X": passwordRef("gone\u202e1"), "Y": passwordRef("gone\u20282"),
+	}, Options{Env: f.env()})
+	if !errors.Is(readErr, ErrPathNotFound) {
+		t.Fatalf("Read = %v", readErr)
+	}
+	assertEscaped(t, readErr.Error())
+	var batchErr *Error
+	if !errors.As(readErr, &batchErr) {
+		t.Fatalf("Read = %T", readErr)
+	}
+	assertEscaped(t, batchErr.Detail)
+	for _, r := range batchErr.Refs {
+		assertEscaped(t, r.Error())
+	}
+	// A RefError built without a message escapes too.
+	assertEscaped(t, (&RefError{Var: "V\x1b", Ref: passwordRef("p\x1b"), Cause: ErrReadFailed}).Error())
+}
