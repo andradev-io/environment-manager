@@ -36,7 +36,26 @@ type secretsInstall struct {
 	// offset is the first body line shown in the review; rows and lines are
 	// the body height and length of the last drawn review (for the keys).
 	offset, rows, lines int
+
+	// The confirmation gate (installView decides it while drawing): y runs
+	// only when the last review drawn is what is on screen now (drawnFrame is
+	// env.frame), and that drawing showed the elevation warning in full,
+	// showed command lines, and every command line had been on screen.
+	drawnFrame  uint64
+	confirmable bool
+	why         string // why y does nothing in that drawing
+	// seen marks the body lines that were on screen, for the wrapping width
+	// seenW (another width wraps differently, so it starts again).
+	seen  []bool
+	seenW int
 }
+
+// installElevatedText is pinned above the scrolling list of an elevated plan.
+const installElevatedText = "ADMINISTRATOR RIGHTS: some of these commands run elevated (sudo or an administrator terminal); you may be asked for a password."
+
+// installNotOnScreen is why y does nothing when the review is not what the
+// terminal shows (too small for the TUI, the help overlay, a resize not drawn).
+const installNotOnScreen = "y did nothing: the plan is not on screen (the terminal is too small, or was just resized); enlarge it to review the plan"
 
 // installPlanMsg is the result of installer.Plan.
 type installPlanMsg struct {
@@ -133,7 +152,7 @@ func (s *secretsScreen) finishInstallPlan(msg installPlanMsg) tea.Cmd {
 		return nil
 	}
 	s.inst.plan = msg.plan
-	s.inst.offset = 0
+	s.inst.offset, s.inst.seen, s.inst.confirmable, s.inst.drawnFrame = 0, nil, false, 0
 	s.mode = secretsInstallReview
 	s.setStatus("", false)
 	return nil
@@ -164,8 +183,15 @@ func (s *secretsScreen) updateInstallReview(km tea.KeyMsg) tea.Cmd {
 	case "end", "G":
 		s.inst.offset = last
 	case "y", "Y":
-		if !s.installRunnable() {
+		switch {
+		case !s.installRunnable():
 			s.setStatus("these are instructions only; nothing can be run from here", true)
+			return nil
+		case s.inst.drawnFrame == 0 || s.inst.drawnFrame != s.env.frame:
+			s.setStatus(installNotOnScreen, true)
+			return nil
+		case !s.inst.confirmable:
+			s.setStatus("y did nothing: "+s.inst.why, true)
 			return nil
 		}
 		return s.runInstall()
@@ -245,47 +271,69 @@ func installOutcome(err error) (string, bool) {
 	}
 }
 
-// reviewLine is one line of the review before wrapping; warn draws it in the
-// error style.
+// reviewLine is one line of the review before wrapping; cmd marks a line of
+// the plan.
 type reviewLine struct {
 	text string
-	warn bool
+	cmd  bool
 }
 
-// installBody is the review text: every line of the plan, escaped.
+// installBody is the scrolling part of the review: every line of the plan,
+// escaped. The elevation warning is not here: installView pins it.
 func (s *secretsScreen) installBody() []reviewLine {
 	p := s.inst.plan
 	var out []reviewLine
 	switch {
 	case p.Manual:
-		out = append(out, reviewLine{text: "gopass cannot be installed from here. Follow these instructions in your shell:"}, reviewLine{})
+		out = append(out, reviewLine{text: "envmgr has nothing it may run here. What the package check found, and what to do yourself:"}, reviewLine{})
 	case len(p.Lines) == 0:
 		out = append(out, reviewLine{text: "nothing to install: the plan has no commands"})
 	default:
-		if p.Elevated {
-			out = append(out, reviewLine{text: "ADMINISTRATOR RIGHTS: some of these commands run elevated (sudo or an administrator terminal); you may be asked for a password.", warn: true})
-		} else {
-			out = append(out, reviewLine{text: "No command needs administrator rights."})
+		if !p.Elevated {
+			// Not "no administrator rights": a manager may still ask (winget's
+			// UAC prompt is noted on its lines).
+			out = append(out, reviewLine{text: "envmgr starts none of these commands as administrator; a package manager may still ask for permission (see the notes on the lines)."})
 		}
 		out = append(out, reviewLine{text: "These commands will run, in this order; package managers may still ask questions:"}, reviewLine{})
 	}
 	for _, l := range p.Lines {
-		out = append(out, reviewLine{text: "  " + printable(l)})
+		out = append(out, reviewLine{text: "  " + printable(l), cmd: true})
+	}
+	if p.Manual {
+		out = append(out, reviewLine{}, reviewLine{text: "If gopass is listed as already installed, this terminal does not find it on PATH: open a new terminal, then check again with c (on Windows, programs started before an install do not see the new PATH)."})
 	}
 	return out
 }
 
 func (s *secretsScreen) installReviewHelp() []Hint {
-	if s.installRunnable() {
+	switch {
+	case s.installRunnable() && s.inst.confirmable:
 		return []Hint{{"y", "install"}, {"n", "cancel"}, {"j/k", "scroll"}}
+	case s.installRunnable():
+		return []Hint{{"n", "cancel"}, {"j/k", "scroll"}}
 	}
 	return []Hint{{"esc", "close"}, {"j/k", "scroll"}}
 }
 
-// installView draws the planning wait or the review. Nothing is ever cut: the
-// body wraps and scrolls.
+// reviewFrame is one layout of the review for a footer height.
+type reviewFrame struct {
+	rows, offset int
+	visibleCmd   bool // a command line is in the window
+	allSeen      bool // every command line was on screen, this window included
+	footer       string
+}
+
+// installView draws the planning wait or the review, and decides whether y
+// may run (the gate of secretsInstall). Nothing is cut: the elevation warning
+// is pinned in full under the title, the list wraps and scrolls, and the
+// footer wraps. y needs this drawing to show the whole warning, at least one
+// command line, and every command line to have been on screen once (at this
+// width): the person confirms what they could read, not what scrolled past
+// unseen or never fitted.
 func (s *secretsScreen) installView(w, h int) string {
 	st := s.env.styles
+	s.inst.drawnFrame = s.env.frame
+	s.inst.confirmable, s.inst.why = false, ""
 	if s.mode == secretsInstallPlanning {
 		lines := []string{st.PaneTitle.Render(fit("Install gopass", w))}
 		for _, l := range wrapLines("planning: envmgr asks the package managers what would run; nothing is installed yet. esc cancels.", w) {
@@ -293,38 +341,111 @@ func (s *secretsScreen) installView(w, h int) string {
 		}
 		return block(lines, w, h)
 	}
-	title, footer := "Install gopass", "esc close"
+	runnable := s.installRunnable()
+	title := "Install gopass"
 	if s.inst.plan.Manual {
 		title = "Install gopass: instructions"
 	}
-	if s.installRunnable() {
-		footer = "y install   n cancel (default)"
-	}
-	var body []string
-	for _, l := range s.installBody() {
-		for _, wl := range wrapLines(l.text, w) {
-			if l.warn {
-				wl = st.Error.Render(wl)
-			}
-			body = append(body, wl)
+	var pinned []string
+	if runnable && s.inst.plan.Elevated {
+		for _, wl := range wrapLines(installElevatedText, w) {
+			pinned = append(pinned, st.Error.Render(wl))
 		}
 	}
-	rows := h - 2 // title and footer
-	if rows < 1 {
-		s.inst.rows, s.inst.lines = 1, len(body)
-		return block([]string{st.Dim.Render(fit(footer, w))}, w, h)
+	var body []string
+	var isCmd []bool
+	for _, l := range s.installBody() {
+		for _, wl := range wrapLines(l.text, w) {
+			body = append(body, wl)
+			isCmd = append(isCmd, l.cmd)
+		}
 	}
-	last := max(len(body)-rows, 0)
-	s.inst.offset = clamp(s.inst.offset, 0, last) // after a resize
-	s.inst.rows, s.inst.lines = rows, len(body)
+	if s.inst.seenW != w || len(s.inst.seen) != len(body) {
+		s.inst.seen, s.inst.seenW = make([]bool, len(body)), w
+	}
+
+	var f reviewFrame
+	var footer []string
+	for fh := 1; fh <= h; {
+		f = s.reviewLayout(body, isCmd, h-1-len(pinned)-fh, runnable)
+		footer = wrapLines(f.footer, w)
+		if len(footer) <= fh {
+			break
+		}
+		fh = len(footer)
+	}
+	if f.rows < 1 {
+		s.inst.rows, s.inst.lines = 1, len(body)
+		s.inst.why = "the terminal is too small to show the plan; enlarge it"
+		msg := "Install gopass: the terminal is too small to show the plan. Enlarge it to review; n cancels."
+		if !runnable {
+			msg = "Install gopass: the terminal is too small to show the instructions. Enlarge it; esc closes."
+		}
+		var lines []string
+		for _, l := range wrapLines(msg, w) {
+			lines = append(lines, st.Dim.Render(l))
+		}
+		return block(lines, w, h)
+	}
+	s.inst.offset, s.inst.rows, s.inst.lines = f.offset, f.rows, len(body)
+	end := min(f.offset+f.rows, len(body))
+	for i := f.offset; i < end; i++ {
+		s.inst.seen[i] = true
+	}
+	switch {
+	case !runnable:
+	case !f.visibleCmd:
+		s.inst.why = "no command is on screen; scroll with j/k or enlarge the terminal"
+	case !f.allSeen:
+		s.inst.why = "scroll through every command first (j/k, or G for the end)"
+	default:
+		s.inst.confirmable = true
+	}
+
 	lines := []string{st.PaneTitle.Render(fit(title, w))}
-	lines = append(lines, body[s.inst.offset:min(s.inst.offset+rows, len(body))]...)
-	for len(lines) < h-1 {
+	lines = append(lines, pinned...)
+	lines = append(lines, body[f.offset:end]...)
+	for len(lines) < h-len(footer) {
 		lines = append(lines, "")
 	}
-	if len(body) > rows {
-		footer += fmt.Sprintf("   lines %d-%d of %d (j/k scroll)", s.inst.offset+1, min(s.inst.offset+rows, len(body)), len(body))
+	for _, l := range footer {
+		lines = append(lines, st.Dim.Render(l))
 	}
-	lines = append(lines, st.Dim.Render(fit(footer, w)))
 	return block(lines, w, h)
+}
+
+// reviewLayout places the window of rows body lines (rows < 1: too small)
+// and says what the footer reads.
+func (s *secretsScreen) reviewLayout(body []string, isCmd []bool, rows int, runnable bool) reviewFrame {
+	f := reviewFrame{rows: rows}
+	if rows < 1 {
+		return f
+	}
+	f.offset = clamp(s.inst.offset, 0, max(len(body)-rows, 0)) // after a resize
+	end := min(f.offset+rows, len(body))
+	f.allSeen = true
+	for i := range body {
+		inWindow := i >= f.offset && i < end
+		if isCmd[i] && inWindow {
+			f.visibleCmd = true
+		}
+		if isCmd[i] && !inWindow && !s.inst.seen[i] {
+			f.allSeen = false
+		}
+	}
+	pos := ""
+	if len(body) > rows {
+		pos = fmt.Sprintf("   lines %d-%d of %d (j/k scroll)", f.offset+1, end, len(body))
+	}
+	switch {
+	case !runnable:
+		f.footer = "esc close" + pos
+	case !f.visibleCmd:
+		f.footer = "n cancel   y does nothing: no command is on screen; scroll with j/k or enlarge the terminal" + pos
+	case !f.allSeen:
+		f.footer = "n cancel   y works once every command was on screen: scroll to the end (j/k, G)" + pos
+	default:
+		f.footer = "y install   n cancel (default)" + pos
+	}
+	return f
 }

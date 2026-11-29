@@ -213,7 +213,7 @@ func TestInstallReviewShowsEveryLineAndDefaultsToNo(t *testing.T) {
 		t.Fatalf("mode %v", s.mode)
 	}
 	v := h.view()
-	for _, want := range []string{"Install gopass", "ADMINISTRATOR RIGHTS", "pkg01", "y install", "n cancel (default)", "of 4"} {
+	for _, want := range []string{"Install gopass", "ADMINISTRATOR RIGHTS", "pkg01", "n cancel", "y works once every command was on screen", "of 4"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("%q missing:\n%s", want, v)
 		}
@@ -261,7 +261,9 @@ func TestInstallReviewShowsEveryLineAndDefaultsToNo(t *testing.T) {
 		}
 	}
 	// y runs the command on the terminal, never on stdout.
-	h.keys("i", "y")
+	h.keys("i")
+	reviewAll(t, h)
+	h.keys("y")
 	plans, commands, maxIn := inst.counts()
 	if len(*ran) != 1 || commands != 1 || maxIn != 1 || plans != 5 {
 		t.Fatalf("ran %d commands %d maxIn %d plans %d", len(*ran), commands, maxIn, plans)
@@ -285,7 +287,9 @@ func TestInstallCommandReadingStdinIsReset(t *testing.T) {
 		return c, nil
 	}}
 	h, _, term, ran := installTab(t, inst)
-	h.keys("i", "y")
+	h.keys("i")
+	reviewAll(t, h)
+	h.keys("y")
 	if len(*ran) != 1 || (*ran)[0].cmd.Stdout != term || (*ran)[0].cmd.Stdin != nil {
 		t.Fatalf("ran %v", *ran)
 	}
@@ -298,12 +302,12 @@ func TestInstallManualOffersNoRun(t *testing.T) {
 	h, _, _, ran := installTab(t, inst)
 	h.keys("i")
 	v := h.view()
-	for _, want := range []string{"Install gopass: instructions", "cannot be installed from here", "release .deb", "esc close"} {
+	for _, want := range []string{"Install gopass: instructions", "nothing it may run here", "release .deb", "esc close"} {
 		if !strings.Contains(v, want) {
 			t.Fatalf("%q missing:\n%s", want, v)
 		}
 	}
-	if strings.Contains(v, "y install") || strings.Contains(v, "ADMINISTRATOR") {
+	if strings.Contains(v, "y install   n") || strings.Contains(v, "ADMINISTRATOR") {
 		t.Fatalf("run offered:\n%s", v)
 	}
 	h.keys("y")
@@ -437,18 +441,23 @@ func TestInstallPlanAndCommandErrors(t *testing.T) {
 		f.planErr, f.plan = nil, longPlan(1)
 		f.cmdFn = func() (*exec.Cmd, error) { return nil, errors.New("Plan was not called") }
 	})
-	h.keys("i", "y")
+	h.keys("i")
+	reviewAll(t, h)
+	h.keys("y")
 	if msg, isErr := s.Status(); !isErr || msg != "nothing was installed: Plan was not called" || len(*ran) != 0 || s.mode != secretsNormal {
 		t.Fatalf("status %q ran %d", msg, len(*ran))
 	}
 	inst.set(func(f *fakeInstaller) { f.cmdFn = func() (*exec.Cmd, error) { return nil, nil } })
-	h.keys("i", "y")
+	h.keys("i")
+	reviewAll(t, h)
+	h.keys("y")
 	if msg, _ := s.Status(); !strings.Contains(msg, "gave no command") || len(*ran) != 0 {
 		t.Fatalf("status %q", msg)
 	}
 	// The terminal went away between the plan and y.
 	inst.set(func(f *fakeInstaller) { f.cmdFn = nil })
 	h.keys("i")
+	reviewAll(t, h)
 	h.app.env.terminal = nil
 	h.keys("y")
 	if msg, _ := s.Status(); !strings.Contains(msg, "nothing was installed: the install needs the terminal") || len(*ran) != 0 {
@@ -508,7 +517,9 @@ func TestInstallExitCodesAndStdoutStaysEmpty(t *testing.T) {
 				}
 			}
 			before, _ := c.counts()
-			h.keys("i", "y")
+			h.keys("i")
+			reviewAll(t, h)
+			h.keys("y")
 			s := h.secretsScreen()
 			msg, isErr := s.Status()
 			if msg != tc.status || isErr != tc.isErr {
@@ -590,11 +601,11 @@ func TestInstallViewFitsAnySize(t *testing.T) {
 	if !strings.Contains(v, "pkg40") || !strings.Contains(v, "pkg01") {
 		t.Fatalf("after growing:\n%s", v)
 	}
-	h.app.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
+	h.app.Update(tea.WindowSizeMsg{Width: 40, Height: 16})
 	_ = h.view()
 	h.keys("G")
 	if v := h.view(); !strings.Contains(v, "pkg40") {
 		t.Fatalf("after shrinking:\n%s", v)
 	}
-	checkFits(t, h.view(), 40, 10, "shrunk")
+	checkFits(t, h.view(), 40, 16, "shrunk")
 }

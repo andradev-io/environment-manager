@@ -152,6 +152,55 @@ func TestGopassInstallerNothingToRun(t *testing.T) {
 	}
 }
 
+// brew says gopass is installed, but the gopass check finds none on this PATH
+// (a new PATH not seen yet, or the folder missing from PATH): not "already
+// done", but a person is needed, saying so.
+func TestGopassInstallerPresentButNotOnPath(t *testing.T) {
+	w := newPkgWorld(t, macMachine, brewManager)
+	w.pm.installed["brew:gopass"] = true
+	w.pm.installed["brew:git"] = true
+	g := NewGopassInstaller(w.step)
+	env := w.env(attendedRun)
+	op, err := g.Prepare(context.Background(), env, failAsker{t})
+	var pn *setup.PersonNeeded
+	if op != nil || !errors.As(err, &pn) || errors.Is(err, setup.ErrAlreadyDone) {
+		t.Fatalf("Prepare: %v %v", op, err)
+	}
+	if !strings.Contains(pn.Reason, "gopass is installed by brew, but not found on this PATH") {
+		t.Errorf("reason %q", pn.Reason)
+	}
+	if len(pn.Leftovers) == 0 || !strings.Contains(pn.Leftovers[0].Text, "open a new terminal") || pn.Leftovers[0].Command != "envmgr secrets status" {
+		t.Errorf("leftovers %+v", pn.Leftovers)
+	}
+	if _, a := w.pm.counts(); a != 0 {
+		t.Errorf("ran %v", w.pm.attaches)
+	}
+
+	// Through the whole wizard: the Secrets step needs a person, exit 3.
+	w.f.d.o.GopassInstaller = NewGopassInstaller(w.step)
+	r, wp, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	wp.Close()
+	var stdout, stderr safeBuffer
+	opts := setup.Options{Steps: []setup.Step{w.f.step(setup.IDSecrets)}, Env: w.env(attendedRun), In: r, Terminal: true, Out: &stdout, Err: &stderr,
+		Signals: make(chan os.Signal), Exit: func(int) {}}
+	rep, err := setup.Run(context.Background(), opts)
+	if code := exitcode.Code(err); code != 3 {
+		t.Fatalf("exit %d\n%s", code, stderr.String())
+	}
+	for _, e := range rep.Entries {
+		if e.ID == setup.IDSecrets && e.Outcome != setup.NeedsPerson {
+			t.Errorf("secrets %s\n%s", e.Outcome, stderr.String())
+		}
+	}
+	if !strings.Contains(stderr.String(), "not found on this PATH") {
+		t.Errorf("not said:\n%s", stderr.String())
+	}
+}
+
 // --yes: the operation is still only a person's (the secrets step does not
 // delegate under --yes at all; if it ever did, the question would not be
 // answerable).

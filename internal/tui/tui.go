@@ -139,6 +139,11 @@ type env struct {
 	// is pressed, esc does not quit, so pressing esc repeatedly to cancel
 	// never leaves the TUI.
 	escHeld bool
+	// frame counts what the App drew: View adds one per frame, and a resize
+	// adds one (its frame is not drawn yet). A screen that records the frame
+	// it last drew can tell whether that drawing is what is on screen now
+	// (the Secrets tab's install confirmation).
+	frame uint64
 	// exec hands the terminal to a program (tea.Exec; tests capture it).
 	exec func(tea.ExecCommand, tea.ExecCallback) tea.Cmd
 }
@@ -246,6 +251,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = msg.Width, msg.Height
+		a.env.frame++ // what was drawn before is not what the new size shows
 		return a, nil
 	case ExitMsg:
 		a.env.jobs.cancelAll() // only stale (cancelled) work can still run
@@ -336,6 +342,7 @@ func (a *App) View() string {
 	if a.done {
 		return ""
 	}
+	a.env.frame++
 	st := a.env.styles
 	w, h := a.size()
 	if w < tinyWidth || h < tinyHeight {
@@ -343,6 +350,15 @@ func (a *App) View() string {
 	}
 	scr := a.screens[a.active]
 
+	// The body first: a screen may decide while drawing what its keys do now
+	// (the install confirmation), and the status and help bar then say so.
+	bodyH := h - 3
+	var body string
+	if a.showHelp {
+		body = a.helpOverlay(scr, w, bodyH)
+	} else {
+		body = scr.View(w, bodyH)
+	}
 	header := a.header(w)
 	statusText, isErr := scr.Status()
 	statusStyle := st.Dim
@@ -351,14 +367,6 @@ func (a *App) View() string {
 	}
 	status := pad(statusStyle.Render(fit(statusText, w)), w)
 	helpBar := a.helpBar(scr, w)
-
-	bodyH := h - 3
-	var body string
-	if a.showHelp {
-		body = a.helpOverlay(scr, w, bodyH)
-	} else {
-		body = scr.View(w, bodyH)
-	}
 	return strings.Join([]string{header, body, status, helpBar}, "\n")
 }
 
