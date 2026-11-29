@@ -84,6 +84,11 @@ type Service struct {
 	// Stat looks binaries up for presence (it must follow links); nil is
 	// os.Stat.
 	Stat func(string) (fs.FileInfo, error)
+	// DetectManagers reports this machine's managers; nil is
+	// platform.DetectManagers with Probe. A test seam (Go code only: no flag,
+	// file or environment variable sets it) for the install engine's and the
+	// commands' tests, which describe managers without faking their files.
+	DetectManagers func(m platform.Machine, env []string) []platform.ManagerInfo
 
 	// Test hooks: package file location and reading, dotfiles state.
 	locate    func(explicit, dotfilesDir, home string) (pkgfile.Location, error)
@@ -128,28 +133,34 @@ func (s *Service) Plan(ctx context.Context, r Request, m manager.Mode) (plan.Pla
 // invalid file matches pkgfile.ErrInvalid; an unknown group is the error of
 // pkgfile.File.Select. Every error text is safe for a terminal.
 func (s *Service) PlanDetailed(ctx context.Context, r Request, m manager.Mode) (Result, error) {
+	res, _, err := s.planWithBasis(ctx, r, m)
+	return res, err
+}
+
+// planWithBasis is PlanDetailed that also returns what plan.Build was given.
+func (s *Service) planWithBasis(ctx context.Context, r Request, m manager.Mode) (Result, Basis, error) {
 	if err := checkRequest(r); err != nil {
-		return Result{}, err
+		return Result{}, Basis{}, err
 	}
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return Result{}, Basis{}, err
 	}
 	env := shell.CleanEnviron(s.Environ)
 	var res Result
 
 	cat, local, warns, err := loadCatalog(r.CatalogPath)
 	if err != nil {
-		return Result{}, err
+		return Result{}, Basis{}, err
 	}
 	res.Warnings = append(res.Warnings, warns...)
 
 	src, err := s.source(ctx, r, env)
 	if err != nil {
-		return Result{}, err
+		return Result{}, Basis{}, err
 	}
 	res.Notes = append(res.Notes, src.notes...)
 	if err := ctx.Err(); err != nil {
-		return Result{}, err
+		return Result{}, Basis{}, err
 	}
 
 	in := plan.Input{
@@ -165,15 +176,15 @@ func (s *Service) PlanDetailed(ctx context.Context, r Request, m manager.Mode) (
 	}
 	mw, err := s.machine(ctx, r.Target, env, &in)
 	if err != nil {
-		return Result{}, err
+		return Result{}, Basis{}, err
 	}
 	res.Warnings = append(res.Warnings, mw...)
 	p, err := plan.Build(in)
 	if err != nil {
-		return Result{}, err
+		return Result{}, Basis{}, err
 	}
 	res.Plan = p
-	return res, nil
+	return res, Basis{Input: in, Env: env}, nil
 }
 
 // machine fills the machine side of in: the target, simulated (nothing
@@ -196,7 +207,11 @@ func (s *Service) machine(ctx context.Context, t *Target, env []string, in *plan
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	in.Managers = platform.DetectManagers(in.Machine, env, s.probe())
+	if s.DetectManagers != nil {
+		in.Managers = s.DetectManagers(in.Machine, append([]string(nil), env...))
+	} else {
+		in.Managers = platform.DetectManagers(in.Machine, env, s.probe())
+	}
 	in.Presence = newPresence(in.Machine, env, s.stat())
 	in.Drivers = manager.Config{SystemRoot: systemRoot(in.Machine, env)}
 	return warns, nil
