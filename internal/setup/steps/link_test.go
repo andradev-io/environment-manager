@@ -200,6 +200,20 @@ func TestLinkNoSymlinkRights(t *testing.T) {
 	}
 }
 
+// --plan --link without symlink rights reports that a person is needed; the
+// flag's "symlink" is not an answer to the copy menu.
+func TestPlanLinkNoSymlinkRights(t *testing.T) {
+	f := newFixture(t)
+	f.register(f.localRepo("repo"), "")
+	f.d.sys.symlinks = func() (bool, error) { return false, nil }
+	for _, mode := range []runMode{planRun, planYesRun} {
+		r := f.run(mode, map[string]string{AnswerLinkMode: LinkModeSymlink}, "")
+		if strings.Contains(r.stdout+r.stderr, "not one of the choices") || !strings.Contains(r.stdout, "envmgr dotfiles link --copy") {
+			t.Errorf("mode %v:\nstdout: %s\nstderr: %s", mode, r.stdout, r.stderr)
+		}
+	}
+}
+
 // A deleted link is reported and repaired by the next run.
 func TestLinkDeletedLinkIsRepaired(t *testing.T) {
 	f := newFixture(t)
