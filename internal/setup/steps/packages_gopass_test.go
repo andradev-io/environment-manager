@@ -201,6 +201,130 @@ func TestGopassInstallerPresentButNotOnPath(t *testing.T) {
 	}
 }
 
+// runSecrets runs the wizard with the Secrets step only, with input typed.
+func runSecrets(t *testing.T, w *pkgWorld, input string) (*setup.Report, int, string) {
+	t.Helper()
+	w.f.d.o.GopassInstaller = NewGopassInstaller(w.step)
+	r, wp, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	wp.WriteString(input)
+	wp.Close()
+	var stdout, stderr safeBuffer
+	opts := setup.Options{Steps: []setup.Step{w.f.step(setup.IDSecrets)}, Env: w.env(attendedRun), In: r, Terminal: true, Out: &stdout, Err: &stderr,
+		Signals: make(chan os.Signal), Exit: func(int) {}}
+	rep, err := setup.Run(context.Background(), opts)
+	return rep, exitcode.Code(err), stderr.String()
+}
+
+func secretsEntry(t *testing.T, rep *setup.Report) setup.Entry {
+	t.Helper()
+	for _, e := range rep.Entries {
+		if e.ID == setup.IDSecrets {
+			return e
+		}
+	}
+	t.Fatal("no secrets entry")
+	return setup.Entry{}
+}
+
+const gitBrew = "/opt/homebrew/bin/brew install --formula git"
+
+// brew reports gopass installed but it is not on this PATH, and git is
+// missing: the off-PATH text comes before the question, the question does
+// not promise gopass, and after installing git the step needs a person
+// (exit 3) with the off-PATH leftover first.
+func TestGopassOffPathWithOtherSteps(t *testing.T) {
+	w := newPkgWorld(t, macMachine, brewManager)
+	w.pm.installed["brew:gopass"] = true
+	rep, code, stderr := runSecrets(t, w, "y\n")
+	if code != 3 {
+		t.Fatalf("exit %d\n%s", code, stderr)
+	}
+	if got := strings.Join(w.pm.attaches, "\n"); got != gitBrew {
+		t.Errorf("ran %q", got)
+	}
+	e := secretsEntry(t, rep)
+	if e.Outcome != setup.NeedsPerson || len(e.Leftovers) == 0 || !strings.Contains(e.Leftovers[0].Text, "not found on this PATH") || e.Leftovers[0].Command != "envmgr secrets status" {
+		t.Errorf("entry %+v\n%s", e, stderr)
+	}
+	off := strings.Index(stderr, "not found on this PATH")
+	q := strings.Index(stderr, "Install git with these commands now? (None of them installs gopass.)")
+	if off < 0 || q < 0 || off > q {
+		t.Errorf("off-PATH text at %d, question at %d:\n%s", off, q, stderr)
+	}
+	if strings.Contains(stderr, "Install gopass with these commands now?") {
+		t.Errorf("the question promises gopass:\n%s", stderr)
+	}
+}
+
+// The same, answered no: nothing runs, the text was shown, exit 0 (skipped).
+func TestGopassOffPathRefused(t *testing.T) {
+	w := newPkgWorld(t, macMachine, brewManager)
+	w.pm.installed["brew:gopass"] = true
+	rep, code, stderr := runSecrets(t, w, "n\n")
+	if code != 0 || len(w.pm.attaches) != 0 {
+		t.Fatalf("exit %d ran %v\n%s", code, w.pm.attaches, stderr)
+	}
+	if e := secretsEntry(t, rep); e.Outcome != setup.Skipped {
+		t.Errorf("outcome %s", e.Outcome)
+	}
+	if !strings.Contains(stderr, "not found on this PATH") {
+		t.Errorf("not said:\n%s", stderr)
+	}
+}
+
+// A failed git install wins over the off-PATH "needs a person": exit 1,
+// and the off-PATH leftover is still listed.
+func TestGopassOffPathFailedInstallWins(t *testing.T) {
+	w := newPkgWorld(t, macMachine, brewManager)
+	w.pm.installed["brew:gopass"] = true
+	w.pm.exit["brew:git"] = 1
+	rep, code, stderr := runSecrets(t, w, "y\n")
+	if code != 1 {
+		t.Fatalf("exit %d\n%s", code, stderr)
+	}
+	e := secretsEntry(t, rep)
+	if e.Outcome != setup.Failed {
+		t.Errorf("outcome %s", e.Outcome)
+	}
+	found := false
+	for _, l := range e.Leftovers {
+		found = found || strings.Contains(l.Text, "not found on this PATH")
+	}
+	if !found {
+		t.Errorf("leftovers %+v", e.Leftovers)
+	}
+}
+
+// gopass among the steps: the question and the result are as before
+// (Install gopass..., done, no off-PATH text).
+func TestGopassAmongStepsUnchanged(t *testing.T) {
+	w := newPkgWorld(t, macMachine, brewManager)
+	w.pm.installed["brew:git"] = true
+	rep, code, stderr := runSecrets(t, w, "y\n")
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "Install gopass with these commands now?") || strings.Contains(stderr, "not found on this PATH") {
+		t.Errorf("stderr:\n%s", stderr)
+	}
+	if e := secretsEntry(t, rep); e.Outcome != setup.Done {
+		t.Errorf("outcome %s", e.Outcome)
+	}
+	if got := strings.Join(w.pm.attaches, "\n"); got != gopassBrew {
+		t.Errorf("ran %q", got)
+	}
+	// Both missing: one question naming gopass, both installed, done.
+	w2 := newPkgWorld(t, macMachine, brewManager)
+	rep2, code2, stderr2 := runSecrets(t, w2, "y\n")
+	if code2 != 0 || secretsEntry(t, rep2).Outcome != setup.Done || !strings.Contains(stderr2, "Install gopass with these commands now?") {
+		t.Errorf("both: exit %d\n%s", code2, stderr2)
+	}
+}
+
 // --yes: the operation is still only a person's (the secrets step does not
 // delegate under --yes at all; if it ever did, the question would not be
 // answerable).
