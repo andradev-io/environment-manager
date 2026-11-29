@@ -28,7 +28,12 @@
     ],
     "dnf": [
      {
-      "id": "age"
+      "id": "age",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -82,7 +87,12 @@
     ],
     "dnf": [
      {
-      "id": "bat"
+      "id": "bat",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -128,7 +138,12 @@
     ],
     "dnf": [
      {
-      "id": "btop"
+      "id": "btop",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -179,7 +194,12 @@
     ],
     "dnf": [
      {
-      "id": "curl"
+      "id": "curl",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -230,7 +250,12 @@
     ],
     "dnf": [
      {
-      "id": "direnv"
+      "id": "direnv",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -281,7 +306,12 @@
     ],
     "dnf": [
      {
-      "id": "eza"
+      "id": "eza",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -317,6 +347,10 @@
    "sources": {
     "apt": [
      {
+      "binaries": [
+       "fdfind",
+       "fd"
+      ],
       "id": "fd-find"
      }
     ],
@@ -332,7 +366,12 @@
     ],
     "dnf": [
      {
-      "id": "fd-find"
+      "id": "fd-find",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -375,6 +414,10 @@
       }
      },
      {
+      "binaries": [
+       "firefox-esr",
+       "firefox"
+      ],
       "id": "firefox-esr",
       "when": {
        "distro": [
@@ -395,7 +438,12 @@
     ],
     "dnf": [
      {
-      "id": "firefox"
+      "id": "firefox",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -446,7 +494,12 @@
     ],
     "dnf": [
      {
-      "id": "fzf"
+      "id": "fzf",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -497,7 +550,12 @@
     ],
     "dnf": [
      {
-      "id": "gh"
+      "id": "gh",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -548,7 +606,12 @@
     ],
     "dnf": [
      {
-      "id": "git"
+      "id": "git",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -612,7 +675,12 @@
     ],
     "dnf": [
      {
-      "id": "golang"
+      "id": "golang",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -724,7 +792,12 @@
     ],
     "dnf": [
      {
-      "id": "helm"
+      "id": "helm",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -775,7 +848,12 @@
     ],
     "dnf": [
      {
-      "id": "jq"
+      "id": "jq",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -826,7 +904,12 @@
     ],
     "dnf": [
      {
-      "id": "lazygit"
+      "id": "lazygit",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -877,7 +960,12 @@
     ],
     "dnf": [
      {
-      "id": "neovim"
+      "id": "neovim",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -928,7 +1016,12 @@
     ],
     "dnf": [
      {
-      "id": "nodejs"
+      "id": "nodejs",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -974,7 +1067,12 @@
     ],
     "dnf": [
      {
-      "id": "nushell"
+      "id": "nushell",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -1025,7 +1123,12 @@
     ],
     "dnf": [
      {
-      "id": "ripgrep"
+      "id": "ripgrep",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -1158,7 +1261,12 @@
     ],
     "dnf": [
      {
-      "id": "tmux"
+      "id": "tmux",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -1197,7 +1305,12 @@
     ],
     "dnf": [
      {
-      "id": "unzip"
+      "id": "unzip",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -1243,7 +1356,12 @@
     ],
     "dnf": [
      {
-      "id": "uv"
+      "id": "uv",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -1294,7 +1412,12 @@
     ],
     "dnf": [
      {
-      "id": "wget2-wget"
+      "id": "wget2-wget",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -1427,7 +1550,12 @@
     ],
     "dnf": [
      {
-      "id": "zoxide"
+      "id": "zoxide",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [
@@ -1473,7 +1601,12 @@
     ],
     "dnf": [
      {
-      "id": "zsh"
+      "id": "zsh",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
      }
     ],
     "nix": [

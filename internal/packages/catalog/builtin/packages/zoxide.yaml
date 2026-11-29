@@ -7,7 +7,8 @@ repository: https://github.com/ajeetdsouza/zoxide
 binaries: [zoxide]
 sources:
   apt: {id: zoxide}
-  dnf: {id: zoxide}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: zoxide, when: {minVersion: {fedora: "1"}}}
   pacman: {id: zoxide}
   brew: {id: zoxide}
   winget: {id: ajeetdsouza.zoxide}

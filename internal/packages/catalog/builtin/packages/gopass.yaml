@@ -6,7 +6,7 @@ homepage: https://www.gopass.pw
 repository: https://github.com/gopasspw/gopass
 binaries: [gopass]
 sources:
-  # Fedora itself only: RHEL-family systems list fedora in ID_LIKE but have no gopass package.
+  # Fedora itself only (measured on Fedora only; RHEL-family systems list fedora in ID_LIKE and have no gopass package).
   dnf: {id: gopass, when: {minVersion: {fedora: "1"}}}
   pacman: {id: gopass}
   brew: {id: gopass}

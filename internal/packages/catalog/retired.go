@@ -36,16 +36,8 @@ func parseRetired(data []byte) ([]Retired, error) {
 	if _, err := root.AsMapping(); err != nil {
 		return nil, err
 	}
-	n := root.Get("schema")
-	if n == nil {
-		return nil, root.Errorf("the key \"schema\" is required (schema: %d)", RetiredSchema)
-	}
-	v, err := n.AsInt(1, 1<<31-1)
-	if err != nil {
+	if err := checkSchema(root, RetiredSchema, []string{"schema", "retired"}); err != nil {
 		return nil, err
-	}
-	if v != RetiredSchema {
-		return nil, n.Errorf("schema %d is not supported by this envmgr (it reads schema %d); a newer envmgr may support it", v, RetiredSchema)
 	}
 	if err := root.CheckKeys("schema", "retired"); err != nil {
 		return nil, err

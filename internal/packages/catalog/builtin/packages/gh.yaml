@@ -7,7 +7,8 @@ repository: https://github.com/cli/cli
 binaries: [gh]
 sources:
   apt: {id: gh}
-  dnf: {id: gh}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: gh, when: {minVersion: {fedora: "1"}}}
   pacman: {id: github-cli}
   brew: {id: gh}
   winget: {id: GitHub.cli}

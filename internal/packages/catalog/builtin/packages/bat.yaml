@@ -8,7 +8,8 @@ binaries: [bat]
 sources:
   # Debian and Ubuntu name the binary batcat (spike).
   apt: {id: bat, binaries: [batcat]}
-  dnf: {id: bat}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: bat, when: {minVersion: {fedora: "1"}}}
   pacman: {id: bat}
   brew: {id: bat}
   winget: {id: sharkdp.bat}

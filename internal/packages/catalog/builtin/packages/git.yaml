@@ -7,7 +7,8 @@ repository: https://github.com/git/git
 binaries: [git]
 sources:
   apt: {id: git}
-  dnf: {id: git}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: git, when: {minVersion: {fedora: "1"}}}
   pacman: {id: git}
   brew: {id: git}
   winget: {id: Git.Git}

@@ -6,7 +6,8 @@ homepage: https://www.nushell.sh
 repository: https://github.com/nushell/nushell
 binaries: [nu]
 sources:
-  dnf: {id: nushell}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: nushell, when: {minVersion: {fedora: "1"}}}
   pacman: {id: nushell}
   brew: {id: nushell}
   winget: {id: Nushell.Nushell}

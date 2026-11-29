@@ -120,8 +120,10 @@ func TestBuiltinPlansOnEveryMachine(t *testing.T) {
 		}
 		usable := false
 		for _, m := range fx.managers {
-			// The built-in catalog has no flatpak ids (none confirmed).
-			usable = usable || (m.Usable && m.Manager != pkgid.Flatpak)
+			// The built-in catalog has no flatpak ids (none confirmed), and its
+			// dnf ids are for Fedora only (TestBuiltinRHELNeverUsesDnf).
+			fedoraOnly := m.Manager == pkgid.Dnf && fx.machine.Distro.ID != "fedora"
+			usable = usable || (m.Usable && m.Manager != pkgid.Flatpak && !fedoraOnly)
 		}
 		if usable && installs == 0 {
 			t.Errorf("%s: a manager is usable but nothing would be installed", fx.name)
@@ -207,5 +209,46 @@ func TestBuiltinPlansRepresentative(t *testing.T) {
 	// so check the catalog the planner reads.
 	if b := c.Packages["bat"].Sources[pkgid.Apt][0].Binaries; len(b) != 1 || b[0] != "batcat" {
 		t.Errorf("bat apt binaries %v", b)
+	}
+}
+
+// TestBuiltinRHELNeverUsesDnf: on RHEL-family machines (fedora only in
+// ID_LIKE) the built-in catalog plans no dnf command; what it plans instead
+// comes from nix or brew when one is usable, else a blocked or manual entry
+// that never names dnf as the way out.
+func TestBuiltinRHELNeverUsesDnf(t *testing.T) {
+	c := catalog.Builtin()
+	rhel := loadMachines(t)["rhel-9"]
+	if rhel.machine.Distro.ID != "rhel" {
+		t.Fatalf("rhel-9 fixture: %+v", rhel.machine.Distro)
+	}
+	withNix := rhel
+	withNix.name = "rhel-9 with nix"
+	withNix.managers = nil
+	for _, m := range rhel.managers {
+		if m.Manager == pkgid.Nix {
+			m = platform.ManagerInfo{Manager: pkgid.Nix, Path: "/nix/var/nix/profiles/default/bin/nix", Usable: true}
+		}
+		withNix.managers = append(withNix.managers, m)
+	}
+	rocky := rhel
+	rocky.name = "rocky-9"
+	rocky.machine.Distro = platform.Distro{ID: "rocky", IDLike: []string{"rhel", "centos", "fedora"}, VersionID: "9.5"}
+	for _, fx := range []machineFixture{rhel, rocky, withNix} {
+		counts := map[string]int{}
+		for _, e := range planBuiltin(t, c, fx).Entries {
+			counts[string(e.Status)+" "+string(e.Manager)]++
+			if e.Manager == pkgid.Dnf {
+				t.Errorf("%s: %s planned with dnf (%s)", fx.name, e.Name, e.Status)
+			}
+			if strings.Contains(e.HowTo, "dnf") {
+				t.Errorf("%s: %s: how-to names dnf: %s", fx.name, e.Name, e.HowTo)
+			}
+			if e.Status == plan.Install && e.Manager != pkgid.Nix {
+				t.Errorf("%s: %s installs with %s", fx.name, e.Name, e.Manager)
+			}
+			t.Logf("%s: %-8s %-8s %s %s | %s | %s", fx.name, e.Name, e.Status, e.Manager, e.ID, e.Reason, e.HowTo)
+		}
+		t.Logf("%s: %v", fx.name, counts)
 	}
 }

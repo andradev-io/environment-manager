@@ -43,6 +43,7 @@ func TestParseRetired(t *testing.T) {
 	bad := []struct{ name, src, want string }{
 		{"empty", "", "empty"},
 		{"no schema", "retired: []\n", `"schema" is required`},
+		{"schema capital", "Schema: 1\nretired: []\n", `line 1: key "Schema": unknown key; did you mean "schema"?`},
 		{"schema 2", "schema: 2\nretired: []\nnew: 1\n", "schema 2 is not supported"},
 		{"no retired", "schema: 1\n", `"retired" is required`},
 		{"retired map", "schema: 1\nretired: {a: b}\n", "expected a list"},

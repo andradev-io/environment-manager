@@ -136,7 +136,7 @@ func parseSourceFile(name string, data []byte) (Package, error) {
 	}
 	// The schema first, so that a file of a newer schema is reported as
 	// such rather than by its first new key.
-	if err := checkSchema(root); err != nil {
+	if err := checkSchema(root, SourceSchema, packageKeys); err != nil {
 		return Package{}, err
 	}
 	if err := root.CheckKeys(packageKeys...); err != nil {
@@ -220,18 +220,26 @@ func parseSourceFile(name string, data []byte) (Package, error) {
 	return p, nil
 }
 
-// checkSchema requires schema: 1.
-func checkSchema(root *strictyaml.Node) error {
+// checkSchema requires schema: want in the top-level mapping root, whose
+// known keys are known. When schema is missing but a key looks like it
+// ("Schema", "shcema"), the error names that key and line with a "did you
+// mean".
+func checkSchema(root *strictyaml.Node, want int64, known []string) error {
 	n := root.Get("schema")
 	if n == nil {
-		return root.Errorf("the key \"schema\" is required (schema: %d)", SourceSchema)
+		for _, p := range root.Pairs() {
+			if strictyaml.Suggest(p.Key.Raw(), []string{"schema"}) == "schema" {
+				return strictyaml.UnknownKey(p.Key, known)
+			}
+		}
+		return root.Errorf("the key \"schema\" is required (schema: %d)", want)
 	}
 	v, err := n.AsInt(1, 1<<31-1)
 	if err != nil {
 		return err
 	}
-	if v != SourceSchema {
-		return n.Errorf("schema %d is not supported by this envmgr (it reads schema %d); a newer envmgr may support it", v, SourceSchema)
+	if v != want {
+		return n.Errorf("schema %d is not supported by this envmgr (it reads schema %d); a newer envmgr may support it", v, want)
 	}
 	return nil
 }

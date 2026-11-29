@@ -6,8 +6,10 @@ homepage: https://github.com/sharkdp/fd
 repository: https://github.com/sharkdp/fd
 binaries: [fd]
 sources:
-  apt: {id: fd-find}
-  dnf: {id: fd-find}
+  # The fdfind binary name on Debian and Ubuntu is not confirmed by the spike; fd is kept for a local link.
+  apt: {id: fd-find, binaries: [fdfind, fd]}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: fd-find, when: {minVersion: {fedora: "1"}}}
   pacman: {id: fd}
   brew: {id: fd}
   winget: {id: sharkdp.fd}
