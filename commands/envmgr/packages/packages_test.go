@@ -357,8 +357,10 @@ func snapshot(t *testing.T, dirs ...string) map[string]string {
 }
 
 // D4: plan, search and check write nothing (in the envmgr home and the
-// dotfiles repository); that they start no process is the import test of
-// internal/packages (no os/exec, no syscall exec in either package).
+// dotfiles repository). That they start no process: the import test of
+// internal/packages (no os/exec, no syscall exec in this package's files),
+// and boundary_test.go (no file here but packages.go reaches the install
+// command, and the reporting commands never call the engine's runner).
 func TestReadOnlyCommandsWriteNothing(t *testing.T) {
 	w := newWorld(t)
 	repo := t.TempDir()
