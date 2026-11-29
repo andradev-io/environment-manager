@@ -60,6 +60,7 @@ func newSecretsHarness(t *testing.T, kind shell.Kind, stdoutTTY bool, provider s
 	}
 	h := &harness{t: t, store: store}
 	h.app = New(Options{
+		Checker:          missingChecker(),
 		Store:            store,
 		Shell:            kind,
 		Lookup:           shell.MapLookup(map[string]string{}),
@@ -104,12 +105,19 @@ func TestReferencesShownAsReferences(t *testing.T) {
 	}
 }
 
-func TestEditingAReferenceIsRefused(t *testing.T) {
+// Phase 2 changed this: e on a reference opens the reference form, prefilled
+// (it was refused in phase 1).
+func TestEditingAReferenceOpensTheForm(t *testing.T) {
 	h := newSecretsHarness(t, shell.Bash, false, &tuiProvider{})
 	h.keys("l", "e") // API_KEY is first
-	msg, isErr := h.status()
-	if !isErr || !strings.Contains(msg, "envmgr secrets ref dev API_KEY <path>") || h.screen().mode != modeNormal {
-		t.Fatalf("status %q err=%v mode=%v", msg, isErr, h.screen().mode)
+	s := h.screen()
+	if s.mode != modeRefForm || s.refVar.Value() != "API_KEY" || s.refPath.Value() != "work/api" || s.refField.Value() != "" {
+		t.Fatalf("mode %v var %q path %q field %q", s.mode, s.refVar.Value(), s.refPath.Value(), s.refField.Value())
+	}
+	h.keys("esc")
+	h.keys("j", "e") // DB_USER: field username
+	if s.mode != modeRefForm || s.refPath.Value() != "work/db" || s.refField.Value() != "username" {
+		t.Fatalf("mode %v path %q field %q", s.mode, s.refPath.Value(), s.refField.Value())
 	}
 }
 

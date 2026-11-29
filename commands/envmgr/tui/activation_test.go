@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,6 +77,88 @@ func TestCtrlCDuringActivationPrintsNothingAndStopsGopass(t *testing.T) {
 		t.Fatal("fake secret on stderr")
 	}
 	waitUntilGone(t, grandchild, 10*time.Second)
+}
+
+// TestCtrlCDuringASecretsTestPrintsNothingAndStopsGopass: tab opens the
+// Secrets tab (status and listing from the fake gopass), t tests the
+// reference, whose read never answers; ctrl+c quits. stdout stays empty and
+// the command returns only after gopass and the process it started are gone.
+func TestCtrlCDuringASecretsTestPrintsNothingAndStopsGopass(t *testing.T) {
+	st := setup(t)
+	fake, err := resolvetest.Build(t.TempDir()) // before PATH changes
+	if err != nil {
+		t.Fatal(err)
+	}
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	useHangingGopass(t, fake, "work/api", pidFile)
+	ref := profile.SecretRef{Provider: profile.ProviderGopass, Path: "work/api"}
+	if err := st.Save(profile.Profile{Name: "dev", Vars: map[string]string{}, Secrets: map[string]profile.SecretRef{"API_KEY": ref}}); err != nil {
+		t.Fatal(err)
+	}
+
+	in, keys := io.Pipe()
+	defer keys.Close()
+	root := &cobra.Command{Use: "envmgr"}
+	CreateCommand(&context.EnvContext{}, root)
+	var out, errb bytes.Buffer
+	root.SetIn(in)
+	root.SetOut(&out)
+	root.SetErr(&lockedWriter{w: &errb})
+	root.SetArgs([]string{"tui", "--shell", "bash"})
+	ctx, cancel := stdcontext.WithTimeout(stdcontext.Background(), 60*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- root.ExecuteContext(ctx) }()
+
+	if _, err := keys.Write([]byte("\t")); err != nil {
+		t.Fatal(err)
+	}
+	// t is refused until the check finished; press it until the read runs.
+	grandchild := 0
+	deadline := time.Now().Add(20 * time.Second)
+	for grandchild == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the test read never started")
+		}
+		if _, err := keys.Write([]byte("t")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(300 * time.Millisecond)
+		if _, err := os.Stat(pidFile); err == nil {
+			grandchild = waitForPID(t, pidFile)
+		}
+	}
+	if _, err := keys.Write([]byte{0x03}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("err %v", err)
+		}
+	case <-time.After(15 * time.Second):
+		t.Fatal("envmgr tui did not end after ctrl+c")
+	}
+	if el := time.Since(start); el > 6*time.Second {
+		t.Fatalf("ending took %s", el)
+	}
+	if out.Len() != 0 {
+		t.Fatalf("stdout %q", out.String())
+	}
+	waitUntilGone(t, grandchild, 10*time.Second)
+}
+
+// lockedWriter serialises writes (the renderer writes from its goroutine).
+type lockedWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 // useHangingGopass points PATH at the fake gopass and scripts it so that

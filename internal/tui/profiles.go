@@ -29,6 +29,12 @@ const (
 	modeEditHost   // hosts entry form (ip, names, comment)
 	modeScope      // activate dialog: environment / hosts / both
 	modeActivating // reading secrets / config-server variables (async, esc cancels)
+
+	modeRefForm            // secret reference form (variable, path, field)
+	modeRefPicker          // path picker (gopass ls --flat)
+	modeRefChecking        // checking the form's path against the listing (async)
+	modeRefConfirmUnlisted // "this path is not in gopass; save it anyway?"
+	modeRefConfirmReplace  // "API_KEY has a stored value; replace it?"
 )
 
 type pane int
@@ -79,6 +85,12 @@ type profilesScreen struct {
 	hostField   int    // focused field of the hosts entry form
 	hostOrig    string // IP of the entry being edited ("" = new entry)
 
+	refVar       textinput.Model
+	refPath      textinput.Model
+	refField     textinput.Model
+	pickerFilter textinput.Model
+	ref          refForm
+
 	notice notice
 
 	act *activation // the running activation (modeActivating), else nil
@@ -97,11 +109,22 @@ func newProfilesScreen(e *env) *profilesScreen {
 	s.hostIP = st.newInput("ip: ", 64)
 	s.hostNames = st.newInput("hostnames: ", 0)
 	s.hostComment = st.newInput("comment: ", hostCommentMax)
+	s.refVar = st.newInput("variable: ", 128)
+	s.refPath = st.newInput("gopass path: ", 1024)
+	s.refField = st.newInput("field (empty = password, first line): ", 256)
+	s.pickerFilter = st.newInput("filter: ", 256)
 	s.reload("")
 	return s
 }
 
 func (s *profilesScreen) Title() string { return "Profiles" }
+
+// OnShow implements Shower: the profiles are read again when the tab is
+// shown.
+func (s *profilesScreen) OnShow() tea.Cmd {
+	s.reload("")
+	return nil
+}
 
 func (s *profilesScreen) Capturing() bool { return s.mode != modeNormal }
 
@@ -233,6 +256,10 @@ func (s *profilesScreen) Update(msg tea.Msg) (Screen, tea.Cmd) {
 		return s, s.finishActivation(msg)
 	case activationTickMsg:
 		return s, s.updateActivationTick(msg)
+	case refListedMsg:
+		return s, s.finishRefListed(msg)
+	case refPathsMsg:
+		return s, s.finishPaths(msg)
 	}
 	km, ok := msg.(tea.KeyMsg)
 	if !ok {
@@ -241,6 +268,16 @@ func (s *profilesScreen) Update(msg tea.Msg) (Screen, tea.Cmd) {
 	switch s.mode {
 	case modeActivating:
 		return s, s.updateActivating(km)
+	case modeRefForm:
+		return s, s.updateRefForm(km)
+	case modeRefPicker:
+		return s, s.updatePicker(km)
+	case modeRefChecking:
+		return s, s.updateRefChecking(km)
+	case modeRefConfirmUnlisted:
+		return s, s.updateRefConfirmUnlisted(km)
+	case modeRefConfirmReplace:
+		return s, s.updateRefConfirmReplace(km)
 	case modeFilter:
 		return s, s.updateFilter(km)
 	case modeNewProfile:
@@ -275,6 +312,11 @@ func (s *profilesScreen) updateInputs(msg tea.Msg) tea.Cmd {
 	case modeEditHost:
 		in := s.hostInputs()[s.hostField]
 		*in, cmd = in.Update(msg)
+	case modeRefForm:
+		in := s.refInputs()[s.ref.focus]
+		*in, cmd = in.Update(msg)
+	case modeRefPicker:
+		s.pickerFilter, cmd = s.pickerFilter.Update(msg)
 	}
 	return cmd
 }
@@ -319,6 +361,12 @@ func (s *profilesScreen) updateNormal(km tea.KeyMsg) tea.Cmd {
 			return nil
 		}
 		s.deleteVar()
+	case "s":
+		if s.section == sectionHosts {
+			s.setStatus("references belong to Variables (tab)", true)
+			return nil
+		}
+		return s.startRefForm()
 	case "D":
 		if s.selected() == "" {
 			s.setStatus("no profile selected", true)
@@ -448,8 +496,7 @@ func (s *profilesScreen) startEdit() tea.Cmd {
 		return nil
 	}
 	if k := s.selectedVar(); s.focus == paneVars && s.isReference(k) {
-		s.setStatus(s.referencePointer(k), true)
-		return nil
+		return s.startRefForm()
 	}
 	s.keyInput.Reset()
 	s.valueInput.Reset()
@@ -537,11 +584,10 @@ func (s *profilesScreen) isReference(key string) bool {
 	return ok
 }
 
-// referencePointer says how to change a reference from the CLI (phase 1: the
-// TUI only shows and deletes references). Short, as the status line is one
-// line.
+// referencePointer says how to change a reference instead of setting a
+// literal over it. Short, as the status line is one line.
 func (s *profilesScreen) referencePointer(key string) string {
-	return fmt.Sprintf("%s is a reference; use: %s secrets ref %s %s <path>", key, s.env.command, s.current.Name, key)
+	return fmt.Sprintf("%s is a reference; press s to change it, or x to delete it first", key)
 }
 
 // saveVar sets a literal. A reference of the same name (in any case) is
@@ -810,6 +856,16 @@ func (s *profilesScreen) ShortHelp() []Hint {
 		return []Hint{{"e", "environment"}, {"h", "hosts"}, {"b", "both"}, {"esc", "cancel"}}
 	case modeActivating:
 		return []Hint{{"esc", "cancel"}, {"ctrl+c", "quit"}}
+	case modeRefForm:
+		return []Hint{{"enter", "next/save"}, {"tab", "switch field"}, {"ctrl+l", "pick a path"}, {"esc", "cancel"}}
+	case modeRefPicker:
+		return []Hint{{"enter", "pick"}, {"up/down", "move"}, {"type", "filter"}, {"esc", "back"}}
+	case modeRefChecking:
+		return []Hint{{"esc", "back"}, {"ctrl+c", "quit"}}
+	case modeRefConfirmUnlisted:
+		return []Hint{{"y", "save anyway"}, {"n", "back"}}
+	case modeRefConfirmReplace:
+		return []Hint{{"y", "replace"}, {"n", "keep the value"}}
 	}
 	reveal := "reveal"
 	if s.reveal {
@@ -821,9 +877,12 @@ func (s *profilesScreen) ShortHelp() []Hint {
 	}
 	hints := []Hint{
 		{"enter", "activate"}, {"d", "deactivate"}, {"j/k", "move"}, {"h/l", "pane"},
-		{"n", "new"}, edit, del, {"D", "del profile"},
-		{"r", reveal}, {"/", "filter"},
+		{"n", "new"}, edit, del,
 	}
+	if s.section == sectionVars {
+		hints = append(hints, Hint{"s", "secret ref"})
+	}
+	hints = append(hints, Hint{"D", "del profile"}, Hint{"r", reveal}, Hint{"/", "filter"})
 	if s.focus == paneVars {
 		hints = append(hints, Hint{"tab", "vars/hosts"})
 	}
@@ -839,7 +898,8 @@ func (s *profilesScreen) FullHelp() []Hint {
 		{"tab, shift+tab", "with the right pane focused: switch Variables / Hosts"},
 		{"d", "deactivate the active profile (exits, prints shell code)"},
 		{"n", "new profile"},
-		{"e", "edit the selected variable or hosts entry, or add one (Hosts: ip, hostnames, comment)"},
+		{"e", "edit the selected variable or hosts entry, or add one (Hosts: ip, hostnames, comment); on a secret reference it opens the reference form"},
+		{"s", "secret reference: add one, or point the selected variable at a gopass path (variable, path, field; ctrl+l picks a path). envmgr only reads secrets; create them with gopass"},
 		{"x", "delete the selected variable, secret reference or hosts entry"},
 		{"D", "delete the selected profile (asks y/n)"},
 		{"r", "reveal / mask values"},
@@ -889,6 +949,25 @@ func (s *profilesScreen) View(w, h int) string {
 		return s.noticeView(w, h)
 	case modeActivating:
 		return s.activatingView(w, h)
+	case modeRefPicker:
+		return s.pickerView(w, h)
+	case modeRefForm, modeRefChecking, modeRefConfirmUnlisted, modeRefConfirmReplace:
+		var urgent []string
+		bottom, urgent = s.refFormLines(w)
+		bottom = append(bottom, urgent...)
+		if h-len(bottom) < 3 {
+			// Too short for panes: the progress or question first, so it
+			// is never cut, then as much of the form as fits.
+			form := bottom[:len(bottom)-len(urgent)]
+			if len(urgent) > h {
+				urgent = urgent[len(urgent)-h:] // keep the end: "(y/n)"
+			}
+			all := append(append([]string{}, urgent...), form...)
+			for i := range all {
+				all[i] = fit(all[i], w)
+			}
+			return block(all, w, h)
+		}
 	}
 	for i := range bottom {
 		bottom[i] = fit(bottom[i], w)
@@ -1048,18 +1127,23 @@ func (s *profilesScreen) shownValue(k string) string {
 }
 
 func (s *profilesScreen) noticeView(w, h int) string {
-	st := s.env.styles
+	return renderNotice(s.env.styles, s.notice, "c copy the command   esc close", w, h)
+}
+
+// renderNotice draws n in a centred box, or as plain wrapped lines when the
+// box does not fit. The lines must already be escaped.
+func renderNotice(st Styles, n notice, footer string, w, h int) string {
 	iw := w - 4 // border + padding
 	if iw < 10 {
 		iw = w
 	}
-	lines := []string{st.PaneTitle.Render(s.notice.title)}
-	for _, l := range s.notice.lines {
+	lines := []string{st.PaneTitle.Render(n.title)}
+	for _, l := range n.lines {
 		lines = append(lines, wrapLines(l, iw)...)
 	}
-	lines = append(lines, "", st.Dim.Render("c copy the command   esc close"))
+	lines = append(lines, "", st.Dim.Render(footer))
 	box := st.Notice.Width(iw + 2).Render(strings.Join(lines, "\n"))
-	if lipgloss.Height(box) > h {
+	if lipgloss.Height(box) > h || lipgloss.Width(box) > w {
 		return block(lines, w, h)
 	}
 	return lipgloss.Place(w, h, lipgloss.Center, lipgloss.Center, box)

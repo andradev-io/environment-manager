@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -333,6 +332,7 @@ func newSourceHarness(t *testing.T, server string, ref bool, lookup KeyLookup, p
 	}
 	h := &harness{t: t, store: store}
 	h.app = New(Options{
+		Checker:   missingChecker(),
 		Store:     store,
 		Shell:     shell.Bash,
 		Lookup:    shell.MapLookup(map[string]string{}),
@@ -372,14 +372,10 @@ func TestHungKeyLookupIsCancelled(t *testing.T) {
 	}
 }
 
-// TestHungKeyLookupIgnoringContextIsCancelled needs work package B: the
-// resolver must honour ctx during the key lookup even when the lookup itself
-// ignores it (configsrc.FindKeyContext and the resolver change). Until then
-// esc only abandons the goroutine and Shutdown times out.
+// TestHungKeyLookupIgnoringContextIsCancelled: the resolver honours ctx
+// during the key lookup even when the lookup itself ignores it (phase 2 WP
+// B: configsrc.AwaitKey in the resolver), so esc ends the work function.
 func TestHungKeyLookupIgnoringContextIsCancelled(t *testing.T) {
-	if os.Getenv("ENVMGR_TEST_WP_B") == "" {
-		t.Skip("needs phase 2 WP B (context-aware key lookup in internal/resolve); set ENVMGR_TEST_WP_B=1 once it is merged")
-	}
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	started := make(chan struct{}, 1)
