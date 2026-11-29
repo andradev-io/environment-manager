@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -286,6 +287,11 @@ func (s *Dotfiles) Prepare(ctx context.Context, env *setup.Env, st setup.Status,
 			return nil, &setup.PersonNeeded{Reason: "another dotfiles repository is registered (" + f.cfg.Dir + "); --dotfiles " + s.requested(f) + " was not used",
 				Leftovers: []setup.Leftover{{Text: "to use the new one, register or clone it yourself", Command: s.equivalent(env, f)}}}
 		}
+		// Section 5, dotfiles table: a done step named with --step offers
+		// pull or change, to a person only.
+		if env.StepExplicit(setup.IDDotfiles) && !env.Unattended && !env.PlanOnly {
+			return s.prepareDone(ctx, env, f, ask)
+		}
 		return nil, nil
 	}
 	if f.source != "" {
@@ -341,22 +347,23 @@ func (s *Dotfiles) prepareGone(ctx context.Context, env *setup.Env, f dotfilesFa
 		}
 		return nil, &setup.PersonNeeded{Reason: "the registered folder " + f.cfg.Dir + " is gone; choose what to do in an attended run"}
 	}
-	var choices []setup.Choice
+	var offers []offer
 	if canClone {
-		choices = append(choices, setup.Choice{Key: "1", Label: "clone it again from " + redact(f.cfg.Source) + " into " + f.cfg.Dir})
+		offers = append(offers, offer{"clone", "clone it again from " + redact(f.cfg.Source) + " into " + f.cfg.Dir})
 	}
-	choices = append(choices, setup.Choice{Key: "2", Label: "use a folder I already have"}, setup.Choice{Key: "s", Label: "skip"})
+	offers = append(offers, offer{"folder", "use a folder I already have"})
+	choices, picked := numbered(offers, "skip")
 	k, err := ask.Choose(ctx, setup.Question{ID: qDotfilesRepair, Text: "The registered dotfiles folder " + f.cfg.Dir + " is gone."}, choices)
 	if err != nil {
 		return nil, err
 	}
-	switch k {
-	case "1":
+	switch picked[k] {
+	case "clone":
 		if kd, note, _ := inspectDest(f.cfg.Dir, f.cfg.Source); kd != destFree {
 			return nil, &setup.PersonNeeded{Reason: f.cfg.Dir + " is in the way (" + note + ")"}
 		}
 		return s.op(env, opClone, f.cfg.Source, f.cfg.Dir, false).replacing(f.cfg.Dir), nil
-	case "2":
+	case "folder":
 		dir, err := s.askFolder(ctx, env, ask)
 		if err != nil {
 			return nil, err
@@ -366,56 +373,46 @@ func (s *Dotfiles) prepareGone(ctx context.Context, env *setup.Env, f dotfilesFa
 	return nil, setup.ErrSkip
 }
 
+// offer is one numbered menu entry: id says what it does.
+type offer struct{ id, label string }
+
+// numbered gives the offered entries the keys 1, 2, ... in order, whatever is
+// left out, then "s" with skipLabel. picked maps a key back to its offer id.
+func numbered(offers []offer, skipLabel string) (choices []setup.Choice, picked map[string]string) {
+	picked = map[string]string{}
+	for i, o := range offers {
+		key := strconv.Itoa(i + 1)
+		choices = append(choices, setup.Choice{Key: key, Label: o.label})
+		picked[key] = o.id
+	}
+	return append(choices, setup.Choice{Key: "s", Label: skipLabel}), picked
+}
+
 // prepareAsk: attended, nothing registered, nothing requested.
 func (s *Dotfiles) prepareAsk(ctx context.Context, env *setup.Env, f dotfilesFacts, ask setup.Asker) (setup.Operation, error) {
-	var choices []setup.Choice
+	var offers []offer
 	if f.destErr == nil && f.destKind == destFound {
-		choices = append(choices, setup.Choice{Key: "1", Label: "register the checkout at " + f.dest})
+		offers = append(offers, offer{"found", "register the checkout at " + f.dest})
 	}
 	if f.gitBlocked == "" {
-		choices = append(choices, setup.Choice{Key: "2", Label: "clone a repository"})
+		offers = append(offers, offer{"clone", "clone a repository"})
 	}
-	choices = append(choices, setup.Choice{Key: "3", Label: "use a folder I already have"}, setup.Choice{Key: "s", Label: "skip"})
+	offers = append(offers, offer{"folder", "use a folder I already have"})
+	choices, picked := numbered(offers, "skip")
 	k, err := ask.Choose(ctx, setup.Question{ID: qDotfilesAction, Text: "No dotfiles repository is registered."}, choices)
 	if err != nil {
 		return nil, err
 	}
-	switch k {
-	case "1":
+	switch picked[k] {
+	case "found":
 		return s.op(env, opRegister, "", f.dest, false), nil
-	case "2":
-		src, err := ask.Input(ctx, setup.Question{ID: AnswerDotfilesSource, Text: "Repository URL"}, "", func(v string) error {
-			if fi, err := os.Stat(expandHome(v, env.Home)); err == nil && fi.IsDir() {
-				return errors.New("that is a folder on this machine: choose \"use a folder I already have\" for it")
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
+	case "clone":
 		def := ""
 		if f.destErr == nil {
 			def = f.dest
 		}
-		if d, ok := answer(env, AnswerDotfilesDir); ok {
-			def = absPath(expandHome(d, env.Home))
-		}
-		dest, err := ask.Input(ctx, setup.Question{ID: AnswerDotfilesDir, Text: "Folder"}, def, func(v string) error {
-			p := absPath(expandHome(v, env.Home))
-			if k, note, _ := inspectDest(p, src); k != destFree && k != destMatch {
-				return fmt.Errorf("%s is %s: choose another folder, or remove it yourself (envmgr never deletes it)", p, note)
-			}
-			return nil
-		})
-		if err != nil {
-			return nil, err
-		}
-		dest = absPath(expandHome(dest, env.Home))
-		if k, _, _ := inspectDest(dest, src); k == destMatch {
-			return s.op(env, opRegister, "", dest, false), nil
-		}
-		return s.op(env, opClone, src, dest, false), nil
-	case "3":
+		return s.askClone(ctx, env, ask, def)
+	case "folder":
 		dir, err := s.askFolder(ctx, env, ask)
 		if err != nil {
 			return nil, err
@@ -423,6 +420,82 @@ func (s *Dotfiles) prepareAsk(ctx context.Context, env *setup.Env, f dotfilesFac
 		return s.op(env, opRegister, "", dir, false), nil
 	}
 	return nil, setup.ErrSkip
+}
+
+// askClone asks for a repository URL and a free folder (def is the default
+// folder; --dotfiles-dir overrides it) and returns the clone, or the register
+// of a finished clone of it already there.
+func (s *Dotfiles) askClone(ctx context.Context, env *setup.Env, ask setup.Asker, def string) (*dotfilesOp, error) {
+	src, err := ask.Input(ctx, setup.Question{ID: AnswerDotfilesSource, Text: "Repository URL"}, "", func(v string) error {
+		if fi, err := os.Stat(expandHome(v, env.Home)); err == nil && fi.IsDir() {
+			return errors.New("that is a folder on this machine: choose \"use a folder I already have\" for it")
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	if d, ok := answer(env, AnswerDotfilesDir); ok {
+		def = absPath(expandHome(d, env.Home))
+	}
+	dest, err := ask.Input(ctx, setup.Question{ID: AnswerDotfilesDir, Text: "Folder"}, def, func(v string) error {
+		p := absPath(expandHome(v, env.Home))
+		if k, note, _ := inspectDest(p, src); k != destFree && k != destMatch {
+			return fmt.Errorf("%s is %s: choose another folder, or remove it yourself (envmgr never deletes it)", p, note)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	dest = absPath(expandHome(dest, env.Home))
+	if k, _, _ := inspectDest(dest, src); k == destMatch {
+		return s.op(env, opRegister, "", dest, false), nil
+	}
+	return s.op(env, opClone, src, dest, false), nil
+}
+
+// prepareDone: attended --step dotfiles while a repository is registered and
+// loads (section 5, dotfiles table: "--step: pull or change"). Nothing is
+// done without the preview and a person's yes; "keep it" is already done.
+func (s *Dotfiles) prepareDone(ctx context.Context, env *setup.Env, f dotfilesFacts, ask setup.Asker) (setup.Operation, error) {
+	var offers []offer
+	if f.gitBlocked == "" {
+		offers = append(offers, offer{"pull", "pull new commits into " + f.cfg.Dir + " (git pull --ff-only)"}, offer{"clone", "clone another repository and use it instead"})
+	}
+	offers = append(offers, offer{"folder", "register another folder instead"})
+	choices, picked := numbered(offers, "keep it as it is")
+	k, err := ask.Choose(ctx, setup.Question{ID: qDotfilesDone, Text: "Your dotfiles repository is " + f.cfg.Dir + "."}, choices)
+	if err != nil {
+		return nil, err
+	}
+	switch picked[k] {
+	case "pull":
+		return s.op(env, opPull, f.cfg.Source, f.cfg.Dir, false).changing(f.cfg.Dir), nil
+	case "clone":
+		def := ""
+		if f.destErr == nil && f.destKind == destFree {
+			def = f.dest
+		}
+		op, err := s.askClone(ctx, env, ask, def)
+		if err != nil {
+			return nil, err
+		}
+		if op.kind == opRegister && samePath(op.dir, f.cfg.Dir) {
+			return nil, nil // that is the registered one
+		}
+		return op.changing(f.cfg.Dir), nil
+	case "folder":
+		dir, err := s.askFolder(ctx, env, ask)
+		if err != nil {
+			return nil, err
+		}
+		if samePath(dir, f.cfg.Dir) {
+			return nil, nil // that is the registered one
+		}
+		return s.op(env, opRegister, "", dir, false).changing(f.cfg.Dir), nil
+	}
+	return nil, nil // kept: already done
 }
 
 func (s *Dotfiles) askFolder(ctx context.Context, env *setup.Env, ask setup.Asker) (string, error) {
@@ -443,11 +516,16 @@ func (s *Dotfiles) askFolder(ctx context.Context, env *setup.Env, ask setup.Aske
 
 func (o *dotfilesOp) replacing(dir string) *dotfilesOp { o.replaces = dir; return o }
 
+// changing: the operation acts on, or replaces, the registered repository
+// dir, which must still be the registered one when it runs.
+func (o *dotfilesOp) changing(dir string) *dotfilesOp { o.changes = dir; return o }
+
 type dotfilesOpKind int
 
 const (
 	opClone dotfilesOpKind = iota
 	opRegister
+	opPull // git pull --ff-only in the registered repository (--step dotfiles only)
 )
 
 func (s *Dotfiles) op(env *setup.Env, kind dotfilesOpKind, source, dir string, fromFlag bool) *dotfilesOp {
@@ -465,6 +543,9 @@ type dotfilesOp struct {
 	// replaces is the registered folder this replaces because it is gone
 	// ("" = nothing is registered).
 	replaces string
+	// changes is the registered folder that this pulls, or replaces while it
+	// is still there (--step dotfiles on a done step); "" = not that case.
+	changes string
 }
 
 // localSource: a clone from this machine (a path or file://) uses no network.
@@ -480,6 +561,17 @@ func localSource(src string) bool {
 
 func (o *dotfilesOp) Preview() []setup.Action {
 	base := append([]string{"envmgr", "dotfiles"}, o.s.d.homeArgs(o.env)...)
+	if o.kind == opPull {
+		return []setup.Action{{
+			Summary: "pull new commits into " + o.dir + " (git runs inside the repository, with its own configuration; links are not changed: envmgr setup --step link updates them)",
+			Command: append(base, "pull"),
+			Runs:    []string{"git", "-C", o.dir, "pull", "--ff-only"},
+			// The remote is the checkout's own; a clone from this machine is
+			// the only case known to use no network.
+			Network:  o.source == "" || !localSource(o.source),
+			Elevated: elevated(o.env),
+		}}
+	}
 	if o.kind == opRegister {
 		return []setup.Action{{
 			Summary:  "register " + o.dir + " as your dotfiles repository",
@@ -499,8 +591,15 @@ func (o *dotfilesOp) Preview() []setup.Action {
 
 func (o *dotfilesOp) Confirmation() setup.Question {
 	text := "Clone and register it?"
-	if o.kind == opRegister {
+	switch {
+	case o.kind == opPull:
+		text = "Pull now?"
+	case o.kind == opRegister && o.changes != "":
+		text = "Register it instead of " + o.changes + "?"
+	case o.kind == opRegister:
 		text = "Register it?"
+	case o.changes != "":
+		text = "Clone it and register it instead of " + o.changes + "?"
 	}
 	return setup.Question{ID: qDotfilesConfirm, Text: text, Unattended: o.fromFlag}
 }
@@ -515,12 +614,19 @@ func (o *dotfilesOp) Run(ctx context.Context, term setup.IO) setup.Result {
 		return setup.Result{Outcome: setup.Failed, Err: fmt.Errorf("dotfiles.json: %w; nothing was changed", err)}
 	}
 	switch {
+	case o.changes != "":
+		if !ok || !samePath(cfg.Dir, o.changes) {
+			return setup.Result{Outcome: setup.Failed, Err: errors.New("the registration changed meanwhile; nothing was changed")}
+		}
 	case !ok && o.replaces != "":
 		return setup.Result{Outcome: setup.Failed, Err: errors.New("the registration changed meanwhile; nothing was changed")}
 	case ok && o.replaces == "":
 		return setup.Result{Outcome: setup.Failed, Err: fmt.Errorf("a repository was registered meanwhile (%s); nothing was changed", cfg.Dir)}
 	case ok && (!samePath(cfg.Dir, o.replaces) || exists(o.replaces)):
 		return setup.Result{Outcome: setup.Failed, Err: fmt.Errorf("the registration changed meanwhile (%s); nothing was changed", cfg.Dir)}
+	}
+	if o.kind == opPull {
+		return o.pull(ctx, svc, term)
 	}
 	record := filepath.Join(svc.Store.Dir, "dotfiles.json")
 	if o.kind == opRegister {
@@ -557,6 +663,25 @@ func (o *dotfilesOp) Run(ctx context.Context, term setup.IO) setup.Result {
 	}
 	o.env.NewDotfilesSource = true
 	return setup.Result{Outcome: setup.Done, Changed: []string{o.dir, record}}
+}
+
+// pull runs git pull --ff-only in the registered repository (checked by Run).
+func (o *dotfilesOp) pull(ctx context.Context, svc dotfiles.Service, term setup.IO) setup.Result {
+	if fi, err := os.Stat(o.dir); err != nil || !fi.IsDir() {
+		return setup.Result{Outcome: setup.Failed, Err: fmt.Errorf("%s is gone; nothing was pulled", o.dir)}
+	}
+	opt := dotfiles.GitOptions{Env: o.env.Environ, NoPrompt: term.Unattended}
+	if term.In != nil {
+		opt.Stdin = term.In
+	}
+	if _, err := svc.Pull(ctx, o.dir, term.Err, opt); err != nil {
+		err = redactErr(err, o.source)
+		if ctx.Err() != nil {
+			return setup.Result{Outcome: setup.Interrupted, Err: err}
+		}
+		return setup.Result{Outcome: setup.Failed, Err: err}
+	}
+	return setup.Result{Outcome: setup.Done, Changed: []string{o.dir}}
 }
 
 func exists(p string) bool {

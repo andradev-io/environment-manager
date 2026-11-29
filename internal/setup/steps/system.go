@@ -12,6 +12,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/andradev-io/environment-manager/internal/setup"
 )
 
 // Time limits of the read-only queries Detect runs.
@@ -118,37 +120,93 @@ func probeSymlinks() (bool, error) {
 	return true, nil
 }
 
+// errNotCheckedAsAdmin: a program was not run because this elevated process
+// was not allowed to run programs (setup.Env.ProgramsNotAllowed).
+var errNotCheckedAsAdmin = errors.New("not checked as administrator")
+
+// powerShell is the system's own Windows PowerShell (System32), "" when this
+// is not Windows. Only administrators can write there, but what it loads at
+// start is chosen by its environment and its module path: see
+// executionPolicy.
+func (s *system) powerShell() string {
+	dir := s.systemDir()
+	if dir == "" {
+		return ""
+	}
+	return filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
+}
+
+// executionPolicy is the Windows PowerShell policy probe of a step: no
+// program runs when this elevated process may not run programs (it is
+// declared in Programs, so the runner's question names it).
+func (d *deps) executionPolicy(ctx context.Context, env *setup.Env) (string, error) {
+	if env.ProgramsNotAllowed {
+		return "", errNotCheckedAsAdmin
+	}
+	return d.sys.executionPolicy(ctx, env.Environ)
+}
+
 // executionPolicy returns Windows PowerShell's effective execution policy
 // (Get-ExecutionPolicy), read once per run with the system's own
-// powershell.exe, without the variables that would change the answer.
+// powershell.exe: no profile, no prompt, the module path limited to the
+// system's modules, module auto-loading off and the cmdlet's own module
+// imported by its full System32 path, and none of the variables that change
+// the answer or load code into the .NET runtime (policyEnviron).
 func (s *system) executionPolicy(ctx context.Context, environ []string) (string, error) {
 	s.policyOnce.Do(func() {
-		dir := s.systemDir()
-		if dir == "" {
+		ps := s.powerShell()
+		if ps == "" {
 			s.policyErr = errors.New("not Windows")
 			return
 		}
 		if environ == nil {
 			environ = os.Environ()
 		}
-		var env []string
-		for _, kv := range environ {
-			k, _, _ := strings.Cut(kv, "=")
-			if strings.EqualFold(k, "PSExecutionPolicyPreference") || strings.EqualFold(k, "PSModulePath") {
-				continue
-			}
-			env = append(env, kv)
-		}
-		ps := filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe")
+		modules := filepath.Join(s.systemDir(), "WindowsPowerShell", "v1.0", "Modules")
+		security := filepath.Join(modules, "Microsoft.PowerShell.Security")
+		script := "$PSModuleAutoLoadingPreference = 'None'; " +
+			"Import-Module -Name '" + strings.ReplaceAll(security, "'", "''") + "' -ErrorAction Stop; " +
+			`Microsoft.PowerShell.Security\Get-ExecutionPolicy`
 		qctx, cancel := context.WithTimeout(ctx, queryTimeout)
 		defer cancel()
-		out, err := s.output(qctx, []string{ps, "-NoProfile", "-NonInteractive", "-Command", "Get-ExecutionPolicy"}, env)
+		out, err := s.output(qctx, []string{ps, "-NoProfile", "-NonInteractive", "-Command", script}, policyEnviron(environ, modules))
 		s.policy, s.policyErr = strings.TrimSpace(out), err
 		if err == nil && s.policy == "" {
 			s.policyErr = errors.New("no answer")
 		}
 	})
 	return s.policy, s.policyErr
+}
+
+// policyEnviron is environ for the policy probe: without the variables that
+// change the policy answer (PSExecutionPolicyPreference), choose modules
+// (PSModulePath, set to the system's modules only; PSModuleAnalysisCachePath)
+// or load code into the .NET runtime (profilers: COR_*, CORECLR_*; runtime
+// settings and startup hooks: COMPLUS_*, DOTNET_*).
+func policyEnviron(environ []string, modules string) []string {
+	env := make([]string, 0, len(environ)+1)
+	for _, kv := range environ {
+		k, _, _ := strings.Cut(kv, "=")
+		if unsafeForPowerShell(k) {
+			continue
+		}
+		env = append(env, kv)
+	}
+	return append(env, "PSModulePath="+modules)
+}
+
+func unsafeForPowerShell(name string) bool {
+	u := strings.ToUpper(name)
+	switch u {
+	case "PSMODULEPATH", "PSEXECUTIONPOLICYPREFERENCE", "PSMODULEANALYSISCACHEPATH":
+		return true
+	}
+	for _, p := range []string{"COR_", "CORECLR_", "COMPLUS_", "DOTNET_"} {
+		if strings.HasPrefix(u, p) {
+			return true
+		}
+	}
+	return false
 }
 
 // policyBlocksProfiles reports whether an execution policy stops Windows

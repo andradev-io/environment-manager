@@ -26,8 +26,14 @@ func (c *Check) ID() setup.ID      { return setup.IDCheck }
 func (c *Check) Title() string     { return "Check this machine" }
 func (c *Check) After() []setup.ID { return nil }
 
-// Programs: git --version runs from PATH.
-func (c *Check) Programs() []string { return []string{"git"} }
+// Programs: git --version runs from PATH; on Windows the system's
+// powershell.exe reads the execution policy.
+func (c *Check) Programs() []string {
+	if ps := c.d.sys.powerShell(); ps != "" {
+		return []string{"git", ps}
+	}
+	return []string{"git"}
+}
 
 func (c *Check) Detect(ctx context.Context, env *setup.Env) (setup.Status, error) {
 	m := env.Machine
@@ -239,7 +245,10 @@ func (c *Check) policyFinding(ctx context.Context, env *setup.Env) (setup.Findin
 	if !hasShellVariant(env.Machine, shell.PowerShell, "windows-powershell") {
 		return setup.Finding{}, false
 	}
-	p, err := c.d.sys.executionPolicy(ctx, env.Environ)
+	p, err := c.d.executionPolicy(ctx, env)
+	if errors.Is(err, errNotCheckedAsAdmin) {
+		return setup.Finding{State: setup.StateUnknown, Item: "policy", Detail: "Windows PowerShell execution policy unknown: not checked as administrator"}, true
+	}
 	if err != nil {
 		return setup.Finding{State: setup.StateUnknown, Item: "policy", Detail: "Windows PowerShell execution policy: unknown (" + err.Error() + ")"}, true
 	}

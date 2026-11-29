@@ -98,8 +98,9 @@ func TestCheckExecutionPolicy(t *testing.T) {
 	if len(got) == 0 || !strings.HasSuffix(strings.ToLower(got[0]), `powershell.exe`) || !strings.HasPrefix(got[0], `C:\Windows\System32`) {
 		t.Errorf("argv %v", got)
 	}
+	// PSModulePath is replaced by the system's module folder (TestPowerShellProbeEnvironment).
 	for _, kv := range gotEnv {
-		if strings.HasPrefix(kv, "PSExecutionPolicyPreference=") || strings.HasPrefix(kv, "PSModulePath=") {
+		if strings.HasPrefix(kv, "PSExecutionPolicyPreference=") || kv == "PSModulePath=x" {
 			t.Errorf("passed %s", kv)
 		}
 	}

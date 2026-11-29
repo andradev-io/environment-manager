@@ -83,7 +83,7 @@ func TestDotfilesRegisteredFolderGoneIsPartial(t *testing.T) {
 	}
 	// Attended: register another folder instead.
 	repo := f.localRepo("repo")
-	ask := &scripted{t: t, choose: map[string]string{qDotfilesRepair: "2"}, input: map[string]string{AnswerDotfilesSource: repo}}
+	ask := &scripted{t: t, choose: map[string]string{qDotfilesRepair: "label:use a folder"}, input: map[string]string{AnswerDotfilesSource: repo}}
 	op, err := prepare(t, f.step(setup.IDDotfiles), env, st, ask)
 	if err != nil || op == nil {
 		t.Fatalf("%v %v", op, err)
@@ -324,7 +324,7 @@ func TestDotfilesAttendedRefusesBadDestination(t *testing.T) {
 	f.write("notes.txt", "x")
 	env := f.newEnv(nil)
 	st := f.detect(setup.IDDotfiles, env)
-	ask := &scripted{t: t, choose: map[string]string{qDotfilesAction: "2"},
+	ask := &scripted{t: t, choose: map[string]string{qDotfilesAction: "label:clone a repository"},
 		input: map[string]string{AnswerDotfilesSource: "https://example.invalid/x.git", AnswerDotfilesDir: f.home}}
 	if _, err := prepare(t, f.step(setup.IDDotfiles), env, st, ask); err == nil || !strings.Contains(err.Error(), "never deletes") {
 		t.Errorf("home as destination: %v", err)
@@ -342,7 +342,7 @@ func TestDotfilesFolderTypedAsURL(t *testing.T) {
 	repo := f.localRepo("repo")
 	env := f.newEnv(nil)
 	st := f.detect(setup.IDDotfiles, env)
-	ask := &scripted{t: t, choose: map[string]string{qDotfilesAction: "2"}, input: map[string]string{AnswerDotfilesSource: repo}}
+	ask := &scripted{t: t, choose: map[string]string{qDotfilesAction: "label:clone a repository"}, input: map[string]string{AnswerDotfilesSource: repo}}
 	if _, err := prepare(t, f.step(setup.IDDotfiles), env, st, ask); err == nil || !strings.Contains(err.Error(), "folder") {
 		t.Errorf("%v", err)
 	}
@@ -356,7 +356,7 @@ func TestDotfilesFoundCheckoutOffered(t *testing.T) {
 	env := f.newEnv(nil)
 	st := f.detect(setup.IDDotfiles, env)
 	wantState(t, st, setup.StatePartial)
-	ask := &scripted{t: t, choose: map[string]string{qDotfilesAction: "1"}}
+	ask := &scripted{t: t, choose: map[string]string{qDotfilesAction: "label:register the checkout"}}
 	op, err := prepare(t, f.step(setup.IDDotfiles), env, st, ask)
 	if err != nil || op == nil {
 		t.Fatalf("%v %v", op, err)

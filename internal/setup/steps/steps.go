@@ -58,6 +58,7 @@ const (
 	qDotfilesAction  = "dotfiles.action"  // menu: clone, use a folder, skip
 	qDotfilesRepair  = "dotfiles.repair"  // menu: registered folder gone, or an unregistered checkout found
 	qDotfilesConfirm = "dotfiles.confirm" // confirmation; --yes answers it when --dotfiles was given
+	qDotfilesDone    = "dotfiles.done"    // menu: --step dotfiles on a registered repository (pull or change)
 	qLinkConfirm     = "link.confirm"     // confirmation; --yes answers it when --link/--copy was given and nothing is backed up
 	qHookInRepo      = "hook.inrepo"      // menu: a profile file lies inside the dotfiles repository
 	qHookPolicy      = "hook.policy"      // confirmation: Windows PowerShell 5.1 policy blocks profile scripts
@@ -245,10 +246,16 @@ func homeShort(p, home string) string {
 	return "~" + string(filepath.Separator) + rel
 }
 
-// skipf is a setup.ErrSkip with a reason the summary shows.
+// skipf is a setup.ErrSkip with a reason the summary shows. Its text is the
+// reason alone: the runner already prints the word "skipped" before it.
 func skipf(format string, a ...any) error {
-	return fmt.Errorf("%w: "+format, append([]any{setup.ErrSkip}, a...)...)
+	return &skipError{reason: fmt.Sprintf(format, a...)}
 }
+
+type skipError struct{ reason string }
+
+func (e *skipError) Error() string { return e.reason }
+func (e *skipError) Unwrap() error { return setup.ErrSkip }
 
 // elevated: everything this process does runs with administrator or root
 // rights, so every action is marked.
