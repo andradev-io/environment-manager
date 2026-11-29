@@ -42,11 +42,15 @@ func (p *fakePM) Query(ctx gocontext.Context, s proc.Spec, _ time.Duration) (pro
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.record(s)
-	if strings.HasSuffix(s.Path, "/brew") && len(s.Args) == 4 && s.Args[0] == "list" {
-		if p.installed[s.Args[3]] {
-			return proc.Result{Stdout: []byte(s.Args[3] + " 1.0\n")}, nil
+	// brew list --formula -1: every installed formula.
+	if strings.HasSuffix(s.Path, "/brew") && len(s.Args) == 3 && s.Args[0] == "list" && s.Args[1] == "--formula" {
+		out := ""
+		for name, ok := range p.installed {
+			if ok {
+				out += name + "\n"
+			}
 		}
-		return proc.Result{ExitCode: 1}, nil
+		return proc.Result{Stdout: []byte(out)}, nil
 	}
 	p.t.Errorf("unexpected query %v", p.programs[len(p.programs)-1])
 	return proc.Result{}, errors.New("unexpected query")

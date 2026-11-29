@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -98,9 +99,55 @@ func (f *fakeMachine) Query(ctx context.Context, s proc.Spec, limit time.Duratio
 		}
 		return no, nil
 	}
+	// stderr writes text to the query's standard error, as the tool would.
+	stderr := func(text string) {
+		if s.Stderr != nil {
+			_, _ = s.Stderr.Write([]byte(text))
+		}
+	}
+	// listing answers a query that lists every installed name of m (pacman
+	// -Qq, brew list, flatpak list): the ids this machine has for m. The
+	// event names each id the listing reports on, as a per-id query did.
+	listing := func(m pkgid.Manager) (proc.Result, error) {
+		ids := map[string]bool{}
+		for _, set := range []map[string]bool{f.installed, f.noEffect} {
+			for k := range set {
+				ids[k] = true
+			}
+		}
+		for k := range f.presentAfter {
+			ids[k] = true
+		}
+		for k := range f.queryErr {
+			ids[k] = true
+		}
+		var keys []string
+		for k := range ids {
+			if strings.HasPrefix(k, string(m)+":") {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+		out := "base-tool\n"
+		for _, k := range keys {
+			id := strings.TrimPrefix(k, string(m)+":")
+			f.log("query %s %s", m, id)
+			if err := f.queryErr[k]; err != nil {
+				return proc.Result{}, err
+			}
+			if f.has(m, id) {
+				out += id + "\n"
+			}
+		}
+		return res(0, out), nil
+	}
 	switch {
 	case s.Path == manager.DpkgQueryPath:
-		return answer(pkgid.Apt, last, res(0, last+" installed\n"), res(1, ""))
+		r, err := answer(pkgid.Apt, last, res(0, last+" installed\n"), res(1, ""))
+		if err == nil && r.ExitCode == 1 {
+			stderr("dpkg-query: no packages found matching " + last + "\n")
+		}
+		return r, err
 	case s.Path == manager.AptCachePath:
 		f.log("preflight apt %s", last)
 		if f.lists && f.known[key(pkgid.Apt, last)] {
@@ -115,25 +162,28 @@ func (f *fakeMachine) Query(ctx context.Context, s proc.Spec, limit time.Duratio
 			return res(0, last+"\n"), nil
 		}
 		return res(0, ""), nil
-	case s.Path == manager.PacmanPath && args[0] == "-Q":
-		return answer(pkgid.Pacman, last, res(0, last+" 1.0\n"), res(1, ""))
+	case s.Path == manager.PacmanPath && args[0] == "-Qq":
+		return listing(pkgid.Pacman)
 	case s.Path == manager.PacmanPath && args[0] == "-Si":
 		f.log("preflight pacman %s", last)
 		if f.known[key(pkgid.Pacman, last)] {
 			return res(0, "Repository : extra\nName : "+last+"\n"), nil
 		}
+		stderr("error: package '" + last + "' was not found\n")
 		return res(1, ""), nil
 	case strings.HasSuffix(s.Path, "/brew") && args[0] == "list":
 		m := pkgid.Brew
 		if args[1] == "--cask" {
 			m = pkgid.BrewCask
 		}
-		return answer(m, last, res(0, last+" 1.0\n"), res(1, ""))
-	case strings.HasSuffix(s.Path, "/flatpak"):
-		return answer(pkgid.Flatpak, last, res(0, "ID: "+last+"\n"), res(1, ""))
+		return listing(m)
+	case strings.HasSuffix(s.Path, "/flatpak") && args[0] == "list":
+		return listing(pkgid.Flatpak)
 	case strings.HasSuffix(s.Path, `\winget.exe`) && args[0] == "list":
 		id := args[2]
 		return answer(pkgid.Winget, id, res(0, "Name Id Version\nX "+id+" 1.0\n"), res(int(int32(-1978335212)), ""))
+	case s.Path == `C:\ProgramData\chocolatey\bin\choco.exe` && args[0] == "--version":
+		return res(0, "2.2.2\n"), nil
 	case s.Path == `C:\ProgramData\chocolatey\bin\choco.exe` && args[0] == "list":
 		id := args[1]
 		if f.has(pkgid.Choco, id) {

@@ -76,11 +76,15 @@ func (p *fakePM) Query(ctx context.Context, s proc.Spec, limit time.Duration) (p
 	}
 	a := s.Args
 	switch {
-	case strings.HasSuffix(s.Path, "/brew") && len(a) == 4 && a[0] == "list":
-		if p.installed["brew:"+a[3]] {
-			return proc.Result{Stdout: []byte(a[3] + " 1.0\n")}, nil
+	// brew list --formula -1: every installed formula.
+	case strings.HasSuffix(s.Path, "/brew") && len(a) == 3 && a[0] == "list" && a[1] == "--formula":
+		out := ""
+		for k, ok := range p.installed {
+			if id, isBrew := strings.CutPrefix(k, "brew:"); isBrew && ok {
+				out += id + "\n"
+			}
 		}
-		return proc.Result{ExitCode: 1}, nil
+		return proc.Result{Stdout: []byte(out)}, nil
 	case strings.HasSuffix(s.Path, `\winget.exe`) && len(a) > 2 && a[0] == "list":
 		if p.installed["winget:"+a[2]] {
 			return proc.Result{Stdout: []byte("Name Id Version\nX " + a[2] + " 1.0\n")}, nil
