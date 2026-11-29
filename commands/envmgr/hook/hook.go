@@ -4,6 +4,7 @@
 package hook
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
@@ -68,7 +69,8 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return err
 	}
-	out := cmd.OutOrStdout()
+	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	refused := 0
 	for _, p := range paths {
 		cur, exists, err := ihook.ReadFile(p)
 		if err != nil {
@@ -79,6 +81,17 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 			ch = ihook.PlanInstall(p, cur, exists, block)
 		} else {
 			ch = ihook.PlanUninstall(p, cur, exists)
+		}
+		if ch.Refused != nil {
+			// Left alone: report it, go on with the other files, fail at the end.
+			refused++
+			dry := ""
+			if c.dryRun {
+				dry = " (dry run)"
+			}
+			fmt.Fprintf(out, "%s%s: %s\n", refusedState(ch.Refused), dry, p)
+			explainRefusal(errOut, p, kind, ch.Refused, c.install)
+			continue
 		}
 		status := describe(ch, c.install)
 		if c.dryRun {
@@ -93,10 +106,46 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		}
 		fmt.Fprintf(out, "%s: %s\n", status, p)
 	}
-	if c.install && !c.dryRun {
-		fmt.Fprintln(cmd.ErrOrStderr(), "envmgr: open a new shell (or reload its profile) to start following the selection")
+	if c.install && !c.dryRun && refused < len(paths) {
+		fmt.Fprintln(errOut, "envmgr: open a new shell (or reload its profile) to start following the selection")
+	}
+	if refused > 0 {
+		noun := "file"
+		if refused > 1 {
+			noun = "files"
+		}
+		return fmt.Errorf("%d profile %s left unchanged", refused, noun)
 	}
 	return nil
+}
+
+// refusedState is the state word printed for a file left alone.
+func refusedState(err error) string {
+	if errors.Is(err, ihook.ErrUnsupportedEncoding) {
+		return "unsupported encoding"
+	}
+	return "damaged"
+}
+
+// explainRefusal tells the user what to fix in a file left alone.
+func explainRefusal(w io.Writer, path string, kind shell.Kind, err error, install bool) {
+	flag := "--uninstall"
+	if install {
+		flag = "--install"
+	}
+	again := "envmgr hook " + flag + " " + string(kind)
+	if errors.Is(err, ihook.ErrUnsupportedEncoding) {
+		fmt.Fprintf(w, "envmgr: %s: %v.\n", path, err)
+		if install {
+			fmt.Fprintf(w, "envmgr: add this line to it yourself:\n  %s\n", ihook.ManualLine(kind))
+			fmt.Fprintf(w, "envmgr: or save it as UTF-8 and run %q again\n", again)
+		} else {
+			fmt.Fprintf(w, "envmgr: remove the envmgr block from it yourself, or save it as UTF-8 and run %q again\n", again)
+		}
+		return
+	}
+	fmt.Fprintf(w, "envmgr: %s: %v; nothing was written.\n", path, err)
+	fmt.Fprintf(w, "envmgr: fix or delete that line, then run %q again\n", again)
 }
 
 func describe(ch ihook.Change, install bool) string {
@@ -137,6 +186,9 @@ Add it to your shell's profile, or let --install do it:
 running it again only refreshes the block); for PowerShell on Windows both the
 Windows PowerShell 5.1 and the PowerShell 7 profiles. --uninstall removes only
 that block. --dry-run shows what would change. The paths are printed.
+A file is left unchanged, and the command exits with an error, when its
+envmgr block is damaged (a marker without its pair: the line is named) or
+when it is not UTF-8/ANSI text (e.g. UTF-16: the line to add by hand is shown).
 
 cmd has no prompt hook, so it cannot follow the selection automatically.`,
 		Args:          cobra.ExactArgs(1),
