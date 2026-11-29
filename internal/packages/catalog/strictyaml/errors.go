@@ -100,14 +100,48 @@ func sanitize(s string) string {
 	return b.String()
 }
 
+// parserProblems are the messages of the library's parser (parserc.go,
+// yaml_parser_set_parser_error and yaml_parser_set_parser_error_context).
+// The library prints the line of a parser error from its 0-based mark
+// without adding 1 (decode.go, parser.fail adds 1 for scanner errors only),
+// so these are reported one line early. Scanner messages (scannerc.go) are
+// 1-based already. Messages are matched exactly; an unknown one is taken as
+// it is.
+var parserProblems = map[string]bool{
+	"did not find expected ',' or ']'":       true,
+	"did not find expected ',' or '}'":       true,
+	"did not find expected '-' indicator":    true,
+	"did not find expected <document start>": true,
+	"did not find expected <stream-start>":   true,
+	"did not find expected key":              true,
+	"did not find expected node content":     true,
+	"found duplicate %TAG directive":         true,
+	"found duplicate %YAML directive":        true,
+	"found incompatible YAML document":       true,
+	"found undefined tag handle":             true,
+}
+
+// isParserProblem reports whether msg comes from the library's parser:
+// one of parserProblems, or decode.go's "expected <event> event but got
+// <event>" (raised as a parser failure, without the scanner's +1).
+func isParserProblem(msg string) bool {
+	if parserProblems[msg] {
+		return true
+	}
+	return strings.HasPrefix(msg, "expected ") && strings.Contains(msg, " event but got ")
+}
+
 // libraryError turns an error of the YAML library into an *Error: the
-// "yaml: " prefix is dropped, a leading "line N: " becomes Line, and the
-// rest is sanitized.
+// "yaml: " prefix is dropped, a leading "line N: " becomes Line (corrected
+// for parser errors, see parserProblems), and the rest is sanitized.
 func libraryError(err error) error {
 	msg := strings.TrimPrefix(err.Error(), "yaml: ")
 	if rest, ok := strings.CutPrefix(msg, "line "); ok {
 		if num, after, ok := strings.Cut(rest, ": "); ok {
 			if n, convErr := strconv.Atoi(num); convErr == nil && n > 0 {
+				if isParserProblem(after) {
+					n++
+				}
 				return &Error{Line: n, Msg: "invalid YAML: " + sanitize(after)}
 			}
 		}
@@ -119,8 +153,8 @@ func libraryError(err error) error {
 	case strings.HasPrefix(msg, "attempted to go past"):
 		return &Error{Msg: "invalid YAML: " + sanitize(msg)}
 	}
-	// The scanner and parser leave out the line when it is the first one
-	// (their lines count from 0 and 0 is dropped).
+	// The scanner and parser leave out the line when both of its marks are
+	// on the first line (0-based 0, which parser.fail drops).
 	return &Error{Line: 1, Msg: "invalid YAML: " + sanitize(msg)}
 }
 

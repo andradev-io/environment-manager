@@ -75,7 +75,7 @@ func checkInvariants(t *testing.T, data []byte, d *Document) {
 			}
 			src := string(data[n.Offset():n.End()])
 			if n.Quoted() {
-				if len(src) < 2 || src[0] != src[len(src)-1] || (src[0] != '"' && src[0] != '\'') {
+				if len(src) < 2 || src[0] != src[len(src)-1] || (src[0] != '"' && src[0] != '\'') || strings.ContainsAny(src, "\r\n") || n.EndLine() != n.Line() {
 					t.Fatalf("quoted span %q", src)
 				}
 			} else if src != n.Raw() || strings.ContainsAny(src, "\r\n") {

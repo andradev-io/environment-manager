@@ -160,7 +160,7 @@ func TestFileOrderAndLines(t *testing.T) {
 func TestPositions(t *testing.T) {
 	// The BOM and a multi-byte character before the values move byte
 	// offsets but not columns.
-	src := "\ufeffé: x\norigin: {ref: \"hub:ana/work\", ownerId: 123}   \nb: [1,\n  2]\nc: \"q\n  r\"\nd:\n  - z\n"
+	src := "\ufeffé: x\norigin: {ref: \"hub:ana/work\", ownerId: 123}   \nb: [1,\n  2]\nc: {k: 'q',\n  j: r}\nd:\n  - z\n"
 	d := mustParse(t, src)
 	if !d.HasBOM() || d.Lines() != 8 {
 		t.Fatalf("bom %v lines %d", d.HasBOM(), d.Lines())
@@ -188,7 +188,7 @@ func TestPositions(t *testing.T) {
 	if b := r.Get("b"); b.Line() != 3 || b.EndLine() != 4 || src[b.Offset():b.End()] != "[1,\n  2]" {
 		t.Fatalf("b: %d-%d", b.Line(), b.EndLine())
 	}
-	if c := r.Get("c"); c.EndLine() != 6 || src[c.Offset():c.End()] != "\"q\n  r\"" {
+	if c := r.Get("c"); c.EndLine() != 6 || src[c.Offset():c.End()] != "{k: 'q',\n  j: r}" {
 		t.Fatal("c")
 	}
 	if dd := r.Get("d"); dd.Line() != 8 || dd.EndLine() != 8 {
@@ -243,7 +243,6 @@ func TestComments(t *testing.T) {
 		{"a:\n  # head of nothing\nb: 1\n", []int{2}},
 		{"- a\n  # between\n- b\n", []int{2}},
 		{"a: 1\n#\n", []int{2}},
-		{"a: \"x\n  # inside quotes\n  y\"\n", nil},
 		{"? a # k\n: b # v\n", []int{1, 2}},
 		{"a: [x,#tight\n y]\n", []int{1}},
 	}

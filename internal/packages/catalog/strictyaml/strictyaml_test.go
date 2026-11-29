@@ -56,7 +56,7 @@ func TestRejected(t *testing.T) {
 		{"escaped bidi", "a: \"\\u202e\"\n", 1, "text-direction"},
 		{"escaped newline", "a: \"x\\ny\"\n", 1, "line break"},
 		{"escaped tab", "a: \"x\\ty\"\n", 1, "line break or tab"},
-		{"quoted folded empty line", "a: \"x\n\n  y\"\n", 1, "line break"},
+		{"quoted folded empty line", "a: \"x\n\n  y\"\n", 1, "quoted value must fit on one line"},
 		{"escaped control in key", "\"k\\x01\": 1\n", 1, "control character"},
 
 		// Documents.
@@ -71,10 +71,27 @@ func TestRejected(t *testing.T) {
 		{"second empty document", "a: 1\n---\n", 2, "second YAML document"},
 		{"second after end marker", "a: 1\n...\n---\n", 3, "second YAML document"},
 		{"two explicit documents", "---\na: 1\n---\n", 3, "second YAML document"},
-		{"syntax error", "a: b: c\n", 1, "invalid YAML"},
-		{"syntax error in second", "a: 1\n---\n[\n", 0, "invalid YAML"},
-		// The library's own line numbers are approximate (here 2 for line 3).
-		{"bad indentation", "a:\n  b: 1\n c: 2\n", 0, "invalid YAML"},
+		{"syntax error in second", "a: 1\n---\n[\n", 3, "invalid YAML"},
+
+		// Syntax errors of the library: scanner errors (1-based already)
+		// and parser errors (0-based in the library, corrected here). A
+		// parser error names the line where the construct it was reading
+		// starts.
+		{"scanner line 1 (no line from the library)", "a: b: c\n", 1, "mapping values are not allowed"},
+		{"scanner line 2", "a: 1\nb: c: d\n", 2, "mapping values are not allowed"},
+		{"scanner end of stream", "a: 1\nb: \"x\n", 2, "found unexpected end of stream"},
+		{"scanner bad start", "a: 1\nb: @x\n", 2, "cannot start any token"},
+		{"parser line 1 (no line from the library)", "[}\n", 1, "did not find expected node content"},
+		{"parser bad flow list", "x1: y\nc: [}\n", 2, "did not find expected node content"},
+		{"parser unclosed flow list", "x1: y\nc: [a\nd: e\n", 2, "did not find expected ',' or ']'"},
+		{"parser error at the end of the input", "a: 1\nb: [\n", 2, "did not find expected node content"},
+		{"parser bad flow mapping", "x1: y\nc: {a: b]\n", 2, "did not find expected ',' or '}'"},
+		{"parser unclosed flow", "a: 1\nb: [x, y\n", 2, "did not find expected ',' or ']'"},
+		{"parser sequence then mapping", "- a\nb: c\n", 2, "did not find expected '-' indicator"},
+		{"parser bad indentation", "c:\n  b: c\n d: e\n", 3, "did not find expected key"},
+		{"parser bad indentation line 4", "a: 1\nc:\n  b: c\n d: e\n", 4, "did not find expected key"},
+		{"parser dash in flow", "a: 1\nb: [- x]\n", 2, "did not find expected node content"},
+		{"parser stray colon", "a: 1\n: x\n", 2, "did not find expected key"},
 
 		// Size.
 		{"too large", "a: " + strings.Repeat("x", MaxBytesNormal) + "\n", 0, "limit is 262144 bytes"},
@@ -134,6 +151,15 @@ func TestRejected(t *testing.T) {
 		{"literal block in list", "- |\n  x\n", 1, "block text"},
 		{"plain on two lines", "a: one\n  two\n", 1, "fit on one line"},
 		{"plain list item on two lines", "- one\n  two\n", 1, "fit on one line"},
+		{"quoted on two lines", "a: 1\nb: \"x\n  y\"\n", 2, "quoted value must fit on one line"},
+		{"single quoted on two lines", "a: 'x\n  y'\n", 1, "quoted value must fit on one line"},
+		{"quoted escaped line break", "a: \"x\\\n  y\"\n", 1, "quoted value must fit on one line"},
+		{"quoted crlf", "a: \"x\r\n  y\"\r\n", 1, "quoted value must fit on one line"},
+		{"quoted key on two lines", "\"a\n  b\": 1\n", 2, "invalid YAML"}, // the library refuses implicit keys over lines
+		{"explicit quoted key on two lines", "? \"a\n  b\"\n: 1\n", 1, "quoted value must fit on one line"},
+		{"quoted in flow on two lines", "a: [\"x\n  y\"]\n", 1, "quoted value must fit on one line"},
+		{"quoted percent on col 0", "a: \"x\n%y\"\n", 1, "quoted value must fit on one line"},
+		{"quoted hides comments and keys", "version: 1\ndescription: \"Work laptop\n  # this looks like a comment\n  groups:\n    base: [firefox]\n  \"\ngroups:\n  base: [git]\n", 2, `key "description": a quoted value must fit on one line`},
 		{"plain key continues", "a\n b: 1\n", 0, "invalid YAML"},
 
 		// Limits.
@@ -193,7 +219,6 @@ func TestAccepted(t *testing.T) {
 		{"end marker", "a: 1\n...\n"},
 		{"comments", "# head\na: 1 # line\n# foot\n"},
 		{"flow on lines", "a: [x,\n  y]\n"},
-		{"quoted on lines", "a: \"x\n  y\"\n"},
 		{"single quote escape", "a: 'it''s'\n"},
 		{"quotes inside plain", "a: it's \"fine\"\n"},
 		{"hash inside plain", "a: x#y\n"},
@@ -202,7 +227,7 @@ func TestAccepted(t *testing.T) {
 		{"ampersand inside plain", "a: R&D\n"},
 		{"star inside plain", "a: x*y\n"},
 		{"percent inside plain", "a: 100%\n"},
-		{"percent inside quotes on col 0", "a: \"x\n%y\"\n"},
+		{"flow list on lines", "a: [\"x\",\n  'y']\n"},
 		{"empty values", "a:\nb: []\nc: {}\n"},
 		{"explicit key", "? a\n: b\n"},
 		{"explicit key without value at the end", "? A\n "},
