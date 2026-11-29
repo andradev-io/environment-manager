@@ -195,7 +195,10 @@ func run(ctx gocontext.Context, req request, d *deps, stdout, stderr io.Writer) 
 	if pkgStep == nil {
 		pkgStep = &steps.Packages{}
 	}
-	all := append(steps.New(steps.Options{Hook: params, RealHome: d.realHome, Now: d.now, FindKey: d.findKey, SaveKey: d.saveKey}), pkgStep)
+	// The secrets step's gopass install shares the Packages step's service and
+	// engine host (and so its install lock file and its test fakes).
+	all := append(steps.New(steps.Options{Hook: params, RealHome: d.realHome, Now: d.now, FindKey: d.findKey, SaveKey: d.saveKey,
+		GopassInstaller: steps.NewGopassInstaller(pkgStep)}), pkgStep)
 	reg, err := isetup.NewRegistry(all...)
 	if err != nil {
 		return exitcode.New(exitcode.Failed, err)

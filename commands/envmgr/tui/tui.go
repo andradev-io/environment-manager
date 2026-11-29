@@ -12,7 +12,10 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/packages"
+	"github.com/andradev-io/environment-manager/internal/packages/gopassinstall"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/secretcheck"
 	"github.com/andradev-io/environment-manager/internal/shell"
 	tuiapp "github.com/andradev-io/environment-manager/internal/tui"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -38,6 +41,31 @@ func isTerminal(v any) bool {
 // and stderr must be terminals (stdout may be captured by eval).
 func ShouldLaunch() bool {
 	return isTerminal(os.Stdin) && isTerminal(os.Stderr)
+}
+
+// gopassInstaller is the Secrets tab's gopass install (phase 5 plan,
+// section 5): envmgr's own executable run as `secrets install
+// --expect-plan <id>`, planned on the package service the other commands
+// use (this process's environment, cleaned by the service; the envmgr home).
+// Building it starts nothing: Plan runs only when the person asks. nil when
+// envmgr cannot tell its own path (the tab then offers no install). Tests
+// replace it.
+var gopassInstaller = func() secretcheck.Installer {
+	self, err := os.Executable()
+	if err != nil || self == "" {
+		return nil
+	}
+	return gopassinstall.NewInstaller(self, &packages.Service{Environ: os.Environ()}, gopassinstall.Options{})
+}
+
+// secretsInstaller is the tab's installer for terminal: the tab's gopass
+// install runs `envmgr secrets install` on that same terminal, so it is
+// offered only when there is one (nil otherwise).
+func secretsInstaller(terminal *os.File) secretcheck.Installer {
+	if terminal == nil {
+		return nil
+	}
+	return gopassInstaller()
 }
 
 // shutdownTimeout caps how long envmgr waits, after the UI ended, for
@@ -96,6 +124,7 @@ func Run(cmd *cobra.Command, shellName string) error {
 		// "gopass setup" from the Secrets tab writes to this terminal (the
 		// stderr file), never to stdout, which the shell evaluates.
 		o.Terminal, _ = errOut.(*os.File)
+		o.Installer = secretsInstaller(o.Terminal)
 	}
 
 	app := tuiapp.New(o)
