@@ -16,14 +16,18 @@ import (
 // environment is chocoEnv: a fixed list, each value fixed or read from the
 // system (never from an environment variable).
 
-// winDirs are the Windows folders chocoEnv is built from, read from the
+// WinDirs are the Windows folders chocoEnv is built from, read from the
 // system: SystemRoot from GetSystemWindowsDirectory, the program folders
-// from HKLM (only administrators can change them).
-type winDirs struct {
+// from HKLM (only administrators can change them). Host.WinDirs replaces
+// the reading in tests; the values are checked the same way either way.
+type WinDirs struct {
 	SystemRoot      string // C:\Windows
 	ProgramFiles    string // C:\Program Files
 	ProgramFilesX86 string // C:\Program Files (x86); "" on 32-bit Windows
 }
+
+// winDirs is the name the engine uses inside the package.
+type winDirs = WinDirs
 
 // chocoFixed are choco's own fixed folders (the only ones envmgr runs it
 // from; CheckChoco judges them).

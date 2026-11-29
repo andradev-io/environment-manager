@@ -276,6 +276,10 @@ func (w *world) host() *install.Host {
 		Now:        func() time.Time { return time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC) },
 		Files:      fakeProbe{w.r},
 		CheckChoco: func(platform.Probe) error { return nil },
+		// The Windows machine is described, not read: on any OS.
+		WinDirs: func() (install.WinDirs, error) {
+			return install.WinDirs{SystemRoot: `C:\Windows`, ProgramFiles: `C:\Program Files`, ProgramFilesX86: `C:\Program Files (x86)`}, nil
+		},
 		WorkDir: func(bool) (string, func(), error) {
 			n++
 			if win {

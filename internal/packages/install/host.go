@@ -48,14 +48,18 @@ type Host struct {
 	// may change).
 	WorkDir func(elevated bool) (dir string, remove func(), err error)
 
+	// WinDirs gives the Windows system folders choco's environment is built
+	// from (tests that describe a Windows machine from any OS); nil reads them
+	// from the system (GetSystemWindowsDirectory and HKLM; elsewhere there are
+	// none, so choco and its queries are refused). What it returns is checked
+	// like the system's values (plain drive paths), so it cannot widen what
+	// choco gets.
+	WinDirs func() (WinDirs, error)
+
 	// testProven treats every preflight as proven. Unexported: only this
 	// package's own tests can set it (to exercise the apt, dnf and pacman
 	// paths with fakes); release code never does.
 	testProven bool
-	// testWinDirs replaces the system folders choco's environment is built
-	// from (this package's tests, which describe Windows from any OS); nil
-	// reads them from the system.
-	testWinDirs func() (winDirs, error)
 }
 
 // Sudo is how sudo is run. Path "" means there is no usable sudo; Why says
@@ -101,7 +105,7 @@ func (provenDriver) PreflightProven() bool { return true }
 
 func (h *Host) resolve(s *packages.Service) host {
 	out := host{runner: h.Runner, now: h.Now, files: h.Files, checkChoco: h.CheckChoco, sudo: h.Sudo, workDir: h.WorkDir,
-		winDirs: h.testWinDirs, testProven: h.testProven}
+		winDirs: h.WinDirs, testProven: h.testProven}
 	if out.winDirs == nil {
 		out.winDirs = systemWinDirs
 	}
