@@ -1,6 +1,7 @@
 package dotfiles
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -162,8 +163,13 @@ type Options struct {
 	Guard  Guard               // required: every write is checked against it again
 	Save   func(Applied) error // persists the record; Apply calls it before and after each entry
 
+	ctx   context.Context          // Service: once done, no further entry is started (the current one finishes or is undone)
 	fault func(stage string) error // tests: fail (or, with errStop, stop dead) at a stage
 }
+
+// stopped reports whether the context of a Service call is done, so that no
+// further entry may start.
+func (o Options) stopped() bool { return o.ctx != nil && o.ctx.Err() != nil }
 
 // errStop, returned by a test fault, ends Apply at once with no clean-up, as
 // a killed process would.
@@ -197,6 +203,9 @@ func Apply(items []Item, applied *Applied, opt Options) []Action {
 	}
 	acts := make([]Action, 0, len(items))
 	for _, it := range items {
+		if opt.stopped() {
+			break
+		}
 		a := Action{Item: it}
 		switch it.State {
 		case StateSkipped:
@@ -620,6 +629,9 @@ func backupName(dest string, now time.Time) string {
 func Unlink(applied *Applied, restore, force bool, opt Options) []Action {
 	var acts []Action
 	for _, rec := range append([]AppliedLink(nil), applied.Links...) {
+		if opt.stopped() {
+			break
+		}
 		if rec.Intent != nil {
 			settled, keep, note, err := settle(opt.Guard, rec, opt.DryRun)
 			if err != nil {
