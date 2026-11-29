@@ -11,3 +11,8 @@ package install
 // test fails if a release workflow, the Makefile or a release script
 // mentions the tag.
 const catalogCIBuild = true
+
+// CatalogCIBuild reports whether this envmgr was built with the tag
+// envmgr_catalogci. Commands use it only to avoid refusing what the engine
+// allows; the engine enforces the rule itself.
+func CatalogCIBuild() bool { return catalogCIBuild }
