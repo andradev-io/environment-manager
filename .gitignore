@@ -414,3 +414,7 @@ site/public/media/
 !internal/packages/**
 !commands/envmgr/packages/
 !commands/envmgr/packages/**
+
+# The NuGet rule above must not hide the package install checks either
+!scripts/ci/packages/
+!scripts/ci/packages/**
