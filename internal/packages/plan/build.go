@@ -418,6 +418,9 @@ func (b *builder) entry(it pkgfile.Item) (Entry, error) {
 		case len(cands) == 0:
 			e.Status = Blocked
 			e.Reason = fmt.Sprintf("the file says via %s, but there is no %s source for this machine", it.Via, it.Via)
+			if u := b.unmatched(it, pkg); len(u) > 0 {
+				e.Reason = fmt.Sprintf("the file says via %s, but %s", it.Via, strings.Join(u, "; "))
+			}
 			e.Manual = manuals
 			return e, nil
 		case !usable(info):
@@ -455,9 +458,16 @@ func (b *builder) entry(it pkgfile.Item) (Entry, error) {
 		e.Status, e.FoundAt, e.Reason = Present, path, "found at "+path
 		return e, nil
 	}
+	// Usable managers whose catalog entries all have a when that this
+	// machine does not meet: said first, so the reason never hides why a
+	// working manager was not used.
+	unmatched := strings.Join(b.unmatched(it, pkg), "; ")
 	if len(misses) > 0 {
 		e.Status = Blocked
 		e.Reason, e.HowTo = describeMisses(misses)
+		if unmatched != "" {
+			e.Reason = unmatched + "; " + e.Reason
+		}
 		if it.Via != "" {
 			e.Reason = fmt.Sprintf("the file says via %s, but %s", it.Via, e.Reason)
 		}
@@ -467,14 +477,102 @@ func (b *builder) entry(it pkgfile.Item) (Entry, error) {
 	e.Status = Manual
 	switch {
 	case len(manuals) > 0:
-		e.Reason = "not run by envmgr"
+		e.Reason = ReasonNotRun
+		if unmatched != "" {
+			e.Reason = unmatched + "; " + ReasonNotRun
+		}
 		e.Manual = manuals
 	case len(pkg.NeedsNewer) > 0:
 		e.Reason = strings.Join(pkg.NeedsNewer, "; ")
+		if unmatched != "" {
+			e.Reason += "; " + unmatched
+		}
+	case unmatched != "":
+		e.Reason = unmatched
 	default:
 		e.Reason = "no source known for this machine"
 	}
 	return e, nil
+}
+
+// ReasonNotRun is the reason of a manual entry whose catalog notes say what
+// to do.
+const ReasonNotRun = "not run by envmgr"
+
+// unmatched describes the managers that are usable here and would be
+// candidates for it (its via, or the candidate order, without the managers
+// the file maps: a mapping replaces the catalog source), whose catalog
+// entries for the package exist but none has a when this machine meets.
+// It names the manager and which kinds of condition did not match (os,
+// arch, distro, distro version), and claims nothing more: not that the
+// manager has no such package. Every word comes from fixed text or a
+// manager key, so it is safe for a terminal.
+func (b *builder) unmatched(it pkgfile.Item, pkg catalog.Package) []string {
+	var managers []pkgid.Manager
+	if it.Via != "" {
+		if _, mapped := it.Map[it.Via]; !mapped {
+			managers = []pkgid.Manager{it.Via}
+		}
+	} else {
+		for _, m := range b.order {
+			if _, mapped := it.Map[m]; !mapped {
+				managers = append(managers, m)
+			}
+		}
+	}
+	var out []string
+	for _, m := range managers {
+		list := pkg.Sources[m]
+		if len(list) == 0 {
+			continue
+		}
+		if info, listed := b.info(m); !listed || !usable(info) {
+			continue
+		}
+		if _, ok := firstMatching(b, list); ok {
+			continue // a variant applies: it was tried, or skipped for its own reason
+		}
+		failed := map[string]bool{}
+		for _, s := range list {
+			for _, c := range b.failedConditions(s.When) {
+				failed[c] = true
+			}
+		}
+		var conds []string
+		for _, c := range conditionOrder {
+			if failed[c] {
+				conds = append(conds, c)
+			}
+		}
+		text := fmt.Sprintf("the catalog has no %s entry for this machine", m)
+		if len(conds) > 0 {
+			text += fmt.Sprintf(" (its %s entries are limited by %s)", m, strings.Join(conds, ", "))
+		}
+		out = append(out, text)
+	}
+	return out
+}
+
+// conditionOrder names the parts of a when, in the order they are shown.
+var conditionOrder = []string{"os", "arch", "distro", "distro version"}
+
+// failedConditions lists the parts of w this machine does not meet.
+func (b *builder) failedConditions(w catalog.When) []string {
+	m := b.in.Machine
+	var out []string
+	if !listMatches(w.OS, m.OS) {
+		out = append(out, "os")
+	}
+	if !listMatches(w.Arch, m.Arch) {
+		out = append(out, "arch")
+	}
+	if !distroMatches(w.Distro, m) {
+		out = append(out, "distro")
+	}
+	if w.MinVersion != nil && !minVersionMatches(w.MinVersion, m) {
+		out = append(out, "distro version")
+	}
+	return out
 }
 
 // candidates lists, in order, every source that may be tried for it: with

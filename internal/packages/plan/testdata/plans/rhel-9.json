@@ -147,7 +147,7 @@
     {
       "name": "gopass",
       "status": "blocked",
-      "reason": "needs nix or brew; neither is installed",
+      "reason": "the catalog has no dnf entry for this machine (its dnf entries are limited by distro version); needs nix or brew; neither is installed",
       "howTo": "https://nixos.org/download/, https://brew.sh"
     },
     {

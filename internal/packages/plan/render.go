@@ -236,6 +236,10 @@ func detail(e Entry) string {
 	switch e.Status {
 	case Manual:
 		if len(e.Manual) > 0 {
+			// The reason is shown too when it says more than "not run".
+			if e.Reason != "" && e.Reason != ReasonNotRun {
+				return strings.TrimSuffix(safe(e.Reason), "; "+ReasonNotRun) + "; " + manualText(e.Manual)
+			}
 			return manualText(e.Manual)
 		}
 		return safe(e.Reason)

@@ -9,7 +9,7 @@ Managers: dnf      Not usable: brew (brew not found), nix (nix not found), flatp
                          (the manager asks its own questions (--accept-repo-keys answers them))
   neovim   install  dnf  sudo /usr/bin/dnf install -- neovim
                          (the manager asks its own questions (--accept-repo-keys answers them))
-  gopass   blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
+  gopass   blocked  the catalog has no dnf entry for this machine (its dnf entries are limited by distro version); needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
   yazi     blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
   lazygit  blocked  needs brew, which is not installed https://brew.sh
   tmux     install  dnf  sudo /usr/bin/dnf install -- tmux
