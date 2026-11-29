@@ -178,7 +178,12 @@ Code map: `internal/setup` (types, `registry.go`, `runner.go`, `askers.go`, `rep
 ## Not done / limits
 
 - The hidden API key prompt and `gopass setup`/`clone` were not tried on a real terminal (Windows console, mintty, a Unix tty) or with a real gopass; the tests use a pipe, a stand-in hidden reader and the fake gopass.
-- Discarding typed-ahead input before the hidden prompt was tested on a Linux pty only; the Windows console flush and the macOS/BSD flush were not tried on a real console, and the Windows line limit is assumed. On a Unix tty the discarded text was already echoed by the terminal.
+- Discarding typed-ahead input before the hidden prompt was tested on a Linux pty only; the Windows console flush and the macOS/BSD flush were not tried on a real console, the line limit is not tested on a real Windows console or macOS, and the Windows limit is assumed. On a Unix tty the discarded text was already echoed by the terminal.
+- A partial line typed before the hidden prompt (no Enter yet) is discarded without the note.
+- Profiles offer: declining a second `Replace its source?` (`profiles.source`) for the same profile in one batch drops the change planned earlier for that profile too.
+- A config server address ending in an empty `?` is accepted, and requests then go to the wrong path. The host's case is not normalized.
+- On Windows, two profile names that differ only in case are planned as two changes; the second fails.
+- On Linux, cancelling the read test other than by Ctrl-C in the terminal can leave a child of gopass running.
 - The clone address is typed visibly (envmgr never prints it, but the terminal shows what is typed).
 - The read test is offered on every attended run where every reference is listed (default no).
 - The end-to-end CI job (`setup-e2e`, plan section 1) and the manual checks (real consoles, mintty, WSL, Ctrl-C at each prompt, fresh VM) are not done.
