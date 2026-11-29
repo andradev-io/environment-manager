@@ -17,17 +17,32 @@ func TestWinLinkTarget(t *testing.T) {
 		`\\?\D:\tools`:            `D:\tools`,
 		`..\real\x.exe`:           `C:\Users\ana\real\x.exe`,
 		`x.exe`:                   `C:\Users\ana\bin\x.exe`,
-		`\Tools\x.exe`:            `C:\Tools\x.exe`,
 		`..\..\..\..\..\..\x.exe`: `C:\x.exe`,
-		`D:/tools//x.exe`:         `D:\tools\x.exe`,
-		`\\server\share\x.exe`:    "",
-		`\??\UNC\server\share`:    "",
-		`\\?\UNC\server\share`:    "",
-		`\\?\Volume{1234}\x`:      "",
-		`\\.\pipe\x`:              "",
-		`D:x.exe`:                 "",
-		`C:\a\NUL`:                "",
-		`C:\a:stream`:             "",
+		// A single leading backslash: an NT object-manager path (Readlink
+		// returns every substitute name but \??\X: and \??\UNC\ as it is)
+		// or a path from the drive root; they cannot be told apart.
+		`\Tools\x.exe`:                        "",
+		`\Device\Mup\server\share\x.exe`:      "",
+		`\Device\Mup\;Z:0\server\share\x.exe`: "",
+		`\Device\LanmanRedirector\srv\s\x`:    "",
+		`\Device\HarddiskVolume3\x.exe`:       "",
+		`\DosDevices\UNC\server\share\x`:      "",
+		`\DosDevices\C:\x.exe`:                "",
+		`\GLOBAL??\UNC\server\share\x`:        "",
+		`\GLOBAL??\C:\x.exe`:                  "",
+		`\RPC Control\x`:                      "",
+		`\Windows\x.exe`:                      "",
+		`/Device/Mup/server/share/x.exe`:      "",
+		`\`:                                   "",
+		`D:/tools//x.exe`:                     `D:\tools\x.exe`,
+		`\\server\share\x.exe`:                "",
+		`\??\UNC\server\share`:                "",
+		`\\?\UNC\server\share`:                "",
+		`\\?\Volume{1234}\x`:                  "",
+		`\\.\pipe\x`:                          "",
+		`D:x.exe`:                             "",
+		`C:\a\NUL`:                            "",
+		`C:\a:stream`:                         "",
 	} {
 		got, why := winLinkTarget(dir, target)
 		switch {
@@ -48,6 +63,12 @@ func TestWindowsLinkCheck(t *testing.T) {
 	p.addFile(`C:\links\rel`, link(`..\links2`))
 	p.addFile(`C:\links2\x.exe`, link(`Z:\x.exe`))
 	p.addFile(`C:\links\loop`, link(`C:\links\loop`))
+	// NT-form targets: read as from the drive root they reach a missing
+	// C:\Device element, which would end the check and accept the link,
+	// while Windows follows them to a share.
+	p.addFile(`C:\links\mup.exe`, link(`\Device\Mup\server\share\x.exe`))
+	p.addFile(`C:\links\dosdev`, link(`\DosDevices\UNC\server\share`))
+	p.addFile(`C:\links\global`, link(`\GLOBAL??\UNC\server\share`))
 	p.addFile(`C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe`, fakeNode{mode: fs.ModeIrregular, irregularSize0: true})
 	p.drives['Z'] = fakeDrive{info: DriveInfo{Device: `\Device\Mup\;Z:0\server\share`, Type: DriveRemote}}
 	dr := newDrives(p)
@@ -62,6 +83,9 @@ func TestWindowsLinkCheck(t *testing.T) {
 		`C:\links\rel\x.exe`: false, // a chain that ends on a share drive
 		`C:\links\loop`:      false,
 		`\\server\share\x`:   false,
+		`C:\links\mup.exe`:   false,
+		`C:\links\dosdev\x`:  false,
+		`C:\links\global\x`:  false,
 	} {
 		got, err := check(path)
 		switch {
@@ -73,7 +97,8 @@ func TestWindowsLinkCheck(t *testing.T) {
 	}
 	for _, c := range p.calls {
 		target := strings.SplitN(c, " ", 2)[1]
-		if !strings.HasPrefix(c, "drive ") && (strings.HasPrefix(target, `\\`) || strings.HasPrefix(target, `Z:`)) {
+		if !strings.HasPrefix(c, "drive ") && (strings.HasPrefix(target, `\\`) || strings.HasPrefix(target, `Z:`) || strings.HasPrefix(strings.ToLower(target), `c:\device`) ||
+			strings.HasPrefix(strings.ToLower(target), `c:\dosdevices`) || strings.HasPrefix(strings.ToLower(target), `c:\global??`)) {
 			t.Errorf("probed %q", c)
 		}
 	}

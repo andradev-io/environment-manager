@@ -33,9 +33,19 @@ func (b brew) kindFlag() string {
 // and nothing is read from an exit code alone:
 //
 //   - exit 0 and a clean listing holding the id exactly: Installed;
-//   - exit 0 and a clean listing without it (possibly empty: nothing
-//     installed): NotInstalled;
-//   - any other exit code, or a line that cannot be a name: unknown.
+//   - exit 0, a clean listing without it (possibly empty: nothing
+//     installed) and a standard error that is empty or only brew's
+//     warnings: NotInstalled;
+//   - any other exit code, a line that is not a valid brew id ("Warning:",
+//     "==>"), or any other standard error: unknown.
+//
+// brew writes "Warning: ..." notices to standard error in ordinary use
+// (deprecations, an unsupported macOS), so refusing every standard error
+// would make brew unknown, and installs impossible, on many machines. A
+// standard error is accepted only when it starts with "Warning:" and no line
+// holds an error marker (stderrErrorMarkers: "Error:", "Permission denied",
+// "No such file" and the like); anything else, a Ruby error included, is
+// unknown.
 func (b brew) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := b.queryCheck(q, info, s); e != nil {
 		return PresenceUnknown, e
@@ -47,12 +57,14 @@ func (b brew) Installed(ctx context.Context, q Query, info platform.ManagerInfo,
 	if res.ExitCode != 0 {
 		return PresenceUnknown, unknownf(b.Name(), "%s", exitName("brew list", res.ExitCode))
 	}
-	names, ok := nameListing(res.Stdout)
-	if !ok {
+	names, ok := idListing(b.Name(), res.Stdout, "")
+	switch {
+	case !ok:
 		return PresenceUnknown, unknownf(b.Name(), "brew list printed something that is not a list of names")
-	}
-	if inList(names, s.ID) {
+	case inList(names, s.ID):
 		return Installed, nil
+	case !stderrOnlyNotes(res.Stderr, "Warning:"):
+		return PresenceUnknown, unknownf(b.Name(), "brew list reported a problem on standard error, so its list may be incomplete")
 	}
 	return NotInstalled, nil
 }

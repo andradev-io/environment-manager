@@ -112,7 +112,7 @@ func TestRoundTripCaseVariantsPowerShell(t *testing.T) {
 			if err := os.WriteFile(f, []byte(c), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			s.WriteString("Get-Content -LiteralPath '" + strings.ReplaceAll(f, "'", "''") + "' | Invoke-Expression\n")
+			s.WriteString("Get-Content -LiteralPath " + PowerShellArg(f) + " | Invoke-Expression\n")
 		}
 		s.WriteString("Get-ChildItem env: | ForEach-Object { $_.Name + '=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.Value)) }\n")
 		cmd := exec.Command(ps, "-NoProfile", "-NonInteractive", "-EncodedCommand", psEncoded(s.String()))

@@ -128,7 +128,12 @@ func (f *fakeMachine) Query(ctx context.Context, s proc.Spec, limit time.Duratio
 			}
 		}
 		sort.Strings(keys)
+		// A filler line: a real listing is never empty. Every line must be a
+		// valid id of the manager, so flatpak's is an application id.
 		out := "base-tool\n"
+		if m == pkgid.Flatpak {
+			out = "org.example.BaseTool\n"
+		}
 		for _, k := range keys {
 			id := strings.TrimPrefix(k, string(m)+":")
 			f.log("query %s %s", m, id)

@@ -135,7 +135,9 @@ func FormatCommand(goos string, argv []string) string {
 		case goos == "windows" && psBare.MatchString(a), goos != "windows" && posixBare.MatchString(a):
 			words[i] = a
 		case goos == "windows":
-			words[i] = shell.PowerShellQuote(a)
+			// One argument even when it needs [char] parts (typographic
+			// quotes, which PowerShell also reads as quotes, and non-ASCII).
+			words[i] = shell.PowerShellArg(a)
 		default:
 			words[i] = shell.BashQuote(a)
 		}

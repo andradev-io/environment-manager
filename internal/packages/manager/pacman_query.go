@@ -30,8 +30,12 @@ func (d pacman) queryCheck(q Query, info platform.ManagerInfo, s catalog.Source)
 // Installed: pacman -Qq, the names of every installed package, one per line
 // (no target, so no "provides" match and no text to interpret). Exit 0 with
 // a listing that holds the id exactly is Installed; exit 0 with a clean
-// listing without it is NotInstalled; anything else (any other exit code, an
-// empty listing, a line that cannot be a name) is unknown.
+// listing without it and nothing at all on standard error is NotInstalled;
+// anything else (any other exit code, an empty listing, a line that is not a
+// valid pacman id) is unknown. pacman -Qq reads only the local database and
+// prints nothing on standard error when it can read all of it, so any text
+// there ("error: could not open file .../desc", a config warning) means the
+// listing may lack packages: no notice is accepted.
 func (d pacman) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := d.queryCheck(q, info, s); e != nil {
 		return PresenceUnknown, e
@@ -43,7 +47,7 @@ func (d pacman) Installed(ctx context.Context, q Query, info platform.ManagerInf
 	if res.ExitCode != 0 {
 		return PresenceUnknown, unknownf(pkgid.Pacman, "%s", exitName("pacman -Qq", res.ExitCode))
 	}
-	names, ok := nameListing(res.Stdout)
+	names, ok := idListing(pkgid.Pacman, res.Stdout, "")
 	switch {
 	case !ok:
 		return PresenceUnknown, unknownf(pkgid.Pacman, "pacman -Qq printed something that is not a list of package names")
@@ -52,6 +56,8 @@ func (d pacman) Installed(ctx context.Context, q Query, info platform.ManagerInf
 		return PresenceUnknown, unknownf(pkgid.Pacman, "pacman -Qq listed no package at all")
 	case inList(names, s.ID):
 		return Installed, nil
+	case !blank(res.Stderr):
+		return PresenceUnknown, unknownf(pkgid.Pacman, "pacman -Qq wrote to standard error, so its list may be incomplete")
 	}
 	return NotInstalled, nil
 }

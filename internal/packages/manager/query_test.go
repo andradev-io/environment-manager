@@ -82,6 +82,13 @@ func presenceRows() []presenceRow {
 		{"overflow", pkgid.Pacman, overflow(0, "bash\n"), PresenceUnknown, false},
 		{"stderr overflow", pkgid.Pacman, answerErr(0, "bash\nripgrep\n", strings.Repeat("x", maxQueryStderr+1)), PresenceUnknown, false},
 		{"runner error", pkgid.Pacman, runnerError(errors.New("boom")), PresenceUnknown, false},
+		// "not installed" needs a clean listing and nothing on stderr
+		{"exit 0 database error", pkgid.Pacman, answerErr(0, "bash\nzstd\n", "error: could not open file /var/lib/pacman/local/ripgrep-14.1.0-1/desc: No such file or directory\n"), PresenceUnknown, false},
+		{"exit 0 config warning", pkgid.Pacman, answerErr(0, "bash\nzstd\n", "warning: config file /etc/pacman.conf, line 5: directive 'X' in section 'options' not recognized.\n"), PresenceUnknown, false},
+		{"listed despite stderr", pkgid.Pacman, answerErr(0, "bash\nripgrep\n", "error: could not open file /var/lib/pacman/local/x/desc\n"), Installed, false},
+		{"warning line in list", pkgid.Pacman, answer(0, "bash\nWarning:\nzstd\n"), PresenceUnknown, false},
+		{"arrow line in list", pkgid.Pacman, answer(0, "==>\nbash\n"), PresenceUnknown, false},
+		{"upper-case line", pkgid.Pacman, answer(0, "Bash\nzstd\n"), PresenceUnknown, false},
 
 		// brew list --formula|--cask -1: the whole list
 		{"listed", pkgid.Brew, answer(0, "bat\nripgrep\n"), Installed, false},
@@ -96,6 +103,16 @@ func presenceRows() []presenceRow {
 		{"not listed", pkgid.BrewCask, answer(0, "iterm2\n"), NotInstalled, false},
 		{"exit 1 silent", pkgid.BrewCask, answer(1, ""), PresenceUnknown, false},
 		{"exit 3", pkgid.BrewCask, answer(3, ""), PresenceUnknown, false},
+		// brew's warnings are accepted, errors on stderr are not
+		{"exit 0 error on stderr", pkgid.Brew, answerErr(0, "bat\n", "Error: Permission denied @ dir_initialize - /opt/homebrew/Cellar\n"), PresenceUnknown, false},
+		{"warning with an error", pkgid.Brew, answerErr(0, "bat\n", "Warning: something\nError: Permission denied\n"), PresenceUnknown, false},
+		{"warning naming a read error", pkgid.Brew, answerErr(0, "bat\n", "Warning: could not read /opt/homebrew/Cellar/x\n"), PresenceUnknown, false},
+		{"multi-line warning", pkgid.Brew, answerErr(0, "bat\n", "Warning: You are using macOS 26.\nWe do not provide support for this pre-release version.\n"), NotInstalled, false},
+		{"stderr not a warning", pkgid.Brew, answerErr(0, "bat\n", "/usr/lib/ruby/3.3.0/x.rb:1: warning: constant X is deprecated\n"), PresenceUnknown, false},
+		{"warning line on stdout", pkgid.Brew, answer(0, "bat\nWarning:\n"), PresenceUnknown, false},
+		{"arrow line on stdout", pkgid.Brew, answer(0, "==>\nbat\n"), PresenceUnknown, false},
+		{"listed despite error", pkgid.Brew, answerErr(0, "ripgrep\n", "Error: x\n"), Installed, false},
+		{"exit 0 error on stderr", pkgid.BrewCask, answerErr(0, "iterm2\n", "Error: Permission denied @ dir_initialize - /opt/homebrew/Caskroom\n"), PresenceUnknown, false},
 
 		// winget list
 		{"installed", pkgid.Winget, answer(0, wingetTable), Installed, false},
@@ -129,6 +146,13 @@ func presenceRows() []presenceRow {
 		{"not json", pkgid.Nix, answer(0, "Name: ripgrep\n"), PresenceUnknown, false},
 		{"exit 1", pkgid.Nix, answer(1, `{"elements":{},"version":3}`), PresenceUnknown, false},
 		{"overflow", pkgid.Nix, overflow(0, `{"elements":{},"version":3}`), PresenceUnknown, false},
+		{"v2 element without attrPath", pkgid.Nix, answer(0, `{"elements":[{"active":true,"storePaths":["/nix/store/x-ripgrep-14.1.0"]}],"version":2}`), PresenceUnknown, false},
+		{"v2 null attrPath", pkgid.Nix, answer(0, `{"elements":[{"active":true,"attrPath":null}],"version":2}`), PresenceUnknown, false},
+		{"v3 element without attrPath", pkgid.Nix, answer(0, `{"elements":{"ripgrep":{"active":true,"storePaths":["/nix/store/x"]}},"version":3}`), PresenceUnknown, false},
+		{"v2 unnamed and listed", pkgid.Nix, answer(0, `{"elements":[{"active":true},{"active":true,"attrPath":"legacyPackages.x86_64-linux.ripgrep"}],"version":2}`), Installed, false},
+		{"error on stderr", pkgid.Nix, answerErr(0, `{"elements":{},"version":3}`, "error: could not read profile\n"), PresenceUnknown, false},
+		{"warning on stderr", pkgid.Nix, answerErr(0, `{"elements":{},"version":3}`, "warning: unknown setting 'foo'\n"), NotInstalled, false},
+		{"stderr not a warning", pkgid.Nix, answerErr(0, `{"elements":{},"version":3}`, "something happened\n"), PresenceUnknown, false},
 
 		// flatpak list --columns=application: the whole list
 		{"listed", pkgid.Flatpak, answer(0, "org.freedesktop.Platform\norg.mozilla.firefox\n"), Installed, false},
@@ -139,6 +163,12 @@ func presenceRows() []presenceRow {
 		{"exit 1 silent", pkgid.Flatpak, answer(1, ""), PresenceUnknown, false},
 		{"exit 1 error", pkgid.Flatpak, answerErr(1, "", "error: Unable to open system installation\n"), PresenceUnknown, false},
 		{"overflow", pkgid.Flatpak, overflow(0, ""), PresenceUnknown, false},
+		{"only the header", pkgid.Flatpak, answer(0, "Application ID\n"), PresenceUnknown, false},
+		{"header not first", pkgid.Flatpak, answer(0, "org.gnome.Platform\nApplication ID\n"), PresenceUnknown, false},
+		{"not an id", pkgid.Flatpak, answer(0, "org.gnome.Platform\nfirefox\n"), PresenceUnknown, false},
+		{"exit 0 error on stderr", pkgid.Flatpak, answerErr(0, "org.gnome.Platform\n", "error: Unable to open system installation\n"), PresenceUnknown, false},
+		{"XDG_DATA_DIRS note", pkgid.Flatpak, answerErr(0, "org.gnome.Platform\n", "Note that the directories \n\n'/var/lib/flatpak/exports/share'\n'/home/u/.local/share/flatpak/exports/share'\n\nare not in the search path set by the XDG_DATA_DIRS environment variable, so\napplications installed by Flatpak may not appear on your desktop until the\nsession is restarted.\n"), NotInstalled, false},
+		{"listed despite error", pkgid.Flatpak, answerErr(0, "org.mozilla.firefox\n", "error: x\n"), Installed, false},
 	}
 }
 

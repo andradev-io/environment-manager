@@ -31,7 +31,10 @@ func nixProfileListArgs() []string {
 
 // Installed: nix profile list --json, read by ParseNixProfile. A non-zero
 // exit (a profile nix-env manages, an old nix) or JSON envmgr does not know
-// is unknown.
+// is unknown. NotInstalled also needs a standard error that is empty or only
+// nix's "warning: ..." notices (nix writes them in ordinary use: an unknown
+// setting, a missing channels folder) with no error marker
+// (stderrErrorMarkers); nix's own errors start with "error:".
 func (d nix) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := d.queryCheck(q, info, s); e != nil {
 		return PresenceUnknown, e
@@ -43,7 +46,11 @@ func (d nix) Installed(ctx context.Context, q Query, info platform.ManagerInfo, 
 	if res.ExitCode != 0 {
 		return PresenceUnknown, unknownf(pkgid.Nix, "%s", exitName("nix profile list", res.ExitCode))
 	}
-	return ParseNixProfile(res.Stdout, s.ID)
+	p, err := ParseNixProfile(res.Stdout, s.ID)
+	if p == NotInstalled && !stderrOnlyNotes(res.Stderr, "warning:") {
+		return PresenceUnknown, unknownf(pkgid.Nix, "nix profile list reported a problem on standard error, so its list may be incomplete")
+	}
+	return p, err
 }
 
 // nixElement is the part of a profile element envmgr reads.
@@ -60,7 +67,10 @@ type nixElement struct {
 //
 //   - a matching active element: Installed;
 //   - a matching element that is not active: unknown;
-//   - no matching element: NotInstalled;
+//   - an element without an attrPath (installed from a store path, or a
+//     layout envmgr does not know), or one envmgr cannot read: unknown,
+//     since it may be the package;
+//   - otherwise, no matching element: NotInstalled;
 //   - any other version, layout or trailing data: unknown.
 func ParseNixProfile(out []byte, id string) (Presence, error) {
 	dec := json.NewDecoder(bytes.NewReader(out))
@@ -94,8 +104,12 @@ func ParseNixProfile(out []byte, id string) (Presence, error) {
 	default:
 		return PresenceUnknown, unknownf(pkgid.Nix, "nix profile list printed version %d, which envmgr does not know", *doc.Version)
 	}
-	inactive := false
+	inactive, unnamed := false, false
 	for _, e := range elems {
+		if !nixAttrReadable(e.AttrPath) {
+			unnamed = true
+			continue
+		}
 		if !nixAttrMatches(e.AttrPath, id) {
 			continue
 		}
@@ -104,10 +118,27 @@ func ParseNixProfile(out []byte, id string) (Presence, error) {
 		}
 		inactive = true
 	}
-	if inactive {
+	switch {
+	case inactive:
 		return PresenceUnknown, unknownf(pkgid.Nix, "the profile has %s, but not active", quote(id))
+	case unnamed:
+		return PresenceUnknown, unknownf(pkgid.Nix, "the profile has an element without an attribute path, which may be %s", quote(id))
 	}
 	return NotInstalled, nil
+}
+
+// nixAttrReadable: attrPath names an attribute envmgr can compare: not
+// empty, printable ASCII without spaces.
+func nixAttrReadable(attrPath string) bool {
+	if attrPath == "" {
+		return false
+	}
+	for i := 0; i < len(attrPath); i++ {
+		if c := attrPath[i]; c <= ' ' || c > '~' {
+			return false
+		}
+	}
+	return true
 }
 
 func nixAttrMatches(attrPath, id string) bool {

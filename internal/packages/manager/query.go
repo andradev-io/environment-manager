@@ -336,24 +336,71 @@ func onlyLines(out []byte, want string) bool {
 	return true
 }
 
-// nameListing returns the lines of a program's list of installed names, or
-// false when any line cannot be a name (holds a space or a character outside
-// printable ASCII): an error message or a table, not a listing. skip names
-// header lines to ignore.
-func nameListing(out []byte, skip ...string) ([]string, bool) {
-	var names []string
-	for _, l := range outputLines(out, false) {
-		if inList(skip, l) {
-			continue
+// idListing returns the lines of a program's list of installed ids of
+// manager m, or false when any line is not a valid id of m (pkgid.CheckID):
+// an error or warning message ("Warning:", "==>"), a table or a version
+// column, not a listing. header, when not "", is a column title accepted as
+// the first line only, and only above at least one id: a listing that is only
+// its title is not one envmgr knows.
+func idListing(m pkgid.Manager, out []byte, header string) ([]string, bool) {
+	lines := outputLines(out, false)
+	if header != "" && len(lines) > 0 && lines[0] == header {
+		if len(lines) == 1 {
+			return nil, false
 		}
-		for i := 0; i < len(l); i++ {
-			if c := l[i]; c <= ' ' || c > '~' {
-				return nil, false
+		lines = lines[1:]
+	}
+	for _, l := range lines {
+		if pkgid.CheckID(m, l) != nil {
+			return nil, false
+		}
+	}
+	return lines, true
+}
+
+// stderrErrorMarkers are texts that, anywhere on a listing's standard error
+// (compared ignoring case), say the listing may be incomplete: the tools'
+// own error prefixes ("error:", "Error:", "fatal") and the C-locale system
+// error texts of a file or folder the tool could not read. The list is wide
+// on purpose: a warning that only mentions one of them also makes the
+// answer unknown.
+var stderrErrorMarkers = []string{
+	"error", "errno", "fatal", "fail", "denied", "not permitted", "no such file",
+	"not a directory", "read-only file system", "cannot", "can't", "could not",
+	"couldn't", "unable", "corrupt", "damaged", "invalid",
+}
+
+// stderrOnlyNotes reports whether a listing's standard error leaves "not
+// installed" readable: it is blank, or it is a notice block, whose first
+// non-blank line starts with one of prefixes (compared ignoring case, such as
+// "Warning:"), and none of whose lines holds an error marker. Anything else
+// (text in no known form, or any error marker) means the listing may have
+// missed packages.
+func stderrOnlyNotes(stderr []byte, prefixes ...string) bool {
+	lines := outputLines(stderr, false)
+	if len(lines) == 0 {
+		return true
+	}
+	first := strings.ToLower(lines[0])
+	known := false
+	for _, p := range prefixes {
+		if strings.HasPrefix(first, strings.ToLower(p)) {
+			known = true
+			break
+		}
+	}
+	if !known {
+		return false
+	}
+	for _, l := range lines {
+		l = strings.ToLower(l)
+		for _, mk := range stderrErrorMarkers {
+			if strings.Contains(l, mk) {
+				return false
 			}
 		}
-		names = append(names, l)
 	}
-	return names, true
+	return true
 }
 
 // RootQueryEnv is the whole environment of the root managers' query tools:

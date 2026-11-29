@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -230,6 +231,47 @@ func TestPowerShellProbeEnvironment(t *testing.T) {
 	}
 	if want := filepath.Join(fakeSystem32, "WindowsPowerShell", "v1.0", "Modules"); modPath != want {
 		t.Errorf("PSModulePath %q, want %q", modPath, want)
+	}
+}
+
+// A system folder holding a typographic quote (PowerShell ends a
+// single-quoted string at U+2018-U+201B too) never ends the module literal:
+// the script is ASCII and the path is one parenthesized expression.
+func TestPowerShellProbeQuotesSystemDir(t *testing.T) {
+	for _, q := range []rune{'\u2018', '\u2019', '\u201a', '\u201b', '\''} {
+		f := newFixture(t)
+		var mu sync.Mutex
+		var argv []string
+		dir := "C:\\Win" + string(q) + ";Write-Output INJECTED;#\\System32"
+		f.d.sys.systemDir = func() string { return dir }
+		f.d.sys.output = func(ctx context.Context, a []string, e []string) (string, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			argv = a
+			return "RemoteSigned\r\n", nil
+		}
+		env := f.newEnv(nil)
+		env.Machine = platform.Machine{OS: "windows", Shells: []platform.Shell{{Kind: shell.PowerShell, Variant: "windows-powershell"}}}
+		f.detect(setup.IDCheck, env)
+		mu.Lock()
+		if len(argv) < 2 {
+			mu.Unlock()
+			t.Fatalf("%U: powershell did not run: %v", q, argv)
+		}
+		script := argv[len(argv)-1]
+		mu.Unlock()
+		for _, r := range script {
+			if r > 0x7e {
+				t.Fatalf("%U: script is not ASCII: %q", q, script)
+			}
+		}
+		mod := filepath.Join(dir, "WindowsPowerShell", "v1.0", "Modules", "Microsoft.PowerShell.Security")
+		if want := "Import-Module -Name " + shell.PowerShellArg(mod) + " -ErrorAction Stop; "; !strings.Contains(script, want) {
+			t.Errorf("%U: script %q lacks %q", q, script, want)
+		}
+		if q != '\'' && !strings.Contains(script, fmt.Sprintf("[char]0x%04X", q)) {
+			t.Errorf("%U: quote not escaped: %q", q, script)
+		}
 	}
 }
 

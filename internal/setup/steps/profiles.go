@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -68,8 +69,10 @@ func fetched(env *setup.Env, src profile.Source) bool {
 	return ok
 }
 
+// loginCommand is the command that stores src's API key, quoted for this
+// machine's shell (the server URL is credentials-redacted by FormatCommand).
 func loginCommand(src profile.Source) string {
-	return "envmgr config login " + src.App + "/" + src.Env + " --server " + redact(src.Server)
+	return setup.FormatCommand(runtime.GOOS, []string{"envmgr", "config", "login", src.App + "/" + src.Env, "--server", src.Server})
 }
 
 // activationLine is the line that activates name in this machine's usual
