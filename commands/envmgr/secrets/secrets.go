@@ -5,6 +5,7 @@ package secrets
 
 import (
 	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/check"
+	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/install"
 	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/ref"
 	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/setup"
 	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/status"
@@ -42,7 +43,8 @@ insert, gopass edit). Works with gopass 1.17.0 or newer.
   envmgr unset dev API_KEY                                     # forgets the reference
   envmgr secrets status                                        # is gopass ready (stderr only)
   envmgr secrets check [profile...] [--decrypt]                # are the references there
-  envmgr secrets setup [--clone <url>]                         # runs gopass setup / clone`,
+  envmgr secrets setup [--clone <url>]                         # runs gopass setup / clone
+  envmgr secrets install [--plan] [--yes] [--no-gpg]           # installs gopass (asks first)`,
 		Args: cobra.NoArgs,
 		Run:  c.runCommand,
 	}
@@ -58,6 +60,7 @@ func (c *commandDefinition) defineSubCommands() {
 	status.CreateCommand(c.context, c.cmd)
 	check.CreateCommand(c.context, c.cmd)
 	setup.CreateCommand(c.context, c.cmd)
+	install.CreateCommand(c.context, c.cmd)
 }
 
 func (c *commandDefinition) defineFlags() {
