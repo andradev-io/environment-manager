@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-isatty"
@@ -38,6 +39,10 @@ func isTerminal(v any) bool {
 func ShouldLaunch() bool {
 	return isTerminal(os.Stdin) && isTerminal(os.Stderr)
 }
+
+// shutdownTimeout caps how long envmgr waits, after the UI ended, for
+// cancelled secret reads to stop (gopass and what it started are killed).
+const shutdownTimeout = 3 * time.Second
 
 // Run starts the TUI with the --shell value shellName ("" = auto-detect) on
 // cmd's streams: the UI on stderr, keys from stdin (or the controlling
@@ -77,6 +82,7 @@ func Run(cmd *cobra.Command, shellName string) error {
 		Shell:            kind,
 		Lookup:           shell.OSLookup,
 		StdoutIsTerminal: isTerminal(out),
+		Tick:             tea.Tick,
 	}
 	if interactive {
 		r := tuiapp.NewRenderer(errOut)
@@ -90,8 +96,23 @@ func Run(cmd *cobra.Command, shellName string) error {
 	}
 
 	app := tuiapp.New(o)
-	if _, err := tea.NewProgram(app, opts...).Run(); err != nil {
-		return err
+	// Every exit path (quit, error, cancelled context, signal, panic) stops
+	// the work still running, so no gopass outlives envmgr.
+	shutdown := func() {
+		if err := app.Shutdown(shutdownTimeout); err != nil {
+			fmt.Fprintln(errOut, "envmgr: warning:", err)
+		}
+	}
+	defer func() {
+		if shutdown != nil {
+			shutdown()
+		}
+	}()
+	_, runErr := tea.NewProgram(app, opts...).Run()
+	shutdown()
+	shutdown = nil
+	if runErr != nil {
+		return runErr
 	}
 	res := app.Result()
 	if res.Code == "" {

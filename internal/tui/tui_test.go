@@ -20,6 +20,10 @@ type harness struct {
 	store  *profile.Store
 	quit   bool
 	copied []string
+	// hold: returned commands are kept in held instead of being run, so a
+	// test can run them later (or concurrently) and deliver their messages.
+	hold bool
+	held []tea.Cmd
 }
 
 type setupOpts struct {
@@ -96,6 +100,10 @@ func (h *harness) send(msg tea.Msg) {
 
 func (h *harness) run(cmd tea.Cmd) {
 	if cmd == nil {
+		return
+	}
+	if h.hold {
+		h.held = append(h.held, cmd)
 		return
 	}
 	switch msg := cmd().(type) {
