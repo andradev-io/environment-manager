@@ -83,6 +83,25 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   runs of white space become one space, and it is capped at 200 characters
   (on rune boundaries, then `...`). This text can reach stderr in the prompt
   hook, so it must not forge lines or drive the terminal.
+- The API key never reaches a message (`internal/configsrc/redact.go`). A
+  server may echo it (`400 {"error":"invalid key <key>"}`), so `Fetch`
+  redacts it, as `[redacted]`, from the error body, from skipped variable
+  names (they reach a warning) and from transport errors (a client that
+  follows redirects names the redirect URL). Forms caught: as is,
+  URL-encoded (`%XX` in any case), JSON-escaped (`\/`, `\u00XX`), split by
+  control characters or white space, any letter case, and any run of 8 or
+  more characters of the key (a prefix, a name cut at `=`). The body is
+  redacted before sanitising, again after it, and before the 200-character
+  cap, so the cap cannot leave a prefix. Text that still shows the key after
+  percent and JSON decoding is withheld whole (`(response body withheld: it
+  contained the API key)`). A key shorter than 8 characters is never
+  replaced inside text (it would mangle words): a body showing it is
+  withheld; an empty key changes nothing. Every command path (sync, follow,
+  use, run, the TUI, `profile add`) goes through `Fetch`. The offline cache
+  stores only the variables of a successful answer, never an error body.
+  Limits: a key the server encodes another way (base64, hex) or splits into
+  pieces under 8 characters is not recognised; the unwrapped cause of a
+  transport error (`errors.Unwrap`) keeps Go's own text (nothing prints it).
 
 ## Offline cache
 
@@ -104,7 +123,9 @@ silently serve stale values. The cache holds plain-text values like profiles do.
 keyring): URL rules, parser, status codes, cache rules, merge precedence, no
 key; `keys_context_test.go` (a hung key store is given up, the env var
 answers at once, cancel), `sanitize_test.go` (body sanitising, worded
-refused connection and deadline); `internal/resolve/budget_test.go` (half the
+refused connection and deadline), `redact_test.go` (an echoed key in every
+form, short and empty keys, skipped names, a redirect URL in a transport
+error; end to end: `synccmd` `TestSyncEchoedAPIKeyIsRedacted`); `internal/resolve/budget_test.go` (half the
 time for the server, cache fallback leaves time for secrets). Manual
 walkthrough: `.claude/instructions/config-server.md`. A locked Secret Service
 or Keychain was not tried on a real machine.

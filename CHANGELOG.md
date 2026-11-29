@@ -4,6 +4,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+- **Security:** the config-server API key is no longer printed when the server echoes it in an error (for example `invalid key <key>`), in any command. It is shown as `[redacted]`, also when URL-encoded, JSON-escaped, split over lines or cut; when it cannot be taken out, the server's text is withheld.
+- The prompt hook now reports a selected profile whose file is damaged like any other failed activation (`NOT applied (...)`, what the shell keeps, `Fix it, then run: ...`), with control characters from the file escaped.
 - **Secret references (works with gopass 1.17.0 or newer).** `envmgr secrets ref <profile> <VAR> <path> [--field name]` makes a variable take its value from a gopass secret at activation. envmgr only reads secrets and never stores them. The prompt hook and the TUI never prompt; cmd cannot activate such a profile (use `envmgr run`).
 - A parent machine has no access to a profile with secret references. A profile a parent wrote, or one copied with `parent pull`, accepts a secret reference only with `--accept-parent-values`, after you review its values. Profiles written before this release are not marked.
 - `parent pull` no longer replaces a local profile that has secret references or cannot be read, even with `--force`, and no longer copies the child's config-server source.

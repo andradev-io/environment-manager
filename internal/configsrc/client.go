@@ -85,8 +85,10 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 	req.Header.Set("User-Agent", "envmgr")
 	resp, err := c.http().Do(req)
 	if err != nil {
-		// The key travels in a header, so it can never appear in err.
-		return Result{}, &Unavailable{Err: transportError(server, err)}
+		// The key travels in a header, but a client that follows redirects
+		// names the redirect URL (server-controlled) in err: redact it.
+		withheld := fmt.Sprintf("config server %s unreachable (details withheld: they contained the API key)", server)
+		return Result{}, &Unavailable{Err: redactErr(transportError(server, err), key, u, withheld)}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
@@ -104,7 +106,9 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return Result{}, fmt.Errorf("config server answered a redirect (HTTP %d) which envmgr does not follow; use the final https URL as the server", resp.StatusCode)
 	default:
-		return Result{}, fmt.Errorf("config server answered HTTP %d: %s", resp.StatusCode, snippet(body))
+		// The server may echo the key (`invalid key <key>`): safeBody
+		// redacts it before sanitising and capping.
+		return Result{}, fmt.Errorf("config server answered HTTP %d: %s", resp.StatusCode, safeBody(body, key))
 	}
 	if len(body) > maxBody {
 		return Result{}, fmt.Errorf("config server response is larger than %d bytes", maxBody)
@@ -112,6 +116,10 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 	vars, skipped, err := ParseEnv(string(body))
 	if err != nil {
 		return Result{}, err
+	}
+	// Skipped names come from the server and reach a warning.
+	for i, name := range skipped {
+		skipped[i] = redactText(name, key, Redacted)
 	}
 	return Result{Vars: vars, Skipped: skipped}, nil
 }
@@ -157,7 +165,20 @@ var ansiSequence = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]
 // reaches stderr in the prompt hook, which must not let it forge lines or
 // drive the terminal.
 func snippet(b []byte) string {
-	s := strings.ToValidUTF8(string(b), "")
+	return capRunes(sanitize(string(b)))
+}
+
+// capRunes caps s at maxSnippetRunes on rune boundaries.
+func capRunes(s string) string {
+	if utf8.RuneCountInString(s) > maxSnippetRunes {
+		s = string([]rune(s)[:maxSnippetRunes]) + "..."
+	}
+	return s
+}
+
+// sanitize is snippet without the length cap.
+func sanitize(in string) string {
+	s := strings.ToValidUTF8(in, "")
 	s = ansiSequence.ReplaceAllString(s, "")
 	s = strings.Map(func(r rune) rune {
 		switch {
@@ -168,9 +189,5 @@ func snippet(b []byte) string {
 		}
 		return r
 	}, s)
-	s = strings.Join(strings.Fields(s), " ")
-	if utf8.RuneCountInString(s) > maxSnippetRunes {
-		s = string([]rune(s)[:maxSnippetRunes]) + "..."
-	}
-	return s
+	return strings.Join(strings.Fields(s), " ")
 }

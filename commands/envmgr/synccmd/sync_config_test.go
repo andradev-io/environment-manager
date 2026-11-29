@@ -130,3 +130,22 @@ func TestSyncCmdRefusalIsUnchanged(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// A server that echoes the API key in its error body must not get it
+// printed (the tester's repro: 400 {"error":"invalid key <key>"}).
+func TestSyncEchoedAPIKeyIsRedacted(t *testing.T) {
+	const key = "cfs_echoed-secret-0123456789abcdef"
+	budgetSelection(t)
+	selectRemoteProd(t, answeringServer(t, http.StatusBadRequest, `{"error":"invalid key `+key+`"}`))
+	t.Setenv(configsrc.EnvAPIKey, key)
+	fakeGopass.Use(t)
+	out, errOut, err := execute("sync", "--shell", "bash")
+	if err == nil || out != "" {
+		t.Fatalf("err=%v stdout=%q", err, out)
+	}
+	all := out + errOut + err.Error()
+	t.Logf("%s", all)
+	if strings.Contains(all, key) || strings.Contains(all, key[:12]) || !strings.Contains(all, "invalid key "+configsrc.Redacted) {
+		t.Fatalf("key not redacted: %q", all)
+	}
+}

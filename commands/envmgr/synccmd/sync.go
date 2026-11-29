@@ -7,12 +7,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/resolve"
 	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/selected"
@@ -99,6 +103,12 @@ func report(cmd *cobra.Command, s *selected.Selector, res selected.Result, follo
 // unchanged.
 func notApplied(k shell.Kind, d selected.Decision, err error, budget time.Duration) error {
 	if d.Action != selected.Activate {
+		// SyncContext fails before deciding when the selected profile
+		// cannot be read; it is still a failed activation when the shell
+		// would have activated it.
+		if name, ok := unreadableSelection(err); ok {
+			return notAppliedError(k, name, printable(withoutProfile(name, err)), "Fix it, then run: ")
+		}
 		return err
 	}
 	reason, next, ok := explain(d.Profile, err, budget)
@@ -114,6 +124,52 @@ func notAppliedError(k shell.Kind, name, reason, next string) error {
 		subject = "the selected profile"
 	}
 	return fmt.Errorf("envmgr: %s NOT applied (%s); %s. %s%s", subject, reason, stillHas(), next, followCommand(k))
+}
+
+// unreadableSelection reports whether err is the failure to read the
+// selected profile (not a missing one) in a shell that would activate it
+// (not pinned, another profile or none active): the selection and the
+// profile are read again and err must be that same read error. A pinned
+// shell, or one that already has the profile, keeps the error as it was.
+func unreadableSelection(err error) (string, bool) {
+	if err == nil || errors.Is(err, profile.ErrNotFound) {
+		return "", false
+	}
+	s, serr := selected.New()
+	if serr != nil {
+		return "", false
+	}
+	sel, serr := s.Get()
+	if serr != nil {
+		return "", false
+	}
+	name := sel.EnvProfile()
+	if name == "" || shell.Pinned(shell.OSLookup) || shell.ReadState(shell.OSLookup).Profile == name {
+		return "", false
+	}
+	if _, gerr := s.Profiles.Get(name); gerr == nil || errors.Is(gerr, profile.ErrNotFound) || gerr.Error() != err.Error() {
+		return "", false
+	}
+	return name, true
+}
+
+// printable escapes control and format characters (and invalid UTF-8) in
+// text that may come from a damaged file, so it cannot drive the terminal or
+// forge a line.
+func printable(s string) string {
+	var b strings.Builder
+	for i, r := range s {
+		switch {
+		case r == utf8.RuneError && !strings.HasPrefix(s[i:], "�"):
+			fmt.Fprintf(&b, `\x%02x`, s[i])
+		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+			q := strconv.QuoteRune(r)
+			b.WriteString(q[1 : len(q)-1])
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
 }
 
 // stillHas says what the calling shell keeps.

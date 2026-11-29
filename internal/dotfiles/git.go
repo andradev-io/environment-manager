@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -152,24 +151,75 @@ func setEnv(env []string, key, value string) []string {
 	return append(out, key+"="+value)
 }
 
-// RedactSource hides credentials in a clone source before it is printed: the
-// user part of an http(s) URL (a token is often given as the user name) and
-// any password. Other forms (git@host:repo, paths) are returned unchanged.
+// RedactSource hides credentials in a clone source before it is printed. It
+// fails closed and does not use net/url (a malformed URL must not come back
+// unchanged): it works on the text as given.
+//
+//   - Anything with "://" (also after a remote helper "<name>::", with white
+//     space around, an unknown scheme or a malformed escape): the userinfo
+//     (up to the last '@' of the authority) becomes "***"; it is kept only
+//     for ssh with a user name and no password (ssh://git@host/...). Every
+//     query value, a bare query word and the fragment become "***".
+//   - Otherwise, an '@' before the first '/' or '\' is userinfo
+//     (scp-style user@host:path, "https:TOK@h/a", "user:pa@ss@host:p"): it is
+//     kept when it has no ':' (git@github.com:me/repo.git) and becomes "***"
+//     when it has one (a password).
+//   - Paths (C:\Users\me@corp, /home/me@corp/x, ./a@b) stay readable.
 func RedactSource(source string) string {
-	u, err := url.Parse(source)
-	if err != nil || u.User == nil || u.Host == "" {
+	if i := strings.Index(source, "://"); i >= 0 {
+		return redactURLForm(source, i)
+	}
+	end := strings.IndexAny(source, `/\`)
+	if end < 0 {
+		end = len(source)
+	}
+	at := strings.LastIndex(source[:end], "@")
+	if at < 0 || !strings.Contains(source[:at], ":") {
 		return source
 	}
-	_, hasPassword := u.User.Password()
-	switch strings.ToLower(u.Scheme) {
-	case "http", "https", "ftp", "ftps":
-	default:
-		if !hasPassword {
-			return source
+	return "***" + source[at:]
+}
+
+// redactURLForm redacts source whose "://" starts at i.
+func redactURLForm(source string, i int) string {
+	scheme, rest := source[:i], source[i+3:]
+	authEnd := strings.IndexAny(rest, "/?#")
+	if authEnd < 0 {
+		authEnd = len(rest)
+	}
+	authority, tail := rest[:authEnd], rest[authEnd:]
+	if at := strings.LastIndex(authority, "@"); at >= 0 {
+		user := authority[:at]
+		s := strings.ToLower(strings.TrimSpace(scheme))
+		keep := (s == "ssh" || s == "git+ssh" || s == "ssh+git") && user != "" && !strings.ContainsAny(user, ":%")
+		if !keep {
+			authority = "***" + authority[at:]
 		}
 	}
-	u.User = nil
-	s := u.String()
-	prefix := u.Scheme + "://"
-	return prefix + "***@" + strings.TrimPrefix(s, prefix)
+	path, fragment, hasFragment := strings.Cut(tail, "#")
+	path, query, hasQuery := strings.Cut(path, "?")
+	var b strings.Builder
+	b.WriteString(scheme + "://" + authority + path)
+	if hasQuery {
+		b.WriteByte('?')
+		for n, param := range strings.Split(query, "&") {
+			if n > 0 {
+				b.WriteByte('&')
+			}
+			name, _, hasValue := strings.Cut(param, "=")
+			switch {
+			case hasValue:
+				b.WriteString(name + "=***")
+			case param != "":
+				b.WriteString("***")
+			}
+		}
+	}
+	if hasFragment {
+		b.WriteByte('#')
+		if fragment != "" {
+			b.WriteString("***")
+		}
+	}
+	return b.String()
 }
