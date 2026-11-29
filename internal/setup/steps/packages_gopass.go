@@ -82,13 +82,40 @@ func (g *gopassInstaller) Prepare(ctx context.Context, env *setup.Env, ask setup
 		_ = r.Close()
 		return nil, gopassWithoutSteps(r)
 	}
+	// gopass may be installed already but not on this PATH while another
+	// part (git, gnupg) still has a step: say so before the question, do not
+	// promise to install gopass, and do not end as done.
+	off := presentOffPath(r, r.FixReport(install.Report{Items: prep.Items()}).Items)
+	if off != nil {
+		note(ask, "%s", off.Text)
+	}
 	return &gopassOp{
 		installOp: newInstallOperation(prep, installOpConfig{
-			Question: gopassQuestion,
+			Question: gopassConfirmation(prep.Steps()),
 			Command:  func(string) []string { return []string{"envmgr", "secrets", "install"} },
 		}),
 		res: r,
+		off: off,
 	}, nil
+}
+
+// gopassConfirmation is secrets.install: "Install gopass ..." only when a
+// shown command installs gopass; otherwise it names what the commands do
+// install and says that gopass is not among them.
+func gopassConfirmation(steps []install.Step) setup.Question {
+	var names []string
+	for _, s := range steps {
+		if s.Kind != install.StepInstall {
+			continue
+		}
+		if s.Entry.Name == gopassinstall.Gopass {
+			return gopassQuestion
+		}
+		names = append(names, s.Entry.Name)
+	}
+	q := gopassQuestion
+	q.Text = "Install " + strings.Join(names, ", ") + " with these commands now? (None of them installs gopass.)"
+	return q
 }
 
 // gopassWithoutSteps is preparedWithoutSteps over the entries with this
@@ -171,6 +198,9 @@ func debianSetupText(r *gopassinstall.Result) string {
 type gopassOp struct {
 	*installOp
 	res *gopassinstall.Result
+	// off: gopass is installed but not on this PATH (presentOffPath); the
+	// run then needs a person whatever else it installed.
+	off *setup.Leftover
 }
 
 func (o *gopassOp) Run(ctx context.Context, term setup.IO) setup.Result {
@@ -199,6 +229,23 @@ func (o *gopassOp) Run(ctx context.Context, term setup.IO) setup.Result {
 	if after.NewTerminal && !hasTerminalRestart(res.Restarts, "gopass") {
 		res.Restarts = append(res.Restarts, setup.Restart{Kind: setup.RestartTerminal, Reason: "gopass was installed but this terminal does not find it yet", Tools: []string{"gopass"}})
 	}
+	return withOffPath(res, o.off, term)
+}
+
+// withOffPath turns a run that left gopass installed but off this PATH into
+// "needs a person" with the off-PATH leftover first. A failed or interrupted
+// run keeps its outcome (it wins) but gets the leftover too.
+func withOffPath(res setup.Result, off *setup.Leftover, term setup.IO) setup.Result {
+	if off == nil {
+		return res
+	}
+	fmt.Fprintf(term.Err, "  %s\n", printable(off.Text))
+	res.Leftovers = append([]setup.Leftover{*off}, res.Leftovers...)
+	switch res.Outcome {
+	case setup.Failed, setup.Interrupted, setup.NeedsPerson:
+		return res
+	}
+	res.Outcome, res.Err = setup.NeedsPerson, errors.New(off.Text)
 	return res
 }
 
