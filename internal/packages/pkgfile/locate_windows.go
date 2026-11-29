@@ -16,6 +16,9 @@ const maxHops = 63
 // opens the device whatever folder the name is in), and a device or NT path
 // (\\.\..., \\?\... other than \\?\C:\..., \??\...), before the path is made
 // absolute. It reads nothing.
+//
+// A ':' after the drive is refused too: it names a stream (file:stream) or,
+// after a device name (con:, COM1:, nul:stream), the device itself.
 func checkName(p string) error {
 	for _, elem := range strings.FieldsFunc(p, isSepRune) {
 		if reservedDeviceName(elem) {
@@ -24,6 +27,10 @@ func checkName(p string) error {
 	}
 	if _, ok := localDevicePath(p); !ok && isRemotePath(p) && !isUNCName(p) {
 		return fmt.Errorf("%s is a device or NT path; envmgr does not look such paths up", printable(p))
+	}
+	q := localForm(p)
+	if strings.ContainsRune(q[len(filepath.VolumeName(q)):], ':') {
+		return fmt.Errorf("%s has a ':' after the drive, which names a stream or device; envmgr does not look such paths up", printable(p))
 	}
 	return nil
 }
@@ -170,6 +177,9 @@ func isSepRune(r rune) bool { return r == '/' || r == '\\' }
 // with any extension and trailing dots or spaces (Windows ignores them), and
 // the superscript digits Windows also treats as COM and LPT numbers.
 func reservedDeviceName(elem string) bool {
+	if i := strings.IndexByte(elem, ':'); i >= 0 {
+		elem = elem[:i] // con:, nul:stream
+	}
 	base := strings.ToLower(strings.TrimRight(elem, ". "))
 	if i := strings.IndexByte(base, '.'); i >= 0 {
 		base = strings.TrimRight(base[:i], " ")

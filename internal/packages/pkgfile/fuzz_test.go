@@ -70,7 +70,7 @@ func checkFile(t *testing.T, f *File, p Policy) {
 	if f.Effective == Private && p != Private {
 		t.Fatal("trust raised")
 	}
-	if f.Origin != nil && (f.Origin.Ref == "" || pkgid.CheckText(f.Origin.Ref, maxOriginRef) != nil || f.Origin.OwnerID < 0) {
+	if f.Origin != nil && (strings.TrimSpace(f.Origin.Ref) != f.Origin.Ref || f.Origin.Ref == "" ||pkgid.CheckText(f.Origin.Ref, maxOriginRef) != nil || f.Origin.OwnerID < 0) {
 		t.Fatalf("origin %+v", f.Origin)
 	}
 	if pkgid.CheckText(f.Description, maxDescription) != nil {
