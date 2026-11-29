@@ -121,10 +121,14 @@ arguments, as with plain gopass.
 
 Refused when stdin or stderr is not a terminal, when gopass already has a
 store ("manage it with gopass"), when gopass is missing, too old or not
-answering, and for a clone URL that is empty, starts with "-" or holds
-control characters. gopass is looked up in the environment without the
-active profile. gopass's output goes to stderr; stdout stays empty. Exit
-code 0 when gopass finished successfully, 1 otherwise.
+answering, and for a clone URL that is empty or only white space, starts or
+ends with white space, starts with "-", holds control or invisible
+characters, uses a git remote helper ("<name>::", such as ext::), or holds
+white space inside (plain spaces only in a local path: absolute, or starting
+with ./ or ../, or .\ or ..\ on Windows; encode spaces in a URL as %20).
+gopass is looked up in the environment without the active profile.
+gopass's output goes to stderr; stdout stays empty. Exit code 0 when gopass
+finished successfully, 1 otherwise.
 
   envmgr secrets setup
   envmgr secrets setup --clone git@example.com:me/pass.git`,

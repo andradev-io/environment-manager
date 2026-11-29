@@ -110,10 +110,8 @@ type Options struct {
 // came from, error). It must return soon after ctx ends; the TUI cancels ctx
 // when the user cancels an activation or quits.
 //
-// This is the seam for internal/configsrc.FindKeyContext (phase 2, work
-// package B): the same signature. Until B, the resolver's default lookup
-// (configsrc.FindKey) takes no context, so a hung OS key store can only be
-// abandoned, not stopped; see resolverFor.
+// It has the same signature as configsrc.FindKeyContext, which the resolver
+// uses when no KeyLookup is set; see resolverFor.
 type KeyLookup func(ctx context.Context, server, app, env string) (key, from string, err error)
 
 // env is what every screen shares.

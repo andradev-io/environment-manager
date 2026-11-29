@@ -53,6 +53,16 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   key for every app/env on that server. `config logout` removes it.
 - Lookup order: `$ENVMGR_CONFIG_API_KEY`, the app/env key, the server-wide key.
   Use the env var in CI/containers or Linux without a Secret Service.
+- The credential-store lookup has no time limit of its own (a locked Linux
+  Secret Service waits for its unlock dialog; macOS runs `security`).
+  Resolving uses `configsrc.FindKeyContext`: the env var answers at once, the
+  store is read in a goroutine, and when the context ends first the lookup is
+  abandoned with `the OS credential store did not answer in time (it may be
+  locked or showing an unlock dialog); set $ENVMGR_CONFIG_API_KEY to skip it`
+  (or `looking up the API key was cancelled`). The abandoned goroutine ends
+  with the store call or the process. A failed or timed-out lookup is an
+  error: the offline cache is not served. The prompt hook's budget and how it
+  is split between the server and secrets: `secrets.md`, "Prompt hook budget".
 
 ## Network rules
 
@@ -61,6 +71,18 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
 - Timeout 5s (`$ENVMGR_CONFIG_TIMEOUT`, a Go duration). Redirects are never
   followed (the key must only reach the configured host). Body capped at 1 MiB.
 - Server default: `--server` or `$ENVMGR_CONFIG_URL`.
+- Transport errors read the same on every OS: `config server <url> refused
+  the connection (is it running?)`, `config server <url> did not answer in
+  time`, `request to config server <url> was cancelled`; others keep Go's
+  text (`config server <url> unreachable: ...`). They still unwrap to the
+  cause (`errors.Is` with context and syscall errors works).
+- The server is not trusted with the terminal: the part of an error
+  response body shown in a message is sanitised (`snippet`): terminal escape
+  sequences (CSI, OSC) are removed whole, control and format characters
+  (bidi overrides, zero-width) and invalid UTF-8 are dropped, line breaks and
+  runs of white space become one space, and it is capped at 200 characters
+  (on rune boundaries, then `...`). This text can reach stderr in the prompt
+  hook, so it must not forge lines or drive the terminal.
 
 ## Offline cache
 
@@ -80,7 +102,12 @@ silently serve stale values. The cache holds plain-text values like profiles do.
 
 `go test ./internal/configsrc ./internal/resolve` (httptest fake server, mock
 keyring): URL rules, parser, status codes, cache rules, merge precedence, no
-key. Manual walkthrough: `.claude/instructions/config-server.md`.
+key; `keys_context_test.go` (a hung key store is given up, the env var
+answers at once, cancel), `sanitize_test.go` (body sanitising, worded
+refused connection and deadline); `internal/resolve/budget_test.go` (half the
+time for the server, cache fallback leaves time for secrets). Manual
+walkthrough: `.claude/instructions/config-server.md`. A locked Secret Service
+or Keychain was not tried on a real machine.
 
 ## Not done / limits
 

@@ -78,13 +78,9 @@ func (s *profilesScreen) startActivation(p profile.Profile, both bool) tea.Cmd {
 // work goroutine uses it. Secrets are read without prompting (the zero Mode):
 // the TUI owns the terminal, and a pinentry-curses prompt would fight it.
 //
-// WP B plugs in here. With Options.KeyLookup set, the lookup gets ctx, so
-// cancelling stops it. Otherwise the resolver's default lookup is used: today
-// configsrc.FindKey, which takes no context, so on a hung OS key store esc
-// and Shutdown can only abandon the goroutine. B makes the default
-// context-aware (configsrc.FindKeyContext) and has Resolve honour ctx during
-// the lookup; if B changes the type of Resolver.Key (for example to take a
-// context), only the adapter below changes.
+// With Options.KeyLookup set, the lookup gets ctx, so cancelling stops it.
+// Otherwise the resolver's default lookup is used
+// (configsrc.FindKeyContext), and Resolve honours its context during it.
 func (e *env) resolverFor(ctx context.Context) *resolve.Resolver {
 	r := resolve.ForStore(e.store, nil)
 	r.Secrets = e.secrets
