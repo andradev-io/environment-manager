@@ -77,12 +77,35 @@ type Rule struct {
 	Stdout string   `json:"stdout,omitempty"`
 	Stderr string   `json:"stderr,omitempty"`
 	Exit   int      `json:"exit,omitempty"`
+	// SleepMS delays the exit after the output was written.
+	SleepMS int `json:"sleep_ms,omitempty"`
+	// Grandchild starts a process before answering: "detached" (no inherited
+	// pipes) or "hold-pipes" (inherits stdout and stderr). It sleeps for
+	// GrandchildSeconds; its pid is written to PIDFile.
+	Grandchild        string `json:"grandchild,omitempty"`
+	GrandchildSeconds int    `json:"grandchild_seconds,omitempty"`
+	PIDFile           string `json:"pid_file,omitempty"`
+}
+
+// Hang makes r answer only after a minute (the caller must give up first).
+func (r Rule) Hang() Rule {
+	r.SleepMS = 60000
+	return r
+}
+
+// WithGrandchild makes r start a grandchild of mode ("detached" or
+// "hold-pipes") that lives for a minute; its pid is written to pidFile.
+func (r Rule) WithGrandchild(mode, pidFile string) Rule {
+	r.Grandchild, r.GrandchildSeconds, r.PIDFile = mode, 60, pidFile
+	return r
 }
 
 // Call is one recorded run of the fake.
 type Call struct {
 	Args []string `json:"args"`
 	Env  []string `json:"env"`
+	// PID is the process id of that run of the fake.
+	PID int `json:"pid"`
 }
 
 // Script is the behaviour of the fake for one test.
