@@ -1,6 +1,8 @@
 package dotfiles
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -47,4 +49,42 @@ func finalPath(p string) (string, error) {
 		s = s[len(`\\?\`):]
 	}
 	return s, nil
+}
+
+// checkName refuses a destination that Windows would find or store under
+// another name, so that it cannot stand for a folder the rules protect:
+// elements ending in a dot or a space (Windows drops them: "home." is
+// "home"), alternate data streams (":"), wildcard and other invalid
+// characters, and an existing last element written as its 8.3 short name
+// (or any other alias of its real name).
+func checkName(dest string) error {
+	p := filepath.Clean(dest)
+	for _, e := range strings.Split(p[len(filepath.VolumeName(p)):], `\`) {
+		if e == "" || e == "." || e == ".." {
+			continue
+		}
+		if strings.HasSuffix(e, ".") || strings.HasSuffix(e, " ") {
+			return fmt.Errorf("name %q ends with a dot or a space, which Windows drops; write the name without it", e)
+		}
+		if strings.ContainsAny(e, `:*?"<>|`) {
+			return fmt.Errorf("name %q holds a character Windows does not allow in names (or a data stream)", e)
+		}
+	}
+	if _, err := os.Lstat(p); err != nil {
+		return nil // nothing there: the name is created as written
+	}
+	name, err := windows.UTF16PtrFromString(p)
+	if err != nil {
+		return err
+	}
+	var data windows.Win32finddata
+	h, err := windows.FindFirstFile(name, &data)
+	if err != nil {
+		return fmt.Errorf("cannot read the real name of %s: %w", p, err)
+	}
+	windows.FindClose(h)
+	if real := windows.UTF16ToString(data.FileName[:]); !strings.EqualFold(real, filepath.Base(p)) {
+		return fmt.Errorf("%s is another name (a short 8.3 name) for %q; write the full name", filepath.Base(p), real)
+	}
+	return nil
 }

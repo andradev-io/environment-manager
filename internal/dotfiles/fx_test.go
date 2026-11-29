@@ -19,6 +19,7 @@ import (
 // ~/.ssh folder and ENVMGR_HOME (home/.config/envmgr, the Linux default).
 type world struct {
 	root, home, repo, envmgr, tools, ssh string
+	realHome                             string // what $HOME says: a second, fake "real" home (--home differs from it)
 }
 
 func newWorld(t *testing.T) world {
@@ -36,6 +37,8 @@ func newWorld(t *testing.T) world {
 	} else {
 		w.tools = filepath.Join(w.home, ".local", "share", "envmgr", "tools")
 	}
+	w.realHome = filepath.Join(root, "realhome")
+	write(t, filepath.Join(w.realHome, "precious"), "my real-home file")
 	write(t, filepath.Join(w.ssh, "authorized_keys"), "trusted")
 	write(t, filepath.Join(w.envmgr, "profiles", "dev.json"), `{"vars":{}}`)
 	write(t, filepath.Join(w.repo, ".zshrc"), "# zsh")
@@ -45,7 +48,14 @@ func newWorld(t *testing.T) world {
 	return w
 }
 
-func (w world) env(string) string { return "" }
+// env is the environment of the tests: HOME and USERPROFILE name the fake real
+// home, everything else is unset.
+func (w world) env(k string) string {
+	if k == "HOME" || k == "USERPROFILE" {
+		return w.realHome
+	}
+	return ""
+}
 
 func (w world) plan(m Manifest, a Applied) ([]Item, error) {
 	if err := m.Validate(); err != nil {
@@ -111,7 +121,7 @@ func sameSnapshot(t *testing.T, what string, before, after map[string]string) {
 // guarded snapshots the places nothing may be written to and checks them at the end.
 func (w world) guarded(t *testing.T) func() {
 	t.Helper()
-	places := map[string]string{"~/.ssh": w.ssh, "ENVMGR_HOME": w.envmgr, "tools": w.tools, "repository": w.repo}
+	places := map[string]string{"~/.ssh": w.ssh, "ENVMGR_HOME": w.envmgr, "tools": w.tools, "repository": w.repo, "real home": w.realHome}
 	before := map[string]map[string]string{}
 	for k, p := range places {
 		before[k] = snapshot(t, p)

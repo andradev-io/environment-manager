@@ -105,9 +105,16 @@ func (c *commandDefinition) repoDir(s idot.Store) (string, error) {
 	return cfg.Dir, nil
 }
 
-// guard protects the repository (when known), ENVMGR_HOME and the tools folder.
+// guard protects home (--home) and the user's real home, the repository (when
+// known), ENVMGR_HOME and the tools folders.
 func (c *commandDefinition) guard(s idot.Store, dir, home string) idot.Guard {
-	return idot.NewGuard(dir, home, s.Dir, runtime.GOOS, nil)
+	realHome, _ := os.UserHomeDir() // "" when unknown: then only --home is protected
+	if realHome != "" {
+		if abs, err := filepath.Abs(realHome); err == nil {
+			realHome = abs
+		}
+	}
+	return idot.NewGuard(dir, home, realHome, s.Dir, runtime.GOOS, nil)
 }
 
 // plan loads the manifest of the working repository and resolves it.
