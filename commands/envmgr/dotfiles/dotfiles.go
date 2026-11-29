@@ -52,7 +52,10 @@ section of the repository's .dotfiles.config.json (other keys are ignored):
   envmgr dotfiles pull                    git pull --ff-only, then link
 
 A file already at a destination is never deleted: it is moved to
-<dest>.envmgr-bak-<timestamp>, and unlink puts it back. On Windows, symlinks
+<dest>.envmgr-bak-<timestamp>, and unlink puts it back. A destination that is
+a filesystem root, your home or a folder above it, or at, above or inside the
+repository, ENVMGR_HOME or the envmgr tools folder is refused, and so is a
+source that leads outside the repository. On Windows, symlinks
 need Developer Mode or an elevated shell (envmgr never elevates itself);
 without them use --copy.`,
 		Run: c.runCommand,
@@ -102,14 +105,21 @@ func (c *commandDefinition) repoDir(s idot.Store) (string, error) {
 	return cfg.Dir, nil
 }
 
+// guard protects the repository (when known), ENVMGR_HOME and the tools folder.
+func (c *commandDefinition) guard(s idot.Store, dir, home string) idot.Guard {
+	return idot.NewGuard(dir, home, s.Dir, runtime.GOOS, nil)
+}
+
 // plan loads the manifest of the working repository and resolves it.
-func (c *commandDefinition) plan(s idot.Store) (dir, home string, items []idot.Item, applied idot.Applied, err error) {
+func (c *commandDefinition) plan(s idot.Store) (dir string, g idot.Guard, items []idot.Item, applied idot.Applied, err error) {
 	if dir, err = c.repoDir(s); err != nil {
 		return
 	}
-	if home, err = c.homeDir(); err != nil {
+	home, err := c.homeDir()
+	if err != nil {
 		return
 	}
+	g = c.guard(s, dir, home)
 	m, err := idot.LoadManifest(dir)
 	if err != nil {
 		return
@@ -117,7 +127,7 @@ func (c *commandDefinition) plan(s idot.Store) (dir, home string, items []idot.I
 	if applied, err = s.LoadApplied(); err != nil {
 		return
 	}
-	items, err = idot.BuildPlan(dir, m, runtime.GOOS, home, nil, applied)
+	items, err = idot.BuildPlan(m, runtime.GOOS, g, nil, applied)
 	return
 }
 
@@ -187,7 +197,7 @@ func (c *commandDefinition) defineSubCommands() {
 		fmt.Fprintf(out, "repository: %s\n", dir)
 		bad := 0
 		for _, it := range items {
-			fmt.Fprintf(out, "%-12s %s -> %s%s\n", it.State, it.Link.Src, it.Dest, detail(it.Detail))
+			fmt.Fprintf(out, "%-12s %s -> %s%s%s\n", it.State, it.Link.Src, it.Dest, realPath(it), detail(it.Detail))
 			if it.State != idot.StateOK && it.State != idot.StateCopied && it.State != idot.StateSkipped {
 				bad++
 			}
@@ -221,7 +231,12 @@ func (c *commandDefinition) defineSubCommands() {
 			fmt.Fprintln(cmd.ErrOrStderr(), "envmgr: nothing to unlink")
 			return nil
 		}
-		acts := idot.Unlink(&applied, !noRestore, force, idot.Options{DryRun: uDry})
+		home, err := c.homeDir()
+		if err != nil {
+			return err
+		}
+		dir, _ := c.repoDir(s) // unlink also works with no repository registered
+		acts := idot.Unlink(&applied, !noRestore, force, idot.Options{DryRun: uDry, Guard: c.guard(s, dir, home)})
 		if !uDry {
 			if err := s.SaveApplied(applied); err != nil {
 				return err
@@ -254,17 +269,28 @@ func (c *commandDefinition) link(cmd *cobra.Command, dryRun, copyMode bool) erro
 	if err != nil {
 		return err
 	}
-	_, _, items, applied, err := c.plan(s)
+	_, g, items, applied, err := c.plan(s)
 	if err != nil {
 		return err
 	}
-	acts := idot.Apply(items, &applied, idot.Options{DryRun: dryRun, Copy: copyMode})
+	// Apply saves the record before and after each entry, so an interrupted
+	// run can be completed by the next link or undone by unlink.
+	acts := idot.Apply(items, &applied, idot.Options{DryRun: dryRun, Copy: copyMode, Guard: g, Save: s.SaveApplied})
 	if !dryRun {
 		if err := s.SaveApplied(applied); err != nil {
 			return err
 		}
 	}
 	return report(cmd, acts)
+}
+
+// realPath names where an entry really goes when it differs from the written
+// destination (a parent folder is a link or a junction).
+func realPath(it idot.Item) string {
+	if it.Real == "" || it.Real == it.Dest || (runtime.GOOS == "windows" && strings.EqualFold(it.Real, it.Dest)) {
+		return ""
+	}
+	return "  (real path: " + it.Real + ")"
 }
 
 func detail(d string) string {
@@ -279,7 +305,7 @@ func report(cmd *cobra.Command, acts []idot.Action) error {
 	out := cmd.OutOrStdout()
 	failed := 0
 	for _, a := range acts {
-		line := fmt.Sprintf("%-22s %s", a.Op, a.Item.Dest)
+		line := fmt.Sprintf("%-22s %s%s", a.Op, a.Item.Dest, realPath(a.Item))
 		if a.Backup != "" && !strings.Contains(a.Op, "restored") {
 			line += "  (backup: " + a.Backup + ")"
 		}

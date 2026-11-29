@@ -28,7 +28,7 @@ envmgr dotfiles register /path/you/already/have                 # use an existin
 ## 3. Look before linking
 
 ```bash
-envmgr dotfiles status          # ok / missing / conflict / wrong-link / src-missing / skipped
+envmgr dotfiles status          # ok / copied / missing / conflict / wrong-link / src-missing / skipped / refused / interrupted
 envmgr dotfiles link --dry-run  # shows backups it would make
 ```
 
@@ -60,3 +60,10 @@ envmgr dotfiles link --home "$(mktemp -d)" --dry-run
 - `A required privilege is not held by the client`: Windows symlink rights; see above.
 - `dest uses $X, which is not set`: define the variable or use `~`.
 - A destination shows `conflict`: it is a real file envmgr did not create; `link` will back it up and replace it.
+- A destination shows `refused`: it is a filesystem root, your home or a folder above it, or at, above or inside the repository, `ENVMGR_HOME` or the envmgr tools folder; or its `src` leads outside the repository (a committed symlink). Change the manifest; envmgr never writes there.
+- `one destination is the other or inside it`: two links write to the same place or one inside the other (`~/a` and `~/a/b`); give each its own destination.
+- `(real path: ...)` after a destination: a parent folder is a link or junction, so the entry is really written there. Check it is where you expect before linking.
+- A destination shows `interrupted`: an earlier `link` was stopped half way. `envmgr dotfiles link` completes it; `envmgr dotfiles unlink` undoes it and puts the original back. The detail names where the original is.
+- `putting the original back failed ... it is at <path>`: the original is safe at that path and recorded; run `link` again, or `unlink` to restore it, or move it back by hand.
+- `<dest>.envmgr-tmp is in the way`: a temp name envmgr did not make; move it away (envmgr does not delete it).
+- `changed since it was checked`: something changed between the preview and the write (often an earlier entry of the same manifest); run `status` and look at the real paths.
