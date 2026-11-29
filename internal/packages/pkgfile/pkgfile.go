@@ -1,9 +1,9 @@
-// Package pkgfile holds the types of envmgr's package file
-// (.envmgr.packages.yaml, phase 4 plan, sections 3.2 and 4.4) and the parts
-// of its logic that need no YAML: Hash and File.Select.
+// Package pkgfile reads envmgr's package file (.envmgr.packages.yaml, phase
+// 4 plan, sections 3.2 and 4.4): Parse under a trust policy (the file's
+// origin key can only lower it), CheckPublishable, Adopt (removes the origin
+// line), Locate and Read, Hash and File.Select.
 //
-// The YAML reader (Parse), CheckPublishable, Adopt and Locate are not here
-// yet: they need a YAML library that has not been approved.
+// YAML is read only through catalog/strictyaml.
 package pkgfile
 
 import (
