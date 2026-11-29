@@ -68,14 +68,17 @@ func TestExpectPlanNotAnID(t *testing.T) {
 	}
 }
 
-// No terminal and none of --yes, --plan, --print (or --expect-plan, which
-// replaces the question): exit 2 at once.
+// No terminal and none of --yes, --plan, --print: exit 2 at once.
+// --expect-plan replaces only envmgr's question (stdin still goes to sudo and
+// the managers), so without --yes it needs a terminal too.
 func TestNoTerminal(t *testing.T) {
 	w := newWorld(t)
 	w.terminal = false
-	r := w.run("jq")
-	if r.code != 2 || !strings.Contains(r.msg(), "needs a terminal") || w.serviceCalls != 0 {
-		t.Fatalf("code %d %q, service calls %d", r.code, r.msg(), w.serviceCalls)
+	for _, args := range [][]string{{"jq"}, {"--expect-plan", strings.Repeat("a", 64), "jq"}, {"--json", "jq"}} {
+		r := w.run(args...)
+		if r.code != 2 || !strings.Contains(r.msg(), "needs a terminal") || w.serviceCalls != 0 || r.stdout != "" {
+			t.Fatalf("%q: code %d %q, service calls %d, stdout %q", args, r.code, r.msg(), w.serviceCalls, r.stdout)
+		}
 	}
 	for _, args := range [][]string{{"--plan", "jq"}, {"--print", "jq"}, {"--yes", "jq"}} {
 		w.r.installed = map[string]bool{}
@@ -98,8 +101,8 @@ func planID(t *testing.T, stdout string) string {
 }
 
 // --expect-plan replaces the question: with the id of --plan (same flags) it
-// runs without a terminal and without asking; any other id is exit 2 with
-// the new plan, and nothing runs.
+// runs without asking (on a terminal, or with --yes); any other id is exit 2
+// with the new plan, and nothing runs.
 func TestExpectPlan(t *testing.T) {
 	w := newWorld(t)
 	r := w.run("--plan", "jq")
@@ -120,7 +123,6 @@ func TestExpectPlan(t *testing.T) {
 		t.Fatal("a mismatched --expect-plan ran or asked")
 	}
 
-	w.terminal = false
 	r = w.run("--expect-plan", id, "jq")
 	if r.code != 0 || len(w.asked) != 0 {
 		t.Fatalf("matching id: %d %q asked %q\n%s", r.code, r.msg(), w.asked, r.stderr)
@@ -138,14 +140,14 @@ func TestExpectPlan(t *testing.T) {
 	if r := w.run("--expect-plan", id, "--yes", "jq"); r.code != 2 {
 		t.Fatalf("attended id with --yes: %d %q", r.code, r.msg())
 	}
+	w.terminal = false
 	if r := w.run("--expect-plan", yesID, "--yes", "jq"); r.code != 0 {
-		t.Fatalf("--yes id with --yes: %d %q", r.code, r.msg())
+		t.Fatalf("--yes id with --yes, no terminal: %d %q", r.code, r.msg())
 	}
 }
 
 func TestExpectPlanJSONShowsTheNewPlan(t *testing.T) {
 	w := newWorld(t)
-	w.terminal = false
 	r := w.run("--expect-plan", strings.Repeat("1", 64), "--json", "jq")
 	if r.code != 2 {
 		t.Fatalf("code %d %q", r.code, r.msg())
@@ -504,7 +506,7 @@ func builtinIndex(t *testing.T) string {
 
 // --catalog: --yes is refused (exit 2) unless this is the catalog CI build
 // with CI=true; --expect-plan is always refused. The command and the engine
-// agree on the CI build (catalogCIBuild mirrors the engine's constant).
+// agree on the CI build (install.CatalogCIBuild).
 func TestCatalogCIBuildMatchesTheEngine(t *testing.T) {
 	idx := builtinIndex(t)
 	w := newWorld(t)
@@ -520,7 +522,7 @@ func TestCatalogCIBuildMatchesTheEngine(t *testing.T) {
 	}
 	w.env = append(w.env, "CI=true")
 	r = w.run("--yes", "--catalog", idx, "jq")
-	if catalogCIBuild {
+	if install.CatalogCIBuild() {
 		if r.code != 0 || !strings.Contains(r.stderr, "catalog CI build") || !w.r.installed["brew:jq"] {
 			t.Fatalf("CI build with CI=true: %d %q\n%s", r.code, r.msg(), r.stderr)
 		}
@@ -688,7 +690,6 @@ func TestExpectPlanAfterTheFileChanged(t *testing.T) {
 	f := writeFile(t, filepath.Join(t.TempDir(), "p.yaml"), "version: 1\ngroups:\n  base: [jq]\n")
 	id := planID(t, w.run("--plan", "--file", f, "--group", "base").stdout)
 	writeFile(t, f, "version: 1\ngroups:\n  base: [jq, ripgrep]\n")
-	w.terminal = false
 	r := w.run("--expect-plan", id, "--file", f, "--group", "base")
 	if r.code != 2 || !strings.Contains(r.stderr, "The new plan:") || !strings.Contains(r.stderr, "ripgrep") {
 		t.Fatalf("code %d %q\n%s", r.code, r.msg(), r.stderr)
@@ -715,5 +716,83 @@ func TestFlagsReachTheCommands(t *testing.T) {
 	r = w.run("--print", "--allow-elevated", "--accept-agreements", "jq")
 	if !strings.Contains(r.stdout, "--accept-package-agreements") || !strings.HasPrefix(r.stdout, "& '") {
 		t.Fatalf("with --accept-agreements (PowerShell line):\n%s", r.stdout)
+	}
+}
+
+// Remembered groups name groups, not a file: a run with --file (or
+// --catalog) neither saves them nor uses them, so another file's "base" is
+// never installed by a later bare run.
+func TestRememberedGroupsNotTiedToAFile(t *testing.T) {
+	w := newWorld(t)
+	w.withFile("version: 1\ngroups:\n  base: [fd]\n")
+	other := writeFile(t, filepath.Join(t.TempDir(), "other.yaml"), "version: 1\ngroups:\n  base: [jq]\n")
+	groupsFile := filepath.Join(w.home, install.GroupsFile)
+	if r := w.run("--yes", "--file", other, "--group", "base"); r.code != 0 || !w.r.installed["brew:jq"] {
+		t.Fatalf("--file run: %d %q", r.code, r.msg())
+	}
+	if _, err := os.Stat(groupsFile); err == nil {
+		t.Fatal("groups remembered from a --file run")
+	}
+	if r := w.run("--yes"); r.code != 2 || w.r.installed["brew:fd"] {
+		t.Fatalf("bare run after a --file run: %d %q", r.code, r.msg())
+	}
+	idx := builtinIndex(t)
+	w.yes(1)
+	if r := w.run("--catalog", idx, "--group", "base"); r.code != 0 || !w.r.installed["brew:fd"] {
+		t.Fatalf("--catalog run: %d %q", r.code, r.msg())
+	}
+	if _, err := os.Stat(groupsFile); err == nil {
+		t.Fatal("groups remembered from a --catalog run")
+	}
+	// Remembered groups exist: --file without a selection does not use them.
+	writeFile(t, groupsFile, `{"version":1,"groups":["base"]}`)
+	r := w.run("--plan", "--file", other)
+	if r.code != 2 || !strings.Contains(r.msg(), "not used with --file or --catalog") || !strings.Contains(r.msg(), "base (1 item)") {
+		t.Fatalf("--file with remembered groups: %d %q", r.code, r.msg())
+	}
+	if r := w.run("--plan"); r.code != 0 || !strings.Contains(r.stderr, "Using the remembered groups: base") {
+		t.Fatalf("bare --plan: %d %q", r.code, r.msg())
+	}
+}
+
+// The retry line keeps --catalog: retrying with the built-in catalog could
+// install something else.
+func TestRetryKeepsTheCatalog(t *testing.T) {
+	w := newWorld(t)
+	idx := builtinIndex(t)
+	w.r.installExit["brew:jq"] = 1
+	w.yes(1)
+	r := w.run("--catalog", idx, "jq")
+	if r.code != 1 || !strings.Contains(r.stdout, "Retry: envmgr packages install --catalog ") || !strings.Contains(r.stdout, " jq") {
+		t.Fatalf("code %d\n%s", r.code, r.stdout)
+	}
+	if !strings.Contains(r.stdout, idx) && !strings.Contains(r.stdout, "'"+idx+"'") {
+		t.Fatalf("the catalog path is not in the retry line:\n%s", r.stdout)
+	}
+}
+
+// A plan with a choco install step warns that the administrator PowerShell
+// choco hosts can load modules from Documents: in --plan, in the --json
+// warnings and in the preview before the question.
+func TestChocoModuleWarning(t *testing.T) {
+	const warn = "choco runs Windows PowerShell as administrator"
+	w := newWorld(t).windowsElevated()
+	r := w.run("--plan", "--via", "choco", "jq")
+	if r.code != 0 || !strings.Contains(r.stdout, "warning: "+warn) || !strings.Contains(r.stdout, `Documents\WindowsPowerShell\Modules`) {
+		t.Fatalf("--plan: %d\n%s", r.code, r.stdout)
+	}
+	r = w.run("--plan", "--json", "--via", "choco", "jq")
+	var doc struct {
+		Warnings []string `json:"warnings"`
+	}
+	if err := json.Unmarshal([]byte(r.stdout), &doc); err != nil || !strings.Contains(strings.Join(doc.Warnings, "\n"), warn) {
+		t.Fatalf("--json warnings %q (%v)", doc.Warnings, err)
+	}
+	r = w.run("--via", "choco", "jq")
+	if !strings.Contains(r.stderr, "warning: "+warn) || len(w.asked) != 1 {
+		t.Fatalf("preview before the question:\n%s", r.stderr)
+	}
+	if r := w.run("--plan", "--allow-elevated", "--via", "winget", "jq"); strings.Contains(r.stdout, warn) {
+		t.Fatalf("a winget plan warns about choco:\n%s", r.stdout)
 	}
 }

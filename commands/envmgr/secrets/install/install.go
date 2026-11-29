@@ -140,7 +140,8 @@ empty.
   envmgr secrets install --yes         # unattended: sudo -n, no questions
 
 --expect-plan <id> runs only if the plan's id (from --plan with the same
-flags) is unchanged; it replaces the question. In an elevated Windows
+flags) is unchanged; it replaces envmgr's question only, so without --yes
+it still needs a terminal (sudo and the managers may ask). In an elevated Windows
 terminal everything would run as administrator: winget and scoop then run
 only after an extra question, or with --allow-elevated.
 
@@ -175,11 +176,20 @@ func (c *commandDefinition) defineFlags() {
 	fl.BoolVar(&c.f.plan, "plan", false, "show the plan and its id (to stderr) and run nothing")
 	fl.BoolVar(&c.f.yes, "yes", false, "do not ask: managers get their non-interactive flags, stdin is closed, sudo -n")
 	fl.BoolVar(&c.f.noGPG, "no-gpg", false, "do not select GnuPG (for age users)")
-	fl.StringVar(&c.f.via, "via", "", "use only this package manager (winget, scoop, choco, brew, nix, dnf, pacman), no fallback")
+	fl.StringVar(&c.f.via, "via", "", "use only this package manager ("+managerList()+"), no fallback; gopass is never installed with apt")
 	fl.BoolVar(&c.f.acceptAgreements, "accept-agreements", false, "accept the package and source agreements (winget) and licences (choco -y)")
 	fl.BoolVar(&c.f.acceptRepoKeys, "accept-repo-keys", false, "let dnf -y and pacman --noconfirm run, which may accept a signing key of an already configured repository")
 	fl.BoolVar(&c.f.allowElevated, "allow-elevated", false, "in an elevated Windows terminal, also run winget and scoop (as administrator)")
 	fl.StringVar(&c.f.expectPlan, "expect-plan", "", "run only if the plan's id is this one (from --plan with the same flags); replaces the question")
+}
+
+// managerList is every manager key --via accepts.
+func managerList() string {
+	var all []string
+	for _, m := range pkgid.All() {
+		all = append(all, string(m))
+	}
+	return strings.Join(all, ", ")
 }
 
 func refusedArgs(check cobra.PositionalArgs) cobra.PositionalArgs {
@@ -242,7 +252,7 @@ func (c *commandDefinition) checkFlags(cmd *cobra.Command) error {
 		}
 	}
 	if c.f.via != "" && !pkgid.Known(pkgid.Manager(c.f.via)) {
-		return refusef("--via %s is not a package manager envmgr knows (winget, scoop, choco, brew, nix, dnf, pacman)", prompt.Printable(c.f.via))
+		return refusef("--via %s is not a package manager envmgr knows (%s)", prompt.Printable(c.f.via), managerList())
 	}
 	if c.f.plan && c.f.expectPlan != "" {
 		return refusef("--expect-plan runs the plan; it cannot go with --plan")

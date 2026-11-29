@@ -436,23 +436,23 @@ func (b *builder) entry(it pkgfile.Item) (Entry, error) {
 		switch {
 		case !listed:
 			e.Status = Blocked
-			e.Reason = fmt.Sprintf("the file says via %s, but %s cannot be used on %s", it.Via, it.Via, b.in.Machine.OS)
-			if it.OS == nil {
+			e.Reason = fmt.Sprintf(viaSaid(it)+", but %s cannot be used on %s", it.Via, b.in.Machine.OS)
+			if it.OS == nil && b.in.File != nil {
 				e.Reason += "; limit the item with os: if it is for another system"
 			}
 			e.Manual = manuals
 			return e, nil
 		case len(cands) == 0:
 			e.Status = Blocked
-			e.Reason = fmt.Sprintf("the file says via %s, but there is no %s source for this machine", it.Via, it.Via)
+			e.Reason = fmt.Sprintf(viaSaid(it)+", but there is no %s source for this machine", it.Via)
 			if u := b.unmatched(it, pkg); len(u) > 0 {
-				e.Reason = fmt.Sprintf("the file says via %s, but %s", it.Via, strings.Join(u, "; "))
+				e.Reason = fmt.Sprintf(viaSaid(it)+", but %s", strings.Join(u, "; "))
 			}
 			e.Manual = manuals
 			return e, nil
 		case !usable(info):
 			e.Status = Blocked
-			e.Reason = fmt.Sprintf("the file says via %s, but %s cannot be used here: %s", it.Via, it.Via, info.Why)
+			e.Reason = fmt.Sprintf(viaSaid(it)+", but %s cannot be used here: %s", it.Via, info.Why)
 			e.HowTo = info.HowTo
 			e.Manual = manuals
 			return e, nil
@@ -496,7 +496,7 @@ func (b *builder) entry(it pkgfile.Item) (Entry, error) {
 			e.Reason = unmatched + "; " + e.Reason
 		}
 		if it.Via != "" {
-			e.Reason = fmt.Sprintf("the file says via %s, but %s", it.Via, e.Reason)
+			e.Reason = fmt.Sprintf(viaSaid(it)+", but %s", e.Reason)
 		}
 		e.Manual = manuals
 		return e, nil
@@ -824,4 +824,14 @@ func contains(list []string, s string) bool {
 		}
 	}
 	return false
+}
+
+// viaSaid names where an item's via came from: the package file (an item
+// with a line), else the request (secrets install --via, packages install
+// <name> --via). It is plain text: Via is a known manager key.
+func viaSaid(it pkgfile.Item) string {
+	if it.Line > 0 {
+		return "the file says via " + string(it.Via)
+	}
+	return "via " + string(it.Via) + " was chosen"
 }

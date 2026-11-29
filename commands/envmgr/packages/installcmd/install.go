@@ -57,7 +57,8 @@ you type y. Then it runs those commands, one at a time, and nothing else.
 
 Without names, --group or --all the remembered groups are used (written
 after a run with --group, unless --no-save); with none, the groups are
-listed and nothing runs. --via <manager> installs names with that manager
+listed and nothing runs. With --file or --catalog groups are neither
+remembered nor taken from memory: name them. --via <manager> installs names with that manager
 only. Whatever is already installed (by any manager, or found on PATH) is
 left alone. Nothing is ever removed or upgraded.
 
@@ -73,6 +74,9 @@ to an extra question or pass --allow-elevated.
 
 What a package runs while it installs (maintainer scripts, installers)
 runs with the manager's rights; the plan and your answer are the control.
+
+Without --yes a terminal is needed, also with --expect-plan: it replaces
+only envmgr's question, and sudo and the managers may still ask.
 
 Someone else's package file (one with an origin line) and a --catalog index
 always need you: no --yes, no --expect-plan, no remembered groups. A
@@ -128,8 +132,8 @@ func attach(parent *cobra.Command, d deps) *cobra.Command {
 	f.BoolVar(&v.repoKeys, "accept-repo-keys", false, "pass dnf -y and pacman --noconfirm, which may also accept a new signing key of a repository you already configured")
 	f.BoolVar(&v.allowElevated, "allow-elevated", false, "in an elevated Windows terminal, also run winget, scoop and other programs found through PATH or in a folder you can write, as administrator")
 	f.BoolVar(&v.fresh, "refresh", false, "apt only: run sudo apt-get update first (listed in the plan)")
-	f.StringVar(&v.expect, "expect-plan", "", "run only if the plan id (from --plan with the same flags) is still this id; replaces the question")
-	f.BoolVar(&v.noSave, "no-save", false, "do not remember the --group selection")
+	f.StringVar(&v.expect, "expect-plan", "", "run only if the plan id (from --plan with the same flags) is still this id; replaces envmgr's question (a terminal is still needed without --yes)")
+	f.BoolVar(&v.noSave, "no-save", false, "do not remember the --group selection (never remembered with --file or --catalog)")
 	f.StringVar(&v.catalog, "catalog", "", "use this catalog index instead of the built-in one (untrusted: always needs you)")
 	f.BoolVar(&v.json, "json", false, "print the report (or with --plan the plan) as JSON on stdout; installers' output then goes to stderr")
 	helpers.CobraHelper.AddCommandToParent(cmd, parent)
@@ -226,9 +230,12 @@ func (c *command) run(cmd *cobra.Command, args []string, v flags) error {
 	}
 	planOnly := v.plan || v.print
 	attended := !v.yes && v.expect == "" && !planOnly
-	if attended && !c.d.terminal() {
-		return refusef("envmgr packages install shows what it will run and asks first, so it needs a terminal on stdin and stderr; nothing was run. " +
-			"Use --plan or --print to see what it would do, or --yes to run without the question")
+	// Without --yes a run is interactive, --expect-plan included: stdin goes
+	// to sudo and the managers, which may ask. So no terminal is exit 2 at
+	// once unless --yes, --plan or --print (section 2).
+	if !v.yes && !planOnly && !c.d.terminal() {
+		return refusef("envmgr packages install needs a terminal on stdin and stderr without --yes: it asks first, and sudo and the package managers may ask too (--expect-plan replaces only envmgr's question); nothing was run. " +
+			"Use --plan or --print to see what it would do, or --yes to run without questions")
 	}
 	svc, err := c.d.service()
 	if err != nil {
@@ -254,8 +261,12 @@ func (c *command) run(cmd *cobra.Command, args []string, v flags) error {
 		req.Origin = pkgfile.Origin{Kind: pkgfile.OriginPath, Ref: abs}
 	}
 	remembered := false
+	// Remembered groups name groups, not a file: they are neither used nor
+	// saved with --file or --catalog, so another file's group of the same
+	// name is never installed by a later bare run.
+	unbound := v.file != "" || v.catalog != ""
 	if len(args) == 0 && len(v.groups) == 0 && !v.all {
-		groups, err := c.rememberedGroups(ctx, svc, req, stderr)
+		groups, err := c.rememberedGroups(ctx, svc, req, stderr, unbound)
 		if err != nil {
 			return err
 		}
@@ -284,7 +295,7 @@ func (c *command) run(cmd *cobra.Command, args []string, v flags) error {
 	o := install.Options{
 		Unattended: v.yes, Ask: v.ask, AcceptAgreements: v.agreements, AcceptRepoKeys: v.repoKeys,
 		AllowElevated: v.allowElevated, Refresh: v.fresh, ExpectPlan: v.expect, PlanOnly: planOnly,
-		Save:             len(v.groups) > 0 && !v.noSave,
+		Save:             len(v.groups) > 0 && !v.noSave && !unbound,
 		GroupsRemembered: remembered,
 	}
 	host := c.d.host()
@@ -387,7 +398,7 @@ func (c *command) askElevated(ctx gocontext.Context, w io.Writer, names []string
 // rememberedGroups is the selection when the person gave none: the
 // remembered groups that still exist in the package file. None (or a plan
 // that needs review): the groups are listed and the command exits 2.
-func (c *command) rememberedGroups(ctx gocontext.Context, svc *ipkg.Service, req ipkg.Request, stderr io.Writer) ([]string, error) {
+func (c *command) rememberedGroups(ctx gocontext.Context, svc *ipkg.Service, req ipkg.Request, stderr io.Writer, unbound bool) ([]string, error) {
 	res, basis, err := svc.PlanBasis(ctx, req, manager.Mode{})
 	switch {
 	case ctx.Err() != nil:
@@ -405,6 +416,9 @@ func (c *command) rememberedGroups(ctx gocontext.Context, svc *ipkg.Service, req
 	path := ipkg.Safe(res.Plan.FilePath)
 	if res.Plan.NeedsReview() {
 		return nil, listGroups(f, path, "nothing selected; remembered groups are not used: "+reviewWhy(res.Plan))
+	}
+	if unbound {
+		return nil, listGroups(f, path, "nothing selected; remembered groups are not used with --file or --catalog")
 	}
 	saved, note, rerr := install.RememberedGroups(svc)
 	if note != "" {
@@ -519,7 +533,7 @@ func reviewWhy(pl plan.Plan) string {
 // --catalog index (not with someone else's file). The engine applies the
 // same rule; this only keeps the command from refusing what it allows.
 func catalogCIAllowed(svc *ipkg.Service, pl plan.Plan) bool {
-	if !catalogCIBuild || !pl.LocalCatalog || pl.ThirdParty {
+	if !install.CatalogCIBuild() || !pl.LocalCatalog || pl.ThirdParty {
 		return false
 	}
 	v, ok := execpath.System{}.LookupEnv(shell.CleanEnviron(svc.Environ), "CI")

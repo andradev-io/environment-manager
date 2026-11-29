@@ -120,7 +120,7 @@ func TestUnmatchedOnlyForUsableCandidates(t *testing.T) {
 		t.Errorf("via nix: %q", e.Reason)
 	}
 	// via dnf: the via reason says why.
-	it = pkgfile.Item{Name: "tool", Via: pkgid.Dnf}
+	it = pkgfile.Item{Name: "tool", Via: pkgid.Dnf, Line: 4}
 	in.File, in.Items = privateFile(nil, it), []pkgfile.Item{it}
 	if e := entry(t, mustBuild(t, in), "tool"); e.Status != Blocked || e.Reason != "the file says via dnf, but "+dnfUnmatched {
 		t.Errorf("via dnf: %q", e.Reason)

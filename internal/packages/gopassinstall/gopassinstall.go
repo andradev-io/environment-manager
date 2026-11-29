@@ -152,6 +152,9 @@ func PrepareDetailed(ctx context.Context, s *packages.Service, o Options) (*Resu
 
 	svc := s
 	var notes []string
+	if n := StatusNote(before); n != "" {
+		notes = append(notes, n)
+	}
 	if before.State == secretcheck.UnknownVersion && before.Executable != "" {
 		svc = hidingBinary(s, before.Executable)
 		notes = append(notes, fmt.Sprintf("%s is not counted as gopass: `gopass --version` printed no version envmgr understands (on Debian and Ubuntu the distro package named gopass is an unrelated tool).", packages.Safe(before.Executable)))
@@ -206,6 +209,27 @@ func newResult(p *install.Prepared, before secretcheck.StoreStatus, notes []stri
 	}
 	r.Manual, r.extra = manualLines(p)
 	return r
+}
+
+// StatusNote is the warning about gopass as found before planning, for every
+// adapter (secrets install, the Secrets tab, the wizard): a gopass that is
+// too old, or that could not be checked, still counts as present, because
+// envmgr never upgrades anything. Empty for the other states. Safe for a
+// terminal.
+func StatusNote(s secretcheck.StoreStatus) string {
+	where := "the gopass found first on PATH"
+	if s.Executable != "" {
+		where += " (" + packages.Safe(s.Executable) + ")"
+	}
+	switch s.State {
+	case secretcheck.TooOld:
+		return where + " is older than envmgr supports (" + packages.Safe(secretcheck.Hint(s)) +
+			"). It counts as present and envmgr does not upgrade it; update it yourself."
+	case secretcheck.Failed:
+		return where + " could not be checked: " + packages.Safe(secretcheck.Hint(s)) +
+			". If it is found it counts as present, but whether it works is not known; check it with `envmgr secrets status`."
+	}
+	return ""
 }
 
 // defaultStatus is secretcheck.Status in the service's environment; in a
@@ -304,7 +328,9 @@ func (r *Result) Run(ctx context.Context, t install.Terminal) install.Report {
 }
 
 // FixReport replaces the engine's retry commands ("<command> <name>") with
-// this command, which takes no names.
+// this command, which takes no names, and adds the warning about a too old
+// or unchecked gopass (StatusNote) to the report's warnings, so the summary
+// says it too.
 func (r *Result) FixReport(rep install.Report) install.Report {
 	items := make([]install.Item, len(rep.Items))
 	copy(items, rep.Items)
@@ -314,6 +340,9 @@ func (r *Result) FixReport(rep install.Report) install.Report {
 		}
 	}
 	rep.Items = items
+	if n := StatusNote(r.Before); n != "" {
+		rep.Warnings = append(append([]string(nil), rep.Warnings...), n)
+	}
 	return rep
 }
 
