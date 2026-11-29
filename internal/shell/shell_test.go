@@ -197,10 +197,38 @@ func TestPowerShellQuote(t *testing.T) {
 		"caf\u00e9":  "'caf' + [char]0x00E9",
 		"\U0001F600": "'' + [char]0xD83D + [char]0xDE00",
 		"$(calc)`n":  "'$(calc)`n'",
+		// PowerShell ends a single-quoted string at U+2018-U+201B as well.
+		"C:\\Users\\x\u2019;Write-Output INJECTED;#": "'C:\\Users\\x' + [char]0x2019 + ';Write-Output INJECTED;#'",
+		"\u2018\u2019\u201a\u201b":                   "'' + [char]0x2018 + [char]0x2019 + [char]0x201A + [char]0x201B",
+		"\u201c\u201d\u201e":                         "'' + [char]0x201C + [char]0x201D + [char]0x201E",
 	}
 	for in, want := range cases {
 		if got := PowerShellQuote(in); got != want {
 			t.Errorf("PowerShellQuote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// PowerShellArg is one argument in argument mode: a lone literal as it is,
+// a concatenation in parentheses.
+func TestPowerShellArg(t *testing.T) {
+	cases := map[string]string{
+		"":                  "''",
+		`C:\a b\envmgr.exe`: `'C:\a b\envmgr.exe'`,
+		"a'b":               "'a''b'",
+		"[char]0x2019 + x":  "'[char]0x2019 + x'",
+		"C:\\Users\\x\u2019;Write-Output INJECTED;#\\envmgr.exe": "('C:\\Users\\x' + [char]0x2019 + ';Write-Output INJECTED;#\\envmgr.exe')",
+		"\u2018": "('' + [char]0x2018)",
+	}
+	for in, want := range cases {
+		got := PowerShellArg(in)
+		if got != want {
+			t.Errorf("PowerShellArg(%q) = %q, want %q", in, got, want)
+		}
+		for _, r := range got {
+			if r > 0x7e || r < 0x20 {
+				t.Errorf("PowerShellArg(%q) is not printable ASCII: %q", in, got)
+			}
 		}
 	}
 }

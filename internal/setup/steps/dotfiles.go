@@ -244,7 +244,7 @@ func (s *Dotfiles) status(env *setup.Env, f dotfilesFacts) setup.Status {
 		switch f.destKind {
 		case destMatch:
 			return setup.Status{State: setup.StatePartial, Summary: "cloned but not registered",
-				Findings: []setup.Finding{{State: setup.StatePartial, Item: homeShort(f.dest, home), Detail: f.destNote, Fix: "envmgr dotfiles register " + f.dest}}}
+				Findings: []setup.Finding{{State: setup.StatePartial, Item: homeShort(f.dest, home), Detail: f.destNote, Fix: setup.FormatCommand(env.Machine.OS, []string{"envmgr", "dotfiles", "register", f.dest})}}}
 		case destOccupied:
 			return setup.Status{State: setup.StateBlocked, Summary: "the clone destination is not empty",
 				Findings: []setup.Finding{{State: setup.StateBlocked, Item: homeShort(f.dest, home), Detail: f.destNote,
@@ -262,7 +262,7 @@ func (s *Dotfiles) status(env *setup.Env, f dotfilesFacts) setup.Status {
 	case f.destKind == destFound:
 		st.State = setup.StatePartial
 		st.Summary = "a checkout at " + homeShort(f.dest, home) + " is not registered"
-		st.Findings = append(st.Findings, setup.Finding{State: setup.StatePartial, Item: homeShort(f.dest, home), Detail: f.destNote + originNote(f.checkout), Fix: "envmgr dotfiles register " + f.dest})
+		st.Findings = append(st.Findings, setup.Finding{State: setup.StatePartial, Item: homeShort(f.dest, home), Detail: f.destNote + originNote(f.checkout), Fix: setup.FormatCommand(env.Machine.OS, []string{"envmgr", "dotfiles", "register", f.dest})})
 	case f.destKind == destOccupied:
 		st.Findings = append(st.Findings, setup.Finding{State: setup.StateDone, Item: homeShort(f.dest, home), Detail: f.destNote + ": a clone needs another folder"})
 	}

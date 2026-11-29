@@ -31,8 +31,16 @@ const flatpakListHeader = "Application ID"
 // flatpak exits 1 for any error as for a missing ref, so no target is passed:
 //
 //   - exit 0 and a clean listing holding the id exactly: Installed;
-//   - exit 0 and a clean listing without it (possibly empty): NotInstalled;
-//   - any other exit code, or a line that cannot be an id: unknown.
+//   - exit 0, a clean listing without it (possibly empty) and a standard
+//     error that is empty or only flatpak's notices: NotInstalled;
+//   - any other exit code, a line that is not a valid flatpak id, a listing
+//     that is only the column title, or any other standard error: unknown.
+//
+// flatpak writes a notice to standard error on every command when
+// XDG_DATA_DIRS lacks its export folders ("Note that the directories ...
+// are not in the search path ..."), and warnings as "warning: ...". Such a
+// notice is accepted when no line of it holds an error marker
+// (stderrErrorMarkers); flatpak's own errors ("error: ...") never are.
 func (d flatpak) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := d.queryCheck(q, info, s); e != nil {
 		return PresenceUnknown, e
@@ -44,12 +52,14 @@ func (d flatpak) Installed(ctx context.Context, q Query, info platform.ManagerIn
 	if res.ExitCode != 0 {
 		return PresenceUnknown, unknownf(pkgid.Flatpak, "%s", exitName("flatpak list", res.ExitCode))
 	}
-	ids, ok := nameListing(res.Stdout, flatpakListHeader)
-	if !ok {
+	ids, ok := idListing(pkgid.Flatpak, res.Stdout, flatpakListHeader)
+	switch {
+	case !ok:
 		return PresenceUnknown, unknownf(pkgid.Flatpak, "flatpak list printed something that is not a list of ids")
-	}
-	if inList(ids, s.ID) {
+	case inList(ids, s.ID):
 		return Installed, nil
+	case !stderrOnlyNotes(res.Stderr, "Note that", "warning:"):
+		return PresenceUnknown, unknownf(pkgid.Flatpak, "flatpak list reported a problem on standard error, so its list may be incomplete")
 	}
 	return NotInstalled, nil
 }

@@ -16,7 +16,10 @@ import (
 // links and junctions) has its target judged by its text, before it is
 // followed:
 //
-//   - a UNC, device or volume-GUID target, or a drive-relative one (C:x),
+//   - a UNC, device or volume-GUID target, a drive-relative one (C:x), or
+//     one that starts with a single backslash (an NT namespace path such as
+//     \Device\Mup\server\share, which Readlink returns as it is and which
+//     cannot be told from a path from the drive root: see winLinkTarget)
 //     is refused;
 //   - an absolute or relative target is joined to the link's folder and
 //     cleaned (lexically), and must then be a plain drive-letter path
@@ -118,6 +121,18 @@ func winJoinPath(dir, name string) string {
 
 // winLinkTarget turns a link target into the absolute drive path it names,
 // relative to dir (the link's folder), or says why it is refused.
+//
+// A target that starts with a single backslash is refused, whatever follows.
+// os.Readlink strips only the \??\X: and \??\UNC\ forms of a substitute name
+// and returns every other one unchanged, so such a text is either a path
+// relative to the root of the link's drive (a relative symbolic link to
+// \Tools\x.exe) or an NT object-manager path that Windows follows from the
+// root of the object namespace (an absolute symbolic link or a junction to
+// \Device\Mup\server\share\x.exe, \DosDevices\UNC\server\share,
+// \GLOBAL??\..., \RPC Control\..., which anyone can fill with object links,
+// or \Windows\..., which is not C:\Windows there). Only the raw reparse data
+// (the relative flag of a symbolic link, the mount-point tag of a junction)
+// tells them apart, and Readlink does not return it.
 func winLinkTarget(dir, target string) (string, string) {
 	t := target
 	for _, pre := range []string{`\??\`, `\\?\`} {
@@ -129,12 +144,12 @@ func winLinkTarget(dir, target string) (string, string) {
 	switch {
 	case strings.HasPrefix(t, `\\`) || strings.HasPrefix(t, `\??\`):
 		return "", "a network share or device path"
+	case strings.HasPrefix(t, `\`):
+		return "", "an NT namespace path or a path from the drive root, which envmgr cannot tell apart"
 	case len(t) >= 2 && isLetter(t[0]) && t[1] == ':' && (len(t) == 2 || t[2] != '\\'):
 		return "", "a drive-relative path"
 	case len(t) >= 3 && isLetter(t[0]) && t[1] == ':':
 		// absolute
-	case strings.HasPrefix(t, `\`):
-		t = dir[:2] + t
 	default:
 		t = winJoinPath(dir, t)
 	}

@@ -263,6 +263,12 @@ func TestFormatCommandAndRedaction(t *testing.T) {
 		{"linux", []string{"git", "clone", "https://user:tok3n@example.com/r.git"}, "git clone 'https://***@example.com/r.git'"},
 		{"linux", []string{"x", "it's"}, `x 'it'\''s'`},
 		{"linux", []string{"x", "a\x1b[2Jb"}, `x 'a\x1b[2Jb'`},
+		// PowerShell ends a single-quoted string at U+2018-U+201B too: the
+		// argument stays one parenthesized ASCII expression.
+		{"windows", []string{"envmgr", "dotfiles", "register", "C:\\Users\\x\u2019;Write-Output INJECTED;#"},
+			`envmgr dotfiles register ('C:\Users\x' + [char]0x2019 + ';Write-Output INJECTED;#')`},
+		{"windows", []string{"x", "\u2018a\u201ab\u201b"}, `x ('' + [char]0x2018 + 'a' + [char]0x201A + 'b' + [char]0x201B)`},
+		{"linux", []string{"x", "/home/x\u2019;echo INJECTED;#"}, "x '/home/x\u2019;echo INJECTED;#'"},
 	}
 	for _, c := range cases {
 		if got := FormatCommand(c.goos, c.argv); got != c.want {

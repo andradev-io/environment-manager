@@ -86,8 +86,32 @@ func powershellLine(o Op) (string, error) {
 }
 
 // PowerShellQuote returns a single-line, ASCII-only PowerShell string expression
-// that evaluates to s.
+// that evaluates to s. Only printable ASCII goes inside single quotes:
+// PowerShell also ends a single-quoted string at U+2018, U+2019, U+201A and
+// U+201B, so doubling ' alone is not enough; those and every other non-ASCII
+// or control character become [char]0xNNNN.
+//
+// The result is an expression: use it where PowerShell parses one (after =,
+// inside parentheses). As a command name or a command argument use
+// PowerShellArg, because in argument mode "'a' + [char]0x2019" is three
+// arguments.
 func PowerShellQuote(s string) string {
+	return strings.Join(powerShellParts(s), " + ")
+}
+
+// PowerShellArg is PowerShellQuote for a command name (after &) or a command
+// argument: a single quoted literal as it is, anything longer in parentheses
+// so that PowerShell evaluates it as one expression.
+func PowerShellArg(s string) string {
+	parts := powerShellParts(s)
+	if len(parts) == 1 {
+		return parts[0]
+	}
+	return "(" + strings.Join(parts, " + ") + ")"
+}
+
+// powerShellParts are the operands of PowerShellQuote's concatenation.
+func powerShellParts(s string) []string {
 	parts := []string{}
 	var lit strings.Builder
 	flush := func() {
@@ -112,13 +136,13 @@ func PowerShellQuote(s string) string {
 	}
 	flush()
 	if len(parts) == 0 {
-		return "''"
+		return []string{"''"}
 	}
 	if !strings.HasPrefix(parts[0], "'") {
 		// Make the left operand a string so + concatenates.
 		parts = append([]string{"''"}, parts...)
 	}
-	return strings.Join(parts, " + ")
+	return parts
 }
 
 // cmd: the output is a batch script meant to be saved to a .cmd file and run in

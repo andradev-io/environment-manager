@@ -15,6 +15,7 @@ import (
 
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/setup"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 // Time limits of the read-only queries Detect runs.
@@ -166,7 +167,7 @@ func (s *system) executionPolicy(ctx context.Context, environ []string) (string,
 		modules := filepath.Join(s.systemDir(), "WindowsPowerShell", "v1.0", "Modules")
 		security := filepath.Join(modules, "Microsoft.PowerShell.Security")
 		script := "$PSModuleAutoLoadingPreference = 'None'; " +
-			"Import-Module -Name '" + strings.ReplaceAll(security, "'", "''") + "' -ErrorAction Stop; " +
+			"Import-Module -Name " + shell.PowerShellArg(security) + " -ErrorAction Stop; " +
 			`Microsoft.PowerShell.Security\Get-ExecutionPolicy`
 		qctx, cancel := context.WithTimeout(ctx, queryTimeout)
 		defer cancel()
