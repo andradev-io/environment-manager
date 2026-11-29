@@ -4,6 +4,13 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+- **Secret references (works with gopass 1.17.0 or newer).** `envmgr secrets ref <profile> <VAR> <path> [--field name]` makes a variable take its value from a gopass secret at activation. envmgr only reads secrets and never stores them. The prompt hook and the TUI never prompt; cmd cannot activate such a profile (use `envmgr run`).
+- A parent machine has no access to a profile with secret references. A profile a parent wrote, or one copied with `parent pull`, accepts a secret reference only with `--accept-parent-values`, after you review its values. Profiles written before this release are not marked.
+- `parent pull` no longer replaces a local profile that has secret references or cannot be read, even with `--force`, and no longer copies the child's config-server source.
+- Windows: variable names that differ only by case are now one variable. `deactivate` and switching profiles restore them correctly (before, a profile's value could stay in the shell). A profile holding two such variables is now refused at activation; `unset` one.
+- Writes to profiles now take a lock, so two envmgr processes cannot overwrite each other's changes.
+- `profile show --reveal` shows a value holding non-printable characters quoted and escaped.
+- **After updating, restart any running `envmgr agent`.** Older versions refuse to load a profile with references (the error names `!requires-secrets`), but an old running agent can still overwrite or delete one.
 - Windows install script: adding the install directory to your user `PATH` no longer expands `%VAR%` references or changes the registry value type. (The script is downloaded from `main`, so this already applies to new installs.)
 
 ## 1.0.0-beta.1

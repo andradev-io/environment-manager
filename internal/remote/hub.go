@@ -303,6 +303,10 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	} else {
 		h.log.Printf("agent=%s op=%s profile=%q ok=%v", a.Name, pj.job.Op, pj.job.Args.Profile, res.OK)
 	}
+	if res.Profile != nil && res.Profile.HasSecrets() {
+		h.log.Printf("agent=%s answered with secret references; dropped", a.Name)
+		res = Result{Code: CodeSecretProfile, Error: ErrChildSecrets.Error()}
+	}
 	h.finish(pj, res)
 	w.WriteHeader(http.StatusNoContent)
 }

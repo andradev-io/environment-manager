@@ -101,6 +101,19 @@ func Entries(p profile.Profile) []hosts.Entry {
 	return out
 }
 
+// Guard wraps the hosts-file edit of ApplyGuarded and UnapplyGuarded. It runs
+// inside the update (under the hosts-file lock, except on dry runs), must call
+// edit to make the change, and may refuse it by returning an error, in which
+// case nothing is written.
+type Guard func(d *hosts.Doc, edit func(*hosts.Doc) (bool, error)) (bool, error)
+
+func guarded(g Guard, edit func(*hosts.Doc) (bool, error)) func(*hosts.Doc) (bool, error) {
+	if g == nil {
+		return edit
+	}
+	return func(d *hosts.Doc) (bool, error) { return g(d, edit) }
+}
+
 // Apply writes the hosts entries of the profile name (read from store) to
 // the hosts file at hostsPath, replacing any previously applied profile, and
 // records it in <store.Dir>/hosts-applied.json. With dryRun nothing is
@@ -108,6 +121,11 @@ func Entries(p profile.Profile) []hosts.Entry {
 // error wrapping profile.ErrNotFound; a permission problem a
 // *hosts.PermissionError (envmgr never elevates itself).
 func Apply(store *profile.Store, hostsPath, name string, dryRun bool) (hosts.Change, error) {
+	return ApplyGuarded(store, hostsPath, name, dryRun, nil)
+}
+
+// ApplyGuarded is Apply with the edit wrapped by guard (nil: none).
+func ApplyGuarded(store *profile.Store, hostsPath, name string, dryRun bool, guard Guard) (hosts.Change, error) {
 	p, err := store.Get(name)
 	if errors.Is(err, profile.ErrNotFound) {
 		return hosts.Change{}, fmt.Errorf("profile %q: %w", name, profile.ErrNotFound)
@@ -116,9 +134,9 @@ func Apply(store *profile.Store, hostsPath, name string, dryRun bool) (hosts.Cha
 		return hosts.Change{}, err
 	}
 	entries := Entries(p)
-	ch, err := hosts.NewFile(hostsPath).Update(dryRun, func(d *hosts.Doc) (bool, error) {
+	ch, err := hosts.NewFile(hostsPath).Update(dryRun, guarded(guard, func(d *hosts.Doc) (bool, error) {
 		return d.ApplyProfile(p.Name, entries)
-	})
+	}))
 	if err != nil || dryRun {
 		return ch, err
 	}
@@ -132,11 +150,16 @@ func Apply(store *profile.Store, hostsPath, name string, dryRun bool) (hosts.Cha
 // clears the recorded state of home. It returns the profiles that were
 // applied in the file (usually one, none when nothing was applied).
 func Unapply(home, hostsPath string, dryRun bool) (hosts.Change, []string, error) {
+	return UnapplyGuarded(home, hostsPath, dryRun, nil)
+}
+
+// UnapplyGuarded is Unapply with the edit wrapped by guard (nil: none).
+func UnapplyGuarded(home, hostsPath string, dryRun bool, guard Guard) (hosts.Change, []string, error) {
 	var was []string
-	ch, err := hosts.NewFile(hostsPath).Update(dryRun, func(d *hosts.Doc) (bool, error) {
+	ch, err := hosts.NewFile(hostsPath).Update(dryRun, guarded(guard, func(d *hosts.Doc) (bool, error) {
 		was = d.AppliedProfiles()
 		return d.RemoveProfileGroups(), nil
-	})
+	}))
 	if err != nil || dryRun {
 		return ch, was, err
 	}

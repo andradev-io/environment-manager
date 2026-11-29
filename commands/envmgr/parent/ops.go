@@ -3,6 +3,7 @@ package parent
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
 	agent "github.com/andradev-io/environment-manager/internal/remote"
@@ -51,12 +52,31 @@ func fetch(child, name string) (profile.Profile, error) {
 	if res.Profile == nil {
 		return profile.Profile{}, errNoProfile
 	}
-	p := *res.Profile
+	return childProfile(name, *res.Profile)
+}
+
+// childProfile checks a profile answered by a child, which is untrusted: it
+// may not bring secret references (or the secrets marker) into this machine.
+// Its remoteWritten value is ignored: this machine decides the mark (pull
+// always sets it on the copy it stores).
+func childProfile(name string, answered profile.Profile) (profile.Profile, error) {
+	p := answered
 	p.Name = name
+	p.RemoteWritten = false
 	if p.Vars == nil {
 		p.Vars = map[string]string{}
 	}
-	return p, p.Validate()
+	if err := agent.CheckChildProfile(p); err != nil {
+		return profile.Profile{}, fmt.Errorf("profile %q from the child: %w", name, err)
+	}
+	return p, nil
+}
+
+// errPushSecrets refuses to push a profile with references: sending only its
+// literals would silently deliver a broken profile, and references never
+// leave this machine.
+func errPushSecrets(name string) error {
+	return fmt.Errorf("local profile %q has secret references; it cannot be pushed to a child (references and secrets never leave this machine)", name)
 }
 
 // parent push <agent> <profile>
@@ -70,6 +90,9 @@ func createPushCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Comm
 			p, err := store.Get(args[1])
 			if err != nil {
 				return fmt.Errorf("local profile %q: %w", args[1], err)
+			}
+			if p.HasSecrets() {
+				return errPushSecrets(p.Name)
 			}
 			if _, err := relay(args[0], agent.Job{Op: agent.OpPut, Args: agent.JobArgs{Profile: p.Name, Vars: p.Vars, Hosts: p.Hosts}}); err != nil {
 				return err
@@ -87,30 +110,68 @@ func createPullCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Comm
 	var force bool
 	command := newLeaf(parent, "pull <agent> <profile>", "Copy a child's profile into the local store", 2,
 		func(cmd *cobra.Command, args []string) error {
-			if !profile.ValidName(args[1]) {
-				return fmt.Errorf("invalid profile name %q", args[1])
+			name := args[1]
+			if !profile.ValidName(name) {
+				return fmt.Errorf("invalid profile name %q", name)
 			}
 			store, err := profile.NewStore()
 			if err != nil {
 				return err
 			}
-			if _, err := store.Get(args[1]); err == nil && !force {
-				return fmt.Errorf("local profile %q already exists (use --force to overwrite)", args[1])
-			} else if err != nil && !errors.Is(err, profile.ErrNotFound) && !force {
+			// Checked before contacting the child so a refusal costs no
+			// round trip, and again under the lock right before the write.
+			if err := checkPullTarget(store, store.Get, name, force); err != nil {
 				return err
 			}
-			p, err := fetch(args[0], args[1])
+			p, err := fetch(args[0], name)
 			if err != nil {
 				return err
 			}
-			if err := store.Save(p); err != nil {
+			// The child chose these values: a secret reference added to this
+			// copy later is refused until they are reviewed (secrets ref).
+			p.RemoteWritten = true
+			if p.Source != nil {
+				p.Source = nil
+				fmt.Fprintf(cmd.ErrOrStderr(), "note: the child's profile %q pulls variables from a config server; that source was not copied (a child must not choose which server this machine contacts); set one locally with \"envmgr profile add %s --from-config <app>/<env>\" if you want it\n", name, name)
+			}
+			err = store.WithLock(func(l profile.Locked) error {
+				if err := checkPullTarget(store, l.Get, name, force); err != nil {
+					return err
+				}
+				return l.Save(p)
+			})
+			if err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "pulled %q (%d vars, %d hosts entries) from %s\n", p.Name, len(p.Vars), len(p.Hosts), args[0])
+			fmt.Fprintf(cmd.ErrOrStderr(), "note: %q is marked as written from another machine: \"envmgr secrets ref\" refuses it until you review its values and pass --accept-parent-values\n", p.Name)
 			return nil
 		})
-	command.Flags().BoolVar(&force, "force", false, "overwrite an existing local profile")
+	command.Flags().BoolVar(&force, "force", false, "overwrite an existing local profile (never one with secret references, or one that cannot be read)")
 	return command
+}
+
+// checkPullTarget says whether a pull may write the local profile name. A
+// local profile with secret references is never replaced, even with --force:
+// the references would be lost and the child's literals would take their
+// names. One that cannot be read is refused too, since it might hold
+// references.
+func checkPullTarget(store *profile.Store, get func(string) (profile.Profile, error), name string, force bool) error {
+	existing, err := get(name)
+	if errors.Is(err, profile.ErrNotFound) {
+		return nil
+	}
+	howTo := fmt.Sprintf("delete it first (envmgr profile delete %s) or rename its file in %s", name, filepath.Join(store.Dir, "profiles"))
+	if err != nil {
+		return fmt.Errorf("local profile %q cannot be read (%v); refusing to replace it, even with --force, because it might have secret references: %s", name, err, howTo)
+	}
+	if existing.HasSecrets() {
+		return fmt.Errorf("local profile %q has secret references; refusing to replace it with the child's profile, even with --force (the references would be lost): %s", name, howTo)
+	}
+	if !force {
+		return fmt.Errorf("local profile %q already exists (use --force to overwrite)", name)
+	}
+	return nil
 }
 
 // parent set <agent> <profile> <VAR> <value>

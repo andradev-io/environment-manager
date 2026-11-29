@@ -26,29 +26,56 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return err
 	}
-	p, err := store.Get(name)
+	removed, err := unsetVar(store, name, key)
 	if errors.Is(err, profile.ErrNotFound) {
 		return fmt.Errorf("profile %q not found", name)
 	}
 	if err != nil {
 		return err
 	}
-	if _, ok := p.Vars[key]; !ok {
-		fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: %s is not set in profile %q\n", key, name)
-		return nil
+	stderr := cmd.ErrOrStderr()
+	switch {
+	case removed == "":
+		fmt.Fprintf(stderr, "envmgr: %s is not set in profile %q\n", key, name)
+	case removed == "reference":
+		fmt.Fprintf(stderr, "envmgr: removed the secret reference %s from profile %q (the secret itself is untouched)\n", key, name)
+	default:
+		fmt.Fprintf(stderr, "envmgr: removed %s from profile %q\n", key, name)
 	}
-	if err := store.UnsetVar(name, key); err != nil {
-		return err
-	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: removed %s from profile %q\n", key, name)
 	return nil
+}
+
+// unsetVar removes key, a literal or a secret reference, under one lock and
+// says which it was: "literal", "reference", or "" when the profile has no
+// such variable (nothing is written then).
+func unsetVar(store *profile.Store, name, key string) (string, error) {
+	removed := ""
+	err := store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get(name)
+		if err != nil {
+			return err
+		}
+		_, isLiteral := p.Vars[key]
+		_, isReference := p.Secrets[key]
+		switch {
+		case isReference:
+			removed = "reference"
+		case isLiteral:
+			removed = "literal"
+		default:
+			return nil
+		}
+		return l.UnsetVar(name, key)
+	})
+	return removed, err
 }
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "unset <profile> <VAR>",
-		Short: "Remove a variable from a profile",
-		Long: `Remove the variable VAR from a profile. The profile itself is kept (use
+		Short: "Remove a variable or a secret reference from a profile",
+		Long: `Remove the variable VAR, a literal or a secret reference, from a profile
+(a reference is only forgotten: the secret stays in gopass). The profile itself is kept (use
 "envmgr profile delete" to remove it). Does not change the current shell; run
 "envmgr use <profile>" again to apply the change to an active profile.`,
 		Args:          cobra.ExactArgs(2),

@@ -21,6 +21,7 @@ import (
 
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
@@ -72,6 +73,9 @@ type Options struct {
 	// HostsFile is the hosts file a profile's hosts are applied to (default:
 	// hosts.ResolvePath, i.e. $ENVMGR_HOSTS_FILE or the system file).
 	HostsFile string
+	// Secrets reads secret references on activation, never prompting (nil:
+	// gopass).
+	Secrets secrets.Provider
 }
 
 // env is what every screen shares.
@@ -84,6 +88,7 @@ type env struct {
 	styles      Styles
 	command     string
 	hostsFile   string
+	secrets     secrets.Provider
 	activeName  string
 	activeState shell.State
 }
@@ -111,6 +116,7 @@ func New(o Options) *App {
 		copy:      o.Copy,
 		command:   o.Command,
 		hostsFile: o.HostsFile,
+		secrets:   o.Secrets,
 	}
 	if e.hostsFile == "" {
 		e.hostsFile, _ = hosts.ResolvePath("")
@@ -321,15 +327,4 @@ func (a *App) helpOverlay(scr Screen, w, h int) string {
 
 // WrapCommand returns the one-liner that makes shell k evaluate the stdout
 // of cmdline (which must already contain --shell when needed).
-func WrapCommand(k shell.Kind, cmdline string) string {
-	switch k {
-	case shell.Fish:
-		return cmdline + " | source"
-	case shell.PowerShell:
-		return cmdline + " | Invoke-Expression"
-	case shell.Cmd:
-		return cmdline + ` > "%TEMP%\envmgr.cmd" && "%TEMP%\envmgr.cmd"`
-	default:
-		return `eval "$(` + cmdline + `)"`
-	}
-}
+func WrapCommand(k shell.Kind, cmdline string) string { return shell.EvalCommand(k, cmdline) }

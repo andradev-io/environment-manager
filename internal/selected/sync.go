@@ -84,11 +84,19 @@ type Result struct {
 	Selection Selection // the selection that was read
 }
 
+func (s *Selector) resolver() *resolve.Resolver {
+	if s.Resolver != nil {
+		return s.Resolver
+	}
+	return resolve.ForStore(s.Profiles, s.Warn)
+}
+
 // Sync computes the code that makes the session read through lookup match the
 // selection. With follow, the pin is ignored and always cleared (envmgr follow).
 // Only the environment scope is followed: a selection without it counts as
-// none here (the hosts scope never changes a shell). On error the code is
-// empty.
+// none here (the hosts scope never changes a shell). A profile with secret
+// references is refused in cmd before anything is read. On error the code is
+// empty and Result.Decision still says what was attempted.
 func (s *Selector) Sync(k shell.Kind, lookup shell.LookupFunc, follow bool) (Result, error) {
 	sel, err := s.Get()
 	if err != nil {
@@ -117,7 +125,10 @@ func (s *Selector) Sync(k shell.Kind, lookup shell.LookupFunc, follow bool) (Res
 	var ops []shell.Op
 	switch d.Action {
 	case Activate:
-		if p, err = resolve.ForStore(s.Profiles, s.Warn).Resolve(context.Background(), p); err != nil {
+		if err = shell.RefuseCmdSecrets(k, p); err != nil {
+			return Result{Decision: d}, err
+		}
+		if p, err = s.resolver().Resolve(context.Background(), p); err != nil {
 			return Result{Decision: d}, err
 		}
 		ops, err = shell.FollowUseOps(lookup, p)

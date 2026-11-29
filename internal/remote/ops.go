@@ -53,6 +53,9 @@ const CapHosts = "hosts"
 const (
 	CodeNotGranted       = "not_granted"
 	CodePermissionDenied = "permission_denied"
+	// CodeSecretProfile: the target profile has secret references (or could
+	// not be read, so it might), and a parent may not touch it.
+	CodeSecretProfile = "secret_profile"
 )
 
 // ValidCaps reports whether every capability is known.
@@ -84,6 +87,9 @@ type Job struct {
 
 // JobArgs are the operation arguments; which ones are used depends on Op.
 // There is deliberately no file path: a child edits only its own hosts file.
+// There is deliberately no secrets field either: secret references are only
+// ever created by a local command, and a "secrets" key in a job is dropped
+// when the job is decoded.
 type JobArgs struct {
 	Profile string            `json:"profile,omitempty"`
 	Var     string            `json:"var,omitempty"`
@@ -241,8 +247,11 @@ func Execute(store *profile.Store, role Role, j Job) Result {
 }
 
 // ExecuteJob runs an allow-listed job against t. Mutations are refused when
-// the role is not rw; hosts jobs also need the CapHosts grant. It never
-// touches anything but the profile store and t.HostsFile's managed block.
+// the role is not rw; hosts jobs also need the CapHosts grant. Every job that
+// names a profile with secret references (or one that exists but cannot be
+// read) is refused with CodeSecretProfile; list still lists its name. It
+// never touches anything but the profile store and t.HostsFile's managed
+// block.
 func ExecuteJob(t Target, j Job) Result {
 	if err := j.Validate(); err != nil {
 		return Result{Error: err.Error()}
@@ -257,59 +266,135 @@ func ExecuteJob(t Target, j Job) Result {
 		return executeApplyProfile(t, j)
 	}
 	if j.IsHosts() {
-		return executeHosts(t.HostsFile, j)
+		return executeHosts(t, j)
 	}
-	store := t.Store
-	if store == nil {
+	if t.Store == nil {
 		return Result{Error: "no profile store"}
 	}
-	fail := func(err error) Result {
-		if errors.Is(err, profile.ErrNotFound) {
-			return Result{Error: "profile not found", NotFound: true}
-		}
-		return Result{Error: err.Error()}
-	}
-	a := j.Args
 	switch j.Op {
 	case OpList:
-		names, err := store.List()
+		names, err := t.Store.List()
 		if err != nil {
-			return fail(err)
+			return profileFail(err)
 		}
 		return Result{OK: true, Profiles: names}
 	case OpGet:
-		p, err := store.Get(a.Profile)
-		if err != nil {
-			return fail(err)
+		return executeGet(t.Store, j.Args.Profile)
+	}
+	return underSecretGuard(t.Store, j.Args.Profile, func(l profile.Locked) Result {
+		return executeProfileMutation(l, j)
+	})
+}
+
+func profileFail(err error) Result {
+	if errors.Is(err, profile.ErrNotFound) {
+		return Result{Error: "profile not found", NotFound: true}
+	}
+	return Result{Error: err.Error()}
+}
+
+// secretProfileRefusal is the answer for a profile a parent may not touch.
+func secretProfileRefusal(name string) Result {
+	return Result{Code: CodeSecretProfile, Error: fmt.Sprintf(
+		"profile %q has secret references, so this child refuses to let its parent read or change it (manage it on the child)", name)}
+}
+
+// unreadableProfileRefusal fails closed: an existing profile that cannot be
+// read might hold secret references. The cause stays on the child (it may
+// name a reference).
+func unreadableProfileRefusal(name string) Result {
+	return Result{Code: CodeSecretProfile, Error: fmt.Sprintf(
+		"profile %q exists on this child but cannot be read, so it might have secret references; refused (fix it on the child)", name)}
+}
+
+// secretGuard returns the refusal for name, or nil when a parent may act on
+// it. A missing profile is allowed (the operation reports it, or creates it).
+func secretGuard(l profile.Locked, name string) *Result {
+	p, err := l.Get(name)
+	if errors.Is(err, profile.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		r := unreadableProfileRefusal(name)
+		return &r
+	}
+	if p.HasSecrets() {
+		r := secretProfileRefusal(name)
+		return &r
+	}
+	return nil
+}
+
+// underSecretGuard runs fn under the store lock after the guard, so a
+// reference added locally cannot slip in between the check and the change.
+func underSecretGuard(store *profile.Store, name string, fn func(l profile.Locked) Result) Result {
+	var res Result
+	err := store.WithLock(func(l profile.Locked) error {
+		if refusal := secretGuard(l, name); refusal != nil {
+			res = *refusal
+			return nil
 		}
-		return Result{OK: true, Profile: &p}
+		res = fn(l)
+		return nil
+	})
+	if err != nil {
+		return Result{Error: err.Error()}
+	}
+	return res
+}
+
+func executeGet(store *profile.Store, name string) Result {
+	p, err := store.Get(name)
+	if errors.Is(err, profile.ErrNotFound) {
+		return profileFail(err)
+	}
+	if err != nil {
+		return unreadableProfileRefusal(name)
+	}
+	if p.HasSecrets() {
+		return secretProfileRefusal(name)
+	}
+	// The mark stays on this machine: it is not the parent's to know or keep
+	// (pull marks its own copy), and a hub older than it would refuse the
+	// unknown field.
+	p.RemoteWritten = false
+	return Result{OK: true, Profile: &p}
+}
+
+// executeProfileMutation runs put, set, unset or delete. Every successful put,
+// set and unset marks the profile RemoteWritten (the parent chose its values),
+// so a secret reference is later refused there until the user accepts them
+// (profile.RemoteWrittenError). Delete removes the file and the mark.
+func executeProfileMutation(l profile.Locked, j Job) Result {
+	a := j.Args
+	var err error
+	switch j.Op {
 	case OpPut:
-		vars := a.Vars
-		if vars == nil {
-			vars = map[string]string{}
-		}
-		if err := store.Save(profile.Profile{Name: a.Profile, Vars: vars, Hosts: a.Hosts}); err != nil {
-			return fail(err)
-		}
+		// Built here from the allowed fields: a job cannot choose RemoteWritten.
+		err = l.Save(profile.Profile{Name: a.Profile, Vars: copyVars(a.Vars), Hosts: a.Hosts, RemoteWritten: true})
 	case OpDelete:
-		if err := store.Delete(a.Profile); err != nil {
-			return fail(err)
-		}
+		err = l.Delete(a.Profile)
 	case OpSet:
-		if err := store.SetVar(a.Profile, a.Var, *a.Value); err != nil {
-			return fail(err)
-		}
+		err = l.SetVarFromRemote(a.Profile, a.Var, *a.Value)
 	case OpUnset:
-		if err := store.UnsetVar(a.Profile, a.Var); err != nil {
-			return fail(err)
-		}
+		err = l.UnsetVarFromRemote(a.Profile, a.Var)
+	default:
+		return Result{Error: fmt.Sprintf("unknown operation %q", j.Op)}
+	}
+	if err != nil {
+		return profileFail(err)
 	}
 	return Result{OK: true}
 }
 
-// executeHosts runs a validated, granted hosts job on the child's own file
-// through internal/hosts (the same code as `envmgr hosts`). Critical names
-// are always refused remotely (no --force over the network).
+func copyVars(in map[string]string) map[string]string {
+	out := make(map[string]string, len(in))
+	for k, v := range in {
+		out[k] = v
+	}
+	return out
+}
+
 // hostsFail maps a hosts error to a structured result.
 func hostsFail(err error) Result {
 	var pe *hosts.PermissionError
@@ -332,6 +417,12 @@ func hostsFail(err error) Result {
 // with internal/hostsapply, the same code as `envmgr hosts apply`: the
 // entries come from the child's own profile store, the file is the child's
 // own hosts file, and the applied state goes to the child's envmgr home.
+//
+// Applying a profile with secret references is refused, dry run included:
+// the answer would show that profile's hosts entries. Both operations replace
+// or remove the applied profile's group, so they are also refused while that
+// group (or the recorded applied profile) belongs to a profile with
+// references (hostsGuard).
 func executeApplyProfile(t Target, j Job) Result {
 	if t.HostsFile == "" {
 		return Result{Error: "this child has no hosts file configured"}
@@ -341,30 +432,46 @@ func executeApplyProfile(t Target, j Job) Result {
 	}
 	a := j.Args
 	if j.Op == OpHostsApplyProfile {
-		ch, err := hostsapply.Apply(t.Store, t.HostsFile, a.Profile, a.DryRun)
-		if err != nil {
-			return hostsFail(err)
-		}
-		return Result{OK: true, Hosts: &HostsResult{Path: ch.Path, Changed: ch.Changed, Diff: ch.Diff, Backup: ch.Backup, Warning: ch.Warning, Applied: []string{a.Profile}}}
+		return underSecretGuard(t.Store, a.Profile, func(l profile.Locked) Result {
+			// hostsapply only reads the store (Get takes no lock), so calling
+			// it while holding the lock cannot deadlock.
+			g := newHostsGuard(l, t.Store.Dir, true)
+			ch, refusal := g.finish(hostsapply.ApplyGuarded(t.Store, t.HostsFile, a.Profile, a.DryRun, g.wrap))
+			if refusal != nil {
+				return *refusal
+			}
+			return Result{OK: true, Hosts: &HostsResult{Path: ch.Path, Changed: ch.Changed, Diff: ch.Diff, Backup: ch.Backup, Warning: ch.Warning, Applied: []string{a.Profile}}}
+		})
 	}
-	ch, was, err := hostsapply.Unapply(t.Store.Dir, t.HostsFile, a.DryRun)
-	if err != nil {
-		return hostsFail(err)
+	var was []string
+	ch, refusal := guardedHostsEdit(t, true, func(guard hostsapply.Guard) (hosts.Change, error) {
+		ch, applied, err := hostsapply.UnapplyGuarded(t.Store.Dir, t.HostsFile, a.DryRun, guard)
+		was = applied
+		return ch, err
+	})
+	if refusal != nil {
+		return *refusal
 	}
 	return Result{OK: true, Hosts: &HostsResult{Path: ch.Path, Changed: ch.Changed, Diff: ch.Diff, Backup: ch.Backup, Warning: ch.Warning, Applied: was}}
 }
 
-func executeHosts(path string, j Job) Result {
+// executeHosts runs a validated, granted hosts job on the child's own file
+// through internal/hosts (the same code as `envmgr hosts`). Critical names
+// are always refused remotely (no --force over the network). Edits are
+// refused when they would change the group of a profile with secret
+// references, and their diff never shows that group's entries (hostsGuard).
+// hosts.list shows the file as it is: it is world-readable.
+func executeHosts(t Target, j Job) Result {
+	path := t.HostsFile
 	if path == "" {
 		return Result{Error: "this child has no hosts file configured"}
 	}
 	f := hosts.NewFile(path)
 	a := j.Args
-	fail := hostsFail
 	if j.Op == OpHostsList {
 		doc, err := f.Read()
 		if err != nil {
-			return fail(err)
+			return hostsFail(err)
 		}
 		return Result{OK: true, Hosts: &HostsResult{Path: path, Groups: doc.Groups}}
 	}
@@ -379,11 +486,33 @@ func executeHosts(path string, j Job) Result {
 	default:
 		return Result{Error: fmt.Sprintf("unknown operation %q", j.Op)}
 	}
-	ch, err := f.Update(a.DryRun, fn)
-	if err != nil {
-		return fail(err)
+	ch, refusal := guardedHostsEdit(t, false, func(guard hostsapply.Guard) (hosts.Change, error) {
+		if guard == nil {
+			return f.Update(a.DryRun, fn)
+		}
+		return f.Update(a.DryRun, func(d *hosts.Doc) (bool, error) { return guard(d, fn) })
+	})
+	if refusal != nil {
+		return *refusal
 	}
 	return Result{OK: true, Hosts: &HostsResult{Path: ch.Path, Changed: ch.Changed, Diff: ch.Diff, Backup: ch.Backup, Warning: ch.Warning}}
+}
+
+// ErrChildSecrets means a child answered with a profile holding secret
+// references. A child is untrusted: accepting them would let it plant
+// references (next to its own URL variables) in the parent's store.
+var ErrChildSecrets = errors.New("the child answered with secret references; refused (references are only ever created by a local command)")
+
+// CheckChildProfile checks a profile returned by a child before the parent
+// shows or stores it: no secret references, and valid like a stored profile
+// (which also refuses the secrets marker as a variable name). A remoteWritten
+// value in the answer is accepted and means nothing: the parent decides it
+// (`parent pull` always marks its copy).
+func CheckChildProfile(p profile.Profile) error {
+	if p.HasSecrets() {
+		return ErrChildSecrets
+	}
+	return p.Validate()
 }
 
 // MaskedValue is shown instead of a secret value. It does not reveal length.

@@ -31,7 +31,12 @@ nothing is selected, or only clears the pin when the shell already has it.
   PowerShell:  envmgr follow --shell powershell | Invoke-Expression
   cmd:         envmgr follow --shell cmd > "%TEMP%\envmgr.cmd" && "%TEMP%\envmgr.cmd"
 
-Later selection changes reach the shell only if it runs the hook (envmgr hook).`,
+Later selection changes reach the shell only if it runs the hook (envmgr hook).
+
+Unlike the hook, follow lets gopass ask for a passphrase when stdin is a
+terminal, so it is the way to apply a selected profile whose secret
+references the hook could not read. cmd refuses profiles with secret
+references (see "envmgr use --help").`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
 		RunE: func(cmd *cobra.Command, args []string) error {

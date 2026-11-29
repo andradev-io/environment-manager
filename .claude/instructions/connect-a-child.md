@@ -61,6 +61,8 @@ envmgr parent delete laptop dev
 
 - Commands for a child that is not connected fail right away with "agent is offline".
 - Commands for a read-only child fail on every mutation.
+- `push`, `set` and `unset` mark the child's profile as written from another machine; `pull` marks the local copy. Adding a gopass reference to a marked profile (`envmgr secrets ref`) is refused until its values are reviewed and `--accept-parent-values` is passed; after that the parent has no access to it (it has references). See `.claude/docs/secrets.md`.
+- `pull` never replaces a local profile that has references or cannot be read, even with `--force`, and does not copy a child's config-server source.
 
 ## Restrict, revoke, rotate
 

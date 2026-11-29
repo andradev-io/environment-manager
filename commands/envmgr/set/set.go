@@ -1,7 +1,9 @@
 package set
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/andradev-io/environment-manager/helpers"
@@ -33,14 +35,50 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return err
 	}
-	if err := store.SetVar(name, key, value); err != nil {
+	replaced, err := setLiteral(store, name, key, value)
+	if err != nil {
 		return err
+	}
+	for _, r := range replaced {
+		reportReplaced(cmd.ErrOrStderr(), name, key, r)
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: set %s in profile %q\n", key, name)
 	if os.Getenv(shell.EnvProfile) == name {
 		fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: profile %q is active; run \"envmgr use %s\" again to apply\n", name, name)
 	}
 	return nil
+}
+
+// replacedRef is a secret reference removed by set.
+type replacedRef struct {
+	name string
+	ref  profile.SecretRef
+}
+
+func reportReplaced(w io.Writer, profileName, key string, r replacedRef) {
+	if r.name == key {
+		fmt.Fprintf(w, "envmgr: %s in profile %q was a reference to %s; replaced it with the literal value\n", key, profileName, r.ref.Describe())
+		return
+	}
+	fmt.Fprintf(w, "envmgr: removed the reference %s (to %s) from profile %q; the literal %s replaces it (names differing only by case are one variable)\n", r.name, r.ref.Describe(), profileName, key)
+}
+
+// setLiteral sets key and returns the secret references it replaced (the
+// same name in any case), read under the same lock as the write.
+func setLiteral(store *profile.Store, name, key, value string) ([]replacedRef, error) {
+	var replaced []replacedRef
+	err := store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get(name)
+		if err != nil && !errors.Is(err, profile.ErrNotFound) {
+			return err
+		}
+		_, refs := p.SameVariable(key)
+		for _, k := range refs {
+			replaced = append(replaced, replacedRef{name: k, ref: p.Secrets[k]})
+		}
+		return l.SetVar(name, key, value)
+	})
+	return replaced, err
 }
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
@@ -52,7 +90,12 @@ not exist. Profiles are stored as JSON files (mode 0600) under $ENVMGR_HOME
 (default: <user config dir>/envmgr).
 
 Variable names must match [A-Za-z_][A-Za-z0-9_]* and must not start with the
-reserved ENVMGR_ prefix. A value starting with "-" is accepted as is.`,
+reserved ENVMGR_ prefix. A value starting with "-" is accepted as is.
+
+To take a value from gopass instead of storing it in the profile, use
+"envmgr secrets ref <profile> <VAR> <path>". Setting a literal over a secret
+reference replaces the reference (and says so), also when the names differ
+only by case.`,
 		Args:          cobra.ExactArgs(3),
 		SilenceErrors: true,
 		RunE:          c.runCommand,

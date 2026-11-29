@@ -3,6 +3,7 @@ package shell
 import (
 	"fmt"
 	"os"
+	"runtime"
 	"sort"
 	"strings"
 
@@ -99,54 +100,53 @@ func restoreOps(lookup LookupFunc, st State) []Op {
 // lookup: undo the active profile (if any), back up and set p's variables, and
 // record the new state. The session is pinned (ENVMGR_PINNED=1): it no longer
 // follows the machine-wide selection.
+//
+// On Windows environment names are case-insensitive (see useOps).
 func UseOps(lookup LookupFunc, p profile.Profile) ([]Op, error) {
-	return useOps(lookup, p, true)
+	return useOps(lookup, p, true, foldNames)
 }
 
 // FollowUseOps is UseOps for a session that follows the machine-wide selection
 // (envmgr sync / follow): same changes, but ENVMGR_PINNED is removed instead of set.
 func FollowUseOps(lookup LookupFunc, p profile.Profile) ([]Op, error) {
-	return useOps(lookup, p, false)
+	return useOps(lookup, p, false, foldNames)
 }
 
-func useOps(lookup LookupFunc, p profile.Profile, pin bool) ([]Op, error) {
+// foldNames: the process environment compares names case-insensitively.
+var foldNames = runtime.GOOS == "windows"
+
+// useOps builds the activation ops. With fold (Windows), a profile variable
+// matching a managed one in any case is that variable: it is backed up from
+// the managed backup, never from the active profile's value, and keeps the
+// managed spelling, so a case-sensitive shell on Windows (Git Bash) does not
+// end up with two variables. A profile with two names differing only by case
+// is refused then; without fold they are distinct variables.
+func useOps(lookup LookupFunc, p profile.Profile, pin, fold bool) ([]Op, error) {
 	if err := p.Validate(); err != nil {
 		return nil, err
 	}
-	names := make([]string, 0, len(p.Vars))
-	for n := range p.Vars {
-		if Reserved(n) {
-			return nil, fmt.Errorf("variable %q uses the reserved ENVMGR_ prefix", n)
-		}
-		names = append(names, n)
+	key := nameKey(fold)
+	names, err := profileVarNames(p, key)
+	if err != nil {
+		return nil, err
 	}
-	sort.Strings(names)
-
 	st := ReadState(lookup)
-	managed := map[string]bool{}
-	for _, n := range st.Vars {
-		managed[n] = true
-	}
-	// original returns the value a variable has once the active profile is undone.
-	original := func(n string) (string, bool) {
-		if managed[n] {
-			return lookup(PrevPrefix + n)
-		}
-		return lookup(n)
-	}
+	managed := managedSpellings(st.Vars, key)
 
 	ops := restoreOps(lookup, st)
+	emitted := make([]string, 0, len(names))
 	for _, n := range names {
-		if v, ok := original(n); ok {
-			ops = append(ops, setOp(PrevPrefix+n, v))
-		} else {
-			ops = append(ops, unsetOp(PrevPrefix+n))
+		name, isManaged := managed[key(n)]
+		if !isManaged {
+			name = n
 		}
-		ops = append(ops, setOp(n, p.Vars[n]))
+		ops = append(ops, backupOp(lookup, name, isManaged), setOp(name, p.Vars[n]))
+		emitted = append(emitted, name)
 	}
+	sort.Strings(emitted)
 	ops = append(ops, setOp(EnvProfile, p.Name))
-	if len(names) > 0 {
-		ops = append(ops, setOp(EnvVars, strings.Join(names, ",")))
+	if len(emitted) > 0 {
+		ops = append(ops, setOp(EnvVars, strings.Join(emitted, ",")))
 	} else {
 		ops = append(ops, unsetOp(EnvVars))
 	}
@@ -156,6 +156,61 @@ func useOps(lookup LookupFunc, p profile.Profile, pin bool) ([]Op, error) {
 		ops = append(ops, unsetOp(EnvPinned))
 	}
 	return ops, nil
+}
+
+// nameKey returns the function that maps a variable name to its identity in
+// the environment.
+func nameKey(fold bool) func(string) string {
+	if fold {
+		return strings.ToUpper
+	}
+	return func(s string) string { return s }
+}
+
+// profileVarNames returns p's variable names, sorted, refusing reserved names
+// and two names that are one variable under key.
+func profileVarNames(p profile.Profile, key func(string) string) ([]string, error) {
+	names := make([]string, 0, len(p.Vars))
+	for n := range p.Vars {
+		if Reserved(n) {
+			return nil, fmt.Errorf("variable %q uses the reserved ENVMGR_ prefix", n)
+		}
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	seen := map[string]string{}
+	for _, n := range names {
+		if other, dup := seen[key(n)]; dup {
+			return nil, fmt.Errorf("profile %q sets %q and %q, which are one variable on Windows (environment names are case-insensitive there); remove one with \"envmgr unset %s <VAR>\"", p.Name, other, n, p.Name)
+		}
+		seen[key(n)] = n
+	}
+	return names, nil
+}
+
+// managedSpellings maps each managed variable's key to the spelling the
+// active profile used (the first one when several share a key).
+func managedSpellings(vars []string, key func(string) string) map[string]string {
+	out := map[string]string{}
+	for _, n := range vars {
+		if _, ok := out[key(n)]; !ok {
+			out[key(n)] = n
+		}
+	}
+	return out
+}
+
+// backupOp records the value name has once the active profile is undone: its
+// backup when the active profile manages it, else its current value.
+func backupOp(lookup LookupFunc, name string, managed bool) Op {
+	source := name
+	if managed {
+		source = PrevPrefix + name
+	}
+	if v, ok := lookup(source); ok {
+		return setOp(PrevPrefix+name, v)
+	}
+	return unsetOp(PrevPrefix + name)
 }
 
 // DeactivateOps returns the changes that undo the active profile and clear the

@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/resolve"
 )
 
 // FileName is the selection file inside the envmgr home directory.
@@ -73,6 +74,9 @@ type Selector struct {
 	// Warn receives non-fatal notices from resolving config-server profiles
 	// (nil: silent).
 	Warn io.Writer
+	// Resolver resolves the profile to activate; nil means
+	// resolve.ForStore(Profiles, Warn), which never prompts for a secret.
+	Resolver *resolve.Resolver
 	// now is the clock (tests).
 	now func() time.Time
 }

@@ -27,6 +27,28 @@ Standard library only. This model replaced the earlier `serve`/`remote add` shar
   - `ro` (`invite --read-only`): read only. The hub refuses mutations for `ro` children, and the child refuses them again on its side.
 - Capabilities are extra grants on top of the role. The only one is `hosts` (`invite --allow-hosts`): it allows `hosts.*` operations (reads for `ro`, edits only for `rw`). Hub and child both enforce it. It is stored in `agents.json` and `parent.json` like the role, and changes only by revoking and re-inviting.
 
+## Secret references
+
+A parent gets **no** access to a profile with secret references (`secrets.md`; owner decision). The child enforces it:
+
+- `get`, `put`, `set`, `unset`, `delete` and `hosts.apply-profile` (dry run included) on such a profile are refused with code `secret_profile`. `list` still shows the name.
+- A profile that exists but cannot be read is refused too (fail closed). Check and change happen under the store lock.
+- Hosts mutations (`hosts.apply-profile`, `hosts.unapply`, `hosts.group`, `hosts.add`, `hosts.remove`; dry runs too) are refused with `secret_profile` when they would replace, remove or change the managed group of a profile with references or of one that cannot be read; `apply-profile` and `unapply` also when the recorded applied profile is such a profile (`internal/remote/hosts_guard.go`). Allowed edits return a diff without the protected groups' entries. `hosts.list` still shows the file as it is (it is world-readable). Lock order: the store lock, then the hosts-file lock.
+- Jobs have no `secrets` field; one added by hand is ignored.
+- On the parent side `push` of a local profile with references is refused before sending, and a child's answer containing references is dropped (hub and CLI): a child is untrusted and must not plant references in the parent's store. **References are only ever created by a local command.**
+- `parent pull` never replaces a local profile that has references, nor one that cannot be read, even with `--force` (checked before contacting the child and again under the store lock before writing); the error says to delete or rename it first. Pull drops a child's config-server `source` (a child must not choose which server this machine contacts) and says so on stderr.
+- Not covered: with `--allow-hosts` a parent can still redirect a host name of a profile without references, which may later receive a secret.
+
+### Profiles written from another machine
+
+Every successful `put`, `set` and `unset` from a parent (also when it creates the profile) marks the child's profile `remoteWritten`; `parent pull` marks the copy it stores on the parent machine. `envmgr secrets ref` (and `profile.Store.SetSecret`) then refuses that profile until the user reviews its values and passes `--accept-parent-values`, which saves the reference and clears the mark: the parent is locked out from then on because the profile has references. Details and the reasoning: `secrets.md`, "Profiles written from another machine".
+
+- A parent keeps managing a marked profile that has no references (unchanged).
+- A job cannot clear or choose the mark: `put` builds the profile on the child from the allowed fields, unknown keys are dropped.
+- The mark does not travel: the child strips it from its `get` answer (an older hub decodes results strictly and would refuse an unknown field); a new hub and `CheckChildProfile` accept it, and the parent ignores the value it gets.
+- Profiles written before this version carry no mark, and an older envmgr drops it when it saves.
+- An agent older than this feature does not enforce these refusals, although it cannot load such a file; its `put` and `delete` can destroy one. Restart agents after updating.
+
 ## Lifecycle
 
 1. **Parent** runs `envmgr parent serve` (foreground).
@@ -95,7 +117,7 @@ Public listener (TLS 1.3, `--addr`):
 | --- | --- | --- | --- |
 | POST | `/v1/enroll` | invite secret in body | `{secret, name?}` returns `{name, role, caps?, credential, parent}`. 401 bare / 409 name in use / 429 lockout. |
 | GET | `/v1/agent/poll` | Bearer credential | 200 `{id, op, args}`, or 204 after the hold time. 401 once revoked. |
-| POST | `/v1/agent/result/{id}` | Bearer credential | `{ok, error?, code?, notFound?, profiles?, profile?, hosts?}`. 404 if the job is not this child's. |
+| POST | `/v1/agent/result/{id}` | Bearer credential | `{ok, error?, code?, notFound?, profiles?, profile?, hosts?}`. 404 if the job is not this child's. `profile` may carry `remoteWritten` (accepted, ignored; new children never send it). |
 | GET | `/v1/agent/ping` | Bearer credential | `{name, role, caps?, parent}` |
 | POST | `/v1/agent/leave` | Bearer credential | removes this child |
 
@@ -155,5 +177,6 @@ The tests use a real TLS hub on `127.0.0.1:0` with separate temporary homes for 
 - traversal names, body limit, rate limit and lockout;
 - masked output;
 - the CLI end to end: `parent` invite/invites/cancel/agents/push/pull/show/set/unset/delete/revoke, and `join`, `agent status` and `agent leave`;
+- the `remoteWritten` mark (`remote_written_test.go`, `parent/pull_remote_written_test.go`): set by put/set/unset and pull, kept by local edits, never cleared by a job or a child's answer (real decode path), refusing a later local reference, still readable by `parent show/pull`;
 - the hosts grant (`hosts_remote_test.go`, `parent/hosts_test.go`): refused without it at hub and child, full flow with it, `ro` plus grant, network paths ignored, revoke;
 - profile hosts (`profile_hosts_remote_test.go`, `parent/hosts_test.go`): hosts survive push/pull, `apply-profile` refused without the grant, for `ro` and for an unknown profile, network-supplied hosts data refused/unused, critical names, the child's audit line, `unapply`.
