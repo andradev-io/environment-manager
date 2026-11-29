@@ -145,7 +145,57 @@ func parseFlags(v flagValues, changed func(string) bool) (request, error) {
 	if err := parsePackageFlags(&r, v, changed); err != nil {
 		return request{}, err
 	}
+	if err := refuseUnusedFlags(r, changed); err != nil {
+		return request{}, err
+	}
 	return r, nil
+}
+
+// selects reports whether the run selects step id (registry.Select's rule:
+// in --step when given, and not in --skip).
+func (r request) selects(id isetup.ID) bool {
+	for _, s := range r.skip {
+		if s == id {
+			return false
+		}
+	}
+	if len(r.only) == 0 {
+		return true
+	}
+	return r.explicit[id]
+}
+
+// refuseUnusedFlags refuses a package flag that no selected step would use
+// (phase 3: a flag that does nothing misleads). --groups and --from fill the
+// Packages step's request. --accept-agreements and --accept-repo-keys are
+// read by the Packages step, and by the Secrets step's gopass install, which
+// it offers only in an attended run (never under --yes or --plan).
+func refuseUnusedFlags(r request, changed func(string) bool) error {
+	packages := r.selects(isetup.IDPackages)
+	gopass := r.selects(isetup.IDSecrets) && !r.yes && !r.plan
+	why := "the packages step is not selected"
+	if r.selects(isetup.IDSecrets) {
+		why += " (and the secrets step installs gopass only when you run envmgr setup without --yes and --plan)"
+	}
+	for _, f := range []struct {
+		name  string
+		given bool
+		used  bool
+	}{
+		{flagGroups, changed(flagGroups), packages},
+		{flagFrom, changed(flagFrom), packages},
+		{flagAgreements, r.acceptAgreements, packages || gopass},
+		{flagRepoKeys, r.acceptRepoKeys, packages || gopass},
+	} {
+		if !f.given || f.used {
+			continue
+		}
+		if f.name == flagGroups || f.name == flagFrom {
+			return refusef("--%s does nothing here: the packages step is not selected; drop --%s, or select the packages step", f.name, f.name)
+		}
+		return refusef("--%s does nothing here: %s; drop --%s", f.name, why, f.name)
+	}
+	return nil
 }
 
 // parsePackageFlags checks --groups, --from, --accept-agreements and

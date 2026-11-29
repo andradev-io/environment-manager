@@ -109,13 +109,45 @@ func gopassWithoutSteps(r *gopassinstall.Result) error {
 	if setupText := debianSetupText(r); setupText != "" {
 		left = append(left, setup.Leftover{Text: setupText, Command: "envmgr secrets status"})
 	}
+	off := presentOffPath(r, items)
+	if off != nil {
+		left = append([]setup.Leftover{*off}, left...)
+	}
 	switch {
 	case len(failed) > 0:
 		return fmt.Errorf("%s: %s", plural(len(failed), "part of the gopass install failed its checks", "parts of the gopass install failed their checks"), strings.Join(failed, "; "))
+	case off != nil:
+		return &setup.PersonNeeded{Reason: off.Text, Leftovers: left}
 	case len(left) > 0:
 		return &setup.PersonNeeded{Reason: "gopass cannot be installed by envmgr here; envmgr has nothing it may run", Leftovers: left}
 	}
 	return setup.ErrAlreadyDone
+}
+
+// presentOffPath is the leftover for a gopass the package check finds
+// installed (by a manager, or as a binary it knows) while the gopass check
+// before planning did not find it on this PATH: nothing to install, but not
+// done either. nil otherwise.
+func presentOffPath(r *gopassinstall.Result, items []install.Item) *setup.Leftover {
+	if r.Before.State != secretcheck.NotInstalled {
+		return nil
+	}
+	for _, it := range items {
+		if it.Name != gopassinstall.Gopass || it.Outcome != install.Already {
+			continue
+		}
+		by := "the package check"
+		if it.Manager != "" {
+			by = string(it.Manager)
+		}
+		text := "gopass is installed by " + by + ", but not found on this PATH"
+		if it.Reason != "" {
+			text += " (" + it.Reason + ")"
+		}
+		text += ": open a new terminal (on Windows, programs started before an install do not see the new PATH), or add its folder to PATH, then check it"
+		return &setup.Leftover{Text: text, Command: "envmgr secrets status"}
+	}
+	return nil
 }
 
 // debianSetupText is the gopass setup text of Result.Manual (the lines from

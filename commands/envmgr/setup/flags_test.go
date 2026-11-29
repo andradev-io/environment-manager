@@ -164,3 +164,46 @@ func TestParsePackageFlags(t *testing.T) {
 		}
 	}
 }
+
+// A package flag that no selected step uses is refused (exit 2): phase 3, "a
+// flag that does nothing misleads".
+func TestParsePackageFlagsUnusedAreRefused(t *testing.T) {
+	refused := []struct {
+		v       flagValues
+		changed []string
+		msg     string
+	}{
+		{flagValues{yes: true, skips: []string{"packages"}, groups: []string{"base"}}, []string{flagYes, flagSkip, flagGroups}, "--groups does nothing here"},
+		{flagValues{skips: []string{"packages"}, groups: []string{"base"}}, []string{flagSkip, flagGroups}, "--groups does nothing here"},
+		{flagValues{steps: []string{"hook"}, groups: []string{"base"}}, []string{flagStep, flagGroups}, "--groups does nothing here"},
+		{flagValues{skips: []string{"packages"}, from: "p.yaml"}, []string{flagSkip, flagFrom}, "--from does nothing here"},
+		{flagValues{yes: true, skips: []string{"packages"}, acceptAgreements: true}, []string{flagYes, flagSkip, flagAgreements}, "--accept-agreements does nothing here"},
+		{flagValues{plan: true, skips: []string{"packages"}, acceptRepoKeys: true}, []string{flagPlan, flagSkip, flagRepoKeys}, "--accept-repo-keys does nothing here"},
+		{flagValues{steps: []string{"hook"}, acceptAgreements: true}, []string{flagStep, flagAgreements}, "--accept-agreements does nothing here"},
+		{flagValues{skips: []string{"packages", "secrets"}, acceptRepoKeys: true}, []string{flagSkip, flagRepoKeys}, "--accept-repo-keys does nothing here"},
+	}
+	for _, c := range refused {
+		_, err := parseFlags(c.v, changedSet(c.changed...))
+		if exitcode.Code(err) != exitcode.Refused || !strings.Contains(err.Error(), c.msg) {
+			t.Errorf("%+v: %v", c.v, err)
+		}
+	}
+	allowed := []struct {
+		v       flagValues
+		changed []string
+	}{
+		{flagValues{yes: true, groups: []string{"base"}}, []string{flagYes, flagGroups}},
+		{flagValues{steps: []string{"packages"}, groups: []string{"base"}, acceptAgreements: true}, []string{flagStep, flagGroups, flagAgreements}},
+		{flagValues{skips: []string{"hook"}, from: "p.yaml"}, []string{flagSkip, flagFrom}},
+		// Attended, packages skipped: the secrets step's gopass install reads them.
+		{flagValues{skips: []string{"packages"}, acceptAgreements: true, acceptRepoKeys: true}, []string{flagSkip, flagAgreements, flagRepoKeys}},
+		{flagValues{steps: []string{"secrets"}, acceptAgreements: true}, []string{flagStep, flagAgreements}},
+		// Given as false: asks for nothing, so nothing to mislead.
+		{flagValues{yes: true, skips: []string{"packages"}}, []string{flagYes, flagSkip, flagAgreements}},
+	}
+	for _, c := range allowed {
+		if _, err := parseFlags(c.v, changedSet(c.changed...)); err != nil {
+			t.Errorf("%+v: %v", c.v, err)
+		}
+	}
+}
