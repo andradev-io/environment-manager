@@ -25,6 +25,7 @@ type AppliedLink struct {
 	Backup string   `json:"backup,omitempty"`        // the original, put back by unlink: the oldest backup
 	Others []string `json:"newer_backups,omitempty"` // later backups of things found in the way; never restored by envmgr
 	Real   string   `json:"real,omitempty"`          // where dest really was when linked (parents resolved)
+	Sum    string   `json:"sum,omitempty"`           // copies: fingerprint of what envmgr copied
 	Intent *Intent  `json:"intent,omitempty"`        // a link that started and was not confirmed
 }
 
@@ -37,6 +38,7 @@ type Intent struct {
 	Backup string `json:"backup,omitempty"` // where dest is being moved
 	Tmp    string `json:"tmp,omitempty"`    // a copy is written here first
 	Real   string `json:"real,omitempty"`
+	Sum    string `json:"sum,omitempty"` // fingerprint of the finished temp copy, saved before it is renamed into place
 }
 
 // Applied is everything envmgr created; unlink touches nothing else.

@@ -213,3 +213,74 @@ func TestManualLine(t *testing.T) {
 		}
 	}
 }
+
+// Markers count only as whole lines: text that quotes them is the user's
+// (fix round 1, F5). The uninstall used to delete my_alias=1 and the quoting lines.
+func TestQuotedMarkersAreUserText(t *testing.T) {
+	block := bashBlock(t)
+	quoted := "# the block starts with \"" + BeginMarker + "\"\nmy_alias=1\n# and ends with \"" + EndMarker + "\"\n"
+	if u := PlanUninstall("/h/.bashrc", quoted, true); u.Changed || u.After != quoted || u.Had {
+		t.Errorf("uninstall changed quoted markers: %+v", u)
+	}
+	if c := PlanInstall("/h/.bashrc", quoted, true, block); c.Refused != nil || c.After != quoted+"\n"+block || c.Had {
+		t.Errorf("install with quoted markers: %v %q", c.Refused, c.After)
+	}
+	// With a real block after them, only the real block goes.
+	if u := PlanUninstall("/h/.bashrc", quoted+"\n"+block, true); u.Refused != nil || u.After != quoted || !u.Had {
+		t.Errorf("uninstall next to quoted markers: %v %q", u.Refused, u.After)
+	}
+	old, _ := Block(shell.Bash, "/old/envmgr", "linux")
+	if c := PlanInstall("/h/.bashrc", quoted+old+"tail\n", true, block); c.Refused != nil || c.After != quoted+block+"tail\n" {
+		t.Errorf("install replacing next to quoted markers: %v %q", c.Refused, c.After)
+	}
+}
+
+// A marker with extra characters is not a marker: never treated as a block.
+func TestNearMarkersAreNotMarkers(t *testing.T) {
+	block := bashBlock(t)
+	for _, content := range []string{
+		BeginMarker + ">\n" + keep + "\n" + EndMarker + "\n",
+		"echo " + BeginMarker + "\n" + keep + "\n" + EndMarker + "\n",
+		BeginMarker + " x\n" + keep + "\n" + EndMarker + " x\n",
+	} {
+		if u := PlanUninstall("/h/.bashrc", content, true); u.Changed || !strings.Contains(u.After, keep) {
+			t.Errorf("uninstall removed lines of %q: %q", content, u.After)
+		}
+		if c := PlanInstall("/h/.bashrc", content, true, block); !strings.HasPrefix(c.After, content) {
+			t.Errorf("install changed lines of %q: %q", content, c.After)
+		}
+	}
+}
+
+// Whole-line markers may carry surrounding whitespace, a trailing CR and, on
+// the first line, a UTF-8 byte order mark (kept).
+func TestWholeLineMarkersTolerateWhitespaceAndBOM(t *testing.T) {
+	block := bashBlock(t)
+	indented := "a\n  " + BeginMarker + "  \nbody\n\t" + EndMarker + "\t\nb\n"
+	if u := PlanUninstall("/h/.bashrc", indented, true); u.Refused != nil || u.After != "a\nb\n" {
+		t.Errorf("indented: %v %q", u.Refused, u.After)
+	}
+	if c := PlanInstall("/h/.bashrc", indented, true, block); c.Refused != nil || c.After != "a\n"+block+"b\n" {
+		t.Errorf("indented install: %v %q", c.Refused, c.After)
+	}
+	bom := "\xef\xbb\xbf"
+	if u := PlanUninstall("/h/p.ps1", bom+block+"x\n", true); u.Refused != nil || u.After != bom+"x\n" {
+		t.Errorf("bom uninstall: %v %q", u.Refused, u.After)
+	}
+	if c := PlanInstall("/h/p.ps1", bom+block, true, block); c.Refused != nil || c.Changed {
+		t.Errorf("bom install: %v %q", c.Refused, c.After)
+	}
+	crlf := strings.ReplaceAll(block, "\n", "\r\n")
+	if u := PlanUninstall("/h/p.ps1", "x\r\n\r\n"+crlf, true); u.Refused != nil || u.After != "x\r\n" {
+		t.Errorf("crlf uninstall: %v %q", u.Refused, u.After)
+	}
+	// Block at end of file without a final line break.
+	if u := PlanUninstall("/h/.bashrc", "x\n\n"+strings.TrimSuffix(block, "\n"), true); u.Refused != nil || u.After != "x\n" {
+		t.Errorf("no final newline: %v %q", u.Refused, u.After)
+	}
+	// Damaged line numbers count the BOM line as line 1.
+	var d *DamagedError
+	if u := PlanUninstall("/h/.bashrc", bom+BeginMarker+"\n"+keep+"\n", true); !errors.As(u.Refused, &d) || d.Line != 1 {
+		t.Errorf("bom damaged: %v", u.Refused)
+	}
+}

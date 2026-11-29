@@ -11,7 +11,9 @@ import (
 
 const stateRefused = StateRefused
 
-func (w world) guard() Guard { return NewGuard(w.repo, w.home, w.envmgr, runtime.GOOS, w.env) }
+func (w world) guard() Guard {
+	return NewGuard(w.repo, w.home, w.realHome, w.envmgr, runtime.GOOS, w.env)
+}
 
 func planWith(w world, m Manifest, a Applied) ([]Item, error) {
 	return BuildPlan(m, runtime.GOOS, w.guard(), w.env, a)

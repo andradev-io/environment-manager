@@ -130,8 +130,9 @@ func checkSrc(src string) error {
 	return nil
 }
 
-// ExpandDest expands ~, $VAR and ${VAR} in dest (home stands for ~, $HOME and
-// $USERPROFILE when those are unset) and requires the result to be absolute.
+// ExpandDest expands ~, $VAR and ${VAR} in dest and requires the result to be
+// absolute. ~, $HOME and $USERPROFILE always mean home (the --home folder), so
+// that one entry cannot write to another home than the one being checked.
 func ExpandDest(dest, home string, env func(string) string) (string, error) {
 	if env == nil {
 		env = os.Getenv
@@ -144,11 +145,11 @@ func ExpandDest(dest, home string, env func(string) string) (string, error) {
 	}
 	var missing string
 	dest = os.Expand(dest, func(name string) string {
+		if isHomeVar(name) {
+			return home
+		}
 		if v := env(name); v != "" {
 			return v
-		}
-		if name == "HOME" || name == "USERPROFILE" {
-			return home
 		}
 		missing = name
 		return ""
@@ -161,6 +162,15 @@ func ExpandDest(dest, home string, env func(string) string) (string, error) {
 		return "", fmt.Errorf("dest %q is not absolute (start it with ~ or a variable)", dest)
 	}
 	return dest, nil
+}
+
+// isHomeVar reports whether name is HOME or USERPROFILE (any case on Windows,
+// where variable names are case-insensitive).
+func isHomeVar(name string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(name, "HOME") || strings.EqualFold(name, "USERPROFILE")
+	}
+	return name == "HOME" || name == "USERPROFILE"
 }
 
 // appliesTo reports whether the link is meant for goos.

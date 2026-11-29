@@ -48,7 +48,7 @@ func originalsBack(t *testing.T, w world) {
 	if b, _ := os.ReadFile(filepath.Join(w.home, ".config", "nvim", "mine.lua")); string(b) != "-- mine" {
 		t.Errorf("nvim/mine.lua = %q, want the original", b)
 	}
-	for _, pat := range []string{"*" + tmpSuffix, "*.envmgr-bak-*"} {
+	for _, pat := range []string{"*" + tmpSuffix + "*", "*.envmgr-bak-*"} {
 		for _, dir := range []string{w.home, filepath.Join(w.home, ".config")} {
 			if left, _ := filepath.Glob(filepath.Join(dir, pat)); len(left) > 0 {
 				t.Errorf("left behind: %v", left)
@@ -212,7 +212,7 @@ func TestCopyHalfWayInjected(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(w.home, ".config", "nvim", "init.lua")); err == nil {
 		t.Fatal("partial copy mixed into the original")
 	}
-	if left, _ := filepath.Glob(filepath.Join(w.home, ".config", "*"+tmpSuffix)); len(left) > 0 {
+	if left, _ := filepath.Glob(filepath.Join(w.home, ".config", "*"+tmpSuffix+"*")); len(left) > 0 {
 		t.Fatalf("temp copy left: %v", left)
 	}
 	if len(applied.Links) != 0 {
@@ -220,19 +220,22 @@ func TestCopyHalfWayInjected(t *testing.T) {
 	}
 }
 
-// A temp name envmgr did not make is never removed.
+// A file with a temp-like name that envmgr did not make is never touched: the
+// copy goes to its own <dest>.envmgr-tmp-<random> name.
 func TestForeignTempIsLeftAlone(t *testing.T) {
 	w := newWorld(t)
 	tmp := filepath.Join(w.home, ".zshrc"+tmpSuffix)
 	write(t, tmp, "not envmgr's")
 	m := Manifest{Links: []Link{{Src: ".zshrc", Dest: "~/.zshrc"}}}
 	var applied Applied
-	acts := w.link(t, m, &applied, true)
-	if acts[0].Err == nil {
-		t.Fatal("copy went ahead over a foreign temp")
+	if acts := w.link(t, m, &applied, true); acts[0].Err != nil {
+		t.Fatal(acts[0].Err)
 	}
 	if b, _ := os.ReadFile(tmp); string(b) != "not envmgr's" {
 		t.Fatalf("foreign temp changed: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(w.home, ".zshrc")); string(b) != "# zsh" {
+		t.Fatalf("copy: %q", b)
 	}
 }
 
