@@ -1,0 +1,99 @@
+{
+  "agreements": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  },
+  "ask": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  },
+  "default": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  },
+  "repo-keys": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  },
+  "unattended": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
+    "args": [
+      "-NoProfile",
+      "-NonInteractive",
+      "-File",
+      "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1",
+      "install",
+      "main/ripgrep"
+    ]
+  }
+}

@@ -1,0 +1,20 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: android/arm64
+Managers: none
+
+  git      present  found at /usr/bin/git
+  ripgrep  blocked  apt, dnf, pacman, brew, winget, scoop, choco, nix cannot be used here: envmgr does not manage packages on android
+  bat      blocked  apt, dnf, pacman, brew, winget, scoop, choco, nix cannot be used here: envmgr does not manage packages on android
+  neovim   blocked  dnf, pacman, brew, winget, nix cannot be used here: envmgr does not manage packages on android
+  gopass   blocked  pacman, brew, winget, scoop, nix cannot be used here: envmgr does not manage packages on android
+  yazi     blocked  brew, nix cannot be used here: envmgr does not manage packages on android
+  lazygit  blocked  pacman, brew, scoop cannot be used here: envmgr does not manage packages on android
+  tmux     skipped  limited to linux or darwin in the file
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  blocked  the file says via flatpak, but flatpak cannot be used here: envmgr does not manage packages on android
+  my-tool  blocked  apt cannot be used here: envmgr does not manage packages on android
+  other    blocked  scoop cannot be used here: envmgr does not manage packages on android
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+0 to run, 1 present, 1 manual, 9 blocked, 1 skipped, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

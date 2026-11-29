@@ -1,0 +1,272 @@
+{
+  "planVersion": 1,
+  "id": "ff5090a0285df6537ae31688c4cd67abf0847cf771629733bdd9e1e1e81df4ae",
+  "simulated": false,
+  "machine": {
+    "os": "linux",
+    "arch": "amd64",
+    "distro": {
+      "id": "manjaro",
+      "idLike": [
+        "arch"
+      ],
+      "versionId": ""
+    },
+    "wsl": false,
+    "root": false,
+    "elevated": false
+  },
+  "managers": [
+    {
+      "manager": "apt",
+      "usable": false,
+      "why": "apt is used on Debian or Ubuntu based distributions only; this is \"manjaro\""
+    },
+    {
+      "manager": "dnf",
+      "usable": false,
+      "why": "dnf is used on Fedora, RHEL or CentOS based distributions only; this is \"manjaro\""
+    },
+    {
+      "manager": "pacman",
+      "usable": true,
+      "path": "/usr/bin/pacman"
+    },
+    {
+      "manager": "brew",
+      "usable": false,
+      "why": "brew not found",
+      "howTo": "https://brew.sh"
+    },
+    {
+      "manager": "nix",
+      "usable": false,
+      "why": "nix not found",
+      "howTo": "https://nixos.org/download/"
+    },
+    {
+      "manager": "flatpak",
+      "usable": true,
+      "path": "/usr/bin/flatpak",
+      "flatpakScope": "user"
+    }
+  ],
+  "thirdParty": false,
+  "localCatalog": false,
+  "needsReview": false,
+  "repoFile": true,
+  "file": {
+    "path": "/home/ana/dotfiles/.envmgr.packages.yaml",
+    "hash": "09bfcc6a14b83e2192b8673677725c84883ee9cd0c70e45c9ec09daa8f2b2847",
+    "origin": {
+      "kind": "dotfiles",
+      "ref": "",
+      "ownerId": 0
+    }
+  },
+  "catalog": {
+    "id": "plan-test",
+    "revision": 7
+  },
+  "entries": [
+    {
+      "name": "git",
+      "status": "present",
+      "reason": "found at /usr/bin/git",
+      "foundAt": "/usr/bin/git"
+    },
+    {
+      "name": "ripgrep",
+      "status": "install",
+      "manager": "pacman",
+      "id": "ripgrep",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/pacman",
+          "args": [
+            "-S",
+            "--needed",
+            "--",
+            "ripgrep"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions (--accept-repo-keys answers them)"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bat",
+      "status": "install",
+      "manager": "pacman",
+      "id": "bat",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/pacman",
+          "args": [
+            "-S",
+            "--needed",
+            "--",
+            "bat"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions (--accept-repo-keys answers them)"
+          ]
+        }
+      }
+    },
+    {
+      "name": "neovim",
+      "status": "install",
+      "manager": "pacman",
+      "id": "neovim",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/pacman",
+          "args": [
+            "-S",
+            "--needed",
+            "--",
+            "neovim"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions (--accept-repo-keys answers them)"
+          ]
+        }
+      }
+    },
+    {
+      "name": "gopass",
+      "status": "install",
+      "manager": "pacman",
+      "id": "gopass",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/pacman",
+          "args": [
+            "-S",
+            "--needed",
+            "--",
+            "gopass"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions (--accept-repo-keys answers them)"
+          ]
+        }
+      }
+    },
+    {
+      "name": "yazi",
+      "status": "blocked",
+      "reason": "needs nix or brew; neither is installed",
+      "howTo": "https://nixos.org/download/, https://brew.sh"
+    },
+    {
+      "name": "lazygit",
+      "status": "install",
+      "manager": "pacman",
+      "id": "lazygit",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/pacman",
+          "args": [
+            "-S",
+            "--needed",
+            "--",
+            "lazygit"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions (--accept-repo-keys answers them)"
+          ]
+        }
+      }
+    },
+    {
+      "name": "tmux",
+      "status": "install",
+      "manager": "pacman",
+      "id": "tmux",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/pacman",
+          "args": [
+            "-S",
+            "--needed",
+            "--",
+            "tmux"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions (--accept-repo-keys answers them)"
+          ]
+        }
+      }
+    },
+    {
+      "name": "ripgrp",
+      "status": "unknown",
+      "reason": "not in the catalog or your file; did you mean \"ripgrep\"?"
+    },
+    {
+      "name": "firefox",
+      "status": "install",
+      "manager": "flatpak",
+      "id": "org.mozilla.firefox",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/flatpak",
+          "args": [
+            "install",
+            "--user",
+            "-y",
+            "flathub",
+            "org.mozilla.firefox"
+          ],
+          "env": [],
+          "elevate": false,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "my-tool",
+      "status": "blocked",
+      "reason": "apt cannot be used here: apt is used on Debian or Ubuntu based distributions only; this is \"manjaro\""
+    },
+    {
+      "name": "other",
+      "status": "manual",
+      "reason": "no source known for this machine"
+    },
+    {
+      "name": "newtool",
+      "status": "manual",
+      "reason": "needs a newer envmgr: source \"release\" is not a manager this envmgr knows"
+    }
+  ]
+}

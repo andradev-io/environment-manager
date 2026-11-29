@@ -1,0 +1,21 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: linux/amd64, pop 24.04 (like ubuntu, debian)
+Managers: apt, nix, flatpak (system, flathub)      Not usable: brew (brew not found)
+
+  git      present  found at /usr/bin/git
+  ripgrep  install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- ripgrep
+  bat      install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- bat
+  neovim   install  nix                   /home/ana/.nix-profile/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#neovim
+  gopass   install  nix                   /home/ana/.nix-profile/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#gopass
+  yazi     install  nix                   /home/ana/.nix-profile/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#yazi
+  lazygit  blocked  needs brew, which is not installed https://brew.sh
+  tmux     install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- tmux
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  install  flatpak               /usr/bin/flatpak install --system -y flathub org.mozilla.firefox
+                                          (a system-wide install may ask for your password itself)
+  my-tool  install  apt (from your file)  sudo /usr/bin/apt-get install --no-remove -y -- my-tool-pkg
+  other    manual   no source known for this machine
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+8 to run (4 need sudo), 1 present, 2 manual, 1 blocked, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

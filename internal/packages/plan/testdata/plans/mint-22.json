@@ -1,0 +1,251 @@
+{
+  "planVersion": 1,
+  "id": "8c49a82f602e87555fe5b864e7ff5bb65c3e3e8ba9c60542bcea037bd1e26341",
+  "simulated": false,
+  "machine": {
+    "os": "linux",
+    "arch": "amd64",
+    "distro": {
+      "id": "linuxmint",
+      "idLike": [
+        "ubuntu",
+        "debian"
+      ],
+      "versionId": "22.1"
+    },
+    "wsl": false,
+    "root": false,
+    "elevated": false
+  },
+  "managers": [
+    {
+      "manager": "apt",
+      "usable": true,
+      "path": "/usr/bin/apt-get"
+    },
+    {
+      "manager": "dnf",
+      "usable": false,
+      "why": "dnf is used on Fedora, RHEL or CentOS based distributions only; this is \"linuxmint\""
+    },
+    {
+      "manager": "pacman",
+      "usable": false,
+      "why": "pacman is used on Arch based distributions only; this is \"linuxmint\""
+    },
+    {
+      "manager": "brew",
+      "usable": false,
+      "why": "brew not found",
+      "howTo": "https://brew.sh"
+    },
+    {
+      "manager": "nix",
+      "usable": false,
+      "why": "nix not found",
+      "howTo": "https://nixos.org/download/"
+    },
+    {
+      "manager": "flatpak",
+      "usable": true,
+      "path": "/usr/bin/flatpak",
+      "flatpakScope": "system"
+    }
+  ],
+  "thirdParty": false,
+  "localCatalog": false,
+  "needsReview": false,
+  "repoFile": true,
+  "file": {
+    "path": "/home/ana/dotfiles/.envmgr.packages.yaml",
+    "hash": "09bfcc6a14b83e2192b8673677725c84883ee9cd0c70e45c9ec09daa8f2b2847",
+    "origin": {
+      "kind": "dotfiles",
+      "ref": "",
+      "ownerId": 0
+    }
+  },
+  "catalog": {
+    "id": "plan-test",
+    "revision": 7
+  },
+  "entries": [
+    {
+      "name": "git",
+      "status": "present",
+      "reason": "found at /usr/bin/git",
+      "foundAt": "/usr/bin/git"
+    },
+    {
+      "name": "ripgrep",
+      "status": "install",
+      "manager": "apt",
+      "id": "ripgrep",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "ripgrep"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "bat",
+      "status": "install",
+      "manager": "apt",
+      "id": "bat",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "bat"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "neovim",
+      "status": "blocked",
+      "reason": "needs nix or brew; neither is installed",
+      "howTo": "https://nixos.org/download/, https://brew.sh"
+    },
+    {
+      "name": "gopass",
+      "status": "blocked",
+      "reason": "needs nix or brew; neither is installed",
+      "howTo": "https://nixos.org/download/, https://brew.sh",
+      "manual": [
+        {
+          "when": {
+            "os": [
+              "linux"
+            ],
+            "distro": [
+              "debian",
+              "ubuntu"
+            ]
+          },
+          "note": "The Debian and Ubuntu package named gopass is another program; see the gopass setup docs.",
+          "url": "https://www.gopass.pw/docs/setup"
+        }
+      ]
+    },
+    {
+      "name": "yazi",
+      "status": "blocked",
+      "reason": "needs nix or brew; neither is installed",
+      "howTo": "https://nixos.org/download/, https://brew.sh"
+    },
+    {
+      "name": "lazygit",
+      "status": "blocked",
+      "reason": "needs brew, which is not installed",
+      "howTo": "https://brew.sh"
+    },
+    {
+      "name": "tmux",
+      "status": "install",
+      "manager": "apt",
+      "id": "tmux",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "tmux"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "ripgrp",
+      "status": "unknown",
+      "reason": "not in the catalog or your file; did you mean \"ripgrep\"?"
+    },
+    {
+      "name": "firefox",
+      "status": "install",
+      "manager": "flatpak",
+      "id": "org.mozilla.firefox",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/flatpak",
+          "args": [
+            "install",
+            "--system",
+            "-y",
+            "flathub",
+            "org.mozilla.firefox"
+          ],
+          "env": [],
+          "elevate": false,
+          "notes": [
+            "a system-wide install may ask for your password itself"
+          ]
+        }
+      }
+    },
+    {
+      "name": "my-tool",
+      "status": "install",
+      "manager": "apt",
+      "id": "my-tool-pkg",
+      "source": "file",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "my-tool-pkg"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "other",
+      "status": "manual",
+      "reason": "no source known for this machine"
+    },
+    {
+      "name": "newtool",
+      "status": "manual",
+      "reason": "needs a newer envmgr: source \"release\" is not a manager this envmgr knows"
+    }
+  ]
+}

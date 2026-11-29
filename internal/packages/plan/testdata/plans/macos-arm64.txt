@@ -1,0 +1,20 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: darwin/arm64
+Managers: brew, brew-cask, nix
+
+  git      present  found at /usr/bin/git
+  ripgrep  install  brew  /opt/homebrew/bin/brew install --formula ripgrep
+  bat      install  brew  /opt/homebrew/bin/brew install --formula bat
+  neovim   install  brew  /opt/homebrew/bin/brew install --formula neovim
+  gopass   install  brew  /opt/homebrew/bin/brew install --formula gopass
+  yazi     install  brew  /opt/homebrew/bin/brew install --formula yazi
+  lazygit  install  brew  /opt/homebrew/bin/brew install --formula lazygit
+  tmux     install  brew  /opt/homebrew/bin/brew install --formula tmux
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  blocked  the file says via flatpak, but flatpak cannot be used on darwin; limit the item with os: if it is for another system
+  my-tool  manual   no source known for this machine
+  other    manual   no source known for this machine
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+7 to run, 1 present, 3 manual, 1 blocked, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

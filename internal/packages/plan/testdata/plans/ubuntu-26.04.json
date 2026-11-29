@@ -1,0 +1,306 @@
+{
+  "planVersion": 1,
+  "id": "a983f276df54800b449ab2e2577e57a3beabedf2682a8770cd2bd0359e132f4b",
+  "simulated": false,
+  "machine": {
+    "os": "linux",
+    "arch": "amd64",
+    "distro": {
+      "id": "ubuntu",
+      "idLike": [
+        "debian"
+      ],
+      "versionId": "26.04"
+    },
+    "wsl": false,
+    "root": false,
+    "elevated": false
+  },
+  "managers": [
+    {
+      "manager": "apt",
+      "usable": true,
+      "path": "/usr/bin/apt-get"
+    },
+    {
+      "manager": "dnf",
+      "usable": false,
+      "why": "dnf is used on Fedora, RHEL or CentOS based distributions only; this is \"ubuntu\""
+    },
+    {
+      "manager": "pacman",
+      "usable": false,
+      "why": "pacman is used on Arch based distributions only; this is \"ubuntu\""
+    },
+    {
+      "manager": "brew",
+      "usable": true,
+      "path": "/home/linuxbrew/.linuxbrew/bin/brew"
+    },
+    {
+      "manager": "nix",
+      "usable": false,
+      "why": "nix not found",
+      "howTo": "https://nixos.org/download/"
+    },
+    {
+      "manager": "flatpak",
+      "usable": true,
+      "path": "/usr/bin/flatpak",
+      "flatpakScope": "user"
+    }
+  ],
+  "thirdParty": false,
+  "localCatalog": false,
+  "needsReview": false,
+  "repoFile": true,
+  "file": {
+    "path": "/home/ana/dotfiles/.envmgr.packages.yaml",
+    "hash": "09bfcc6a14b83e2192b8673677725c84883ee9cd0c70e45c9ec09daa8f2b2847",
+    "origin": {
+      "kind": "dotfiles",
+      "ref": "",
+      "ownerId": 0
+    }
+  },
+  "catalog": {
+    "id": "plan-test",
+    "revision": 7
+  },
+  "entries": [
+    {
+      "name": "git",
+      "status": "present",
+      "reason": "found at /usr/bin/git",
+      "foundAt": "/usr/bin/git"
+    },
+    {
+      "name": "ripgrep",
+      "status": "install",
+      "manager": "apt",
+      "id": "ripgrep",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "ripgrep"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "bat",
+      "status": "install",
+      "manager": "apt",
+      "id": "bat",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "bat"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "neovim",
+      "status": "install",
+      "manager": "apt",
+      "id": "neovim",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "neovim"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "gopass",
+      "status": "install",
+      "manager": "brew",
+      "id": "gopass",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/home/linuxbrew/.linuxbrew/bin/brew",
+          "args": [
+            "install",
+            "--formula",
+            "gopass"
+          ],
+          "env": [
+            "HOMEBREW_NO_INSTALL_UPGRADE=1",
+            "HOMEBREW_NO_INSTALL_CLEANUP=1",
+            "HOMEBREW_NO_ASK=1"
+          ],
+          "elevate": false,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "yazi",
+      "status": "install",
+      "manager": "brew",
+      "id": "yazi",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/home/linuxbrew/.linuxbrew/bin/brew",
+          "args": [
+            "install",
+            "--formula",
+            "yazi"
+          ],
+          "env": [
+            "HOMEBREW_NO_INSTALL_UPGRADE=1",
+            "HOMEBREW_NO_INSTALL_CLEANUP=1",
+            "HOMEBREW_NO_ASK=1"
+          ],
+          "elevate": false,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "lazygit",
+      "status": "install",
+      "manager": "brew",
+      "id": "lazygit",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/home/linuxbrew/.linuxbrew/bin/brew",
+          "args": [
+            "install",
+            "--formula",
+            "lazygit"
+          ],
+          "env": [
+            "HOMEBREW_NO_INSTALL_UPGRADE=1",
+            "HOMEBREW_NO_INSTALL_CLEANUP=1",
+            "HOMEBREW_NO_ASK=1"
+          ],
+          "elevate": false,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "tmux",
+      "status": "install",
+      "manager": "apt",
+      "id": "tmux",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "tmux"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "ripgrp",
+      "status": "unknown",
+      "reason": "not in the catalog or your file; did you mean \"ripgrep\"?"
+    },
+    {
+      "name": "firefox",
+      "status": "install",
+      "manager": "flatpak",
+      "id": "org.mozilla.firefox",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/flatpak",
+          "args": [
+            "install",
+            "--user",
+            "-y",
+            "flathub",
+            "org.mozilla.firefox"
+          ],
+          "env": [],
+          "elevate": false,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "my-tool",
+      "status": "install",
+      "manager": "apt",
+      "id": "my-tool-pkg",
+      "source": "file",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/apt-get",
+          "args": [
+            "install",
+            "--no-remove",
+            "-y",
+            "--",
+            "my-tool-pkg"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": []
+        }
+      }
+    },
+    {
+      "name": "other",
+      "status": "manual",
+      "reason": "no source known for this machine"
+    },
+    {
+      "name": "newtool",
+      "status": "manual",
+      "reason": "needs a newer envmgr: source \"release\" is not a manager this envmgr knows"
+    }
+  ]
+}

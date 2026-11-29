@@ -1,0 +1,120 @@
+{
+  "agreements": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ]
+  },
+  "ask": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1"
+    ]
+  },
+  "default": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ]
+  },
+  "repo-keys": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ]
+  },
+  "unattended": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ]
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--formula",
+      "ripgrep"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ]
+  }
+}

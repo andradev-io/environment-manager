@@ -1,0 +1,147 @@
+{
+  "agreements": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  },
+  "ask": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  },
+  "default": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  },
+  "repo-keys": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  },
+  "unattended": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "/opt/homebrew/bin/brew",
+    "args": [
+      "install",
+      "--cask",
+      "firefox"
+    ],
+    "env": [
+      "HOMEBREW_NO_INSTALL_UPGRADE=1",
+      "HOMEBREW_NO_INSTALL_CLEANUP=1",
+      "HOMEBREW_NO_ASK=1"
+    ],
+    "notes": [
+      "a cask may ask for your password itself"
+    ]
+  }
+}

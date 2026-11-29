@@ -1,0 +1,107 @@
+{
+  "agreements": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "the manager asks its own questions (--accept-repo-keys answers them)"
+    ]
+  },
+  "ask": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "the manager asks its own questions (--accept-repo-keys answers them)"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "the manager asks its own questions (--accept-repo-keys answers them)"
+    ]
+  },
+  "default": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "the manager asks its own questions (--accept-repo-keys answers them)"
+    ]
+  },
+  "repo-keys": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "unattended": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "not run unattended without --accept-repo-keys: the manager would ask its own questions"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "not run unattended without --accept-repo-keys: the manager would ask its own questions"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "/usr/bin/dnf",
+    "args": [
+      "install",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  }
+}
