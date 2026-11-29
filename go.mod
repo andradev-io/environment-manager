@@ -18,6 +18,8 @@ require (
 
 require golang.org/x/term v0.37.0
 
+require go.yaml.in/yaml/v3 v3.0.6 // indirect
+
 require (
 	al.essio.dev/pkg/shellescape v1.5.1 // indirect
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
