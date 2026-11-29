@@ -105,7 +105,11 @@ func ParseIndex(r io.Reader) (*Catalog, []Warning, error) {
 	}
 	id, err := asString(idRaw)
 	if err != nil || !pkgid.ValidName(id) {
-		return nil, nil, reject("catalog id %s is not valid: use 1-64 lower-case letters, digits, '.', '_' and '-'", quote(string(idRaw)))
+		shown := quote(string(idRaw)) // not a JSON string: its raw text
+		if err == nil {
+			shown = quote(id) // a string: quoted once, not with its JSON quotes again
+		}
+		return nil, nil, reject("catalog id %s is not valid: use 1-64 lower-case letters, digits, '.', '_' and '-'", shown)
 	}
 	c.ID = id
 

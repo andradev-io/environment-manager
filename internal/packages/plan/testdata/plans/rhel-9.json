@@ -1,6 +1,6 @@
 {
   "planVersion": 1,
-  "id": "26791f65126df2ed65df8b0d7a3624b303d52a18032966fd7564c6a76f5dbc02",
+  "id": "250a9544109db33f673a449bd192c7c64a6ac123ea4156d7e8405c5bc8cf893a",
   "simulated": false,
   "machine": {
     "os": "linux",
@@ -93,7 +93,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
@@ -116,7 +116,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
@@ -139,7 +139,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
@@ -180,7 +180,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }

@@ -1,6 +1,6 @@
 {
   "planVersion": 1,
-  "id": "156088b36e845dde0f596156ae316a7ce2319a94628522a64ae75dc0f7b24dae",
+  "id": "0e2cb72fe43e44c4bed60b247460a1ca26324e96a8f4dfa97398be875ba206dc",
   "simulated": false,
   "machine": {
     "os": "linux",
@@ -91,7 +91,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
@@ -115,7 +115,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
@@ -139,7 +139,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
@@ -163,7 +163,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
@@ -212,7 +212,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
@@ -236,7 +236,7 @@
           "env": [],
           "elevate": true,
           "notes": [
-            "the manager asks its own questions (--accept-repo-keys answers them)"
+            "the manager asks its own questions"
           ]
         }
       }
