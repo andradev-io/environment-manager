@@ -7,7 +7,8 @@ repository: https://github.com/junegunn/fzf
 binaries: [fzf]
 sources:
   apt: {id: fzf}
-  dnf: {id: fzf}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: fzf, when: {minVersion: {fedora: "1"}}}
   pacman: {id: fzf}
   brew: {id: fzf}
   winget: {id: junegunn.fzf}

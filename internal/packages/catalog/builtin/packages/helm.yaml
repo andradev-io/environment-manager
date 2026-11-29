@@ -6,7 +6,8 @@ homepage: https://helm.sh
 repository: https://github.com/helm/helm
 binaries: [helm]
 sources:
-  dnf: {id: helm}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: helm, when: {minVersion: {fedora: "1"}}}
   pacman: {id: helm}
   brew: {id: helm}
   winget: {id: Helm.Helm}

@@ -5,11 +5,14 @@ description: Mozilla Firefox web browser
 homepage: https://www.mozilla.org/firefox
 binaries: [firefox]
 sources:
-  # Ubuntu and its derivatives first (they also match debian); Debian ships firefox-esr.
+  # Ubuntu and its derivatives first (they also match debian). Ubuntu's apt firefox is a transitional
+  # package that installs the snap (the spike accepted it). Debian ships firefox-esr; its binary names
+  # (firefox-esr, firefox) are not confirmed by the spike.
   apt:
     - {id: firefox, when: {distro: [ubuntu]}}
-    - {id: firefox-esr, when: {distro: [debian]}}
-  dnf: {id: firefox}
+    - {id: firefox-esr, binaries: [firefox-esr, firefox], when: {distro: [debian]}}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: firefox, when: {minVersion: {fedora: "1"}}}
   pacman: {id: firefox}
   brew-cask: {id: firefox}
   winget: {id: Mozilla.Firefox}

@@ -6,7 +6,8 @@ homepage: https://docs.astral.sh/uv
 repository: https://github.com/astral-sh/uv
 binaries: [uv]
 sources:
-  dnf: {id: uv}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: uv, when: {minVersion: {fedora: "1"}}}
   pacman: {id: uv}
   brew: {id: uv}
   winget: {id: astral-sh.uv}

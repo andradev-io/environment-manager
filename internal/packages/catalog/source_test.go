@@ -116,6 +116,8 @@ func TestParseSourceFileErrors(t *testing.T) {
 
 		// Top-level keys.
 		{name: "no schema", file: "bat.yaml", src: strings.TrimPrefix(head, "schema: 1\n") + apt, want: []string{`"schema" is required`}},
+		{name: "schema capital", file: "bat.yaml", src: strings.Replace(head, "schema: 1", "Schema: 1", 1) + apt, want: []string{"line 1", `key "Schema"`, `did you mean "schema"`}},
+		{name: "schema typo late", file: "bat.yaml", src: strings.Replace(head, "schema: 1\n", "", 1) + "shcema: 1\n" + apt, want: []string{"line 4", `key "shcema"`, `did you mean "schema"`}},
 		{name: "schema 2", file: "bat.yaml", src: strings.Replace(head, "schema: 1", "schema: 2", 1) + apt + "newkey: x\n", want: []string{"schema 2 is not supported", "newer envmgr"}},
 		{name: "schema quoted", file: "bat.yaml", src: strings.Replace(head, "schema: 1", `schema: "1"`, 1) + apt, want: []string{"whole number"}},
 		{name: "schema 0", file: "bat.yaml", src: strings.Replace(head, "schema: 1", "schema: 0", 1) + apt, want: []string{"out of range"}},

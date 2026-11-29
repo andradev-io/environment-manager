@@ -173,3 +173,35 @@ func TestBuiltinSourcesAreStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestBuiltinDnfFedoraOnly: dnf ids were measured on Fedora only, so every
+// built-in dnf source matches ID=fedora alone (minVersion fedora "1"), never
+// a RHEL-family system that lists fedora in ID_LIKE.
+func TestBuiltinDnfFedoraOnly(t *testing.T) {
+	n := 0
+	for name, p := range Builtin().Packages {
+		for _, s := range p.Sources[pkgid.Dnf] {
+			n++
+			w := s.When
+			if len(w.MinVersion) != 1 || w.MinVersion["fedora"] != "1" || w.Distro != nil || w.OS != nil || w.Arch != nil {
+				t.Errorf("%s: dnf source %s is not limited to Fedora: %+v", name, s.ID, w)
+			}
+		}
+	}
+	if n < 20 {
+		t.Fatalf("only %d dnf sources", n)
+	}
+}
+
+// TestBuiltinBinaryOverrides pins the binary names looked for where a
+// distribution renames the binary.
+func TestBuiltinBinaryOverrides(t *testing.T) {
+	c := Builtin()
+	if b := c.Packages["fd"].Sources[pkgid.Apt]; len(b) != 1 || strings.Join(b[0].Binaries, ",") != "fdfind,fd" {
+		t.Errorf("fd apt: %+v", b)
+	}
+	ff := c.Packages["firefox"].Sources[pkgid.Apt]
+	if len(ff) != 2 || ff[0].ID != "firefox" || ff[0].Binaries != nil || ff[1].ID != "firefox-esr" || strings.Join(ff[1].Binaries, ",") != "firefox-esr,firefox" {
+		t.Errorf("firefox apt: %+v", ff)
+	}
+}

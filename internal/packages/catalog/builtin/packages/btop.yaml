@@ -7,7 +7,8 @@ repository: https://github.com/aristocratos/btop
 binaries: [btop]
 sources:
   apt: {id: btop}
-  dnf: {id: btop}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: btop, when: {minVersion: {fedora: "1"}}}
   pacman: {id: btop}
   brew: {id: btop}
   # The Windows packages are btop4win, the author's Windows port.

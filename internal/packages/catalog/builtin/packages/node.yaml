@@ -7,7 +7,8 @@ repository: https://github.com/nodejs/node
 binaries: [node]
 sources:
   apt: {id: nodejs}
-  dnf: {id: nodejs}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: nodejs, when: {minVersion: {fedora: "1"}}}
   pacman: {id: nodejs}
   brew: {id: node}
   # Windows managers: the LTS line (phase 4 plan, section 5).

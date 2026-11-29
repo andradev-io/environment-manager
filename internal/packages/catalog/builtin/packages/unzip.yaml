@@ -6,7 +6,8 @@ homepage: https://infozip.sourceforge.net
 binaries: [unzip]
 sources:
   apt: {id: unzip}
-  dnf: {id: unzip}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: unzip, when: {minVersion: {fedora: "1"}}}
   pacman: {id: unzip}
   brew: {id: unzip}
   winget: {id: GnuWin32.UnZip}

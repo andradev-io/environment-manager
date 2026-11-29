@@ -7,7 +7,8 @@ repository: https://github.com/jesseduffield/lazygit
 binaries: [lazygit]
 sources:
   apt: {id: lazygit}
-  dnf: {id: lazygit}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: lazygit, when: {minVersion: {fedora: "1"}}}
   pacman: {id: lazygit}
   brew: {id: lazygit}
   winget: {id: JesseDuffield.lazygit}
