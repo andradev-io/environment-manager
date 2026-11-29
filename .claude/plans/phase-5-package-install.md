@@ -1,6 +1,6 @@
 # Plan: phase 5, `packages install`, wizard Packages step, gopass install
 
-Status: **approved, being built** (2026-11-29, section 0). Written 2026-11-28. Parent plan: `roadmap-setup-packages-secrets.md` sections 2, 3 and 6. Needs phase 4 (`phase-4-package-plan.md`: formats, planner, argv, security rules; not repeated here). Assumed build order: phases 2, 3, 4, 5. This plan needs phase 3 (`internal/setup`, `internal/prompt`, `internal/exitcode`, `internal/platform`) and phase 2 (`secretcheck`, the Secrets tab, `internal/tui/exec.go`). Nothing is built.
+Status: **built, not verified** (2026-11-29). Work packages A to I are merged on `feature/phases-2-5` (not released; `v1.0.0-beta.1` predates it). What exists: `.claude/docs/packages.md` ("Install"), `secrets.md`, `setup.md`, `tui.md`; how-to: `.claude/instructions/packages.md`. **Done-when (section 1) is not met**: no real package manager has been run by this code, the section 1.1 jobs (`scripts/ci/packages`, `.github/workflows/packages.yml`) are written but have never run, the section 1.2 manual checklist is not run, and `aptPreflightProven`, `dnfPreflightProven`, `pacmanPreflightProven` are false, so a release build installs nothing with apt, dnf or pacman. Deviations from this plan: section 11. Written 2026-11-28. Parent plan: `roadmap-setup-packages-secrets.md` sections 2, 3 and 6. Needs phase 4 (`phase-4-package-plan.md`: formats, planner, argv, security rules; not repeated here). This plan needs phase 3 (`internal/setup`, `internal/prompt`, `internal/exitcode`, `internal/platform`) and phase 2 (`secretcheck`, the Secrets tab, `internal/tui/exec.go`).
 
 Marks: **[decided]** confirmed by the owner: in the roadmap only the three bullets of section 5 (gopass first with other providers later; envmgr only reads secrets; a parent gets no access to secret references) · **[roadmap]** written in the roadmap, which marks it proposed or leaves it open, so not confirmed; followed here as a working constraint · **[proposed]** recommended here · **[verify]** not checked. No package manager was run for this plan. Unmarked design is [proposed].
 
@@ -499,3 +499,35 @@ Uninstall, upgrade, version pins; `add`, `remove`, `import`; installing any pack
 11. **`--accept-repo-keys` for dnf and pacman until key behaviour is known?** [recommend yes]
 12. **`--allow-elevated` and a separate confirmation in elevated Windows terminals?** (phase 3 owner question 11 is the same) [recommend yes; the stricter alternative is to refuse with no override, which would break elevated CI runners]
 13. **Build tag `envmgr_catalogci` as the only way to install unattended from a local catalog?** [recommend yes]
+
+## 11. As built: deviations and additions (2026-11-29)
+
+Checked against the code on `feature/phases-2-5`. Where this list and the sections above disagree, the code (and `.claude/docs/packages.md`) is right.
+
+**Queries differ from the table of 3.2** (all now need positive evidence for "not installed"; any other answer is unknown, and unknown runs nothing):
+- dnf: presence is `rpm -q --queryformat %{NAME}\n -- <id>` (exit 1 counts as "not installed" only with rpm's exact text and an empty stderr); the preflight is `dnf repoquery --quiet --cacheonly --queryformat %{name}\n -- <id>` (cache only).
+- pacman: presence is the full listing `pacman -Qq` (no target), not `pacman -Q -- <id>`; any stderr text is unknown.
+- brew: the full listing `brew list --formula|--cask -1`, not `--versions <id>`; `Warning:` lines on stderr are accepted.
+- flatpak: the full listing `flatpak list --columns=application`, not `flatpak info <id>`.
+- choco: `choco --version` (2.0 or newer, else unusable), `choco list <id> --exact --limit-output` and the `lib\<id>` folder must agree.
+- winget: exit 0 counts only when the output holds the id as a word.
+- The root managers' query tools get a fixed environment (`PATH=/usr/sbin:/usr/bin:/sbin:/bin`, `LC_ALL=C`), not the cleaned one.
+- A manager is stopped for the run after two query failures in a row (3.2 said "first failure repeats").
+
+**Preflights.** `*PreflightProven` constants exist as 3.4 says and are all false. Added: the build tag `envmgr_preflightprobe`, which treats them as proven so the container jobs can run the real preflights (I6, I7); tests fail if a release workflow, the `Makefile` or a release script mentions it.
+
+**Execution.** Programs run through sudo (and by envmgr as root) get `/` as working folder and only `PATH` and `TERM`, not an empty temp folder (3.3). In an elevated Windows terminal each working folder is one only SYSTEM and Administrators may change. The unattended `sudo -n -l` check runs detached and so cannot see a ticket cached for the terminal: such entries are "needs a person" (3.5 [verify] resolved in the safe direction, not by measuring).
+
+**choco.** Added: a fixed environment for every choco program (`chocoenv.go`), and a warning in every plan with a choco step that Windows PowerShell 5.1 always puts `Documents\WindowsPowerShell\Modules` first in `PSModulePath`, so a module there could be loaded as administrator (PowerShell's behaviour observed; choco's use of it inferred). envmgr cannot prevent it.
+
+**Selection and flags.** Added: remembered groups are neither used nor saved with `--file` or `--catalog`; `--print` with `--json` is refused; `--expect-plan` without `--yes` needs a terminal (it replaces only envmgr's question). `secrets install` has no `--ask` or `--refresh`; its `--plan` output goes to stderr.
+
+**Wizard.** The groups chosen at the attended `packages.groups` menu are saved as remembered groups too (section 4 said "save groups" without saying which). `--from` with a file that cannot be found is exit 2 before any step.
+
+**gopass.** `gopassinstall` refuses again any plan that would use apt for gopass, or dnf outside Fedora. On Debian-family systems a release build also shows git as manual (apt unproven).
+
+**Links and drives.** As settled in S2 and S3, plus: Windows link targets that start with a single backslash (`\x`, NT-namespace forms) are refused. Still passing: reparse points `os.Readlink` cannot read, custom WSL mounts, a `subst` of a local folder.
+
+**CI.** `.github/workflows/packages.yml` and `scripts/ci/packages/` implement section 1.1 (the flatpak job uses the user scope, not system scope with sudo; winget's job may fail with a GAP when winget is missing) and a local podman runner (`local-podman.sh`) for the Linux jobs. None has run.
+
+**Not reproduced.** A "could not be put under process control: Access is denied" failure was seen once in a test on a heavily loaded Windows machine and not reproduced in 30 repeats.
