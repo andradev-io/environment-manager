@@ -38,8 +38,22 @@ func (p *Prepared) Run(ctx context.Context, t Terminal) (rep Report) {
 	again := p.ran
 	p.ran = true
 	noRun := p.noRun
+	if noRun == "" && p.lock == nil {
+		// Nothing runs without the install lock held (another install could
+		// run at the same time).
+		noRun = "it no longer holds the install lock"
+	}
+	p.running = !again && noRun == ""
 	p.mu.Unlock()
-	defer p.Close()
+	defer func() {
+		// The lock is released only now, even when Close was called while an
+		// installer ran.
+		p.mu.Lock()
+		p.running = false
+		p.lock.release()
+		p.lock = nil
+		p.mu.Unlock()
+	}()
 	switch {
 	case again:
 		return p.notRunReport("this plan already ran")
@@ -144,9 +158,20 @@ func (r *runState) attach(spec proc.Spec, reason string) (int, error) {
 	return r.p.h.runner.Attach(spec)
 }
 
-// spec is the process of step s (dir: its working folder).
-func (r *runState) spec(s step, dir string) proc.Spec {
-	sp := proc.Spec{Path: s.pub.Argv[0], Args: cloneStrings(s.pub.Argv[1:]), Env: cloneStrings(s.env), Dir: dir,
+// spec is the process of step s (dir: its working folder). choco gets
+// chocoEnv with dir as TEMP.
+func (r *runState) spec(s step, dir string) (proc.Spec, error) {
+	env := cloneStrings(s.env)
+	if s.choco {
+		var err error
+		if r.p.dirsErr != nil {
+			return proc.Spec{}, r.p.dirsErr
+		}
+		if env, err = chocoEnv(r.p.dirs, dir); err != nil {
+			return proc.Spec{}, err
+		}
+	}
+	sp := proc.Spec{Path: s.pub.Argv[0], Args: cloneStrings(s.pub.Argv[1:]), Env: env, Dir: dir,
 		Stdout: r.t.Out, Stderr: r.t.Err}
 	if s.stdin && !r.p.opts.Unattended {
 		sp.Stdin = r.t.In
@@ -154,7 +179,7 @@ func (r *runState) spec(s step, dir string) proc.Spec {
 	if sp.Env == nil {
 		sp.Env = []string{}
 	}
-	return sp
+	return sp, nil
 }
 
 // workDir is the step's working folder and how to remove it.
@@ -162,8 +187,7 @@ func (r *runState) workDir(s step) (string, func(), error) {
 	if s.dir != "" {
 		return s.dir, func() {}, nil
 	}
-	m := r.p.plan.Machine
-	return r.p.h.workDir(m.OS == "windows" && m.Privilege.Elevated)
+	return r.p.h.workDir(r.p.elevatedWindows())
 }
 
 // step runs one step; false means the run was interrupted and must stop.
@@ -195,7 +219,14 @@ func (r *runState) validate(s step) bool {
 		r.warn("sudo -v did not run: %v", err)
 		return true
 	}
-	code, err := r.attach(r.spec(s, dir), "sudo is asking for your password")
+	sp, err := r.spec(s, dir)
+	if err != nil {
+		remove()
+		r.sudoFailed = true
+		r.warn("sudo -v did not run: %v", err)
+		return true
+	}
+	code, err := r.attach(sp, "sudo is asking for your password")
 	remove()
 	if err == nil && code == 0 {
 		return true
@@ -228,8 +259,14 @@ func (r *runState) refresh(s step) {
 		r.warn("apt-get update was not run: %v", err)
 		return
 	}
+	sp, err := r.spec(s, dir)
+	if err != nil {
+		remove()
+		r.warn("apt-get update was not run: %v", err)
+		return
+	}
 	r.sudoUsed = r.sudoUsed || s.pub.Sudo
-	code, err := r.attach(r.spec(s, dir), "refreshing the package lists")
+	code, err := r.attach(sp, "refreshing the package lists")
 	remove()
 	switch {
 	case err != nil:
@@ -256,7 +293,12 @@ func (r *runState) dropSudo() {
 		r.warn("sudo was used but no sudo -k is listed; run sudo -k yourself")
 		return
 	}
-	sp := r.spec(*drop, drop.dir)
+	sp, err := r.spec(*drop, drop.dir)
+	if err != nil {
+		r.dropFailed = true
+		r.warn("sudo -k did not run (%v): sudo may still accept your password without asking in this terminal; run sudo -k yourself", err)
+		return
+	}
 	sp.Stdin = nil
 	code, err := r.attach(sp, "dropping sudo's cached password")
 	if err != nil || code != 0 {
@@ -356,8 +398,14 @@ func (r *runState) install(s step) bool {
 		r.set(i, Failed, "not run: could not make its working folder: "+err.Error())
 		return true
 	}
+	sp, err := r.spec(s, dir)
+	if err != nil {
+		remove()
+		r.set(i, Failed, "not run: "+err.Error())
+		return true
+	}
 	r.sudoUsed = r.sudoUsed || s.pub.Sudo
-	code, aerr := r.attach(r.spec(s, dir), "installing "+name)
+	code, aerr := r.attach(sp, "installing "+name)
 	remove()
 	if aerr != nil && (errors.Is(aerr, proc.ErrStart) || errors.Is(aerr, proc.ErrInvalidSpec)) {
 		r.stopped[mg] = fmt.Sprintf("%s could not be started", mg)
@@ -384,6 +432,19 @@ func (r *runState) verify(s step, code int, aerr error) {
 	reason := verdict.Reason
 	if aerr != nil {
 		reason = aerr.Error()
+	}
+	if mg == pkgid.Choco {
+		// choco's folder is judged before every choco program, the
+		// verification query included.
+		if err := p.h.checkChoco(p.h.files); err != nil {
+			r.stopped[mg] = "envmgr does not run choco: " + err.Error()
+			o := NeedsPerson
+			if r.ctx.Err() != nil {
+				o = Interrupted
+			}
+			r.set(i, o, reason+"; envmgr did not ask choco whether it is installed, because "+r.stopped[mg])
+			return
+		}
 	}
 	pres, verr := p.installed(context.WithoutCancel(r.ctx), s.driver, s.info, s.src)
 	interrupted := r.ctx.Err() != nil

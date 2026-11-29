@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/packages"
 )
@@ -111,10 +112,20 @@ func writeState(path string, data []byte) error {
 	return nil
 }
 
-// decodeStrict decodes one JSON document into v: no duplicate key anywhere,
-// no unknown key, nothing after it.
-func decodeStrict(data []byte, v any) error {
-	if err := noDuplicateKeys(data); err != nil {
+// keySchema says which object keys a state file may hold at a place in the
+// document. path is the keys and array markers ("[]") leading there, map keys
+// included as they are. any: every key is allowed (a map keyed by data, such
+// as the file paths of the approvals); else keys must be exactly in exact.
+type keySchema func(path []string) (exact map[string]bool, any bool)
+
+// decodeStrict decodes one JSON document into v. Before decoding, every
+// object's keys are checked against schema: a key must match a field exactly
+// (encoding/json would also accept "Version" for "version"), and no two keys
+// of one object may be equal ignoring case (a duplicate or a near-duplicate
+// that encoding/json would merge or keep the last of). Unknown keys and
+// anything after the document are refused too.
+func decodeStrict(data []byte, v any, schema keySchema) error {
+	if err := checkKeys(data, schema); err != nil {
 		return err
 	}
 	dec := json.NewDecoder(bytes.NewReader(data))
@@ -128,14 +139,14 @@ func decodeStrict(data []byte, v any) error {
 	return nil
 }
 
-// noDuplicateKeys walks the tokens of a JSON document and refuses an object
-// that names a key twice (encoding/json would keep the last silently).
-func noDuplicateKeys(data []byte) error {
+// checkKeys walks the tokens of a JSON document and applies schema to every
+// object.
+func checkKeys(data []byte, schema keySchema) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	dec.UseNumber()
-	var walk func(depth int) error
-	walk = func(depth int) error {
-		if depth > 32 {
+	var walk func(path []string) error
+	walk = func(path []string) error {
+		if len(path) > 32 {
 			return errors.New("nested too deeply")
 		}
 		tok, err := dec.Token()
@@ -148,18 +159,26 @@ func noDuplicateKeys(data []byte) error {
 		}
 		switch d {
 		case '{':
-			seen := map[string]bool{}
+			exact, anyKey := schema(path)
+			seen := map[string]string{} // folded -> as written
 			for dec.More() {
 				k, err := dec.Token()
 				if err != nil {
 					return err
 				}
 				key, _ := k.(string)
-				if seen[key] {
-					return fmt.Errorf("the key %q appears twice", key)
+				folded := strings.ToLower(key)
+				if prev, dup := seen[folded]; dup {
+					if prev == key {
+						return fmt.Errorf("the key %q appears twice", key)
+					}
+					return fmt.Errorf("the keys %q and %q differ only in case", prev, key)
 				}
-				seen[key] = true
-				if err := walk(depth + 1); err != nil {
+				seen[folded] = key
+				if !anyKey && !exact[key] {
+					return fmt.Errorf("the key %q is not one this file has (keys are exact and lower-case)", key)
+				}
+				if err := walk(append(append([]string(nil), path...), key)); err != nil {
 					return err
 				}
 			}
@@ -167,7 +186,7 @@ func noDuplicateKeys(data []byte) error {
 			return err
 		case '[':
 			for dec.More() {
-				if err := walk(depth + 1); err != nil {
+				if err := walk(append(append([]string(nil), path...), "[]")); err != nil {
 					return err
 				}
 			}
@@ -176,5 +195,13 @@ func noDuplicateKeys(data []byte) error {
 		}
 		return nil
 	}
-	return walk(0)
+	return walk(nil)
+}
+
+func keySet(keys ...string) map[string]bool {
+	m := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		m[k] = true
+	}
+	return m
 }

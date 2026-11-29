@@ -52,6 +52,10 @@ type Host struct {
 	// package's own tests can set it (to exercise the apt, dnf and pacman
 	// paths with fakes); release code never does.
 	testProven bool
+	// testWinDirs replaces the system folders choco's environment is built
+	// from (this package's tests, which describe Windows from any OS); nil
+	// reads them from the system.
+	testWinDirs func() (winDirs, error)
 }
 
 // Sudo is how sudo is run. Path "" means there is no usable sudo; Why says
@@ -77,6 +81,7 @@ type host struct {
 	checkChoco func(platform.Probe) error
 	sudo       func() Sudo
 	workDir    func(elevated bool) (string, func(), error)
+	winDirs    func() (winDirs, error)
 	testProven bool
 }
 
@@ -95,7 +100,11 @@ type provenDriver struct{ manager.Driver }
 func (provenDriver) PreflightProven() bool { return true }
 
 func (h *Host) resolve(s *packages.Service) host {
-	out := host{runner: h.Runner, now: h.Now, files: h.Files, checkChoco: h.CheckChoco, sudo: h.Sudo, workDir: h.WorkDir, testProven: h.testProven}
+	out := host{runner: h.Runner, now: h.Now, files: h.Files, checkChoco: h.CheckChoco, sudo: h.Sudo, workDir: h.WorkDir,
+		winDirs: h.testWinDirs, testProven: h.testProven}
+	if out.winDirs == nil {
+		out.winDirs = systemWinDirs
+	}
 	inTest := testing.Testing()
 	if out.runner == nil {
 		if inTest {
