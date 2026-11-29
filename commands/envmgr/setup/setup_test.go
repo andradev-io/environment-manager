@@ -20,6 +20,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/internal/hook"
 	"github.com/andradev-io/environment-manager/internal/platform"
@@ -62,6 +63,12 @@ type fixture struct {
 	signals  chan os.Signal
 	// userHome is the user's home the command sees; nil: f.home.
 	homeFn func() (string, error)
+	// The fake credential store: no key is found, saved keys are recorded.
+	saved []string
+}
+
+func (f *fixture) findKey(gocontext.Context, string, string, string) (string, string, error) {
+	return "", "", configsrc.ErrNoKey
 }
 
 func (f *fixture) userHome() (string, error) {
@@ -133,6 +140,11 @@ func (f *fixture) deps(stdin *os.File, gp *notInstalledGopass) *deps {
 		environ:  func() []string { return f.environ },
 		userHome: func() (string, error) { return f.userHome() },
 		gopass:   gp,
+		findKey:  f.findKey,
+		saveKey: func(server, app, env, key string) error {
+			f.saved = append(f.saved, key)
+			return nil
+		},
 		realHome: f.home,
 		now:      func() time.Time { return time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC) },
 		signals:  f.signals,

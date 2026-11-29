@@ -34,6 +34,24 @@ type SourceOptions struct {
 	// nothing is written (a re-run of the wizard). Without it an equal
 	// source is refused like any other, as `profile add` does.
 	KeepSame bool
+	// Check, when set, runs under the lock before the write, with the
+	// profile as it is on disk (see SourceUnchanged).
+	Check Precondition
+}
+
+// SourceUnchanged allows a SetSource only while the profile's source is
+// still expect (nil: it has none), as it was when the person confirmed;
+// otherwise ErrChanged.
+func SourceUnchanged(expect *profile.Source) Precondition {
+	return func(current profile.Profile, _ bool) error {
+		switch {
+		case expect == nil && current.Source == nil:
+			return nil
+		case expect != nil && current.Source != nil && *expect == *current.Source:
+			return nil
+		}
+		return ErrChanged
+	}
 }
 
 // SetSource points the profile (created when missing) at src as one
@@ -45,6 +63,16 @@ func SetSource(store *profile.Store, name string, src profile.Source, opts Sourc
 	var saved profile.Profile
 	err := store.WithLock(func(l profile.Locked) error {
 		p, err := l.Get(name)
+		found := err == nil
+		if opts.Check != nil && (found || errors.Is(err, profile.ErrNotFound)) {
+			cur := p
+			if !found {
+				cur = profile.Profile{Name: name}
+			}
+			if err := opts.Check(cur, found); err != nil {
+				return err
+			}
+		}
 		switch {
 		case errors.Is(err, profile.ErrNotFound):
 			p = profile.Profile{Name: name, Vars: map[string]string{}}
@@ -68,7 +96,14 @@ func SetSource(store *profile.Store, name string, src profile.Source, opts Sourc
 // the remote ones and p's literals make together. Notices of the resolver
 // (an offline cache in use, for example) go to warn.
 func VerifySource(ctx context.Context, store *profile.Store, p profile.Profile, warn io.Writer) (int, error) {
-	remote, err := resolve.ForStore(store, warn).Remote(ctx, p)
+	return VerifyWith(ctx, resolve.ForStore(store, warn), p)
+}
+
+// VerifyWith is VerifySource with a resolver the caller configured (its key
+// lookup, for example: the setup wizard passes its own, bounded one). r
+// should cache under the store's directory (resolve.ForStore).
+func VerifyWith(ctx context.Context, r *resolve.Resolver, p profile.Profile) (int, error) {
+	remote, err := r.Remote(ctx, p)
 	if err != nil {
 		return 0, err
 	}

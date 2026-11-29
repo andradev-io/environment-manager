@@ -65,6 +65,18 @@ func TestProfilesStates(t *testing.T) {
 	f.keys["billing/dev"] = context.DeadlineExceeded
 	wantState(t, f.detect(setup.IDProfiles, y), setup.StateUnknown)
 	f.keys["billing/dev"] = nil
+	// A key, but never fetched on this machine: the last part is to do.
+	st = f.detect(setup.IDProfiles, y)
+	wantState(t, st, setup.StateTodo)
+	if !strings.Contains(findingText(st), "not fetched") {
+		t.Errorf("%s", findingText(st))
+	}
+	if _, err := prepare(t, f.step(setup.IDProfiles), y, st, flagAsker(y)); !errors.Is(err, setup.ErrSkip) {
+		t.Errorf("--yes on a profile not fetched: %v, want skipped", err)
+	}
+	if err := (configsrc.Cache{Dir: f.em}).Put("https://config.example.invalid", "billing", "dev", map[string]string{"B": "2"}, fixedNow); err != nil {
+		t.Fatal(err)
+	}
 	wantState(t, f.detect(setup.IDProfiles, y), setup.StateDone)
 
 	if err := os.WriteFile(filepath.Join(f.em, "profiles", "broken.json"), []byte("{"), 0o600); err != nil {

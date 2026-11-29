@@ -50,10 +50,14 @@ type deps struct {
 	environ    func() []string
 	userHome   func() (string, error) // the user's home: what ~ means without --home
 	gopass     secretcheck.Gopass     // nil: the real gopass
-	realHome   string                 // "": os.UserHomeDir()
-	now        func() time.Time       // nil: time.Now
-	signals    <-chan os.Signal       // nil: the OS signals
-	exit       func(int)              // nil: os.Exit
+	// findKey and saveKey reach the config-server API keys; nil: the OS
+	// credential store (steps.Options.FindKey, SaveKey). Tests set both.
+	findKey  func(ctx gocontext.Context, server, app, env string) (string, string, error)
+	saveKey  func(server, app, env, key string) error
+	realHome string           // "": os.UserHomeDir()
+	now      func() time.Time // nil: time.Now
+	signals  <-chan os.Signal // nil: the OS signals
+	exit     func(int)        // nil: os.Exit
 }
 
 func productionDeps() *deps {
@@ -70,9 +74,10 @@ func productionDeps() *deps {
 }
 
 const long = `Set up this machine with what envmgr already does: check the machine,
-clone or register your dotfiles repository, link its files, and add the
-shell hook so open shells follow ` + "`envmgr select`" + `. Secrets and profiles are
-reported (with the command to run); the wizard does not change them yet.
+clone or register your dotfiles repository, set up a gopass store (gopass
+does it, on this terminal), link the files, create profiles (a variable, a
+config-server source with its API key, a gopass reference), and add the shell
+hook so open shells follow ` + "`envmgr select`" + `.
 
 Every run looks at the real state again: nothing is remembered, and a step
 that is already done is left alone, so it is safe to run again.
@@ -87,7 +92,8 @@ Steps: check, dotfiles, secrets, link, profiles, hook.
 
 --yes never asks: it does only what a flag asked for and loses nothing
 (--link links only missing entries inside your home and backs up nothing)
-and lists the rest. No flag creates profiles or stores keys.
+and lists the rest. No flag creates profiles, sets up a store or stores keys:
+an API key is only ever read from a hidden prompt.
 
 Exit codes: 0 done (or nothing to do), 1 a step failed, 2 refused before
 doing anything (bad flags, no terminal, run through sudo, another setup
@@ -102,7 +108,7 @@ func CreateCommand(context *context.EnvContext, parentCommand *cobra.Command) *c
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:           "setup",
-		Short:         "Set up this machine: dotfiles, links and the shell hook (asks before each change)",
+		Short:         "Set up this machine: dotfiles, gopass store, links, profiles and the shell hook (asks before each change)",
 		Long:          long,
 		Args:          refusedArgs(cobra.NoArgs),
 		SilenceUsage:  true,
@@ -166,7 +172,7 @@ func run(ctx gocontext.Context, req request, d *deps, stdout, stderr io.Writer) 
 	// Without this binary's path the hook step is blocked (it says why); the
 	// other steps still run.
 	params, _ := d.hookParams()
-	reg, err := isetup.NewRegistry(steps.New(steps.Options{Hook: params, RealHome: d.realHome, Now: d.now})...)
+	reg, err := isetup.NewRegistry(steps.New(steps.Options{Hook: params, RealHome: d.realHome, Now: d.now, FindKey: d.findKey, SaveKey: d.saveKey})...)
 	if err != nil {
 		return exitcode.New(exitcode.Failed, err)
 	}
@@ -204,20 +210,26 @@ func run(ctx gocontext.Context, req request, d *deps, stdout, stderr io.Writer) 
 		Secrets:       secretcheck.Env{Gopass: d.gopass, Environ: environ},
 		Explicit:      req.explicit,
 	}
+	// One line reader of stdin for the whole run: the questions and the
+	// hidden API key prompt read through it, so no byte is lost or read
+	// twice between them. Where echo cannot be turned off (not a terminal,
+	// mintty, Git Bash) the hidden prompt reads nothing and the question
+	// needs a person. A second Ctrl-C exits at once: echo is put back first.
+	input := prompt.NewReader(d.stdin)
+	hidden := prompt.NewSecretReader(input, stderr)
+	hidden.Indent = "  "
 	opts := isetup.Options{
-		Steps:    selected,
-		Env:      env,
-		In:       d.stdin,
-		Out:      stdout,
-		Err:      stderr,
-		Terminal: d.terminal(d.stdin, stderr),
-		// No step of this phase asks for hidden input (secrets and profiles
-		// are status only), so no hidden reader is wired and the runner's
-		// line reader stays the only reader of stdin. A Secret question
-		// would need a person.
-		Secret:  nil,
-		Signals: d.signals,
-		Exit:    d.exit,
+		Steps:      selected,
+		Env:        env,
+		In:         d.stdin,
+		Out:        stdout,
+		Err:        stderr,
+		Terminal:   d.terminal(d.stdin, stderr),
+		Input:      input,
+		Secret:     hidden,
+		Signals:    d.signals,
+		Exit:       d.exit,
+		BeforeExit: hidden.Restore,
 	}
 	_, err = isetup.Run(ctx, opts)
 	return err

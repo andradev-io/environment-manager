@@ -75,12 +75,27 @@ func (a *terminalAsker) Input(ctx context.Context, q Question, def string, valid
 	return v, mapPromptErr(err)
 }
 
+// Secret reads hidden input. Where it cannot be hidden (no hidden reader,
+// not a terminal, mintty or Git Bash) nothing is read and the question needs
+// a person: it never falls back to visible input. The value is never part of
+// an error.
 func (a *terminalAsker) Secret(ctx context.Context, q Question) (string, error) {
 	if a.secret == nil {
 		return "", &PersonNeeded{Reason: "hidden input is not available here: " + q.Text}
 	}
 	v, err := a.secret.ReadSecret(ctx, q.Text)
-	return v, mapPromptErr(err)
+	if errors.Is(err, prompt.ErrCannotHide) {
+		return "", &PersonNeeded{Reason: err.Error()}
+	}
+	if err != nil {
+		return "", mapPromptErr(err)
+	}
+	return v, nil
+}
+
+// Note prints one line of information for the person, escaped.
+func (a *terminalAsker) Note(text string) {
+	fmt.Fprintf(a.p.Out, "  %s\n", prompt.Printable(text))
 }
 
 // NewFlagAsker returns the asker of an unattended run (--yes, plan false) or

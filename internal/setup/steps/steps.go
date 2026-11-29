@@ -4,10 +4,11 @@
 // (dotfiles.Service, hook.Inspect/ApplyChange, secretcheck.Check,
 // configsrc.FindKeyContext); no step runs a cobra command or a child envmgr.
 //
-// This is the first stage of plan .claude/plans/phase-3-setup-wizard.md
-// section 11.1: check, dotfiles, link and hook are full steps; secrets and
-// profiles only report what Detect found and the command to run: they ask
-// nothing and write nothing.
+// Plan .claude/plans/phase-3-setup-wizard.md section 5: every step is a full
+// step. secrets offers gopass's own store setup (new or clone) and an opt-in
+// read test; profiles offers, until "done", a profile with a variable, a
+// config-server profile (source, API key by hidden input, one fetch) and a
+// gopass reference. Under --yes and --plan those two ask nothing.
 //
 // Flags reach the steps only through setup.Env.Inputs.Answers, keyed by the
 // Question.ID they answer (the Answer* constants). A step consults the answer
@@ -20,7 +21,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -29,6 +32,10 @@ import (
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/hook"
+	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/profileops"
+	"github.com/andradev-io/environment-manager/internal/resolve"
+	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/setup"
 )
 
@@ -63,6 +70,24 @@ const (
 	qHookInRepo      = "hook.inrepo"      // menu: a profile file lies inside the dotfiles repository
 	qHookPolicy      = "hook.policy"      // confirmation: Windows PowerShell 5.1 policy blocks profile scripts
 	qHookConfirm     = "hook.confirm"     // confirmation; --yes answers it when --hook was given
+
+	qSecretsStore   = "secrets.store"   // menu: gopass has no store (new, clone, skip)
+	qSecretsClone   = "secrets.clone"   // input: the store's repository address (never shown again)
+	qSecretsConfirm = "secrets.confirm" // confirmation: hand the terminal to gopass
+	qSecretsRead    = "secrets.read"    // confirmation: try reading the references (values never shown)
+
+	qProfilesAction  = "profiles.action"  // menu: create, config server, gopass reference, finish one, done
+	qProfilesName    = "profiles.name"    // input: profile name
+	qProfilesVar     = "profiles.var"     // input: variable name
+	qProfilesValue   = "profiles.value"   // input: a literal value (plain text)
+	qProfilesReplace = "profiles.replace" // confirmation: replace an existing variable
+	qProfilesPath    = "profiles.path"    // input: gopass path
+	qProfilesField   = "profiles.field"   // input: gopass field ("" = the password)
+	qProfilesServer  = "profiles.server"  // input: config server URL
+	qProfilesTarget  = "profiles.target"  // input: <app>/<env>
+	qProfilesSource  = "profiles.source"  // confirmation: replace a different config-server source
+	qProfilesKey     = "profiles.apikey"  // hidden input: the API key (never from a flag)
+	qProfilesConfirm = "profiles.confirm" // confirmation: save the planned changes
 )
 
 // GopassInstaller is the extension point of phase 5: an install offer for
@@ -84,6 +109,12 @@ type Options struct {
 	Now func() time.Time
 	// GopassInstaller is set by phase 5; nil in phase 3.
 	GopassInstaller GopassInstaller
+	// FindKey looks up a config-server API key; nil: configsrc.FindKeyContext
+	// (the environment override, then the OS credential store). SaveKey
+	// stores one; nil: profileops.SaveAPIKey (the OS credential store).
+	// Tests set both so that no test reaches the real credential store.
+	FindKey func(ctx context.Context, server, app, env string) (key, from string, err error)
+	SaveKey func(server, app, env, key string) error
 }
 
 // deps is what the steps share: the options and the system probes.
@@ -92,10 +123,51 @@ type deps struct {
 	sys *system
 	// findKey looks up a config-server API key (configsrc.FindKeyContext).
 	findKey func(ctx context.Context, server, app, env string) (string, string, error)
+	// saveKey stores an API key (profileops.SaveAPIKey).
+	saveKey func(server, app, env, key string) error
+	// verify fetches a config-server profile once (profileops.VerifyWith with
+	// findKey as the key lookup); it also primes the offline cache.
+	verify func(ctx context.Context, env *setup.Env, p profile.Profile, warn io.Writer) (int, error)
+	// setupCommand builds `gopass setup` / `gopass clone <url>`
+	// (secrets.SetupCommand); runSetup runs it (exec.Cmd.Run).
+	setupCommand func(ctx context.Context, cloneURL string, opts secrets.Options) (*exec.Cmd, error)
+	runSetup     func(cmd *exec.Cmd) error
 }
 
 func newDeps(o Options) *deps {
-	return &deps{o: o, sys: realSystem(), findKey: configsrc.FindKeyContext}
+	d := &deps{o: o, sys: realSystem(), findKey: o.FindKey, saveKey: o.SaveKey,
+		setupCommand: secrets.SetupCommand, runSetup: (*exec.Cmd).Run}
+	if d.findKey == nil {
+		d.findKey = configsrc.FindKeyContext
+	}
+	if d.saveKey == nil {
+		d.saveKey = profileops.SaveAPIKey
+	}
+	d.verify = d.verifyWithResolver
+	return d
+}
+
+// verifyWithResolver is the production verify: the resolver of the commands,
+// caching under ENVMGR_HOME, with this run's key lookup.
+func (d *deps) verifyWithResolver(ctx context.Context, env *setup.Env, p profile.Profile, warn io.Writer) (int, error) {
+	r := resolve.ForStore(env.Store, warn)
+	r.KeyContext = d.findKey
+	return profileops.VerifyWith(ctx, r, p)
+}
+
+// runEnviron is the environment of the run: Env.Environ, or this process's.
+func runEnviron(env *setup.Env) []string {
+	if env.Environ != nil {
+		return env.Environ
+	}
+	return os.Environ()
+}
+
+// note shows text to the person when the asker can (the terminal asker).
+func note(ask setup.Asker, format string, a ...any) {
+	if n, ok := ask.(setup.Noter); ok {
+		n.Note(fmt.Sprintf(format, a...))
+	}
 }
 
 func (d *deps) now() time.Time {

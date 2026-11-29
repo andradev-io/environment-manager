@@ -42,21 +42,22 @@ func TestSecretsTable(t *testing.T) {
 		restart bool
 		install bool
 		want    setup.State
-		yes     string // "skip", "person", "done", "nil"
+		yes     string // under --yes and --plan: "skip", "person", "done", "nil"
+		att     string // attended: "menu" (store offer), "read" (read test), "install", or "" (as --yes)
 	}
 	rows := []row{
 		{name: "just installed, refs", refs: true, err: secrets.ErrNotInstalled, restart: true, want: setup.StateBlocked},
 		{name: "just installed, no refs", err: secrets.ErrNotInstalled, restart: true, want: setup.StateNotApplicable},
-		{name: "install offer, no refs", err: secrets.ErrNotInstalled, install: true, want: setup.StateTodo, yes: "skip"},
-		{name: "install offer, refs", refs: true, err: secrets.ErrNotInstalled, install: true, want: setup.StateTodo, yes: "person"},
-		{name: "no refs, no store", err: secrets.ErrNoStore, info: secrets.StoreInfo{Version: "1.17.4"}, want: setup.StateTodo, yes: "skip"},
+		{name: "install offer, no refs", err: secrets.ErrNotInstalled, install: true, want: setup.StateTodo, yes: "skip", att: "install"},
+		{name: "install offer, refs", refs: true, err: secrets.ErrNotInstalled, install: true, want: setup.StateTodo, yes: "person", att: "install"},
+		{name: "no refs, no store", err: secrets.ErrNoStore, info: secrets.StoreInfo{Version: "1.17.4"}, want: setup.StateTodo, yes: "skip", att: "menu"},
 		{name: "no refs, not installed", err: secrets.ErrNotInstalled, want: setup.StateNotApplicable},
 		{name: "no refs, ready", info: ready(), want: setup.StateNotApplicable},
-		{name: "ready, all listed", refs: true, info: ready("work/db"), want: setup.StateDone, yes: "done"},
+		{name: "ready, all listed", refs: true, info: ready("work/db"), want: setup.StateDone, yes: "done", att: "read"},
 		{name: "refs, not installed", refs: true, err: secrets.ErrNotInstalled, want: setup.StateBlocked},
 		{name: "refs, too old", refs: true, err: secrets.ErrVersion, info: secrets.StoreInfo{Version: "1.10.0"}, want: setup.StateBlocked},
 		{name: "refs, unknown version", refs: true, err: secrets.ErrVersion, want: setup.StateBlocked},
-		{name: "refs, no store", refs: true, err: secrets.ErrNoStore, info: secrets.StoreInfo{Version: "1.17.4"}, want: setup.StateTodo, yes: "person"},
+		{name: "refs, no store", refs: true, err: secrets.ErrNoStore, info: secrets.StoreInfo{Version: "1.17.4"}, want: setup.StateTodo, yes: "person", att: "menu"},
 		{name: "missing ref", refs: true, info: ready("other"), want: setup.StatePartial, yes: "nil"},
 		{name: "problem", problem: true, info: ready(), want: setup.StatePartial, yes: "nil"},
 		{name: "failed", refs: true, err: errors.New("boom"), want: setup.StateUnknown, yes: "nil"},
@@ -90,28 +91,60 @@ func TestSecretsTable(t *testing.T) {
 			if r.problem && !strings.Contains(findingText(st), "broken.json") {
 				t.Errorf("the problem profile is not named: %s", findingText(st))
 			}
+			plan := f.newEnv(nil)
+			plan.PlanOnly, plan.Restarts = true, env.Restarts
 			if st.State != setup.StateBlocked && st.State != setup.StateNotApplicable {
-				op, err := prepare(t, f.step(setup.IDSecrets), env, st, flagAsker(env))
-				if op != nil {
-					t.Fatal("the secrets step returned an operation in phase 3")
+				for _, e := range []*setup.Env{env, plan} {
+					// Nothing is asked, and no flag value reaches a menu.
+					e.Inputs.Answers[qSecretsStore] = "1"
+					op, err := prepare(t, f.step(setup.IDSecrets), e, st, failAsker{t})
+					if op != nil {
+						t.Fatal("--yes or --plan got an operation from the secrets step")
+					}
+					switch r.yes {
+					case "skip":
+						if !errors.Is(err, setup.ErrSkip) {
+							t.Errorf("--yes/--plan: %v, want skip", err)
+						}
+					case "person":
+						if !isPersonNeeded(err) {
+							t.Errorf("--yes/--plan: %v, want needs a person", err)
+						}
+					case "done", "nil":
+						if err != nil {
+							t.Errorf("--yes/--plan: %v", err)
+						}
+					}
 				}
-				switch r.yes {
-				case "skip":
-					if !errors.Is(err, setup.ErrSkip) {
-						t.Errorf("--yes: %v, want skip", err)
+				if inst.calls != 0 {
+					t.Error("the installer was asked under --yes or --plan")
+				}
+				// Attended.
+				att := f.newEnv(nil)
+				att.Restarts = env.Restarts
+				rig := f.termAsker("s\n")
+				op, err := prepare(t, f.step(setup.IDSecrets), att, st, rig.ask)
+				switch r.att {
+				case "menu":
+					if op != nil || !errors.Is(err, setup.ErrSkip) || !strings.Contains(rig.out.String(), "gopass setup") {
+						t.Errorf("attended store offer: %v %v\n%s", op, err, rig.out.String())
 					}
-				case "person":
-					if !isPersonNeeded(err) {
-						t.Errorf("--yes: %v, want needs a person", err)
+				case "read":
+					if _, ok := op.(*readTestOp); !ok || err != nil {
+						t.Errorf("attended done: %T %v, want the read test", op, err)
 					}
-				case "done", "nil":
-					if err != nil {
-						t.Errorf("--yes: %v", err)
+					if rig.out.String() != "" {
+						t.Errorf("Prepare asked something before the read test's preview:\n%s", rig.out.String())
+					}
+				case "install":
+					if inst.calls != 1 {
+						t.Errorf("the installer was asked %d times", inst.calls)
+					}
+				default:
+					if op != nil {
+						t.Errorf("attended: an operation for %s", r.name)
 					}
 				}
-			}
-			if inst.calls != 0 {
-				t.Error("the installer was asked under --yes")
 			}
 			if _, v := f.gopass.counts(); v != 0 {
 				t.Error("something was decrypted")
