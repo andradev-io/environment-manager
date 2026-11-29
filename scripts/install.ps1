@@ -106,7 +106,7 @@ try {
     $env:Path = "$env:Path;$installDir"
     Say "added $installDir to your user PATH (open a new terminal for other windows)"
   }
-  Say 'next: see the README to install the shell hook; update later with: envmgr update'
+  Say 'next: run envmgr setup; update later with: envmgr update'
 }
 finally {
   Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
