@@ -8,8 +8,6 @@ import (
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/exitcode"
-	"github.com/andradev-io/environment-manager/internal/packages"
-	"github.com/andradev-io/environment-manager/internal/packages/install"
 	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/setup"
 )
@@ -122,37 +120,14 @@ func TestSecretsDelegatesTheGopassInstall(t *testing.T) {
 	}
 }
 
-// engineGopassInstaller stands in for the follow-up adapter
-// (packages_gopass.go): it prepares gopass with the install engine (built-in
-// catalog, no package file) and returns the Packages step's operation type
-// with the secrets.install question. It shows that adapter needs nothing
-// else from this package.
-type engineGopassInstaller struct{ w *pkgWorld }
-
-func (g engineGopassInstaller) Prepare(ctx context.Context, env *setup.Env, ask setup.Asker) (setup.Operation, error) {
-	svc := g.w.step.Service(env)
-	req := packages.Request{Names: []string{"gopass"}, BuiltinOnly: true, IgnoreFile: true}
-	prep, err := g.w.step.Host.Prepare(ctx, svc, req, install.Options{Unattended: env.Unattended, PlanOnly: env.PlanOnly})
-	if err != nil {
-		return nil, err
-	}
-	if len(prep.Steps()) == 0 {
-		_ = prep.Close()
-		return nil, preparedWithoutSteps(prep, false)
-	}
-	return newInstallOperation(prep, installOpConfig{
-		Question: setup.Question{ID: "secrets.install", Text: "Install gopass now?"},
-		Command:  func(string) []string { return []string{"envmgr", "secrets", "install"} },
-	}), nil
-}
-
 // The secrets step runs the engine operation like the Packages step: the
 // runner asks secrets.install (a person's yes; --yes never answers it), the
 // installer runs held, and gopass not yet on PATH becomes "open a new
 // terminal".
 func TestSecretsInstallThroughTheEngineOperation(t *testing.T) {
 	w := newPkgWorld(t, macMachine, brewManager)
-	w.f.d.o.GopassInstaller = engineGopassInstaller{w}
+	w.pm.installed["brew:git"] = true // only gopass is missing
+	w.f.d.o.GopassInstaller = NewGopassInstaller(w.step)
 	env := w.f.newEnv(nil)
 	var stdout, stderr safeBuffer
 	r, wp, err := os.Pipe()
