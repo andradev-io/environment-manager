@@ -1,8 +1,27 @@
 # Plan: phase 5, `packages install`, wizard Packages step, gopass install
 
-Status: **proposed, not approved** (2026-11-28). Parent plan: `roadmap-setup-packages-secrets.md` sections 2, 3 and 6. Needs phase 4 (`phase-4-package-plan.md`: formats, planner, argv, security rules; not repeated here). Assumed build order: phases 2, 3, 4, 5. This plan needs phase 3 (`internal/setup`, `internal/prompt`, `internal/exitcode`, `internal/platform`) and phase 2 (`secretcheck`, the Secrets tab, `internal/tui/exec.go`). Nothing is built.
+Status: **approved, being built** (2026-11-29, section 0). Written 2026-11-28. Parent plan: `roadmap-setup-packages-secrets.md` sections 2, 3 and 6. Needs phase 4 (`phase-4-package-plan.md`: formats, planner, argv, security rules; not repeated here). Assumed build order: phases 2, 3, 4, 5. This plan needs phase 3 (`internal/setup`, `internal/prompt`, `internal/exitcode`, `internal/platform`) and phase 2 (`secretcheck`, the Secrets tab, `internal/tui/exec.go`). Nothing is built.
 
 Marks: **[decided]** confirmed by the owner: in the roadmap only the three bullets of section 5 (gopass first with other providers later; envmgr only reads secrets; a parent gets no access to secret references) · **[roadmap]** written in the roadmap, which marks it proposed or leaves it open, so not confirmed; followed here as a working constraint · **[proposed]** recommended here · **[verify]** not checked. No package manager was run for this plan. Unmarked design is [proposed].
+
+## 0. Approval and settled safety questions (2026-11-29)
+
+**Approved for building:** the whole phase (all work packages), with real installs verified in **local containers** (podman in WSL). No image or package is downloaded before the owner approves the list of names, sources and sizes. Open questions 1-13 in section 10 are answered by roadmap decisions 8, 11, 12 and 17-22 (accepted recommendations); question 6 is decision 12, question 7 decision 8, question 12 decision 11.
+
+**The list "To settle before phase 5 runs anything" (`.claude/docs/packages.md`)** is settled as follows. "Refused" means the manager or entry is not usable or not run, with a reason.
+
+| # | Question | Settlement | Package |
+|---|---|---|---|
+| S1 | A standard user may create choco's fixed path | choco is usable only when `C:\ProgramData\chocolatey`, its `bin` folder and `choco.exe` are owned by Administrators, SYSTEM or TrustedInstaller **and** no other principal may write, add, delete, rename or change permissions or owner on any of them (an inherit-only CREATOR OWNER entry is ignored). Anything that cannot be read or understood: refused. The engine checks again before it runs choco | S, C |
+| S2 | WSL: a link into a Windows drive mount | a manager program is resolved (links followed) before it is judged; one that resolves under `/mnt/<letter>` or through `/proc/<pid or self>/root` is refused | S |
+| S3 | Windows mapped or `subst` drives | a drive the system reports as remote is refused before any file on it is looked at, in detection and presence. `subst` drives stay a documented limit | S |
+| S4 | winget and scoop also run elevated in an elevated terminal | the elevated-terminal rule of 3.5 | C |
+| S5 | apt reads some ids as patterns or actions | the exact-name preflight of 3.4; the apt driver also refuses an id ending in `-` or `+` (apt-get reads them as remove and install suffixes) | B |
+| S6 | `Plan.ID` is not an approval | `Prepared.ID` and the approval record (2, 3.1) | C |
+| S7 | `plan.Build` does not check managers against the OS | it refuses (`ErrInvalidInput`) a manager the machine's OS cannot have | B |
+| S8 | `platform.Detect` can block on a FIFO | its os-release read uses the non-blocking, type-checked read | S |
+| S9 | gnupg has no catalog source | `secrets install` shows gnupg as manual until a confirmed id exists; nothing is guessed | E |
+| S10 | apt ids measured on newer bases only | the preflight: an id the system does not have fails with the `--refresh` hint and installs nothing | B |
 
 ## 1. Goal and done-when
 
