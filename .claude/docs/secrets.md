@@ -2,7 +2,7 @@
 
 A profile variable can point at a gopass secret instead of holding a value. envmgr reads it at activation and never stores, caches or logs it. envmgr only **reads**: creating, editing and syncing secrets stay in gopass. Say "works with gopass"; it is not bundled. Measured gopass behaviour behind the design: `spike-gopass.md`. Step by step: `.claude/instructions/gopass-references.md`.
 
-Code: `internal/profile` (`secret.go`, `profile_secrets.go`, `lock.go`), `internal/secrets` (provider; `probe.go`, `setup.go`), `internal/secretcheck` (gopass and reference checks shared by the commands and the TUI), `internal/resolve`, `internal/shell` (`environ.go`, `secrets.go`), `commands/envmgr/secrets/{ref,status,check,setup}`, `commands/envmgr/synccmd/hook.go` (hook budget), `internal/remote` (parent refusals). TUI: `tui.md`.
+Code: `internal/profile` (`secret.go`, `profile_secrets.go`, `lock.go`), `internal/secrets` (provider; `probe.go`, `setup.go`; the environment rules in `environ.go`), `internal/execpath` (finding gopass, the `NAME=value` helpers), `internal/secretcheck` (gopass and reference checks shared by the commands and the TUI), `internal/resolve`, `internal/shell` (`environ.go`, `secrets.go`), `commands/envmgr/secrets/{ref,status,check,setup}`, `commands/envmgr/synccmd/hook.go` (hook budget), `internal/remote` (parent refusals). TUI: `tui.md`.
 
 ## Commands
 
@@ -35,7 +35,7 @@ A lock older than 30 s (mtime) is taken for a dead holder's and broken. A live h
 
 Order: config-server variables, then local literals and references (both override; a remote name matching a reference in any case is dropped). References are read only after the remote fetch succeeded. The offline cache holds remote variables only. All or nothing: on failure nothing is printed on stdout. The context bounds everything, the API key lookup included (`configsrc.FindKeyContext`; a lookup that ignores contexts is abandoned in a goroutine, `configsrc.AwaitKey`). With a deadline (the hook), the config-server part (key lookup and fetch) gets at most half of the time left, so a fall back to the offline cache still leaves time for gopass, and the secrets read gets the rest as its batch budget (running out is `secrets.ErrBatchBudget`). A context that ended during the fetch fails even if the cache could have answered.
 
-**Clean environment** (`shell.CleanEnviron`): gopass starts from the environment with the active envmgr profile undone, and is looked up in that environment's `PATH` (never a relative entry). A profile, possibly written by a parent, must not choose which gopass or store is used (`PATH`, `GNUPGHOME`, `GOPASS_HOMEDIR`).
+**Clean environment** (`shell.CleanEnviron`): gopass starts from the environment with the active envmgr profile undone, and is looked up in that environment's `PATH` (`internal/execpath`: absolute entries only, so never the current directory; on Windows only `.com`/`.exe`, never a `.cmd` or `.bat`). A profile, possibly written by a parent, must not choose which gopass or store is used (`PATH`, `GNUPGHOME`, `GOPASS_HOMEDIR`).
 
 **Provider** (`secrets.Gopass`, gopass >= 1.17.0): version check, one `ls --flat` (each path must be an exact line: tells "missing" from "cannot decrypt" and blocks folder listings), then `show --nosync --nofuzzysearch --alsoclip=false [-o] -- path [field]` per distinct reference, sequentially. Removes `GOPASS_DEBUG*` and profiling variables (they can log secrets) and turns off autosync, autoclip, fuzzy search, notices and reminders. Values with NUL, or a newline in a password read, are refused.
 

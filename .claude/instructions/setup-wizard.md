@@ -44,7 +44,7 @@ go run -buildvcs=false . setup --plan --step check,dotfiles,link --home "$S\home
 Go tests (no real home, no real gopass, temp everything):
 
 ```bash
-go test -buildvcs=false ./internal/setup/... ./commands/envmgr/setup ./internal/prompt ./internal/exitcode
+go test -buildvcs=false ./internal/setup/... ./commands/envmgr/setup ./internal/prompt ./internal/exitcode ./internal/profileops
 ```
 
 - Step tests use `newFixture` (`internal/setup/steps/helpers_test.go`): a temp home and `ENVMGR_HOME`, `HOME`/`USERPROFILE`/`XDG_*`/`GIT_*`/`ENVMGR_*`/`GOPASS*` cleaned from the environment, a fake gopass, faked probes (`system`: `lookPath`, `output`, `symlinks`, `tempDir`) and a local bare git repository. No test may use `hook.CurrentEnv()`.
@@ -52,7 +52,7 @@ go test -buildvcs=false ./internal/setup/... ./commands/envmgr/setup ./internal/
 - Attended offers: `f.termAsker(input)` is the real terminal asker over a pipe, with a stand-in hidden reader (`pipeSecret`) that reads through the same `prompt.Reader`; `f.hidden` wires the same into `f.run`/`f.runOnly` (as the command does with `Options.Input` and `Options.Secret`). `failAsker` fails on any question (for `--yes` and `--plan`). The config-server fetch uses a loopback `httptest` server (plain http is allowed for loopback hosts), never a real server.
 - An API key or value must never be printed: assert with `mustNotContain` on stderr, stdout, the preview text, the result and the files written.
 
-Manual checks still outstanding (plan section 1): Windows Terminal with PowerShell 5.1 and 7, Git Bash/mintty, WSL, Ctrl-C at each prompt, a fresh Windows VM (default policy, no Developer Mode, OneDrive Documents), macOS, a git clone over SSH asking for a passphrase; for the secrets and profiles steps, in a throwaway account or VM only: the hidden API key prompt on a real console and tty (echo off, Ctrl-C restores it, a second Ctrl-C exits with echo back), mintty refusing it, `gopass setup` and `gopass clone` handed the terminal (Ctrl-C reaches gopass, envmgr waits), the read test with a real pinentry. Write results here when run.
+Manual checks still outstanding (plan section 1): Windows Terminal with PowerShell 5.1 and 7, Git Bash/mintty, WSL, Ctrl-C at each prompt, a fresh Windows VM (default policy, no Developer Mode, OneDrive Documents), macOS, a git clone over SSH asking for a passphrase; for the secrets and profiles steps, in a throwaway account or VM only: the hidden API key prompt on a real console and tty (echo off, Ctrl-C restores it, a second Ctrl-C exits with echo back), mintty refusing it, text typed before the hidden prompt discarded and an over-long line refused (tested on a Linux pty only), `gopass setup` and `gopass clone` handed the terminal (Ctrl-C reaches gopass, envmgr waits), the read test with a real pinentry. Write results here when run.
 
 ## Add a step
 
