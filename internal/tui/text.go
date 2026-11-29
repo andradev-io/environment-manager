@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 )
 
@@ -33,6 +35,27 @@ func printable(s string) string {
 	}
 	return b.String()
 }
+
+// unsafeRune reports a rune that a text input would silently drop or change
+// (control characters, tabs, newlines, invalid UTF-8) or that must not be
+// drawn raw (format characters such as bidi overrides, other unprintable
+// runes): the same runes printable escapes.
+func unsafeRune(r rune) bool {
+	return r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || (!unicode.IsPrint(r) && r != ' ')
+}
+
+// safeText reports that s can be put in a text input unchanged and drawn
+// raw.
+func safeText(s string) bool { return strings.IndexFunc(s, unsafeRune) < 0 }
+
+// inputSafe reports that a key inserts only safe text (typed or pasted).
+// Inputs must refuse other keys rather than let the input alter the text.
+func inputSafe(km tea.KeyMsg) bool {
+	return km.Type != tea.KeyRunes || safeText(string(km.Runes))
+}
+
+// refusedInput is the status for a refused key; it never repeats the text.
+const refusedInput = "the typed or pasted text holds control or invisible characters (such as tabs, escapes or bidi marks), so nothing was inserted"
 
 // fit truncates s (which may contain styling) to w cells, adding "~" when cut.
 func fit(s string, w int) string {

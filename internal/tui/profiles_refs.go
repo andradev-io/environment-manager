@@ -111,6 +111,12 @@ func (s *profilesScreen) startRefForm() tea.Cmd {
 		s.showRemoteRefusal(name, key)
 		return nil
 	}
+	if ref, ok := s.current.Secrets[key]; ok && (!safeText(ref.Path) || !safeText(ref.Field)) {
+		// The input would change or hide those characters.
+		s.setStatus(fmt.Sprintf("%s points at %s, which holds control or invisible characters the form cannot show; change it with: %s secrets ref %s %s <path> (or delete it with x)",
+			key, printable(ref.Describe()), s.env.command, name, key), true)
+		return nil
+	}
 	for _, in := range s.refInputs() {
 		in.Reset()
 		in.Blur()
@@ -188,6 +194,10 @@ func (s *profilesScreen) updateRefForm(km tea.KeyMsg) tea.Cmd {
 		}
 		return s.startRefSave()
 	}
+	if !inputSafe(km) {
+		s.setStatus(refusedInput, true)
+		return nil
+	}
 	s.setStatus("", false)
 	var cmd tea.Cmd
 	in := s.refInputs()[s.ref.focus]
@@ -232,9 +242,9 @@ func (s *profilesScreen) startRefSave() tea.Cmd {
 		s.setStatus(err.Error(), true)
 		return nil
 	}
-	p, ok := s.refTarget()
+	p, cmd, ok := s.refTarget()
 	if !ok {
-		return nil
+		return cmd
 	}
 	if p.RemoteWritten {
 		s.closeRefForm()
@@ -262,21 +272,25 @@ func (s *profilesScreen) startRefSave() tea.Cmd {
 	return cmd
 }
 
-// refTarget reads the profile the form edits; false (status set) when it
-// is gone or unreadable.
-func (s *profilesScreen) refTarget() (profile.Profile, bool) {
+// refTarget reads the profile the form edits. When it is gone the form
+// closes; when it cannot be read the form is shown again (from any step:
+// checking, a question) with the error. Either way the status says so,
+// nothing was saved and ok is false.
+func (s *profilesScreen) refTarget() (p profile.Profile, cmd tea.Cmd, ok bool) {
 	p, err := s.env.store.Get(s.ref.profile)
 	switch {
 	case errors.Is(err, profile.ErrNotFound):
 		s.closeRefForm()
 		s.reload("")
 		s.setStatus(fmt.Sprintf("profile %q was deleted meanwhile; nothing was saved", s.ref.profile), true)
-		return profile.Profile{}, false
+		return profile.Profile{}, nil, false
 	case err != nil:
-		s.setStatus(fmt.Sprintf("profile %q: %s", s.ref.profile, printable(err.Error())), true)
-		return profile.Profile{}, false
+		cmd := s.backToRefForm(refFieldVar)
+		// The store's error names the profile already.
+		s.setStatus("cannot read the profile: "+printable(err.Error())+"; nothing was saved", true)
+		return profile.Profile{}, cmd, false
 	}
-	return p, true
+	return p, nil, true
 }
 
 func (s *profilesScreen) updateRefChecking(km tea.KeyMsg) tea.Cmd {
@@ -333,9 +347,9 @@ func (s *profilesScreen) updateRefConfirmUnlisted(km tea.KeyMsg) tea.Cmd {
 // confirmReplaceOrSave asks before a stored value (a literal of the same
 // name, also differing only by case) is deleted; otherwise it saves.
 func (s *profilesScreen) confirmReplaceOrSave() tea.Cmd {
-	p, ok := s.refTarget()
+	p, cmd, ok := s.refTarget()
 	if !ok {
-		return nil
+		return cmd
 	}
 	key := strings.TrimSpace(s.refVar.Value())
 	s.ref.expect = sameNamesOf(p, key)
@@ -508,6 +522,12 @@ func (s *profilesScreen) updatePicker(km tea.KeyMsg) tea.Cmd {
 		if len(pk.shown) == 0 {
 			return nil
 		}
+		if name := pk.shown[pk.cursor]; !safeText(name) {
+			// The input would change or hide those characters, and the
+			// saved path would not be the secret's name.
+			s.setStatus(printable(name)+" holds control or invisible characters, so it cannot be picked here; rename the secret in gopass", true)
+			return nil
+		}
 		s.refPath.SetValue(pk.shown[pk.cursor])
 		s.refPath.CursorEnd()
 		return s.backToRefForm(refFieldPath)
@@ -524,6 +544,11 @@ func (s *profilesScreen) updatePicker(km tea.KeyMsg) tea.Cmd {
 		pk.cursor = clamp(len(pk.shown)-1, 0, len(pk.shown)-1)
 		return nil
 	}
+	if !inputSafe(km) {
+		s.setStatus(refusedInput, true)
+		return nil
+	}
+	s.setStatus("", false)
 	var cmd tea.Cmd
 	before := s.pickerFilter.Value()
 	s.pickerFilter, cmd = s.pickerFilter.Update(km)

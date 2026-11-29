@@ -12,13 +12,16 @@ import (
 	"time"
 )
 
-// TestMain-free helper: when ENVMGR_TUI_EXEC_CHILD is set, the test binary
+// TestExecChildHelper: when ENVMGR_TUI_EXEC_CHILD is set, the test binary
 // acts as the handed-over program: it writes to stdout and stderr and exits
-// with the given code.
+// with the given code; "interrupted" ends it as Ctrl-C or a signal would.
 func TestExecChildHelper(t *testing.T) {
 	code := os.Getenv("ENVMGR_TUI_EXEC_CHILD")
 	if code == "" {
 		t.Skip("helper process only")
+	}
+	if code == "interrupted" {
+		interruptSelf()
 	}
 	fmt.Fprintln(os.Stdout, "child-stdout")
 	fmt.Fprintln(os.Stderr, "child-stderr")
