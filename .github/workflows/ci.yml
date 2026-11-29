@@ -1,9 +1,16 @@
 name: ci
 
+# Skipped when every changed file is Markdown; a change that touches anything
+# else runs all jobs. Do not make these jobs required checks on main: a skipped
+# run never reports, so a Markdown-only pull request could not be merged.
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - "**.md"
   pull_request:
+    paths-ignore:
+      - "**.md"
 
 permissions:
   contents: read

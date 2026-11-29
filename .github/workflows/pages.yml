@@ -9,6 +9,7 @@ on:
       - "site/**"
       - "docs/showcase/media/**"
       - ".github/workflows/pages.yml"
+      - "!**.md" # a change to Markdown files only does not republish
   workflow_dispatch:
 
 permissions:

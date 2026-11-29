@@ -37,6 +37,7 @@ Not done: release signatures and a passive update notice (first release: `v1.0.0
 - Cross-build: `make build_linux`, `build_windows`, `build_darwin`, `build_freebsd`, `build_all`; `make clean`.
 - Run without building: `go run -buildvcs=false main.go` (`-buildvcs=false` is needed while git reports "dubious ownership" on this folder).
 - No lint config for Go; use `go vet ./...` and `go test ./...` (single test: `go test ./pkg -run TestName`).
+- CI (`.github/workflows/ci.yml`) and the site publish skip changes that only touch Markdown files. A release is unaffected (it runs on tags).
 - Test against a real gopass (sandboxed, never your own store): `ENVMGR_TEST_GOPASS=1 go test -count=1 ./internal/secrets/realgopass`. Never run gopass or gpg by hand against test data outside that sandbox.
 
 ## Architecture
