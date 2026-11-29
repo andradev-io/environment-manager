@@ -28,12 +28,14 @@ import (
 type secretsMode int
 
 const (
-	secretsNormal        secretsMode = iota
-	secretsTesting                   // a test read runs (esc cancels)
-	secretsDetails                   // the box of the selected row
-	secretsSetupChoice               // new store or clone
-	secretsSetupURL                  // asking for the clone URL
-	secretsSetupChecking             // checking that there still is no store
+	secretsNormal          secretsMode = iota
+	secretsTesting                     // a test read runs (esc cancels)
+	secretsDetails                     // the box of the selected row
+	secretsSetupChoice                 // new store or clone
+	secretsSetupURL                    // asking for the clone URL
+	secretsSetupChecking               // checking that there still is no store
+	secretsInstallPlanning             // installer.Plan runs (esc cancels); secrets_screen_install.go
+	secretsInstallReview               // the plan, scrollable; y runs it, default no
 )
 
 // refKey identifies a reference row across checks.
@@ -106,6 +108,8 @@ type secretsScreen struct {
 
 	detail notice
 
+	inst secretsInstall // the gopass install action (secrets_screen_install.go)
+
 	status    string
 	statusErr bool
 }
@@ -139,6 +143,9 @@ func (s *secretsScreen) Status() (string, bool) {
 			s.test.what, int(time.Since(s.test.job.started).Seconds()), secretsBudget), false
 	case s.mode == secretsSetupChecking:
 		return "checking gopass before it runs; esc cancels", false
+	case s.mode == secretsInstallPlanning && s.inst.job != nil:
+		return fmt.Sprintf("planning the gopass install (asks the package managers, changes nothing): %ds; esc cancels",
+			int(time.Since(s.inst.job.started).Seconds())), false
 	case s.check != nil:
 		return "checking gopass and the references (never decrypts); esc cancels", false
 	}
@@ -242,6 +249,10 @@ func (s *secretsScreen) Update(msg tea.Msg) (Screen, tea.Cmd) {
 		return s, s.finishSetupStatus(msg)
 	case setupDoneMsg:
 		return s, s.finishSetup(msg)
+	case installPlanMsg:
+		return s, s.finishInstallPlan(msg)
+	case installDoneMsg:
+		return s, s.finishInstall(msg)
 	}
 	km, ok := msg.(tea.KeyMsg)
 	if !ok {
@@ -263,6 +274,10 @@ func (s *secretsScreen) Update(msg tea.Msg) (Screen, tea.Cmd) {
 		return s, s.updateSetupURL(km)
 	case secretsSetupChecking:
 		return s, s.updateSetupChecking(km)
+	case secretsInstallPlanning:
+		return s, s.updateInstallPlanning(km)
+	case secretsInstallReview:
+		return s, s.updateInstallReview(km)
 	}
 	return s, s.updateNormal(km)
 }
@@ -293,6 +308,8 @@ func (s *secretsScreen) updateNormal(km tea.KeyMsg) tea.Cmd {
 		s.showDetails()
 	case "s":
 		return s.startSetup()
+	case "i":
+		return s.startInstall()
 	}
 	return nil
 }
@@ -375,7 +392,9 @@ func (s *secretsScreen) tickCmd(gen uint64) tea.Cmd {
 }
 
 func (s *secretsScreen) tickAgain(msg secretsTickMsg) tea.Cmd {
-	if s.test == nil || s.test.job.gen != msg.gen {
+	testing := s.test != nil && s.test.job.gen == msg.gen
+	planning := s.mode == secretsInstallPlanning && s.inst.job != nil && s.inst.job.gen == msg.gen
+	if !testing && !planning {
 		return nil
 	}
 	return s.tickCmd(msg.gen)
@@ -766,6 +785,10 @@ func (s *secretsScreen) ShortHelp() []Hint {
 		return []Hint{{"n", "new store"}, {"c", "clone"}, {"esc", "cancel"}}
 	case secretsSetupURL:
 		return []Hint{{"enter", "run gopass clone"}, {"esc", "cancel"}}
+	case secretsInstallPlanning:
+		return []Hint{{"esc", "cancel"}, {"ctrl+c", "quit"}}
+	case secretsInstallReview:
+		return s.installReviewHelp()
 	}
 	var hints []Hint
 	if s.check != nil {
@@ -775,11 +798,14 @@ func (s *secretsScreen) ShortHelp() []Hint {
 	if s.checked && s.report.Status.State == secretcheck.NoStore {
 		hints = append(hints, Hint{"s", "set up store"})
 	}
+	if s.installShown() {
+		hints = append(hints, Hint{"i", "install gopass"})
+	}
 	return append(hints, Hint{"j/k", "move"})
 }
 
 func (s *secretsScreen) FullHelp() []Hint {
-	return []Hint{
+	all := []Hint{
 		{"up/down, j/k (home/end, g/G)", "move"},
 		{"c", "check gopass, the store and every reference's path again (never decrypts; clears test results)"},
 		{"t", "test the selected reference: read it without prompting and throw the value away"},
@@ -788,6 +814,10 @@ func (s *secretsScreen) FullHelp() []Hint {
 		{"s", `set up a store when gopass has none: "gopass setup" or "gopass clone <url>"`},
 		{"esc", "cancel a running check or test"},
 	}
+	if s.env.installer != nil {
+		all = append(all, Hint{"i", "install gopass when it is missing: shows every command first, runs only after y"})
+	}
+	return all
 }
 
 // View implements Screen.
@@ -798,6 +828,8 @@ func (s *secretsScreen) View(w, h int) string {
 		return renderNotice(st, s.detail, "c copy the command   esc close", w, h)
 	case secretsSetupChoice, secretsSetupURL, secretsSetupChecking:
 		return s.setupView(w, h)
+	case secretsInstallPlanning, secretsInstallReview:
+		return s.installView(w, h)
 	}
 	head := s.headerLines(w)
 	if s.rows() == 0 {
@@ -858,6 +890,9 @@ func (s *secretsScreen) headerLines(w int) []string {
 			hint := printable(secretcheck.Hint(gs))
 			if gs.State == secretcheck.NoStore {
 				hint += "; or press s to run it from here"
+			}
+			if gs.State == secretcheck.NotInstalled && s.env.installer != nil {
+				hint += "; or press i to install it from here"
 			}
 			add(st.Error, hint)
 		}
