@@ -180,3 +180,32 @@ func TestLibraryDepthCap(t *testing.T) {
 		t.Fatalf("got %v", err)
 	}
 }
+
+// Line numbers in the library's errors: scanner errors are 1-based, parser
+// errors 0-based (one line early), and either leaves the line out on the
+// first line. libraryError corrects parser errors by their message
+// (parserProblems); if this fails, revisit that list.
+func TestLibraryErrorLines(t *testing.T) {
+	tests := []struct{ src, want string }{
+		// scanner (line 2, reported 2)
+		{"a: 1\nb: c: d\n", "yaml: line 2: mapping values are not allowed in this context"},
+		{"a: 1\nb: \"x\n", "yaml: line 2: found unexpected end of stream"},
+		// parser (line 2, reported 1)
+		{"x1: y\nc: [a\nd: e\n", "yaml: line 1: did not find expected ',' or ']'"},
+		{"x1: y\nc: {a: b]\n", "yaml: line 1: did not find expected ',' or '}'"},
+		{"- a\nb: c\n", "yaml: line 1: did not find expected '-' indicator"},
+		{"x1: y\nc: [}\n", "yaml: line 1: did not find expected node content"},
+		// parser (line 3, reported 2)
+		{"c:\n  b: c\n d: e\n", "yaml: line 2: did not find expected key"},
+		// first line: no line at all
+		{"a: b: c\n", "yaml: mapping values are not allowed in this context"},
+		{"[}\n", "yaml: did not find expected node content"},
+	}
+	for _, tc := range tests {
+		var n yaml.Node
+		err := yaml.Unmarshal([]byte(tc.src), &n)
+		if err == nil || err.Error() != tc.want {
+			t.Errorf("%q: got %v, want %s", tc.src, err, tc.want)
+		}
+	}
+}

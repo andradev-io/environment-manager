@@ -4,7 +4,8 @@
 //
 // Parse accepts one YAML document in UTF-8 (a UTF-8 BOM is allowed) no
 // larger than the caller's limit, and refuses, each with an *Error naming
-// the line (and key where there is one):
+// the line (and key where there is one; a syntax error found by the library
+// names the line where the construct it was reading starts):
 //
 //   - UTF-16 and UTF-32 (a BOM or NUL bytes), with how to re-save as UTF-8;
 //     invalid UTF-8; tabs; a carriage return not followed by a line feed;
@@ -16,8 +17,9 @@
 //     and "%TAG"/"%YAML" directives), anywhere, keys included;
 //   - duplicate keys at any level, and keys that are not strings (null,
 //     numbers, true/false, dates, lists, mappings);
-//   - block text (| and >) and unquoted values that continue on the next
-//     line: every value fits on one line unless it is quoted;
+//   - block text (| and >) and values, quoted or not, keys included, that
+//     continue on the next line: every key and value fits on one line, so
+//     text inside quotes can never look like comments or keys to a reader;
 //   - decoded values with a control character, a line separator or a bidi
 //     control (as escapes in double quotes can write them);
 //   - more nesting or more values than Options allows.
@@ -168,6 +170,10 @@ func Parse(data []byte, opt Options) (*Document, error) {
 
 	first, second, err := decode(d.data[d.bom:])
 	if err != nil {
+		var e *Error
+		if errors.As(err, &e) && e.Line > d.Lines() {
+			e.Line = d.Lines() // the library's end-of-input mark sits on a line of its own
+		}
 		return nil, err
 	}
 	if first == nil {
@@ -485,6 +491,11 @@ func (b *builder) scalar(n *yaml.Node, node *Node) error {
 		end, ok := quotedEnd(data, off, q)
 		if !ok {
 			return internal(n.Line, "a quoted value without its closing quote")
+		}
+		if bytes.IndexByte(data[off:end], '\n') >= 0 {
+			// A quoted value over several lines can hold text that looks
+			// like comments or keys to a reader.
+			return &Error{Line: n.Line, Key: node.key, Msg: "a quoted value must fit on one line; close the quote on the line where it opens"}
 		}
 		node.end = end
 		b.spans = append(b.spans, span{off, end})
