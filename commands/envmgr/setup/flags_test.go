@@ -1,11 +1,13 @@
 package setup
 
 import (
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/exitcode"
+	"github.com/andradev-io/environment-manager/internal/packages/pkgfile"
 	isetup "github.com/andradev-io/environment-manager/internal/setup"
 	"github.com/andradev-io/environment-manager/internal/setup/steps"
 )
@@ -116,5 +118,49 @@ func TestParseFlagsRefusals(t *testing.T) {
 				t.Errorf("message %q does not contain %q", err, c.msg)
 			}
 		})
+	}
+}
+
+// The Packages step's flags fill only the typed request and the two opt-ins,
+// never an answer; --from is made absolute and trusted as the person's own
+// path (origin path, Private).
+func TestParsePackageFlags(t *testing.T) {
+	r, err := parseFlags(flagValues{groups: []string{"base", " dev", "base", ""}, from: "p.yaml", acceptAgreements: true, acceptRepoKeys: true},
+		changedSet(flagGroups, flagFrom, flagAgreements, flagRepoKeys))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(r.answers) != 0 {
+		t.Errorf("answers %v", r.answers)
+	}
+	p := r.packages
+	if p == nil || !reflect.DeepEqual(p.Groups, []string{"base", "dev"}) || !filepath.IsAbs(p.File) || filepath.Base(p.File) != "p.yaml" {
+		t.Fatalf("request %+v", p)
+	}
+	if p.Policy != pkgfile.Private || p.Origin.Kind != pkgfile.OriginPath || p.Origin.Ref != p.File {
+		t.Errorf("trust %+v", p)
+	}
+	if !r.acceptAgreements || !r.acceptRepoKeys {
+		t.Errorf("opt-ins %+v", r)
+	}
+	r, err = parseFlags(flagValues{acceptAgreements: true}, changedSet())
+	if err != nil || r.packages != nil || r.acceptAgreements {
+		t.Errorf("unchanged flags: %+v %v", r, err)
+	}
+	for _, c := range []struct {
+		v       flagValues
+		changed []string
+		msg     string
+	}{
+		{flagValues{groups: []string{"Base"}}, []string{flagGroups}, "not a group name"},
+		{flagValues{groups: []string{" "}}, []string{flagGroups}, "at least one group"},
+		{flagValues{from: " "}, []string{flagFrom}, "--from needs a value"},
+		{flagValues{from: "hub:ana/x"}, []string{flagFrom}, "on this machine"},
+		{flagValues{from: "https://example.invalid/x.yaml"}, []string{flagFrom}, "on this machine"},
+	} {
+		_, err := parseFlags(c.v, changedSet(c.changed...))
+		if exitcode.Code(err) != exitcode.Refused || !strings.Contains(err.Error(), c.msg) {
+			t.Errorf("%+v: %v", c.v, err)
+		}
 	}
 }

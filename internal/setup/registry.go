@@ -120,8 +120,8 @@ func (r *Registry) Steps() []Step { return append([]Step(nil), r.steps...) }
 
 // Select returns the steps to run, in run order: only the ids in only (when
 // not empty), else all but the ids in skip. only and skip together, an
-// unknown id, or a declared id without a registered step ("packages" before
-// phase 5) is an error (the command refuses with exit code 2). The check step
+// unknown id, or a declared id without a registered step is an error (the
+// command refuses with exit code 2). The check step
 // runs when selected like any other: with --step it runs only if named.
 func (r *Registry) Select(only, skip []ID) ([]Step, error) {
 	if len(only) > 0 && len(skip) > 0 {
