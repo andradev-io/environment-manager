@@ -20,7 +20,8 @@ var (
 	errBatchLimit   = errors.New("never-prompt batch budget")
 )
 
-// batch holds what the commands of one Read or Missing call share.
+// batch holds what the commands of one Read, Missing, Probe or Verify call
+// share.
 type batch struct {
 	ctx          context.Context
 	cancel       context.CancelFunc
@@ -29,7 +30,10 @@ type batch struct {
 	opts         Options
 	commandLimit time.Duration
 	batchLimit   time.Duration
-	waitDelay    time.Duration
+	// callerDeadlineIsBudget: Options.BatchLimit was set and the caller's
+	// deadline comes first, so reaching it is ErrBatchBudget.
+	callerDeadlineIsBudget bool
+	waitDelay              time.Duration
 	// readValues are scrubbed from every error detail.
 	readValues []string
 }
@@ -103,7 +107,7 @@ func (b *batch) classify(ctx context.Context, result commandResult, waitErr erro
 		return result, nil
 	}
 	if ctx.Err() != nil {
-		return result, b.contextFailure(context.Cause(ctx))
+		return result, b.contextFailure(ctx)
 	}
 	if errors.Is(waitErr, exec.ErrWaitDelay) {
 		return result, &failure{cause: ErrReadFailed, detail: "gopass exited but a process it started kept its output open"}
@@ -121,20 +125,29 @@ func (b *batch) classify(ctx context.Context, result commandResult, waitErr erro
 // a broken installation.
 func (b *batch) startFailure(ctx context.Context, startErr error) *failure {
 	if ctx.Err() != nil {
-		return b.contextFailure(context.Cause(ctx))
+		return b.contextFailure(ctx)
 	}
 	return &failure{cause: ErrStartFailed, detail: startErr.Error()}
 }
 
-func (b *batch) contextFailure(cause error) *failure {
+// contextFailure classifies a command whose context ended (ctx is that
+// command's context).
+func (b *batch) contextFailure(ctx context.Context) *failure {
+	cause := context.Cause(ctx)
 	switch {
 	case errors.Is(cause, errCommandLimit):
 		return &failure{cause: ErrTimeout, detail: fmt.Sprintf("no answer after %s, gopass and what it started were stopped", b.commandLimit)}
-	case errors.Is(cause, errBatchLimit):
+	case errors.Is(cause, errBatchLimit), b.callerBudgetOver(ctx):
 		return &failure{cause: ErrBatchBudget, detail: fmt.Sprintf("%s for all references", b.batchLimit)}
 	default:
 		return &failure{cause: cause, detail: "reading secrets was stopped"}
 	}
+}
+
+// callerBudgetOver: ctx ended because the caller's deadline, which is the
+// budget (Options.BatchLimit), passed.
+func (b *batch) callerBudgetOver(ctx context.Context) bool {
+	return b.callerDeadlineIsBudget && errors.Is(ctx.Err(), context.DeadlineExceeded)
 }
 
 // cappedBuffer keeps at most limit bytes and swallows the rest, so gopass
