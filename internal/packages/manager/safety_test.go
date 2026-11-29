@@ -34,6 +34,10 @@ func recordQueries(t *testing.T, m pkgid.Manager) []goldenQuery {
 	}
 	for _, op := range ops {
 		r := newRunner(t, answer(0, ""))
+		if m == pkgid.Choco {
+			// choco asks its version first.
+			r = newRunner(t, answer(0, "2.2.2\n"), answer(0, ""))
+		}
 		p := &fakeProbe{t: t}
 		q := testQuery(m, r, p)
 		if op == "installed" {
@@ -41,15 +45,19 @@ func recordQueries(t *testing.T, m pkgid.Manager) []goldenQuery {
 		} else {
 			d.Available(context.Background(), q, infos[m], sources[m])
 		}
-		g := goldenQuery{Op: op, Stats: p.stats}
-		if len(r.calls) > 1 {
+		if len(r.calls) > 2 {
 			t.Fatalf("%s %s: %d programs", m, op, len(r.calls))
 		}
-		if len(r.calls) == 1 {
-			s := r.calls[0]
-			g.Path, g.Args, g.Env, g.Dir = s.Path, s.Args, s.Env, s.Dir
+		if len(r.calls) == 0 {
+			out = append(out, goldenQuery{Op: op, Stats: p.stats})
 		}
-		out = append(out, g)
+		for i, s := range r.calls {
+			g := goldenQuery{Op: op, Path: s.Path, Args: s.Args, Env: s.Env, Dir: s.Dir}
+			if i == len(r.calls)-1 {
+				g.Stats = p.stats
+			}
+			out = append(out, g)
+		}
 	}
 	return out
 }

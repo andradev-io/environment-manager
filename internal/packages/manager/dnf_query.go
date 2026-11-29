@@ -32,8 +32,9 @@ func (d dnf) queryCheck(q Query, info platform.ManagerInfo, s catalog.Source) *Q
 //
 //   - exit 0: every line must be exactly the id (rpm also matches
 //     name-version forms; another name is unknown);
-//   - exit 1: NotInstalled only when every line is rpm's
-//     "package <id> is not installed" (C locale);
+//   - exit 1: NotInstalled only when every line of standard output is rpm's
+//     "package <id> is not installed" (C locale) and standard error is empty
+//     (a damaged database also says "not installed", with an error there);
 //   - anything else is unknown.
 func (d dnf) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := d.queryCheck(q, info, s); e != nil {
@@ -55,6 +56,9 @@ func (d dnf) Installed(ctx context.Context, q Query, info platform.ManagerInfo, 
 		return Installed, nil
 	case 1:
 		want := "package " + s.ID + " is not installed"
+		if !blank(res.Stderr) {
+			return PresenceUnknown, unknownf(pkgid.Dnf, "rpm exited 1 with an error on standard error")
+		}
 		if len(lines) == 0 {
 			return PresenceUnknown, unknownf(pkgid.Dnf, "rpm exited 1 without saying the package is not installed")
 		}

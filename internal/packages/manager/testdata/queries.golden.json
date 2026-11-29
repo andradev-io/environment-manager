@@ -37,8 +37,7 @@
       "args": [
         "list",
         "--formula",
-        "--versions",
-        "ripgrep"
+        "-1"
       ],
       "env": [
         "PATH=/home/ana/bin:/usr/bin",
@@ -56,8 +55,7 @@
       "args": [
         "list",
         "--cask",
-        "--versions",
-        "firefox"
+        "-1"
       ],
       "env": [
         "PATH=/home/ana/bin:/usr/bin",
@@ -73,6 +71,19 @@
       "op": "installed",
       "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
       "args": [
+        "--version"
+      ],
+      "env": [
+        "Path=C:\\Windows\\System32",
+        "USERPROFILE=C:\\Users\\ana",
+        "ProgramData=C:\\ProgramData"
+      ],
+      "dir": "C:\\Users\\ana\\AppData\\Local\\Temp\\envmgr-query-1"
+    },
+    {
+      "op": "installed",
+      "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+      "args": [
         "list",
         "ripgrep",
         "--exact",
@@ -83,7 +94,10 @@
         "USERPROFILE=C:\\Users\\ana",
         "ProgramData=C:\\ProgramData"
       ],
-      "dir": "C:\\Users\\ana\\AppData\\Local\\Temp\\envmgr-query-1"
+      "dir": "C:\\Users\\ana\\AppData\\Local\\Temp\\envmgr-query-1",
+      "stats": [
+        "C:\\ProgramData\\chocolatey\\lib\\ripgrep"
+      ]
     }
   ],
   "dnf": [
@@ -127,9 +141,8 @@
       "op": "installed",
       "path": "/usr/bin/flatpak",
       "args": [
-        "info",
-        "--",
-        "org.mozilla.firefox"
+        "list",
+        "--columns=application"
       ],
       "env": [
         "PATH=/home/ana/bin:/usr/bin",
@@ -165,9 +178,7 @@
       "op": "installed",
       "path": "/usr/bin/pacman",
       "args": [
-        "-Q",
-        "--",
-        "ripgrep"
+        "-Qq"
       ],
       "env": [
         "PATH=/usr/sbin:/usr/bin:/sbin:/bin",

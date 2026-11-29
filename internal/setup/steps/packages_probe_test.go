@@ -9,6 +9,7 @@ package steps
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -36,6 +37,9 @@ func playAptAndSudo(w *pkgWorld, noPassword bool) {
 		case s.Path == manager.DpkgQueryPath:
 			if apt[last] {
 				return proc.Result{Stdout: []byte(last + " installed\n")}, true
+			}
+			if s.Stderr != nil {
+				fmt.Fprintf(s.Stderr, "dpkg-query: no packages found matching %s\n", last)
 			}
 			return proc.Result{ExitCode: 1}, true
 		case s.Path == manager.AptCachePath:

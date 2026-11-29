@@ -27,48 +27,47 @@ func (d pacman) queryCheck(q Query, info platform.ManagerInfo, s catalog.Source)
 	return nil
 }
 
-// Installed: pacman -Q -- <id>.
-//
-//   - exit 0: exactly one line "<id> <version>"; another name means pacman
-//     matched something that only provides the id: unknown;
-//   - exit 1 with no output: NotInstalled (pacman prints its error on
-//     stderr);
-//   - anything else is unknown.
+// Installed: pacman -Qq, the names of every installed package, one per line
+// (no target, so no "provides" match and no text to interpret). Exit 0 with
+// a listing that holds the id exactly is Installed; exit 0 with a clean
+// listing without it is NotInstalled; anything else (any other exit code, an
+// empty listing, a line that cannot be a name) is unknown.
 func (d pacman) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := d.queryCheck(q, info, s); e != nil {
 		return PresenceUnknown, e
 	}
-	res, e := q.run(ctx, pkgid.Pacman, PacmanPath, []string{"-Q", "--", s.ID}, RootQueryEnv())
+	res, e := q.run(ctx, pkgid.Pacman, PacmanPath, []string{"-Qq"}, RootQueryEnv())
 	if e != nil {
 		return PresenceUnknown, e
 	}
-	switch res.ExitCode {
-	case 0:
-		lines := outputLines(res.Stdout, false)
-		if len(lines) != 1 {
-			return PresenceUnknown, unknownf(pkgid.Pacman, "pacman -Q printed %d lines, not one", len(lines))
-		}
-		fields := strings.Fields(lines[0])
-		if len(fields) != 2 || fields[0] != s.ID {
-			return PresenceUnknown, unknownf(pkgid.Pacman, "pacman -Q answered for another package than %s (one that provides it?)", quote(s.ID))
-		}
-		return Installed, nil
-	case 1:
-		if blank(res.Stdout) {
-			return NotInstalled, nil
-		}
-		return PresenceUnknown, unknownf(pkgid.Pacman, "pacman -Q exited 1 with output it does not print for a missing package")
+	if res.ExitCode != 0 {
+		return PresenceUnknown, unknownf(pkgid.Pacman, "%s", exitName("pacman -Qq", res.ExitCode))
 	}
-	return PresenceUnknown, unknownf(pkgid.Pacman, "%s", exitName("pacman -Q", res.ExitCode))
+	names, ok := nameListing(res.Stdout)
+	switch {
+	case !ok:
+		return PresenceUnknown, unknownf(pkgid.Pacman, "pacman -Qq printed something that is not a list of package names")
+	case len(names) == 0:
+		// A pacman system always has packages: an empty list is no answer.
+		return PresenceUnknown, unknownf(pkgid.Pacman, "pacman -Qq listed no package at all")
+	case inList(names, s.ID):
+		return Installed, nil
+	}
+	return NotInstalled, nil
 }
+
+// pacmanNotFound is what pacman prints on standard error, in the C locale,
+// for a target no repository has (-Si) [to confirm in the container tests].
+func pacmanNotFound(id string) string { return "error: package '" + id + "' was not found" }
 
 func (pacman) PreflightRequired() bool { return true }
 func (pacman) PreflightProven() bool   { return pacmanPreflightProven || preflightProbeBuild }
 
 // Available: pacman -Si -- <id> must succeed and every "Name : ..." line must
 // be exactly the id. A group name (which --noconfirm would install whole) or
-// a name another package only provides must fail this. Exit 1 with no output
-// is ErrNotFound (with HintPacmanSync); anything else is unknown.
+// a name another package only provides must fail this. Exit 1 with nothing
+// on standard output and only pacmanNotFound on standard error is ErrNotFound
+// (with HintPacmanSync); anything else is unknown.
 func (d pacman) Available(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (bool, error) {
 	if e := d.queryCheck(q, info, s); e != nil {
 		return false, e
@@ -80,10 +79,10 @@ func (d pacman) Available(ctx context.Context, q Query, info platform.ManagerInf
 	switch res.ExitCode {
 	case 0:
 	case 1:
-		if blank(res.Stdout) {
+		if blank(res.Stdout) && onlyLines(res.Stderr, pacmanNotFound(s.ID)) {
 			return false, notFound(pkgid.Pacman, s.ID, HintPacmanSync)
 		}
-		return false, unknownf(pkgid.Pacman, "pacman -Si exited 1 with output")
+		return false, unknownf(pkgid.Pacman, "pacman -Si exited 1 without saying only that the package was not found")
 	default:
 		return false, unknownf(pkgid.Pacman, "%s", exitName("pacman -Si", res.ExitCode))
 	}

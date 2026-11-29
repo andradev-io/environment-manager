@@ -23,8 +23,9 @@ type fakeRunner struct {
 }
 
 type fakeAnswer struct {
-	res proc.Result
-	err error
+	res    proc.Result
+	stderr string
+	err    error
 }
 
 func (f *fakeRunner) Query(ctx context.Context, s proc.Spec, limit time.Duration) (proc.Result, error) {
@@ -35,6 +36,12 @@ func (f *fakeRunner) Query(ctx context.Context, s proc.Spec, limit time.Duration
 	}
 	a := f.answers[0]
 	f.answers = f.answers[1:]
+	if a.stderr != "" {
+		if s.Stderr == nil {
+			f.t.Fatalf("%s %q: standard error is not captured", s.Path, s.Args)
+		}
+		s.Stderr.Write([]byte(a.stderr))
+	}
 	return a.res, a.err
 }
 
@@ -45,6 +52,13 @@ func (f *fakeRunner) Attach(s proc.Spec) (int, error) {
 
 func answer(exit int, stdout string) fakeAnswer {
 	return fakeAnswer{res: proc.Result{ExitCode: exit, Stdout: []byte(stdout)}}
+}
+
+// answerErr also writes stderr to the query's standard error.
+func answerErr(exit int, stdout, stderr string) fakeAnswer {
+	a := answer(exit, stdout)
+	a.stderr = stderr
+	return a
 }
 
 func overflow(exit int, stdout string) fakeAnswer {

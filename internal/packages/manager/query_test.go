@@ -46,8 +46,12 @@ func presenceRows() []presenceRow {
 		{"other name", pkgid.Apt, answer(0, "ripgrep-all installed\n"), PresenceUnknown, false},
 		{"no status", pkgid.Apt, answer(0, "ripgrep\n"), PresenceUnknown, false},
 		{"exit 0 empty", pkgid.Apt, answer(0, ""), PresenceUnknown, false},
-		{"exit 1 empty", pkgid.Apt, answer(1, ""), NotInstalled, false},
-		{"exit 1 output", pkgid.Apt, answer(1, "ripgrep installed\n"), PresenceUnknown, false},
+		{"not found", pkgid.Apt, answerErr(1, "", "dpkg-query: no packages found matching ripgrep\n"), NotInstalled, false},
+		{"exit 1 silent", pkgid.Apt, answer(1, ""), PresenceUnknown, false},
+		{"exit 1 other error", pkgid.Apt, answerErr(1, "", "dpkg-query: error: parsing file '/var/lib/dpkg/status'\n"), PresenceUnknown, false},
+		{"exit 1 not found and more", pkgid.Apt, answerErr(1, "", "dpkg-query: no packages found matching ripgrep\ndpkg-query: warning: x\n"), PresenceUnknown, false},
+		{"exit 1 not found for another name", pkgid.Apt, answerErr(1, "", "dpkg-query: no packages found matching ripgrep-all\n"), PresenceUnknown, false},
+		{"exit 1 output", pkgid.Apt, answerErr(1, "ripgrep installed\n", "dpkg-query: no packages found matching ripgrep\n"), PresenceUnknown, false},
 		{"exit 2", pkgid.Apt, answer(2, ""), PresenceUnknown, false},
 		{"overflow", pkgid.Apt, overflow(1, ""), PresenceUnknown, false},
 		{"runner error", pkgid.Apt, runnerError(errors.New("boom")), PresenceUnknown, false},
@@ -59,34 +63,38 @@ func presenceRows() []presenceRow {
 		{"other name", pkgid.Dnf, answer(0, "ripgrep-all\n"), PresenceUnknown, false},
 		{"exit 0 empty", pkgid.Dnf, answer(0, ""), PresenceUnknown, false},
 		{"not installed", pkgid.Dnf, answer(1, "package ripgrep is not installed\n"), NotInstalled, false},
+		{"not installed, database error", pkgid.Dnf, answerErr(1, "package ripgrep is not installed\n", "error: rpmdb: damaged header\n"), PresenceUnknown, false},
 		{"exit 1 empty", pkgid.Dnf, answer(1, ""), PresenceUnknown, false},
 		{"exit 1 other", pkgid.Dnf, answer(1, "error: cannot open Packages database\n"), PresenceUnknown, false},
 		{"exit 2", pkgid.Dnf, answer(2, ""), PresenceUnknown, false},
 		{"overflow", pkgid.Dnf, overflow(1, "package ripgrep is not installed\n"), PresenceUnknown, false},
 		{"runner error", pkgid.Dnf, runnerError(context.DeadlineExceeded), PresenceUnknown, false},
 
-		// pacman -Q
-		{"installed", pkgid.Pacman, answer(0, "ripgrep 14.1.0-1\n"), Installed, false},
-		{"provides match", pkgid.Pacman, answer(0, "ripgrep-git 14.1.0.r1-1\n"), PresenceUnknown, false},
-		{"two lines", pkgid.Pacman, answer(0, "ripgrep 1\nripgrep 2\n"), PresenceUnknown, false},
-		{"exit 0 empty", pkgid.Pacman, answer(0, ""), PresenceUnknown, false},
-		{"exit 1 empty", pkgid.Pacman, answer(1, ""), NotInstalled, false},
-		{"exit 1 output", pkgid.Pacman, answer(1, "ripgrep 1\n"), PresenceUnknown, false},
+		// pacman -Qq: the whole list of installed names
+		{"listed", pkgid.Pacman, answer(0, "bash\nripgrep\nzstd\n"), Installed, false},
+		{"not listed", pkgid.Pacman, answer(0, "bash\nripgrep-all\nzstd\n"), NotInstalled, false},
+		{"provider only", pkgid.Pacman, answer(0, "bash\nripgrep-git\n"), NotInstalled, false},
+		{"empty list", pkgid.Pacman, answer(0, ""), PresenceUnknown, false},
+		{"not a list", pkgid.Pacman, answer(0, "bash 5.2\nripgrep 14.1.0-1\n"), PresenceUnknown, false},
+		{"exit 1 silent", pkgid.Pacman, answer(1, ""), PresenceUnknown, false},
+		{"exit 1 not found text", pkgid.Pacman, answerErr(1, "", "error: package 'ripgrep' was not found\n"), PresenceUnknown, false},
 		{"exit 2", pkgid.Pacman, answer(2, ""), PresenceUnknown, false},
-		{"overflow", pkgid.Pacman, overflow(1, ""), PresenceUnknown, false},
+		{"overflow", pkgid.Pacman, overflow(0, "bash\n"), PresenceUnknown, false},
+		{"stderr overflow", pkgid.Pacman, answerErr(0, "bash\nripgrep\n", strings.Repeat("x", maxQueryStderr+1)), PresenceUnknown, false},
 		{"runner error", pkgid.Pacman, runnerError(errors.New("boom")), PresenceUnknown, false},
 
-		// brew list --versions
-		{"installed", pkgid.Brew, answer(0, "ripgrep 14.1.0\n"), Installed, false},
-		{"two versions", pkgid.Brew, answer(0, "ripgrep 14.1.0 14.0.3\n"), Installed, false},
-		{"alias target", pkgid.Brew, answer(0, "rg 14.1.0\n"), PresenceUnknown, false},
-		{"no version", pkgid.Brew, answer(0, "ripgrep\n"), PresenceUnknown, false},
-		{"exit 0 empty", pkgid.Brew, answer(0, ""), PresenceUnknown, false},
-		{"exit 1 empty", pkgid.Brew, answer(1, ""), NotInstalled, false},
-		{"exit 1 output", pkgid.Brew, answer(1, "Error: No such keg\n"), PresenceUnknown, false},
-		{"overflow", pkgid.Brew, overflow(1, ""), PresenceUnknown, false},
-		{"installed", pkgid.BrewCask, answer(0, "firefox 120.0\n"), Installed, false},
-		{"exit 1 empty", pkgid.BrewCask, answer(1, ""), NotInstalled, false},
+		// brew list --formula|--cask -1: the whole list
+		{"listed", pkgid.Brew, answer(0, "bat\nripgrep\n"), Installed, false},
+		{"not listed", pkgid.Brew, answer(0, "bat\nripgrep-all\n"), NotInstalled, false},
+		{"nothing installed", pkgid.Brew, answer(0, ""), NotInstalled, false},
+		{"warning on stderr", pkgid.Brew, answerErr(0, "bat\n", "Warning: something\n"), NotInstalled, false},
+		{"not a list", pkgid.Brew, answer(0, "ripgrep 14.1.0\n"), PresenceUnknown, false},
+		{"exit 1 silent", pkgid.Brew, answer(1, ""), PresenceUnknown, false},
+		{"exit 1 error", pkgid.Brew, answerErr(1, "", "Error: Permission denied\n"), PresenceUnknown, false},
+		{"overflow", pkgid.Brew, overflow(0, ""), PresenceUnknown, false},
+		{"listed", pkgid.BrewCask, answer(0, "firefox\n"), Installed, false},
+		{"not listed", pkgid.BrewCask, answer(0, "iterm2\n"), NotInstalled, false},
+		{"exit 1 silent", pkgid.BrewCask, answer(1, ""), PresenceUnknown, false},
 		{"exit 3", pkgid.BrewCask, answer(3, ""), PresenceUnknown, false},
 
 		// winget list
@@ -122,13 +130,15 @@ func presenceRows() []presenceRow {
 		{"exit 1", pkgid.Nix, answer(1, `{"elements":{},"version":3}`), PresenceUnknown, false},
 		{"overflow", pkgid.Nix, overflow(0, `{"elements":{},"version":3}`), PresenceUnknown, false},
 
-		// flatpak info
-		{"installed", pkgid.Flatpak, answer(0, "\nFirefox - Fast, Private & Safe Web Browser\n\n          ID: org.mozilla.firefox\n         Ref: app/org.mozilla.firefox/x86_64/stable\n"), Installed, false},
-		{"other id", pkgid.Flatpak, answer(0, "ID: org.mozilla.firefox.Locale\n"), PresenceUnknown, false},
-		{"exit 0 empty", pkgid.Flatpak, answer(0, ""), PresenceUnknown, false},
-		{"exit 1 empty", pkgid.Flatpak, answer(1, ""), NotInstalled, false},
-		{"exit 1 output", pkgid.Flatpak, answer(1, "ID: org.mozilla.firefox\n"), PresenceUnknown, false},
-		{"overflow", pkgid.Flatpak, overflow(1, ""), PresenceUnknown, false},
+		// flatpak list --columns=application: the whole list
+		{"listed", pkgid.Flatpak, answer(0, "org.freedesktop.Platform\norg.mozilla.firefox\n"), Installed, false},
+		{"listed under a header", pkgid.Flatpak, answer(0, "Application ID\norg.mozilla.firefox\n"), Installed, false},
+		{"not listed", pkgid.Flatpak, answer(0, "org.mozilla.firefox.Locale\n"), NotInstalled, false},
+		{"nothing installed", pkgid.Flatpak, answer(0, ""), NotInstalled, false},
+		{"not a list", pkgid.Flatpak, answer(0, "ID: org.mozilla.firefox\n"), PresenceUnknown, false},
+		{"exit 1 silent", pkgid.Flatpak, answer(1, ""), PresenceUnknown, false},
+		{"exit 1 error", pkgid.Flatpak, answerErr(1, "", "error: Unable to open system installation\n"), PresenceUnknown, false},
+		{"overflow", pkgid.Flatpak, overflow(0, ""), PresenceUnknown, false},
 	}
 }
 
@@ -176,8 +186,11 @@ func checkSpec(t *testing.T, m pkgid.Manager, r *fakeRunner, i int, q Query) {
 	if limit != QueryLimit || QueryLimit.Seconds() != 30 {
 		t.Errorf("limit %v", limit)
 	}
-	if s.Stdin != nil || s.Stdout != nil || s.Stderr != nil {
-		t.Errorf("stdin/stdout/stderr set: %v %v %v", s.Stdin, s.Stdout, s.Stderr)
+	if s.Stdin != nil || s.Stdout != nil {
+		t.Errorf("stdin/stdout set: %v %v", s.Stdin, s.Stdout)
+	}
+	if _, ok := s.Stderr.(*stderrBuffer); !ok {
+		t.Errorf("stderr %T is not envmgr's bounded capture", s.Stderr)
 	}
 	if s.Dir != q.Dir {
 		t.Errorf("dir %q, want %q", s.Dir, q.Dir)
@@ -222,13 +235,24 @@ func checkSpec(t *testing.T, m pkgid.Manager, r *fakeRunner, i int, q Query) {
 }
 
 // TestQueryArgsCarryTheIDOnce: the id is exactly one argument of every query
-// (after "--" where the tool takes it).
+// that names it (after "--" where the tool takes it); the listings (nix,
+// pacman -Qq, brew list, flatpak list, choco --version) name none.
 func TestQueryArgsCarryTheIDOnce(t *testing.T) {
+	listing := func(args []string) bool {
+		switch strings.Join(args, " ") {
+		case "-Qq", "list --formula -1", "list --cask -1", "list --columns=application", "--version":
+			return true
+		}
+		return false
+	}
 	for _, m := range pkgid.All() {
 		if m == pkgid.Scoop {
 			continue
 		}
-		r := newRunner(t, answer(0, ""), answer(0, ""))
+		r := newRunner(t, answer(0, ""), answer(0, ""), answer(0, ""))
+		if m == pkgid.Choco {
+			r = newRunner(t, answer(0, "2.2.2\n"), answer(0, ""))
+		}
 		d := driver(t, m)
 		q := testQuery(m, r, &fakeProbe{t: t})
 		d.Installed(context.Background(), q, infos[m], sources[m])
@@ -245,7 +269,13 @@ func TestQueryArgsCarryTheIDOnce(t *testing.T) {
 					}
 				}
 			}
-			if m != pkgid.Nix && n != 1 {
+			if m == pkgid.Nix || listing(s.Args) {
+				if n != 0 {
+					t.Errorf("%s query %d: listing names the id: %q", m, i, s.Args)
+				}
+				continue
+			}
+			if n != 1 {
 				t.Errorf("%s query %d: id appears %d times in %q", m, i, n, s.Args)
 			}
 		}
@@ -330,44 +360,96 @@ func TestScoopInstalledReadsFiles(t *testing.T) {
 
 func TestChocoInstalledNeedsThePackageFolder(t *testing.T) {
 	lib := `C:\ProgramData\chocolatey\lib\ripgrep`
+	v2 := answer(0, "2.2.2\n")
 	cases := []struct {
 		name  string
-		ans   fakeAnswer
+		list  fakeAnswer
 		files map[string]bool
 		errs  map[string]error
-		nilFS bool
 		want  Presence
 	}{
-		{"installed", answer(0, "ripgrep|14.1.0\n"), map[string]bool{lib: true}, nil, false, Installed},
-		{"other case", answer(0, "RipGrep|14.1.0\r\n"), map[string]bool{lib: true}, nil, false, Installed},
-		{"listed, no folder (choco 1.x)", answer(0, "ripgrep|14.1.0\n"), nil, nil, false, PresenceUnknown},
-		{"listed, folder is a file", answer(0, "ripgrep|14.1.0\n"), map[string]bool{lib: false}, nil, false, PresenceUnknown},
-		{"listed, folder unreadable", answer(0, "ripgrep|14.1.0\n"), nil, map[string]error{lib: fs.ErrPermission}, false, PresenceUnknown},
-		{"listed, no file access", answer(0, "ripgrep|14.1.0\n"), nil, nil, true, PresenceUnknown},
-		{"nothing", answer(0, ""), nil, nil, false, NotInstalled},
-		{"nothing, enhanced exit code", answer(2, ""), nil, nil, false, NotInstalled},
-		{"exit 2 with output", answer(2, "ripgrep|14.1.0\n"), map[string]bool{lib: true}, nil, false, PresenceUnknown},
-		{"warning line", answer(0, "Chocolatey detected you are not running from an elevated command shell\nripgrep|14.1.0\n"), map[string]bool{lib: true}, nil, false, PresenceUnknown},
-		{"other package", answer(0, "ripgrep-all|1.0\n"), map[string]bool{lib: true}, nil, false, PresenceUnknown},
-		{"no version", answer(0, "ripgrep|\n"), map[string]bool{lib: true}, nil, false, PresenceUnknown},
-		{"two bars", answer(0, "ripgrep|1|2\n"), map[string]bool{lib: true}, nil, false, PresenceUnknown},
-		{"exit 1", answer(1, ""), nil, nil, false, PresenceUnknown},
-		{"exit -1", answer(-1, ""), nil, nil, false, PresenceUnknown},
-		{"overflow", overflow(0, ""), nil, nil, false, PresenceUnknown},
-		{"runner error", runnerError(errors.New("boom")), nil, nil, false, PresenceUnknown},
+		{"installed", answer(0, "ripgrep|14.1.0\n"), map[string]bool{lib: true}, nil, Installed},
+		{"other case", answer(0, "RipGrep|14.1.0\r\n"), map[string]bool{lib: true}, nil, Installed},
+		{"listed, no folder", answer(0, "ripgrep|14.1.0\n"), nil, nil, PresenceUnknown},
+		{"listed, folder is a file", answer(0, "ripgrep|14.1.0\n"), map[string]bool{lib: false}, nil, PresenceUnknown},
+		{"listed, folder unreadable", answer(0, "ripgrep|14.1.0\n"), nil, map[string]error{lib: fs.ErrPermission}, PresenceUnknown},
+		{"nothing, no folder", answer(0, ""), nil, nil, NotInstalled},
+		{"nothing, enhanced exit code, no folder", answer(2, ""), nil, nil, NotInstalled},
+		{"nothing, but a folder", answer(0, ""), map[string]bool{lib: true}, nil, PresenceUnknown},
+		{"nothing, folder unreadable", answer(0, ""), nil, map[string]error{lib: fs.ErrPermission}, PresenceUnknown},
+		{"exit 2 with output", answer(2, "ripgrep|14.1.0\n"), map[string]bool{lib: true}, nil, PresenceUnknown},
+		{"warning line", answer(0, "Chocolatey detected you are not running from an elevated command shell\nripgrep|14.1.0\n"), map[string]bool{lib: true}, nil, PresenceUnknown},
+		{"other package", answer(0, "ripgrep-all|1.0\n"), map[string]bool{lib: true}, nil, PresenceUnknown},
+		{"no version", answer(0, "ripgrep|\n"), map[string]bool{lib: true}, nil, PresenceUnknown},
+		{"two bars", answer(0, "ripgrep|1|2\n"), map[string]bool{lib: true}, nil, PresenceUnknown},
+		{"exit 1", answer(1, ""), nil, nil, PresenceUnknown},
+		{"exit -1", answer(-1, ""), nil, nil, PresenceUnknown},
+		{"overflow", overflow(0, ""), nil, nil, PresenceUnknown},
+		{"runner error", runnerError(errors.New("boom")), nil, nil, PresenceUnknown},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			r := newRunner(t, c.ans)
-			var files platform.Probe = &fakeProbe{t: t, files: c.files, errs: c.errs}
-			if c.nilFS {
-				files = nil
-			}
-			q := testQuery(pkgid.Choco, r, files)
+			r := newRunner(t, v2, c.list)
+			q := testQuery(pkgid.Choco, r, &fakeProbe{t: t, files: c.files, errs: c.errs})
 			got, err := driver(t, pkgid.Choco).Installed(context.Background(), q, infos[pkgid.Choco], sources[pkgid.Choco])
 			checkPresence(t, got, err, c.want)
+			if len(r.calls) != 2 || strings.Join(r.calls[0].Args, " ") != "--version" {
+				t.Fatalf("calls %d, first %q", len(r.calls), r.calls[0].Args)
+			}
 			checkSpec(t, pkgid.Choco, r, 0, q)
+			checkSpec(t, pkgid.Choco, r, 1, q)
 		})
+	}
+}
+
+// TestChocoOlderThan2IsUnusable: before 2.0, "choco list" reads a remote
+// source, so a choco 1.x is refused after "choco --version" and its list is
+// never run (no network, no answer about the source).
+func TestChocoOlderThan2IsUnusable(t *testing.T) {
+	cases := []struct {
+		name     string
+		version  fakeAnswer
+		unusable bool
+		listRuns bool
+	}{
+		{"1.4.0", answer(0, "1.4.0\n"), true, false},
+		{"0.12.1", answer(0, "0.12.1\r\n"), true, false},
+		{"2.0.0-beta", answer(0, "2.0.0-beta\n"), false, true},
+		{"10.1.0", answer(0, "10.1.0\n"), false, true},
+		{"no version", answer(0, ""), false, false},
+		{"not a version", answer(0, "Chocolatey v2.2.2\n"), false, false},
+		{"two lines", answer(0, "2.2.2\n2.2.2\n"), false, false},
+		{"major only", answer(0, "2\n"), false, false},
+		{"exit 1", answer(1, "2.2.2\n"), false, false},
+		{"overflow", overflow(0, "2.2.2\n"), false, false},
+		{"runner error", runnerError(errors.New("boom")), false, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRunner(t, c.version, answer(0, ""))
+			q := testQuery(pkgid.Choco, r, &fakeProbe{t: t})
+			got, err := driver(t, pkgid.Choco).Installed(context.Background(), q, infos[pkgid.Choco], sources[pkgid.Choco])
+			if c.listRuns {
+				checkPresence(t, got, err, NotInstalled)
+				if len(r.calls) != 2 {
+					t.Fatalf("%d calls", len(r.calls))
+				}
+				return
+			}
+			checkPresence(t, got, err, PresenceUnknown)
+			if errors.Is(err, ErrManagerUnusable) != c.unusable {
+				t.Errorf("unusable = %v, want %v (%v)", errors.Is(err, ErrManagerUnusable), c.unusable, err)
+			}
+			if len(r.calls) != 1 {
+				t.Errorf("%d programs started; the list must not run", len(r.calls))
+			}
+		})
+	}
+	// Without file access nothing runs at all.
+	r := newRunner(t)
+	got, err := driver(t, pkgid.Choco).Installed(context.Background(), testQuery(pkgid.Choco, r, nil), infos[pkgid.Choco], sources[pkgid.Choco])
+	if got != PresenceUnknown || err == nil || len(r.calls) != 0 {
+		t.Errorf("no files: %s %v, %d calls", got, err, len(r.calls))
 	}
 }
 
@@ -407,7 +489,10 @@ func availRows() []availRow {
 		// pacman -Si
 		{"exact", pkgid.Pacman, "ripgrep", answer(0, "Repository      : extra\nName            : ripgrep\nVersion         : 14.1.0-1\n"), nil},
 		{"two repos", pkgid.Pacman, "ripgrep", answer(0, "Name : ripgrep\n\nName : ripgrep\n"), nil},
-		{"group name", pkgid.Pacman, "base-devel", answer(1, ""), ErrNotFound},
+		{"group name", pkgid.Pacman, "base-devel", answerErr(1, "", "error: package 'base-devel' was not found\n"), ErrNotFound},
+		{"exit 1 silent", pkgid.Pacman, "ripgrep", answer(1, ""), ErrUnknown},
+		{"exit 1 other error", pkgid.Pacman, "ripgrep", answerErr(1, "", "error: failed to init transaction (unable to lock database)\n"), ErrUnknown},
+		{"not found for another name", pkgid.Pacman, "ripgrep", answerErr(1, "", "error: package 'ripgrep-all' was not found\n"), ErrUnknown},
 		{"group members printed", pkgid.Pacman, "base-devel", answer(0, "Name : autoconf\nName : automake\n"), ErrUnknown},
 		{"provides-only match", pkgid.Pacman, "ripgrep", answer(0, "Name : ripgrep-git\nProvides : ripgrep\n"), ErrUnknown},
 		{"no name line", pkgid.Pacman, "ripgrep", answer(0, "Version : 1\n"), ErrUnknown},
@@ -457,7 +542,7 @@ func TestNotFoundHints(t *testing.T) {
 	for m, hint := range map[pkgid.Manager]string{pkgid.Apt: "--refresh", pkgid.Pacman: "pacman -Syu", pkgid.Dnf: "makecache"} {
 		empty := answer(0, "")
 		if m == pkgid.Pacman {
-			empty = answer(1, "")
+			empty = answerErr(1, "", "error: package 'ripgrep' was not found\n")
 		}
 		_, err := driver(t, m).Available(context.Background(), testQuery(m, newRunner(t, empty), nil), infos[m], sources[m])
 		if !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), hint) {

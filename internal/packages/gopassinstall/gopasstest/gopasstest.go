@@ -165,6 +165,22 @@ func Key(m pkgid.Manager, id string) string { return string(m) + ":" + id }
 
 func (r *Runner) has(m pkgid.Manager, id string) bool { return r.Installed[Key(m, id)] }
 
+// listing is the installed ids of m, one per line (the caller holds r.mu).
+func (r *Runner) listing(m pkgid.Manager) string {
+	var ids []string
+	for k, ok := range r.Installed {
+		if id, found := strings.CutPrefix(k, string(m)+":"); found && ok {
+			ids = append(ids, id)
+		}
+	}
+	sort.Strings(ids)
+	out := ""
+	for _, id := range ids {
+		out += id + "\n"
+	}
+	return out
+}
+
 // Queries are the read-only programs started so far (path and args).
 func (r *Runner) Queries() []string {
 	r.mu.Lock()
@@ -220,14 +236,12 @@ func (r *Runner) Query(ctx context.Context, s proc.Spec, limit time.Duration) (p
 	p := lower(s.Path)
 	switch {
 	case strings.HasSuffix(p, "/brew") && len(args) > 1 && args[0] == "list":
+		// brew list --formula|--cask -1: every installed name of that kind.
 		m := pkgid.Brew
 		if args[1] == "--cask" {
 			m = pkgid.BrewCask
 		}
-		if r.has(m, last) {
-			return res(0, last+" 1.0\n"), nil
-		}
-		return res(1, ""), nil
+		return res(0, r.listing(m)), nil
 	case strings.HasSuffix(p, "/nix") && strings.Contains(strings.Join(args, " "), "profile list"):
 		elems := map[string]any{}
 		for k := range r.Installed {
@@ -255,21 +269,25 @@ func (r *Runner) Query(ctx context.Context, s proc.Spec, limit time.Duration) (p
 		if r.has(pkgid.Apt, last) {
 			return res(0, "installed"), nil
 		}
+		if s.Stderr != nil {
+			fmt.Fprintf(s.Stderr, "dpkg-query: no packages found matching %s\n", last)
+		}
 		return res(1, ""), nil
 	case s.Path == manager.AptCachePath:
 		return res(0, last+"\n"), nil
 	case s.Path == manager.DnfPath && len(args) > 0 && args[0] == "repoquery":
 		return res(0, last+"\n"), nil
-	case s.Path == manager.PacmanPath && len(args) > 0 && args[0] == "-Q":
-		if r.has(pkgid.Pacman, last) {
-			return res(0, last+" 1.0\n"), nil
-		}
-		return res(1, ""), nil
+	case s.Path == manager.PacmanPath && len(args) == 1 && args[0] == "-Qq":
+		// Every installed name; a real system always has some, so an empty
+		// list would read as unknown.
+		return res(0, "filesystem\n"+r.listing(pkgid.Pacman)), nil
 	case s.Path == "/usr/bin/sudo" && len(args) > 2 && args[0] == "-n" && args[1] == "-l":
 		// Unattended: sudo would need a password (no NOPASSWD rule).
 		return res(1, ""), nil
 	case s.Path == manager.PacmanPath && len(args) > 0 && args[0] == "-Si":
 		return res(0, "Repository : extra\nName : "+last+"\n"), nil
+	case strings.HasSuffix(p, `\choco.exe`) && len(args) == 1 && args[0] == "--version":
+		return res(0, "2.2.2\n"), nil
 	case strings.HasSuffix(p, `\choco.exe`) && len(args) > 1 && args[0] == "list":
 		if r.has(pkgid.Choco, args[1]) {
 			return res(0, args[1]+"|1.0\n"), nil

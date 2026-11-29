@@ -69,19 +69,24 @@ func (f *fakeRunner) Query(ctx gocontext.Context, s proc.Spec, limit time.Durati
 		f.t.Errorf("query %s without arguments", s.Path)
 		return proc.Result{}, errors.New("unexpected query")
 	}
-	last := args[len(args)-1]
 	switch {
 	case strings.HasSuffix(s.Path, "/brew") && args[0] == "list":
-		if f.installed["brew:"+last] {
-			return res(0, last+" 1.0\n"), nil
+		// brew list --formula -1: every installed formula.
+		out := ""
+		for k, ok := range f.installed {
+			if id, isBrew := strings.CutPrefix(k, "brew:"); isBrew && ok {
+				out += id + "\n"
+			}
 		}
-		return res(1, ""), nil
+		return res(0, out), nil
 	case strings.HasSuffix(s.Path, `\winget.exe`) && args[0] == "list":
 		id := args[2]
 		if f.installed["winget:"+id] {
 			return res(0, "Name Id Version\nX "+id+" 1.0\n"), nil
 		}
 		return res(int(int32(-1978335212)), ""), nil
+	case s.Path == chocoExe && args[0] == "--version":
+		return res(0, "2.2.2\n"), nil
 	case s.Path == chocoExe && args[0] == "list":
 		id := args[1]
 		if f.installed["choco:"+id] {

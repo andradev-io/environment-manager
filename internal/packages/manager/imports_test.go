@@ -35,6 +35,7 @@ var queryImports = map[string]bool{
 	"context":       true,
 	"encoding/json": true,
 	"io/fs":         true,
+	"sync":          true, // the bounded stderr capture the runner writes into
 	"time":          true,
 	"github.com/andradev-io/environment-manager/internal/proc": true,
 }

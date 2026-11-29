@@ -41,13 +41,18 @@ func (d apt) queryCheck(q Query, info platform.ManagerInfo, s catalog.Source) *Q
 // "\n" is dpkg-query's own escape (documented), not a newline in the argv.
 const aptQueryFormat = `--showformat=${Package} ${db:Status-Status}\n`
 
+// dpkgNotFound is what dpkg-query prints on standard error, in the C locale,
+// when no package matches [to confirm in the container tests].
+func dpkgNotFound(id string) string { return "dpkg-query: no packages found matching " + id }
+
 // Installed: dpkg-query -W --showformat=... -- <id>.
 //
 //   - exit 0: every line must name exactly the id (one per architecture);
 //     all "installed" is Installed, all "not-installed" or "config-files" is
 //     NotInstalled, anything else (half-installed, unpacked, triggers, a mix)
 //     is unknown: a person should look at a package dpkg left half done;
-//   - exit 1 with no output: no package matches, NotInstalled;
+//   - exit 1 (documented: no package found) with nothing on standard output
+//     and only dpkgNotFound on standard error: NotInstalled;
 //   - anything else (exit 2 is a dpkg-query error) is unknown.
 func (d apt) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := d.queryCheck(q, info, s); e != nil {
@@ -60,10 +65,10 @@ func (d apt) Installed(ctx context.Context, q Query, info platform.ManagerInfo, 
 	switch res.ExitCode {
 	case 0:
 	case 1:
-		if blank(res.Stdout) {
+		if blank(res.Stdout) && onlyLines(res.Stderr, dpkgNotFound(s.ID)) {
 			return NotInstalled, nil
 		}
-		return PresenceUnknown, unknownf(pkgid.Apt, "dpkg-query exited 1 with output it does not print for a missing package")
+		return PresenceUnknown, unknownf(pkgid.Apt, "dpkg-query exited 1 without saying only that no package matches")
 	default:
 		return PresenceUnknown, unknownf(pkgid.Apt, "%s", exitName("dpkg-query", res.ExitCode))
 	}

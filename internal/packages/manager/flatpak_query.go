@@ -2,7 +2,6 @@ package manager
 
 import (
 	"context"
-	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog"
 	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
@@ -22,37 +21,37 @@ func (d flatpak) queryCheck(q Query, info platform.ManagerInfo, s catalog.Source
 	return nil
 }
 
-// Installed: flatpak info -- <id>, in every installation (no --user or
-// --system), C locale.
+// flatpakListHeader is the column title flatpak may print above the list
+// (C locale) [to confirm in the container tests; flatpak prints titles only
+// on a terminal, as far as known].
+const flatpakListHeader = "Application ID"
+
+// Installed: flatpak list --columns=application, the ids of everything
+// installed (apps and runtimes, every installation), one per line, C locale.
+// flatpak exits 1 for any error as for a missing ref, so no target is passed:
 //
-//   - exit 0: Installed only when a line reads exactly "ID: <id>"; else
-//     unknown;
-//   - exit 1 with no output: NotInstalled (flatpak prints its error on
-//     stderr);
-//   - anything else is unknown.
+//   - exit 0 and a clean listing holding the id exactly: Installed;
+//   - exit 0 and a clean listing without it (possibly empty): NotInstalled;
+//   - any other exit code, or a line that cannot be an id: unknown.
 func (d flatpak) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := d.queryCheck(q, info, s); e != nil {
 		return PresenceUnknown, e
 	}
-	res, e := q.run(ctx, pkgid.Flatpak, info.Path, []string{"info", "--", s.ID}, unixUserEnv(q.Env))
+	res, e := q.run(ctx, pkgid.Flatpak, info.Path, []string{"list", "--columns=application"}, unixUserEnv(q.Env))
 	if e != nil {
 		return PresenceUnknown, e
 	}
-	switch res.ExitCode {
-	case 0:
-		for _, l := range outputLines(res.Stdout, false) {
-			if key, value, ok := strings.Cut(l, ":"); ok && strings.TrimSpace(key) == "ID" && strings.TrimSpace(value) == s.ID {
-				return Installed, nil
-			}
-		}
-		return PresenceUnknown, unknownf(pkgid.Flatpak, "flatpak info exited 0 without the line ID: %s", s.ID)
-	case 1:
-		if blank(res.Stdout) {
-			return NotInstalled, nil
-		}
-		return PresenceUnknown, unknownf(pkgid.Flatpak, "flatpak info exited 1 with output")
+	if res.ExitCode != 0 {
+		return PresenceUnknown, unknownf(pkgid.Flatpak, "%s", exitName("flatpak list", res.ExitCode))
 	}
-	return PresenceUnknown, unknownf(pkgid.Flatpak, "%s", exitName("flatpak info", res.ExitCode))
+	ids, ok := nameListing(res.Stdout, flatpakListHeader)
+	if !ok {
+		return PresenceUnknown, unknownf(pkgid.Flatpak, "flatpak list printed something that is not a list of ids")
+	}
+	if inList(ids, s.ID) {
+		return Installed, nil
+	}
+	return NotInstalled, nil
 }
 
 func (flatpak) PreflightRequired() bool { return false }

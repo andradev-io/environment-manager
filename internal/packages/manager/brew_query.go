@@ -2,7 +2,6 @@ package manager
 
 import (
 	"context"
-	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog"
 	"github.com/andradev-io/environment-manager/internal/platform"
@@ -28,39 +27,34 @@ func (b brew) kindFlag() string {
 	return "--formula"
 }
 
-// Installed: brew list --formula|--cask --versions <id>, with the caller's
-// environment (C locale).
+// Installed: brew list --formula|--cask -1, the names of every installed
+// formula (or cask), one per line, with the caller's environment (C locale).
+// brew exits 1 for any error as for a missing name, so no target is passed
+// and nothing is read from an exit code alone:
 //
-//   - exit 0: exactly one line whose first word is the id (another name, such
-//     as the formula an alias points to, is unknown);
-//   - exit 1 with no output: NotInstalled;
-//   - anything else is unknown.
+//   - exit 0 and a clean listing holding the id exactly: Installed;
+//   - exit 0 and a clean listing without it (possibly empty: nothing
+//     installed): NotInstalled;
+//   - any other exit code, or a line that cannot be a name: unknown.
 func (b brew) Installed(ctx context.Context, q Query, info platform.ManagerInfo, s catalog.Source) (Presence, error) {
 	if e := b.queryCheck(q, info, s); e != nil {
 		return PresenceUnknown, e
 	}
-	res, e := q.run(ctx, b.Name(), info.Path, []string{"list", b.kindFlag(), "--versions", s.ID}, unixUserEnv(q.Env))
+	res, e := q.run(ctx, b.Name(), info.Path, []string{"list", b.kindFlag(), "-1"}, unixUserEnv(q.Env))
 	if e != nil {
 		return PresenceUnknown, e
 	}
-	switch res.ExitCode {
-	case 0:
-		lines := outputLines(res.Stdout, false)
-		if len(lines) != 1 {
-			return PresenceUnknown, unknownf(b.Name(), "brew list printed %d lines, not one", len(lines))
-		}
-		fields := strings.Fields(lines[0])
-		if len(fields) < 2 || fields[0] != s.ID {
-			return PresenceUnknown, unknownf(b.Name(), "brew list answered for another name than %s", quote(s.ID))
-		}
-		return Installed, nil
-	case 1:
-		if blank(res.Stdout) {
-			return NotInstalled, nil
-		}
-		return PresenceUnknown, unknownf(b.Name(), "brew list exited 1 with output")
+	if res.ExitCode != 0 {
+		return PresenceUnknown, unknownf(b.Name(), "%s", exitName("brew list", res.ExitCode))
 	}
-	return PresenceUnknown, unknownf(b.Name(), "%s", exitName("brew list", res.ExitCode))
+	names, ok := nameListing(res.Stdout)
+	if !ok {
+		return PresenceUnknown, unknownf(b.Name(), "brew list printed something that is not a list of names")
+	}
+	if inList(names, s.ID) {
+		return Installed, nil
+	}
+	return NotInstalled, nil
 }
 
 func (brew) PreflightRequired() bool { return false }
