@@ -14,6 +14,7 @@ import (
 	"github.com/andradev-io/environment-manager/commands/envmgr/hosts"
 	"github.com/andradev-io/environment-manager/commands/envmgr/join"
 	"github.com/andradev-io/environment-manager/commands/envmgr/list"
+	packagescmd "github.com/andradev-io/environment-manager/commands/envmgr/packages"
 	"github.com/andradev-io/environment-manager/commands/envmgr/parent"
 	"github.com/andradev-io/environment-manager/commands/envmgr/profile"
 	"github.com/andradev-io/environment-manager/commands/envmgr/run"
@@ -109,6 +110,7 @@ func (c *commandDefinition) defineSubCommands() {
 	hook.CreateCommand(c.context, c.cmd)
 	tray.CreateCommand(c.context, c.cmd)
 	setupcmd.CreateCommand(c.context, c.cmd)
+	packagescmd.CreateCommand(c.context, c.cmd)
 }
 
 func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) {
