@@ -13,8 +13,10 @@
 package tui
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
@@ -76,7 +78,25 @@ type Options struct {
 	// Secrets reads secret references on activation, never prompting (nil:
 	// gopass).
 	Secrets secrets.Provider
+	// Tick schedules a redraw message (tea.Tick in production). It drives the
+	// elapsed time shown while an activation runs; nil: no ticks (tests, where
+	// commands run synchronously).
+	Tick func(time.Duration, func(time.Time) tea.Msg) tea.Cmd
+	// KeyLookup finds the config-server API key of a profile's source; nil
+	// means the resolver's default. It gets the activation's context, which is
+	// cancelled by esc, ctrl+c and Shutdown. See KeyLookup.
+	KeyLookup KeyLookup
 }
+
+// KeyLookup finds the API key for app/env on a config server (key, where it
+// came from, error). It must return soon after ctx ends; the TUI cancels ctx
+// when the user cancels an activation or quits.
+//
+// This is the seam for internal/configsrc.FindKeyContext (phase 2, work
+// package B): the same signature. Until B, the resolver's default lookup
+// (configsrc.FindKey) takes no context, so a hung OS key store can only be
+// abandoned, not stopped; see resolverFor.
+type KeyLookup func(ctx context.Context, server, app, env string) (key, from string, err error)
 
 // env is what every screen shares.
 type env struct {
@@ -89,6 +109,9 @@ type env struct {
 	command     string
 	hostsFile   string
 	secrets     secrets.Provider
+	tick        func(time.Duration, func(time.Time) tea.Msg) tea.Cmd
+	keyLookup   KeyLookup
+	jobs        *jobs
 	activeName  string
 	activeState shell.State
 }
@@ -117,6 +140,9 @@ func New(o Options) *App {
 		command:   o.Command,
 		hostsFile: o.HostsFile,
 		secrets:   o.Secrets,
+		tick:      o.Tick,
+		keyLookup: o.KeyLookup,
+		jobs:      newJobs(),
 	}
 	if e.hostsFile == "" {
 		e.hostsFile, _ = hosts.ResolvePath("")
@@ -147,6 +173,13 @@ func New(o Options) *App {
 // Result returns the outcome once the program has ended.
 func (a *App) Result() Result { return a.result }
 
+// Shutdown cancels every running operation (secret reads, config-server
+// fetches, key lookups) and waits up to timeout until each has returned, so
+// no gopass started by the TUI outlives it. Call it after the program ended,
+// on every exit path (quit, error, cancelled context, signal); it is safe to
+// call more than once. The error says that some did not stop in time.
+func (a *App) Shutdown(timeout time.Duration) error { return a.env.jobs.shutdown(timeout) }
+
 // Init implements tea.Model.
 func (a *App) Init() tea.Cmd { return nil }
 
@@ -157,6 +190,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.width, a.height = msg.Width, msg.Height
 		return a, nil
 	case ExitMsg:
+		a.env.jobs.cancelAll() // only stale (cancelled) work can still run
 		a.result = msg.Result
 		a.done = true
 		return a, tea.Quit
@@ -193,8 +227,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return a, cmd
 }
 
-// quit ends the program without output.
+// quit ends the program without output. Running work is cancelled at once;
+// Shutdown waits for it.
 func (a *App) quit() (tea.Model, tea.Cmd) {
+	a.env.jobs.cancelAll()
 	a.result = Result{}
 	a.done = true
 	return a, tea.Quit

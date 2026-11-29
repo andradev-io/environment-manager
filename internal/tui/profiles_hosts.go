@@ -246,7 +246,7 @@ func (s *profilesScreen) updateScope(km tea.KeyMsg) tea.Cmd {
 		return s.activateEnv()
 	case "h":
 		s.mode = modeNormal
-		s.applyHosts()
+		s.applyHosts(s.selected())
 		return nil
 	case "b":
 		s.mode = modeNormal
@@ -258,11 +258,10 @@ func (s *profilesScreen) updateScope(km tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
-// applyHosts writes the selected profile's hosts to the hosts file (this
+// applyHosts writes the hosts of profile name to the hosts file (this
 // process does it; no shell code). A failure (typically: not elevated) is
 // shown in the status line and the TUI stays open.
-func (s *profilesScreen) applyHosts() bool {
-	name := s.selected()
+func (s *profilesScreen) applyHosts(name string) bool {
 	ch, err := hostsapply.Apply(s.env.store, s.env.hostsFile, name, false)
 	if err != nil {
 		s.setStatus(fmt.Sprintf("hosts of %q not applied: %v", name, err), true)
@@ -278,36 +277,30 @@ func (s *profilesScreen) applyHosts() bool {
 }
 
 // activateBoth applies the hosts, then ends with the environment code. The
-// code is resolved and rendered first and nothing is printed when the hosts
-// part fails, so the shell is never left half applied. When stdout is a
-// terminal no secret is read: the environment needs the command anyway.
+// environment is resolved (secrets read, asynchronously when needed) and
+// rendered first, and nothing is printed when the hosts part fails, so the
+// shell is never left half applied; a cancelled read writes no hosts. When
+// stdout is a terminal no secret is read: the environment needs the command
+// anyway.
 func (s *profilesScreen) activateBoth() tea.Cmd {
 	name := s.selected()
 	p, ok := s.loadForActivation(name)
 	if !ok {
 		return nil
 	}
-	resolved, code := profile.Profile{}, ""
-	if !s.env.stdoutTTY {
-		if resolved, code, ok = s.resolvedCode(p); !ok {
+	if s.env.stdoutTTY {
+		if !s.applyHosts(name) {
 			return nil
 		}
-	}
-	if !s.applyHosts() {
-		return nil
-	}
-	hostsMsg := s.status
-	if s.env.stdoutTTY {
+		hostsMsg := s.status
 		s.showNotice("Activate "+name, s.useCommand(name))
 		s.setStatus(hostsMsg+"; the environment still needs the command below", false)
 		return nil
 	}
-	return exitCmd(Result{
-		Action:  ActionActivate,
-		Profile: name,
-		Code:    code,
-		Message: fmt.Sprintf("envmgr: activated profile %q (%d variables); %s", name, len(resolved.Vars), hostsMsg),
-	})
+	if needsResolve(p) {
+		return s.startActivation(p, true)
+	}
+	return s.finish(name, p, true, "")
 }
 
 // hostsLines renders the Hosts section rows.

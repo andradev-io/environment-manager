@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"sort"
@@ -27,8 +26,9 @@ const (
 	modeEditValue
 	modeConfirmDelete
 	modeNotice
-	modeEditHost // hosts entry form (ip, names, comment)
-	modeScope    // activate dialog: environment / hosts / both
+	modeEditHost   // hosts entry form (ip, names, comment)
+	modeScope      // activate dialog: environment / hosts / both
+	modeActivating // reading secrets / config-server variables (async, esc cancels)
 )
 
 type pane int
@@ -80,6 +80,8 @@ type profilesScreen struct {
 	hostOrig    string // IP of the entry being edited ("" = new entry)
 
 	notice notice
+
+	act *activation // the running activation (modeActivating), else nil
 
 	status    string
 	statusErr bool
@@ -226,11 +228,19 @@ func (s *profilesScreen) loadSelected() {
 
 // Update implements Screen.
 func (s *profilesScreen) Update(msg tea.Msg) (Screen, tea.Cmd) {
+	switch msg := msg.(type) {
+	case activationDoneMsg:
+		return s, s.finishActivation(msg)
+	case activationTickMsg:
+		return s, s.updateActivationTick(msg)
+	}
 	km, ok := msg.(tea.KeyMsg)
 	if !ok {
 		return s, s.updateInputs(msg)
 	}
 	switch s.mode {
+	case modeActivating:
+		return s, s.updateActivating(km)
 	case modeFilter:
 		return s, s.updateFilter(km)
 	case modeNewProfile:
@@ -639,7 +649,9 @@ func (s *profilesScreen) activate() tea.Cmd {
 	return s.activateEnv()
 }
 
-// activateEnv ends the program with the environment activation code.
+// activateEnv ends the program with the environment activation code. A
+// profile with secret references or a config-server source is resolved
+// asynchronously first (startActivation); others are rendered at once.
 func (s *profilesScreen) activateEnv() tea.Cmd {
 	name := s.selected()
 	if name == "" {
@@ -655,16 +667,10 @@ func (s *profilesScreen) activateEnv() tea.Cmd {
 		s.showNotice("Activate "+name, s.useCommand(name))
 		return nil
 	}
-	resolved, code, ok := s.resolvedCode(p)
-	if !ok {
-		return nil
+	if needsResolve(p) {
+		return s.startActivation(p, false)
 	}
-	return exitCmd(Result{
-		Action:  ActionActivate,
-		Profile: name,
-		Code:    code,
-		Message: fmt.Sprintf("envmgr: activated profile %q (%d variables)", name, len(resolved.Vars)),
-	})
+	return s.finish(name, p, false, "")
 }
 
 func (s *profilesScreen) useCommand(name string) string {
@@ -686,39 +692,23 @@ func (s *profilesScreen) loadForActivation(name string) (profile.Profile, bool) 
 	return p, true
 }
 
-// resolvedCode resolves p and renders its activation code. Secrets are read
-// without prompting: the TUI owns the terminal, and a pinentry-curses prompt
-// would fight it. The resolved profile is never kept on the screen: only its
-// variable count is shown. On failure it shows why and returns false.
-func (s *profilesScreen) resolvedCode(p profile.Profile) (profile.Profile, string, bool) {
-	r := resolve.ForStore(s.env.store, nil)
-	r.Secrets = s.env.secrets
-	resolved, err := r.Resolve(context.Background(), p)
-	var secretsErr *resolve.SecretsError
-	switch {
-	case errors.As(err, &secretsErr):
-		s.showSecretsError(p.Name, secretsErr)
-		return profile.Profile{}, "", false
-	case err != nil:
-		s.setStatus(err.Error(), true)
-		return profile.Profile{}, "", false
-	}
-	code, err := shell.Use(s.env.kind, s.env.lookup, resolved)
-	if err != nil {
-		s.setStatus(fmt.Sprintf("profile %q: %v", p.Name, err), true)
-		return profile.Profile{}, "", false
-	}
-	return resolved, code, true
-}
-
 // showSecretsError offers the use command only when a read where gopass may
 // prompt could succeed; otherwise the reference or the secret needs fixing.
-func (s *profilesScreen) showSecretsError(name string, err *resolve.SecretsError) {
+// warnings are the resolver's notices (stale cache, skipped keys), shown
+// under the error.
+func (s *profilesScreen) showSecretsError(name string, err *resolve.SecretsError, warnings string) {
 	if secrets.PromptMayHelp(err.Err) {
 		s.showActivationError(name, err, "To let gopass ask for a passphrase, run this in your shell:", WrapCommand(s.env.kind, s.useCommand(name)))
-		return
+		s.notice.lines = append(s.notice.lines, "", "To check the references (gopass may ask):", "  "+s.env.command+" secrets check "+name+" --decrypt")
+	} else {
+		s.showActivationError(name, err, "Fix the cause above, then activate again. To list the references:", s.env.command+" profile show "+name)
 	}
-	s.showActivationError(name, err, "Fix the cause above, then activate again. To list the references:", s.env.command+" profile show "+name)
+	if w := strings.TrimRight(warnings, "\n"); w != "" {
+		s.notice.lines = append(s.notice.lines, "")
+		for _, l := range strings.Split(w, "\n") {
+			s.notice.lines = append(s.notice.lines, printable(l))
+		}
+	}
 }
 
 // showActivationError explains in a box (the error may be long) why name was
@@ -818,6 +808,8 @@ func (s *profilesScreen) ShortHelp() []Hint {
 		return []Hint{{"enter", "next/save"}, {"tab", "switch field"}, {"esc", "cancel"}}
 	case modeScope:
 		return []Hint{{"e", "environment"}, {"h", "hosts"}, {"b", "both"}, {"esc", "cancel"}}
+	case modeActivating:
+		return []Hint{{"esc", "cancel"}, {"ctrl+c", "quit"}}
 	}
 	reveal := "reveal"
 	if s.reveal {
@@ -895,6 +887,8 @@ func (s *profilesScreen) View(w, h int) string {
 		}
 	case modeNotice:
 		return s.noticeView(w, h)
+	case modeActivating:
+		return s.activatingView(w, h)
 	}
 	for i := range bottom {
 		bottom[i] = fit(bottom[i], w)
