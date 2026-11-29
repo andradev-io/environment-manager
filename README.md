@@ -66,16 +66,16 @@ go install github.com/andradev-io/environment-manager@latest   # binary is named
 
 ### Set up a machine
 
-`envmgr setup` checks the machine, clones or registers your dotfiles repository, sets up a gopass store when there is none (gopass's own `setup` or `clone`, on your terminal), links its files, creates profiles (a variable, a config-server source with its API key typed at a hidden prompt, or a gopass reference) and adds the shell hook. It shows each change and asks before making it, and leaves alone what is already done, so it is safe to run again.
+`envmgr setup` checks the machine, clones or registers your dotfiles repository, installs the groups of your package file (see Packages below), offers to install gopass when it is missing, sets up a gopass store when there is none (gopass's own `setup` or `clone`, on your terminal), links its files, creates profiles (a variable, a config-server source with its API key typed at a hidden prompt, or a gopass reference) and adds the shell hook. It shows each change and asks before making it, and leaves alone what is already done, so it is safe to run again.
 
 ```bash
 envmgr setup --plan          # what it would do (on stdout); changes nothing
 envmgr setup                 # guided
-envmgr setup --step hook     # one step: check, dotfiles, secrets, link, profiles, hook
+envmgr setup --step hook     # one step: check, dotfiles, packages, secrets, link, profiles, hook
 envmgr setup --yes --dotfiles git@github.com:you/dotfiles.git --link --hook bash   # unattended
 ```
 
-`--yes` does only what the flags ask for: `--link` links only missing entries inside your home and backs nothing up; it sets up no store, creates no profile, stores no key and decrypts nothing (an API key never comes from a flag). Exit codes: 0 done, 1 a step failed, 2 refused (bad flags, no terminal, `sudo`, another setup running), 3 something needs you (listed), 130 interrupted. On a fresh machine a bare `envmgr` offers the wizard once. See [`.claude/docs/setup.md`](.claude/docs/setup.md).
+`--yes` does only what the flags ask for: `--link` links only missing entries inside your home and backs nothing up; `--groups` names the package groups to install; it installs no gopass, sets up no store, creates no profile, stores no key and decrypts nothing (an API key never comes from a flag). Exit codes: 0 done, 1 a step failed, 2 refused (bad flags, no terminal, `sudo`, another setup running), 3 something needs you (listed), 130 interrupted. On a fresh machine a bare `envmgr` offers the wizard once. See [`.claude/docs/setup.md`](.claude/docs/setup.md).
 
 ### Profiles
 
@@ -107,7 +107,7 @@ eval "$(envmgr use dev)"      # exports the server's values (local `envmgr set` 
 
 The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
 
-A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17.0 or newer, installed and set up by you). envmgr stores only the reference and reads the secret when you activate:
+A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17.0 or newer, installed and set up by you; on this branch `envmgr secrets install` can install it, see Packages below). envmgr stores only the reference and reads the secret when you activate:
 
 ```bash
 envmgr secrets ref dev API_KEY work/api/dev          # --field name reads one field
@@ -183,25 +183,28 @@ envmgr dotfiles unlink                                   # removes only what env
 
 A file already at a destination is moved to `<dest>.envmgr-bak-<timestamp>`, never deleted. On Windows symlinks need Developer Mode or an elevated shell; without them use `link --copy`. See [`.claude/docs/dotfiles.md`](.claude/docs/dotfiles.md).
 
-### Packages (plan only, not released)
+### Packages (not released, untested against real package managers)
 
-On this branch only, not in a release yet. List the packages you want in `.envmgr.packages.yaml` (in your dotfiles repository or the envmgr home) and envmgr shows how this machine would install each one with its own package manager. **envmgr does not install anything yet**: these commands read files and report, and never run a package manager.
+On this branch only, not in a release yet. List the packages you want in `.envmgr.packages.yaml` (in your dotfiles repository or the envmgr home); envmgr installs them with this machine's own package managers.
 
 ```bash
-envmgr packages plan                      # every group of your package file
-envmgr packages plan --group base         # one group
+envmgr packages plan --group base         # how this machine would install a group (reads files only)
 envmgr packages plan git ripgrep          # catalog names, no file needed
-envmgr packages plan --target linux/amd64:ubuntu:26.04   # simulate another machine
 envmgr packages search ripgrep            # look a name up in the built-in catalog
 envmgr packages check                     # validate the file (--public: rules for sharing it)
 envmgr packages adopt                     # make a copied setup your own (shows it, then asks)
+envmgr packages install --plan --group base   # ask the managers, show the plan and its id; runs nothing
+envmgr packages install --group base      # show every command, ask, then run them one at a time
+envmgr secrets install                    # install gopass (and git; GnuPG is shown for you to install)
 ```
 
-"present" means only that one of the package's programs was found on `PATH`. Exit codes: 0 done, 1 an invalid file or catalog, an unknown group or package name, 2 bad flags or arguments (or `adopt` without a terminal). See [`.claude/docs/packages.md`](.claude/docs/packages.md).
+`install` shows every command first (those that run with `sudo` first) and runs only after you type `y`; sudo asks for your password itself and envmgr runs `sudo -k` afterwards. It never removes or upgrades anything, and leaves alone what is already installed. `--yes` runs unattended, but never for someone else's package file or a `--catalog`, and for the file in your dotfiles repository only for entries you confirmed once on this machine. Exit codes: 0 done, 1 something failed, 2 refused before anything ran, 3 something needs you, 130 interrupted. The setup wizard has a Packages step (`envmgr setup --step packages --groups base`), and the TUI's Secrets tab installs gopass with `i`.
+
+**Known limits.** No real package manager has been run by this code yet: every test uses fakes, and the container and CI install checks are written but have never run. A release build installs nothing with apt, dnf or pacman (their exact-name checks are unproven, so those entries are shown for you to run). gopass is never installed with apt on Debian or Ubuntu, and envmgr does not install GnuPG. With choco in an administrator terminal, Windows PowerShell may load modules from your Documents folder as administrator; envmgr only warns. Windows and macOS installs are untested. See [`.claude/docs/packages.md`](.claude/docs/packages.md).
 
 ### Terminal UI
 
-`envmgr tui` (or just `envmgr` in a terminal) opens an interactive screen to browse, edit and activate profiles, add gopass references (`s`), and check them in the Secrets tab. To activate from it, run it through your shell as shown in [`.claude/docs/tui.md`](.claude/docs/tui.md).
+`envmgr tui` (or just `envmgr` in a terminal) opens an interactive screen to browse, edit and activate profiles, add gopass references (`s`), and check them in the Secrets tab (where `i` installs gopass when it is missing). To activate from it, run it through your shell as shown in [`.claude/docs/tui.md`](.claude/docs/tui.md).
 
 ## Updating
 

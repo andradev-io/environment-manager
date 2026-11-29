@@ -1,6 +1,8 @@
-# Packages (plan, search, check, adopt; nothing is installed)
+# Packages (plan, search, check, adopt, install)
 
-Groundwork for installing packages with the machine's own package managers (phase 4 plan, `.claude/plans/phase-4-package-plan.md`; install is phase 5, not built). The `envmgr packages` commands (`plan`, `search`, `check`, `adopt`, and the hidden `catalog validate|build`) only read files and report; see "Commands" below. **Nothing ever runs a package manager**: the code only decides which manager would run and builds its command line for display. There is no wizard step (`--step packages` is refused, `setup.md`). Built on the branch, not released.
+Installing packages with the machine's own package managers. Phase 4 (`.claude/plans/phase-4-package-plan.md`) built the formats, the catalog, detection, the planner and the report-only commands (`plan`, `search`, `check`, `adopt`, hidden `catalog validate|build`). Phase 5 (`.claude/plans/phase-5-package-install.md`) added `envmgr packages install`, the install engine, read-only manager queries, the process runner `internal/proc`, the setup wizard's Packages step (`setup.md`), `envmgr secrets install` and the Secrets tab's `i` key (`secrets.md`, `tui.md`). Built on the branch `feature/phases-2-5`, not released: the first release, `v1.0.0-beta.1`, predates all of it. How to install step by step and how to run the safety-sensitive tests: `.claude/instructions/packages.md`.
+
+**Read "Known limits (phase 5)" before relying on any of it.** In short: no real package manager has ever been run by this code (every test uses fakes), the container and CI install checks are written but have never run, and a release build installs nothing with apt, dnf or pacman (their exact-name preflights are unproven, so those entries are shown as manual).
 
 YAML is read with `go.yaml.in/yaml/v3` v3.0.6 (the owner approved the dependency), and only through `internal/packages/catalog/strictyaml`: no other package imports the library (import tests enforce it for `strictyaml` and `catalog`).
 
@@ -17,7 +19,12 @@ YAML is read with `go.yaml.in/yaml/v3` v3.0.6 (the owner approved the dependency
 | `internal/platform` (`managers*.go`) | `DetectManagers(machine, env, probe)`: which managers this machine has and why one is not usable, with the official install URL when installing it is the fix. Reads files only, through a `Probe` (`OSProbe` for the real machine; tests describe any OS from any OS) |
 | `internal/execpath` | Executable lookup and `NAME=value` helpers, moved out of `internal/secrets/environ.go`; used by gopass lookup and by `DetectManagers` |
 | `internal/packages` | The service the commands call (`service.go`: `Request`, `Service`, `Result`, `PlanDetailed`, `Plan`, `Catalog`; `check.go`: `CheckRequest`, `CheckReport`, `Check`, `Suggest`; `adopt.go`: `PrepareAdopt`, `Adoption.Commit`, `ErrChanged`), binary presence (`presence.go`), `--target` parsing and simulated managers (`target.go`), the envmgr home from the cleaned environment (`home.go`, `EnvmgrHome`), the dotfiles state and the repository-file decision (`repo.go`), `ReadArgFile` for `--catalog`/`--retired` (`readfile.go`), `Safe` and OS error text (`text.go`). Writes nothing except `Adoption.Commit` |
-| `commands/envmgr/packages` | The `envmgr packages` commands (below) |
+| `commands/envmgr/packages` | The `envmgr packages` commands (below). `install` lives in its own package, `commands/envmgr/packages/installcmd`, so the report-only commands cannot reach the engine (a test checks no other file there imports it) |
+| `internal/proc` | The process runner (phase 5): `Runner` with `Query` (read-only questions) and `Attach` (installers), `Spec`, `Result`, the process tree (`NewTree`, `Track`, `Kill`, `Release`) moved out of `internal/secrets` (below) |
+| `internal/packages/manager` (`*_query.go`, `preflight*.go`) | Per driver: the presence query (`Installed`), the exact-name preflight (`Available`, `PreflightRequired`, `PreflightProven`) and the exit-code verdicts (`Classify`) |
+| `internal/packages/install` | The install engine: `Host.Prepare` (queries only, the lock), `Prepared` (`ID`, `Steps`, `Items`, `WritePreview`, `PrintLines`, `AdminRefused`, `RecordApproval`, `Run`, `Close`), `Report`, remembered groups (`groups.go`), approvals (`approvals.go`), the lock (`lock*.go`), choco's environment (`chocoenv.go`), the argv guard (`guard.go`), state files (`statefile.go`), the catalog CI build constant (`catalogci*.go`) |
+| `internal/packages/gopassinstall` | The gopass install shared by `secrets install`, the Secrets tab (`NewInstaller`) and the wizard (`secrets.md`) |
+| `internal/platform` (`trust.go`, `wsl.go`, `winlinks.go`, `security_*.go`) | `CheckChoco` (choco's folder ownership and access lists), `CheckDrive` (remote drives refused), `WSLLinkCheck`, `WindowsLinkCheck` (links judged before they are followed) |
 | `internal/platform` (`platform.go`) | `DetectSystem(ctx, env)`: `Detect` without the shell scan, reading variables only from `env` |
 | `internal/prompt` (`discard.go`) | `Reader.DiscardTypedAhead`: throws away what was typed before a question (bytes the reader kept, the tty queue or Windows console input buffer); `ErrStaleInput` when that fails or an earlier read is still waiting. Used by `adopt` |
 
@@ -25,7 +32,7 @@ Tests: table and fuzz tests for `pkgid`, `strictyaml`, the index reader, `ParseS
 
 ## Commands (`envmgr packages`)
 
-Reports go to stdout; warnings (`warning: ...`), the adopt review and its question go to stderr. No command prints shell code. Exit codes for every subcommand: **0** done, **1** an invalid file or catalog, an unknown group or package name, problems found, **2** refused before doing anything (bad flags or arguments, an empty value such as `--file ""`, adopt without a terminal). Every flag error of a `packages` command exits 2 (`SetFlagErrorFunc`); required flags are checked by hand for the same reason. Every error text passes `prompt.Printable` or `Safe`. Ctrl-C ends the process the usual way (no signal handling of its own). A bare `envmgr packages` prints help.
+Reports go to stdout; warnings (`warning: ...`), the adopt review and its question go to stderr. No command prints shell code. Exit codes for every subcommand: **0** done, **1** an invalid file or catalog, an unknown group or package name, problems found, **2** refused before doing anything (bad flags or arguments, an empty value such as `--file ""`, adopt without a terminal). `install` adds **3** and **130** ("Install" below). Every flag error of a `packages` command exits 2 (`SetFlagErrorFunc`); required flags are checked by hand for the same reason. Every error text passes `prompt.Printable` or `Safe`. Except `install`, which owns Ctrl-C for its whole run, Ctrl-C ends the process the usual way. A bare `envmgr packages` prints help.
 
 | Command | What it does |
 |---|---|
@@ -33,6 +40,7 @@ Reports go to stdout; warnings (`warning: ...`), the adopt review and its questi
 | `search <text>` | Searches the **built-in** catalog only (no `--catalog`) by name, binary or description, ignoring case; one line per hit with the managers it has sources for (`manual` when only manual notes). Exit 0 also when nothing matches; 2 for text over 200 characters or not valid UTF-8. |
 | `check [--file f] [--public] [--catalog index.json]` | Validates the package file. Without `--public` it is read as `Private` (an `origin` line still lowers it) and names neither in the catalog nor mapped by the file are listed as unknown. With `--public`: `CheckPublishable`'s reasons plus one problem per mapping, `binaries` list and non-catalog name. Exit 1 when anything is listed, or when there is no file (with the starter example). |
 | `adopt [--file f]` | Removes the `origin` line after a person read the file and said yes (below). |
+| `install [name...] [--group g]... [--all] [--file f] [--via m] ...` | Asks the managers read-only questions, shows every command, asks, then runs exactly those commands ("Install" below). |
 | `catalog validate <dir> [--retired file]` (hidden) | `catalog.Validate` on a folder; prints `<dir>: valid (N packages).` |
 | `catalog build <dir> -o index.json --id <id> --revision <n> --generated <RFC 3339> [--commit <sha>] [--retired file]` (hidden) | `catalog.Build`, written atomically (temporary file in the same folder, mode 0644, renamed). Reads no clock and no git. `-o`, `--id`, `--revision`, `--generated` are required (exit 2 without them); `--id` must be a valid name, `--revision` 1 or more, `--commit` 7-64 lower-case hex. |
 
@@ -42,7 +50,7 @@ Reports go to stdout; warnings (`warning: ...`), the adopt review and its questi
 - Names only, no file found: the catalog alone. Names only, but a file is found that cannot be used: an error (the file might map the names to other ids).
 - `--target` simulates a machine (`ParseTarget`): OS `linux`, `darwin` or `windows`; arch `amd64`, `arm64`, `386`, `arm`, `riscv64`; distro and version for linux only (lower-case os-release values, 1-32 characters; known distros get their usual `ID_LIKE`). Nothing is detected or present. `--managers` (only with `--target`, else exit 2) lists its managers; default the distro's native manager on linux (an unknown distro needs `--managers`), brew and brew-cask on darwin, winget on windows. A manager the OS cannot have, a reserved one, or another family's native manager is refused (exit 2).
 - The header gets the service's notes (an ignored default file, why the file counts as a dotfiles repository file).
-- "present" means a binary was found on `PATH`; no package manager is asked.
+- "present" means a binary was found on `PATH`; `plan` asks no package manager (`install --plan` does).
 
 `adopt`:
 
@@ -55,6 +63,214 @@ Reports go to stdout; warnings (`warning: ...`), the adopt review and its questi
 
 `catalog build -o` refuses (exit 2, before anything is written): a folder; a path that is or lies inside the catalog folder or is the retired list, judged on the given and resolved paths (links and junctions followed, case ignored on Windows and macOS); an existing file that is the retired list or one of the catalog's source files under another name (`os.SameFile`, so hard links count here). A missing catalog folder is exit 1. A `--retired` (and `--catalog` for `plan`/`check`) file is read with `ReadArgFile`: a regular file after following links, type checked before and after opening (Unix `O_NONBLOCK`), identity unchanged, at most 256 KiB (retired) or the index limit (8 MiB).
 
+## Install (`envmgr packages install`, phase 5)
+
+```
+envmgr packages install [name...] [--group g]... [--all] [--file f] [--via manager]
+    [--plan | --print] [--yes] [--ask] [--accept-agreements] [--accept-repo-keys]
+    [--allow-elevated] [--refresh] [--expect-plan id] [--no-save] [--catalog index.json] [--json]
+```
+
+What a run does: select, refuse what the review rules refuse (from the plan alone, before any manager is asked anything), let the engine ask the managers read-only questions (`Host.Prepare`), print the preview on stderr (elevated commands first), ask `Continue?` (default no), record the approval when the file is a repository file, then run exactly the steps that were shown (`Prepared.Run`), one at a time, and print the summary (`installed N, present N, failed N, needs you N`, then one line per entry with its reason and `Retry: ...`). Nothing is ever removed or upgraded.
+
+### Flags
+
+| Flag | Meaning |
+|---|---|
+| names, `--group g` (repeatable), `--all` | The selection. `--all` does not go with names or `--group` (exit 2). Without any of them: the remembered groups (below); none: the file's groups are listed, exit 2 |
+| `--file f` | A package file the person typed: read as `Private` with origin `path` (an `origin` line still lowers it) |
+| `--via m` | With names only (with `--group`, `--all` or no names: exit 2; an unknown manager: exit 2). Only that manager, no fallback (`Request.Via`). Skipping what is already installed still applies, also by another manager, so `present` means that source was not exercised |
+| `--plan` | Show the plan after the managers' read-only answers and its id (`Plan id: ...`), on stdout; run nothing; no lock taken. Exit 1 when a name is unknown, else 0 |
+| `--print` | The command lines (with `sudo`, quoted for the shell) on stdout, the preview on stderr, and a note that they have no error handling; run nothing. Not with `--plan` or `--json` (exit 2) |
+| `--yes` | No question: managers get their non-interactive flags, stdin is the null device, `sudo -n`. Not with `--ask` (exit 2) |
+| `--ask` | Leave the managers' own questions to the person (no yes flags) |
+| `--accept-agreements` | winget's agreement flags, choco `-y`. Without it, under `--yes`, choco entries are not run (needs you) and winget fails into needs you |
+| `--accept-repo-keys` | dnf `-y`, pacman `--noconfirm` (they may also accept a signing key of a repository already configured). Without it, under `--yes`, dnf and pacman entries are not run (needs you) |
+| `--allow-elevated` | In an elevated Windows terminal, also run winget, scoop and other programs found through `PATH` or in a user-writable folder, as administrator (below) |
+| `--refresh` | apt only: a listed, elevated `apt-get update` runs first. A failure is a warning (the exact-name check before each install decides). Without an apt install planned it does nothing and a note says so |
+| `--expect-plan id` | Run only if the new plan's id equals `id` (from `install --plan` with the same flags). It replaces envmgr's question only, so **without `--yes` it still needs a terminal** (sudo and the managers may ask). A different id: exit 2 and the new plan is shown (stderr, or as JSON with `--json`). Not with `--plan` or `--print` |
+| `--no-save` | Do not remember the `--group` selection |
+| `--catalog index.json` | Use this catalog index instead of the built-in one. Always needs a person (below) |
+| `--json` | stdout carries one JSON document (below); installers then write to stderr |
+
+No terminal on stdin and stderr, without `--yes`, `--plan` or `--print`: exit 2 at once, nothing read. The question is read with `internal/prompt` after `DiscardTypedAhead`; it never reads ahead, so nothing typed for sudo or a manager is swallowed. `q` and end of input are no.
+
+The plan id (`Prepared.ID`) is a sha256 over every step in order (entry name, `Action.Canonical()`, argv), including `sudo -v`, `apt-get update`, `sudo -k` and the sudo prefix. It is not `Plan.ID` (which `packages plan --json` shows). It is computed before approvals are applied.
+
+### Review rules
+
+A plan **needs review** (`Plan.NeedsReview`) when it reads someone else's file (`ThirdParty`: the effective policy is `Public`, for example a file with an `origin` line) or a `--catalog` index (`LocalCatalog`). A run is **reviewed** only when a person answered envmgr's question on a terminal; `--yes`, `--expect-plan` and the unattended wizard are unreviewed.
+
+| For a plan that needs review | Behaviour |
+|---|---|
+| `--yes` | Refused, exit 2 (the command checks first; the engine also decides every entry "needs you" and runs no query) |
+| `--expect-plan` | Refused, exit 2 |
+| remembered groups | Neither used nor written: without names, `--group` or `--all` the groups are listed, exit 2 |
+| approvals | None recorded |
+| `--plan`, `--print`, `--ask`, `--json`, `--accept-agreements` | Allowed; the question is still asked and the header names the origin or the catalog |
+
+The engine enforces this itself (`Host.Prepare`), not only the command. Only `envmgr packages adopt` makes a copy the person's own. The one exception is the catalog CI build (below).
+
+### Approvals (repository files)
+
+A package file inside the registered dotfiles repository (or a recorded dotfiles destination: `Plan.RepoFile`) is the person's (`Private`), but the repository may be someone else's and `dotfiles pull` can change it. So:
+
+- An unreviewed run (`--yes`, `--expect-plan`) installs an entry only if `<ENVMGR_HOME>/packages-approved.json` holds an approval for **the same file hash** (`pkgfile.Hash`: BOM and CRLF ignored) **and the same resolved entry** (`name`, action kind, `manager`, `bucket`, `id`, `elevated`). Others end as needs you, exit 3. With `--expect-plan`, one unapproved entry means nothing runs.
+- After a person says yes to a reviewed run, `RecordApproval` writes the file hash and every entry that has a step. "No" records nothing. Same hash: entries are added; another hash: the record is replaced, so any change to the file asks again for everything.
+- No approvals at all (with a warning) when the approvals file or the envmgr home is inside the dotfiles repository or one of its destinations, or the file is unreadable or invalid. An invalid file is never overwritten.
+- `--accept-agreements`, `--accept-repo-keys` and `--allow-elevated` are never remembered.
+- A repository registered or cloned in the same unattended run (`setup --yes --dotfiles ...`, `Options.NewSource`) installs nothing from its file, whatever approvals exist.
+- Not covered: the person's file under `ENVMGR_HOME`, and a path outside the repository typed with `--file`.
+
+### Remembered groups
+
+`<ENVMGR_HOME>/packages.json`, `{"version":1,"groups":["base","dev"]}`. Written after a confirmed run that used `--group` (whatever the outcomes), unless `--no-save`. **Never used or saved with `--file` or `--catalog`**: remembered groups name groups, not a file, so a later bare run never installs another file's group of the same name. Never for a plan that needs review. A remembered group no longer in the file is named and ignored; none left: exit 2 with the group list. A groups file inside the dotfiles repository or a destination is not used (a warning).
+
+State files (`packages-approved.json`, `packages.json`) are read strictly (a regular file, not a link; on Unix owned by this user and not writable by group or others; no duplicate, unknown or case-variant key; nothing after the document) and written atomically (0600, a temporary file renamed over the old one). On Windows the owner is not checked.
+
+### `--json`
+
+Version 1; every list is present (empty, never null); fields are only added within a version. A refusal before a plan exists writes no document (the error goes to stderr).
+
+- `install --plan --json` (and the new plan of a mismatched `--expect-plan`, with `expectedId` and `exitCode` 2): `{"version":1,"kind":"plan","id","expectedId","needsReview","steps":[...],"items":[...],"adminRefused":[],"notes":[],"warnings":[],"exitCode"}`. A step: `kind` (`install`, `sudo-validate`, `refresh`, `sudo-drop`), `name`, `manager`, `id`, `bucket`, `command` (as shown), `argv` (exact, sudo included), `env` (what the driver adds), `elevated`, `sudo`, `marker`, `notes`.
+- A run, and "no" at the question: `{"version":1,"kind":"report","id","declined","exitCode","items":[...],"reboot","interrupted","newShell":[],"warnings":[]}`. Declined: `declined: true`, exit 0, every entry with a step `not run`.
+- An item: `name`, `outcome` (`installed`, `present`, `failed`, `needs you`, `skipped`, `not run`, `interrupted`), `manager`, `reason`, `retry`, `command`, `elevated` (empty fields left out).
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Everything installed or present; also "no" at the question |
+| 1 | At least one entry failed (the others still ran); an invalid file or catalog, an unknown `--group`; other errors. An unknown package name inside a valid selection is a failed entry |
+| 2 | Refused before anything ran: bad flags, no terminal, `sudo envmgr`, another install holds the lock, nothing selected, a changed `--expect-plan`, `--yes`/`--expect-plan`/remembered groups refused for someone else's file or `--catalog`, an envmgr home that is missing or not absolute. Never from a report |
+| 3 | No failure, but something needs a person: manual entries, unproven preflights, agreements or repository keys not accepted, an elevated or a normal terminal needed, not approved, sudo needing a password under `--yes`, entries not run for a reason other than an interrupt |
+| 130 | Interrupted, during the queries, at the question or during an install |
+
+A finished run picks 130, then 1, then 3, then 0 (`Report.ExitCode`). Prepare's errors: `install.ErrorCode` (a refusal 2, a cancel 130, a caller's deadline 1, else 1).
+
+### The engine (`internal/packages/install`)
+
+`Host.Prepare` (the zero `Host` is the real machine; tests replace its parts) runs read-only queries only and takes `<ENVMGR_HOME>/packages.lock` unless `PlanOnly`. Per entry the plan marked `install`, in order:
+
+1. Gates that allow no process: an action kind other than `command` fails (nothing runs); a manager whose preflight is required but not proven (apt, dnf, pacman in a release build) is needs you with the planned command as text; an elevated Windows terminal without `--allow-elevated` stops every manager but choco (below); choco must pass `CheckChoco` and its environment must be buildable; a manager whose queries failed twice in a row is not asked again in that run.
+2. Presence: the chosen manager's query. **Unknown means nothing runs**: an error or an answer that is not exact fails the entry ("could not tell whether it is installed, so nothing was run"), since an install of an installed package may upgrade it. A query that only a person can unblock (winget's agreements) is needs you.
+3. Another usable manager with a catalog source or a file mapping for the name says installed: `present (installed with <manager>)`. A failing query there is a warning. (A binary found on `PATH` was already `present` in the plan.)
+4. Can it run here: choco from a non-elevated terminal is needs you ("envmgr never elevates on Windows"); a root manager without sudo is needs you; under `--yes`, dnf and pacman without `--accept-repo-keys` and choco without `--accept-agreements` are needs you.
+5. The exact-name preflight (apt, dnf, pacman; deferred to the run when `--refresh` will update apt's lists first). Not found: failed, with the hint (`--refresh` for apt).
+6. The step is built. Under `--yes` a sudo step is first checked with `sudo -n -l -- <command>`; it runs detached, so it cannot see a password sudo cached for this terminal: such an entry is needs you (the safe direction).
+
+Steps are ordered: `sudo -v` (attended, only when a sudo step exists), `apt-get update` (`--refresh`), the elevated installs, `sudo -k`, then the unelevated installs. Within a group, plan order by manager. `sudo -v`, `apt-get update` and `sudo -k` are dropped again when no elevated install remains (for example after approvals).
+
+`Run` runs only those steps and reads no package file or catalog again. Before each install it asks the manager again (installed since the plan was made: `present`; unknown: nothing runs), repeats the preflight, checks choco's folders again, and checks the argv (`guard.go`: no `remove`, `uninstall`, `upgrade`, `purge`, `autoremove`, `dist-upgrade`, `full-upgrade`, `erase`, `reinstall`, `downgrade`, `--allowerasing`, `--force-remove`, no pacman `-R...` or `-S` with `u`/`y`; only `apt-get`, `dnf`, `pacman` at their fixed paths go through sudo). After every command, whatever its exit code, it asks again: exit 0 but not installed is `failed: reported success but is not installed`; a non-zero exit but installed is `installed` with a warning.
+
+- **Elevation (Unix).** Root already (a container): no sudo, every action marked as running as root. Root with `SUDO_USER` (`sudo envmgr`): refused, exit 2. Otherwise `/usr/bin/sudo` or `/bin/sudo` (root-owned, not writable by others; no doas) runs `-- <fixed path> args`; envmgr passes no password and no `-S` or askpass. `sudo -v` failing (not interrupted): every sudo entry is needs you, the rest continues. Ctrl-C at its prompt stops the run.
+- **`sudo -k`.** After the last elevated step and before the first unelevated one, and on every other way out once sudo was used (a deferred call, also after an interrupt or a panic). It runs on the terminal, in envmgr's session, so it drops the ticket sudo cached for this terminal. If it fails, no unelevated step runs (`not run`) and a warning says to run `sudo -k` yourself. Limits: when envmgr ran no sudo it does not touch sudo, so a ticket cached earlier stays usable by any installer; `NOPASSWD` rules are not affected; a killed envmgr cannot clean up; `-k` also drops a ticket the person had before.
+- **Programs and environments.** Every program gets an absolute path. Programs run as root (through sudo, or by envmgr as root) get only `PATH=/usr/sbin:/usr/bin:/sbin:/bin` and `TERM` (when it is a plain name), and `/` as working folder. The root managers' query tools (`dpkg-query`, `apt-cache`, `rpm`, `dnf`, `pacman`) get `PATH=...` and `LC_ALL=C` only (`manager.RootQueryEnv`), so nothing of the person's (`APT_CONFIG`, `DPKG_ADMINDIR`, a profile's `PATH`) chooses the database they read. Everything else gets the cleaned environment (`shell.CleanEnviron`, with the locale forced to C for queries) plus the driver's additions, and a new empty working folder (removed afterwards); in an elevated Windows terminal that folder is one only SYSTEM and Administrators may change. choco gets its own fixed environment (below).
+- **Execution.** One command per package, sequentially, never in parallel. Installers run with `proc.Runner.Attach`: the terminal itself (stdin is the null device under `--yes`), no time limit, never killed. Output is not captured or parsed; verdicts come from exit codes and queries.
+- **Ctrl-C.** The command owns signals (`installcmd/signals*.go`); the engine installs no handler. The first signal cancels the context: start nothing more; the running installer gets the signal through the terminal and is waited for, then verified (`installed` if so, else `interrupted`); the rest is `not run`; exit 130. `Terminal.Hold` is held around every installer and `sudo -v`, so a second signal only says envmgr is waiting.
+- **Stopping a manager.** Its program could not be started, or its verdict is `ManagerBroken` (dnf's lock code 200): its remaining entries are `not run`; other managers continue. No automatic retry and no switch to another manager.
+- **Lock.** `<ENVMGR_HOME>/packages.lock`, an OS lock (`flock`, `LockFileEx`) taken without waiting; busy: exit 2 naming the file. A lock file that is a link or not a regular file is refused. The managers' own locks are reported, never removed. Re-running is the recovery: all state comes from real queries.
+- **After the run.** `Report.NewShell` (and "Open a new terminal before using newly installed tools") when a listed binary is still not found, and always on Windows after an install; `Report.Reboot` when an installer reported a restart (choco 1641, 3010; winget's reboot codes).
+
+### Manager queries (`internal/packages/manager`, 30 s each, stdin closed)
+
+Every answer that is not exact is **unknown**, and unknown means nothing runs for that entry. "Not installed" needs positive evidence: a complete listing without the name, a documented "not found" exit code, or a documented "not found" text (C locale) on standard error. A non-zero exit alone, a cut output (`Result.Overflow`), a runner error or a line envmgr cannot read is unknown.
+
+| Manager | Presence | Preflight (exact name) |
+|---|---|---|
+| apt | `dpkg-query -W --showformat=... -- <id>`: exit 0 with every line naming the id; all `installed` yes, all `not-installed`/`config-files` no, a half-installed or mixed state unknown; exit 1 with only dpkg's "no packages found" text no | Required. `apt-cache pkgnames -- <id>` must hold the id as an exact line (apt-get reads an unknown name with `.`, `?` or `*` as a regular expression). The driver also refuses an id ending in `-` or `+` |
+| dnf | `rpm -q --queryformat %{NAME}\n -- <id>`: exit 0 and every line exactly the id; exit 1 no only when every line is rpm's "is not installed" text and stderr is empty | Required. `dnf repoquery --quiet --cacheonly --queryformat %{name}\n -- <id>`: every name printed must be exactly the id (provides and version specs are refused); reads the cache only |
+| pacman | `pacman -Qq` (all installed names, no target): a clean listing with or without the id; any stderr text means unknown; an empty listing is unknown | Required. `pacman -Si -- <id>`: every `Name :` line exactly the id, so a group name or a provides-only name is refused |
+| brew, brew-cask | `brew list --formula -1` or `--cask -1` (all names, no target); a stderr of only `Warning:` lines without an error marker is accepted | none (exact ids) |
+| winget | `winget list --id <id> --exact --disable-interactivity` (no `--source`): exit 0 with the id as a word; `0x8A150014` no; agreements codes needs you | none |
+| scoop | files only: `<root>\apps\<id>\current` holding a regular `manifest.json`, user root and global root; no process | none |
+| choco | three answers: `choco --version` 2.0 or newer (older: unusable, nothing else runs), `choco list <id> --exact --limit-output` (one `<id>\|<version>` line; or none, with exit 0 or 2), and the folder `C:\ProgramData\chocolatey\lib\<id>`; they must agree | none |
+| nix | `nix profile list --json` (two known layouts); a matching active element yes; an element without an attribute path unknown | none |
+| flatpak | `flatpak list --columns=application` (all ids, no target); flatpak's notices on stderr accepted without an error marker; only the column title is unknown | none |
+
+Verdicts (`Classify`): apt-get 100 failed (hint `--refresh`); dnf 200 stops dnf; choco 1641/3010 installed with a restart, 350/1604 needs you; winget HRESULTs compared as `uint32` (already installed, reboot, agreements, needs admin, wrong elevation, policy codes mapped; others failed with the code in hex); scoop's codes are not trusted (the verification decides); brew, nix, flatpak and pacman: 0 or failed. Every verdict still needs the verification query.
+
+**Unproven preflights.** `aptPreflightProven`, `dnfPreflightProven` and `pacmanPreflightProven` (`manager/preflight.go`) are `false`. While false the engine installs nothing with that manager: its entries are needs you with the planned command as text ("envmgr does not run apt yet: its exact-name check is not proven"). Set one to `true` only in the change in which its container test shows the preflight working, refusals included (assertions I6, I7 of the plan). There is no fallback to installing without the preflight.
+
+### The process runner (`internal/proc`)
+
+- `proc.OS()` is the real `Runner`. Both methods refuse (`ErrInvalidSpec`) a relative `Path` (never searched for), a nil `Env` (would inherit envmgr's), and on Windows anything but an `.exe` that is not `cmd.exe`.
+- `Query(ctx, spec, limit)`: detached (Unix: own session; Windows: no console window and a job object holding it and its children), stdin the null device unless set, stdout captured up to 32 MiB (`Result.Overflow` when cut), killed with everything it started when the limit passes or `ctx` ends. A limit of zero is refused. A non-zero exit is a `Result`, not an error.
+- `Attach(spec)`: no session, group, job or hidden window, no context, no limit, never killed; `*os.File` stdin/stdout/stderr are passed unwrapped so the child gets the terminal. A start failure is `ErrStart`; a signal is `ErrSignaled`.
+- Both bound how long output pipes are read after exit (`Spec.WaitDelay`, default 2 s); a pipe held open by a grandchild is closed and reported as `ErrOutputKeptOpen` with the real exit code.
+- `internal/secrets` uses only the moved process tree (`proc.NewTree`, `Track`, `Release`); its interactive reads keep their own run loop and time limit and never use `Attach` (`secrets.md`).
+
+### choco's fixed environment and folders
+
+choco runs as administrator, its queries too, so it never gets the person's environment (which any of their unelevated programs can write). Its whole environment is a fixed list (`chocoenv.go`): `ALLUSERSPROFILE`/`ProgramData` `C:\ProgramData`, `ChocolateyInstall` `C:\ProgramData\chocolatey`, `SystemRoot`/`windir` (from `GetSystemWindowsDirectory`), `SystemDrive`, `ComSpec`, `PATH` (System32, the Windows folder, Wbem, Windows PowerShell, choco's `bin`), `PATHEXT`, `PSModulePath` (the system's two module folders), `ProgramFiles`/`ProgramW6432`/`ProgramFiles(x86)` (from HKLM), `OS`, and `TEMP`/`TMP` set to its own working folder. No user folders.
+
+That does **not** keep the person's PowerShell modules out: Windows PowerShell 5.1, which choco hosts, always puts `Documents\WindowsPowerShell\Modules` first in `PSModulePath`, whatever the environment says. So in an elevated terminal a module placed there by any program running as the person could be loaded as administrator. PowerShell's behaviour was observed; that choco loads modules this way is inferred. envmgr cannot prevent it and only warns: every plan with a choco step carries that warning.
+
+`platform.CheckChoco` (settlement S1) runs in detection and again before each choco command: `C:` must be a local fixed volume (not remote, not `subst`, not redefined in this session); `C:\ProgramData\chocolatey`, its `bin` and `choco.exe` must not be reparse points, must be owned by Administrators, SYSTEM or TrustedInstaller, have an access list, and give no other principal write, add, delete, rename, permission or owner rights (on the two folders also through inheritable entries, except an inherit-only CREATOR OWNER entry); nobody else may delete or rename `C:\` or `C:\ProgramData` entries or change their permissions; the program the `bin` shim starts and every file directly in `C:\ProgramData\chocolatey` pass the file rules; the folders choco loads code from (`config`, `helpers`, `extensions`, `redirects`, `tools`, `lib`) pass the folder rules, and their direct entries too except under `lib`. Anything that cannot be read or understood refuses. Not checked: deeper subfolders, the other shims, anything outside `C:\ProgramData\chocolatey` that choco or a package script runs.
+
+### Elevated Windows terminals
+
+Everything envmgr starts there runs as administrator, and envmgr never elevates itself (no `runas`). choco (`Driver.NeedsRoot`) runs under the main confirmation. Every other manager (winget, scoop, which are found through `PATH` or in a user-writable folder) is not even queried unless the person agrees to an extra question (default no, listing the entries; the plan is then made again) or passes `--allow-elevated`. Without either, those entries are needs you ("run it again in a normal terminal, or add --allow-elevated") and `--json` lists them in `adminRefused`. `--yes` and `--expect-plan` never ask this question: they need the flag. In a non-elevated terminal choco is needs you; winget installers may show their own UAC prompt.
+
+### Links and drives
+
+- WSL (S2): a manager program, and every presence candidate, is resolved link by link (`platform.WSLLinkCheck`); a path that is or leads under `/mnt/<letter>`, Docker Desktop's `/run/desktop/mnt/host/<letter>` or anything under `/proc` is refused without being followed.
+- Windows (S3): a drive the system reports as remote (or whose device is a known network redirector or a UNC `subst`) is refused before any file on it is looked at, in detection and presence (`platform.CheckDrive`). Links and junctions are read top down (`platform.WindowsLinkCheck`): a UNC, device, volume-GUID or drive-relative target is refused, and so is a rooted target that starts with a single backslash (`\x`, the form `os.Readlink` returns for NT-namespace paths such as `\Device\Mup\...`); other targets must be plain drive paths on an accepted drive.
+- The queries that read files (scoop, choco's `lib`) get a guarded probe: plain drive paths on a local drive only.
+- Still passing (limits): a reparse point `os.Readlink` cannot read (an app execution alias, a cloud placeholder, a deduplicated file) is not treated as a link; a custom WSL `automount.root` mount; a `subst` drive of a local folder.
+
+### Catalog CI and preflight probe builds
+
+Two build tags, never used by a release (tests fail if a release workflow, the `Makefile` or a release script mentions them):
+
+- `envmgr_catalogci` (`install/catalogci.go`): with `CI=true` in the cleaned environment, `packages install --yes --catalog <index>` is allowed (not with someone else's file, never with `--expect-plan`), with a warning. Nothing at run time can turn it on.
+- `envmgr_preflightprobe` (`manager/preflight_probe.go`): every preflight counts as proven, so the real apt, dnf and pacman preflights and installs run in the container tests. Every plan warns that it is a test build.
+
+`scripts/ci/packages/build-binaries.sh <out> [goos goarch]` builds `envmgr` (normal), `envmgr-probe` (`envmgr_preflightprobe`) and `envmgr-catalogci` (both tags), CGO off, default linux/amd64.
+
+### CI and container checks (written, never run)
+
+`.github/workflows/packages.yml` (separate from `ci.yml`; on `workflow_dispatch`, a weekly schedule, and pushes or pull requests that touch the packages, proc, platform or secrets code, the scripts or the workflow) runs the scripts in `scripts/ci/packages/`:
+
+| Job | Where | Checks |
+|---|---|---|
+| `guard` | ubuntu, windows, macos | shell syntax; `guard-test.sh`: the scripts refuse outside a throwaway machine and write nothing |
+| `containers` | new docker containers (images pinned by digest in `images.sh`) | `apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`: I1-I5, I6 (apt), I7 (dnf, pacman); `sudo-allowed`, `sudo-password`; `gopass-debian`, `gopass-ubuntu` (no install command, exit 3) |
+| `gopass-containers` | containers with Go mounted | `gopass-dnf`, `gopass-pacman`, `gopass-nix`: `secrets install --yes --via <m> --no-gpg`, `gopass --version` 1.17.0 or newer, then the sandboxed real-gopass test against that binary |
+| `runners` | GitHub-hosted runners | `brew`, `gopass-brew` (macOS); `brew-linux`, `flatpak` (user scope, I1-I2; Ubuntu); `choco`, `scoop`, `winget` (allowed to fail: a GAP when winget is missing), `gopass-choco`, `gopass-scoop` (Windows) |
+| `sweep` | containers and macOS | weekly (or on dispatch with `sweep`): every built-in entry per manager with `envmgr-catalogci` |
+
+Assertions (plan section 1.1): I1 `install --yes` exits 0 and each binary runs with `--version`; I2 a second run starts no install; I3 one good and one bad id: exit 1; I4 something installed beforehand is `present` at its version; I5 `--plan` and `--print` change nothing; I6 apt: an id with `.` that would match many packages installs nothing; I7 dnf, pacman: a group and a provides-only name install nothing. I6 and I7 use the probe build. Results per assertion (PASS, FAIL, GAP, NOTE) and the raw query outputs (`verify/`) are uploaded per job; they are meant to settle the [verify] items of the manager package. **None of these jobs has ever run.**
+
+Every script that can install anything calls `ci_guard` first (`lib.sh`): it refuses (exit 2, nothing written) unless `ENVMGR_TEST_PACKAGES=1` **and** the machine is a GitHub-hosted runner or a container started by `container.sh`. CI scripts may install sudo, scoop (pinned commit) or flatpak and Flathub; envmgr itself never installs a manager, bucket or repository. Local podman runs: `.claude/instructions/packages.md`.
+
+### Safety rules (summary)
+
+- Install only from a terminal command (`packages install`, `secrets install`), the wizard and the Secrets tab; never from the tray, the hook or a parent. `internal/remote` does not depend on the install packages (dependency test).
+- Nothing is removed, upgraded or downgraded (argv guard); no manager, bucket, tap, remote or repository is ever added.
+- Root commands: fixed executable paths, validated ids after `--`, a fixed environment, no password handling.
+- What a package does while it installs (maintainer scripts, installers, choco and scoop scripts, casks) runs with the manager's rights; envmgr cannot restrict it. The preview and the question are the control.
+- Install output is the manager's own, on the terminal; envmgr stores no logs. Unelevated children inherit the person's other environment variables (cleaned of the active envmgr profile only).
+
+### Known limits (phase 5)
+
+- **No real package manager has ever been run by this code.** Every test uses fakes (fake runners, fake manager programs, faked probes). The container and CI install checks (`scripts/ci/packages`, `.github/workflows/packages.yml`) are written but have never run.
+- **apt, dnf and pacman preflights are unproven**, so a release build installs nothing with them: their entries are shown as manual. On Debian and Ubuntu that includes git in `secrets install`.
+- The "not found" texts (`dpkg-query`, `rpm`, `pacman -Si`) and the listing formats (brew, nix JSON layouts, flatpak's column title, winget's table, choco's output) that the queries rely on are unconfirmed against real tools; a mismatch makes the answer unknown (nothing runs), not wrong.
+- choco: in an elevated terminal Windows PowerShell 5.1 can load a module from the person's `Documents\WindowsPowerShell\Modules` as administrator (above). envmgr only warns, in every choco plan.
+- gopass is never installed with apt on Debian-family systems; gnupg is not installed by envmgr (no confirmed catalog id; shown as manual).
+- Windows and macOS installs are not covered by the local containers; the workflow's runner jobs for them never ran. macOS is untested.
+- Links: reparse points `os.Readlink` cannot read, custom WSL mounts and a `subst` of a local folder still pass; rooted `\x` link targets are refused.
+- Unattended sudo: `sudo -n -l` runs detached and cannot see a ticket cached for the terminal, so such entries need a person even when sudo would not ask.
+- Windows: the temporary folder above an elevated working folder is the person's (they could rename it away before the program starts); state file owners are not checked.
+- A "child process could not be put under process control: Access is denied" failure (`proc` assigning a query to its job object) was seen once in a test on a heavily loaded Windows machine and was not reproduced in 30 repeats.
+- The phase 5 manual checklist (plan section 1.2: a real sudo prompt, UAC, winget agreements, scoop as a normal user, the TUI install, Ctrl-C during a real install, WSL, arm64, Intel macOS, flatpak polkit, Gpg4win after a new terminal) has not been run.
+- The first release `v1.0.0-beta.1` predates all of this.
+
+### Tests (phase 5)
+
+All with fakes, in `go test -buildvcs=false ./...`: `internal/proc` (runner contract with a helper process standing in for a program; limits, tree kill, kept-open pipes, `Attach` never killed); `internal/packages/manager` (every query row and exit code, preflight refusals, HRESULTs on 32 and 64 bit, an argv property test, `stderr_real_test.go` with the real runner against the test binary); `internal/packages/install` (a fake host and runner: review rules, approvals, the lock, state files, sudo argv and `sudo -k` on every way out, elevated Windows, choco's environment and warning, quoting, plan id, the catalog CI constant, `realproc_test.go` through the real runner with a stand-in program); `internal/packages/gopassinstall`; `commands/envmgr/packages/installcmd` (flags, exit codes, JSON, signals); `commands/envmgr/secrets/install`; `internal/setup/steps` (`packages*_test.go`, `secrets_install_test.go`); `internal/tui/secrets_screen_install_test.go`; `internal/platform` (`trust_test.go`, `wsl_test.go`, `winlinks*_test.go`, `security_windows_test.go`). Some tests only build with a tag: `-tags envmgr_catalogci` (`install/catalogci_on_test.go`) and `-tags envmgr_preflightprobe` (`manager/preflight_probe_test.go`, `setup/steps/packages_probe_test.go`, parts of the gopass install tests). How to run them: `.claude/instructions/packages.md`.
+
 ### Service (`internal/packages`)
 
 - `Service{Environ: os.Environ()}` is what the commands build. Every lookup uses `shell.CleanEnviron(Environ)`: the active envmgr profile (perhaps written by a parent machine) cannot choose the managers, `PATH`, the envmgr home, or the `HOME`/`XDG_CONFIG_HOME`/`APPDATA` used to find files.
@@ -62,7 +278,8 @@ Reports go to stdout; warnings (`warning: ...`), the adopt review and its questi
 - Machine detection is `platform.DetectSystem(ctx, cleanedEnv)`: no shell scan (no path from the environment is looked up; its `stat` refuses every call), variables read only from the cleaned list; on Linux only the fixed os-release and kernel files are read. Then `DetectManagers` with the cleaned environment.
 - Presence (`binaryPresence`): a package is present when one of its binaries is found on the cleaned `PATH` with `execpath` (absolute entries, regular files, on Windows `.com`/`.exe` only); in WSL nothing under `/mnt/<letter>`; on Windows only plain drive-letter paths (`cleanDrivePath`). Binaries are looked up, never opened or run.
 - Dotfiles state (`repo.go`): the registration and applied record are read from the envmgr home; on Windows a home that is not a plain drive path is not read (and no file is located without `--file`). A registration naming a relative folder is an error. `RepoFile` is true when the file (or its resolved path) is inside the registered repository or a recorded dotfiles destination; when anything cannot be read or resolved it is true, with a note saying why (the safe direction for phase 5).
-- `Request` also has `Content` (fetched bytes, phase 7), `BuiltinOnly`, `IgnoreFile` and `Via` (phase 5 `secrets install`); wrong combinations match `ErrRequest`. No command uses them yet.
+- `Request` also has `Content` (fetched bytes, phase 7), `BuiltinOnly`, `IgnoreFile` and `Via`; wrong combinations match `ErrRequest`. `install --via` sets `Via`; the gopass install sets `BuiltinOnly` and `IgnoreFile`. No command uses `Content` yet.
+- Presence (`presence.go`) since phase 5 also judges links before it follows them: in WSL every candidate is resolved link by link (`platform.WSLLinkCheck`) and nothing under a drive mount or `/proc` is touched; on Windows a drive the system reports as remote is refused before anything on it is looked at (`platform.CheckDrive`), and links and junctions on a candidate are read first (`platform.WindowsLinkCheck`).
 
 ## Strict YAML (`strictyaml.Parse`)
 
@@ -196,9 +413,9 @@ groups:
 - **No process, no write.** It never starts a manager (not even for its version). Files are opened without blocking and their type is checked on the open file (a FIFO or device is never read); at most 64 KiB per file and 256 directory entries.
 - **Clean environment.** The environment is cleaned of the active envmgr profile first (`shell.CleanEnviron`), so a profile cannot choose which manager runs. The package service also describes the machine with `platform.DetectSystem` on that cleaned list (no shell scan); the setup wizard still uses `platform.Detect`.
 - **Native managers only at fixed paths.** apt (`/usr/bin/apt-get`), dnf (`/usr/bin/dnf`) and pacman (`/usr/bin/pacman`) run as root, so `PATH` is never searched for them, and they count only when the distribution family matches (`ID` or `ID_LIKE`: debian/ubuntu, fedora/rhel/centos, arch). Not usable, with the reason: NixOS (nix only), unknown distribution (no os-release), an immutable system (`/run/ostree-booted`), SteamOS pacman. zypper and apk are reported as found but not usable.
-- **choco only at `C:\ProgramData\chocolatey\bin\choco.exe`.** choco needs an elevated terminal, and a user can set `ChocolateyInstall`, `ProgramData` and `PATH`, so none of them is used. A choco found elsewhere is reported as not usable (`envmgr runs choco elevated and only from ...`).
+- **choco only at `C:\ProgramData\chocolatey\bin\choco.exe`.** choco needs an elevated terminal, and a user can set `ChocolateyInstall`, `ProgramData` and `PATH`, so none of them is used. A choco found elsewhere is reported as not usable (`envmgr runs choco elevated and only from ...`). Since phase 5 the fixed path is also judged by `platform.CheckChoco` (owners and access lists, "Install" above) before choco is reported usable.
 - **Others:** known locations first, then `PATH` (absolute entries only; on Windows only `.com`/`.exe`, never a `.cmd` or `.bat`). winget: its app execution alias at the fixed path under `LOCALAPPDATA` (the one exception to "regular files only"), else `winget.exe` on `PATH`. scoop: only its own `scoop.ps1` under `SCOOP` or `%USERPROFILE%\scoop` (never the shims); its buckets are the folders in `buckets` with valid names. flatpak: usable only with a `flathub` remote already configured (user installation first, then system); envmgr never adds one.
-- **Paths judged before they are touched.** In WSL nothing under a Windows drive mount (`/mnt/<letter>`, after cleaning the path) is looked at, from `PATH` or from a variable such as `HOME`; a custom `automount.root` is not handled. On Windows only plain drive-letter paths (`X:\...`) are looked at: no UNC or device path (no network share is contacted), no quote, wildcard, stream, `.`/`..` element or reserved device name. A `SCOOP`, `USERPROFILE` or `LOCALAPPDATA` that is not such a path is not used, and the reason says so. Links and junctions on the way are judged by their target (`platform.WindowsLinkCheck`): a target that starts with a single backslash is refused, because `os.Readlink` returns NT-namespace targets such as `\Device\Mup\server\share\x.exe` or `\DosDevices\UNC\...` unchanged and they cannot be told from a path from the drive root without the raw reparse data.
+- **Paths judged before they are touched.** In WSL nothing under a Windows drive mount (`/mnt/<letter>`, after cleaning the path) or `/proc` is looked at, from `PATH` or from a variable such as `HOME`, and a manager program is resolved link by link first, so a link into a drive mount is refused (`platform.WSLLinkCheck`); a custom `automount.root` is not handled. On Windows a drive the system reports as remote is refused before anything on it is looked at (`platform.CheckDrive`). On Windows only plain drive-letter paths (`X:\...`) are looked at: no UNC or device path (no network share is contacted), no quote, wildcard, stream, `.`/`..` element or reserved device name. A `SCOOP`, `USERPROFILE` or `LOCALAPPDATA` that is not such a path is not used, and the reason says so. Links and junctions on the way are judged by their target (`platform.WindowsLinkCheck`): a target that starts with a single backslash is refused, because `os.Readlink` returns NT-namespace targets such as `\Device\Mup\server\share\x.exe` or `\DosDevices\UNC\...` unchanged and they cannot be told from a path from the drive root without the raw reparse data.
 - **Custom install folders are not used.** A manager installed somewhere other than the known locations counts only if found on `PATH` (and never for apt, dnf, pacman or choco).
 - Text from the environment is shown quoted when it is not clean.
 
@@ -246,27 +463,36 @@ A catalog index is untrusted input. Whatever `ParseIndex` returns has passed `pk
 
 ## Not built
 
-- Presence beyond "a binary was found on `PATH`" (no manager query), and everything of phase 5 (`packages install`, running commands, its exit codes, the wizard step, `secrets install`). No command uses `Request.Content`, `BuiltinOnly`, `IgnoreFile` or `Via` yet.
-- The CI jobs `catalog-verify` and `plan-real` (`.github/workflows/packages.yml`): the built-in ids are confirmed only by the spike.
-- `status`, `add`, `remove`, `import` (phase 4 plan, section 11).
+- `packages install` from a downloaded catalog (phase 6), hub setups (phase 7), release downloads (phase 8); zypper, apk, AUR, doas.
+- The CI jobs `catalog-verify` and `plan-real`: the built-in ids are confirmed only by the spike. (`packages.yml` now holds the install checks instead, never run.)
+- `status`, `add`, `remove`, `import` (phase 4 plan, section 11); uninstall, upgrade, version pins.
 
-## To settle before phase 5 runs anything
+## Settled before phase 5 ran anything (2026-11-29)
+
+The list "to settle before phase 5 runs anything" was settled by the owner (phase 5 plan, section 0). As built:
+
+| # | Question | As built |
+|---|---|---|
+| S1 | A standard user may create choco's fixed path | `platform.CheckChoco` (above), in detection and before each choco command |
+| S2 | WSL links into a drive mount, `/proc/<pid>/root` | resolved link by link and refused (`WSLLinkCheck`) |
+| S3 | Windows mapped and `subst` drives | a drive the system reports as remote (or a UNC `subst`) is refused in detection and presence; a `subst` of a local folder passes (limit) |
+| S4 | winget and scoop also run elevated | the elevated-terminal rule and `--allow-elevated` |
+| S5 | apt reads some ids as patterns or actions | the exact-name preflight (unproven, so apt installs nothing yet); ids ending in `-` or `+` refused |
+| S6 | `Plan.ID` is not an approval | `Prepared.ID` covers every step; approvals record the resolved entries |
+| S7 | `plan.Build` does not check managers against the OS | it refuses (`ErrInvalidInput`) a manager the OS cannot have |
+| S8 | `platform.Detect` could block on a FIFO | its os-release read is non-blocking and type checked (`readLimited`) |
+| S9 | gnupg has no catalog source | `secrets install` shows it as manual |
+| S10 | apt ids measured on newer bases only | the preflight (when proven) fails an unknown id with the `--refresh` hint |
+
+## Still open
 
 Detection and planner:
 
-- choco's folder permissions are not checked. On the one machine looked at, `Users` may create folders in `C:\ProgramData`, so when choco is absent a standard user can create the fixed path and detection reports their program as usable.
-- The WSL drive-mount skip is judged on the path text only: a symbolic link that points into `/mnt/<letter>` is followed, and `/proc/self/root/mnt/<letter>` or `/proc/1/root/...` is not recognised.
-- On Windows a mapped or `subst` drive letter passes as a plain drive path, in detection and in `pkgfile.Locate`, so a network share behind it can be contacted (from reading the code; not tested).
 - Windows paths with forward slashes, doubled backslashes or `.` elements (in `PATH`, `SCOOP`, `USERPROFILE`, `LOCALAPPDATA`) are refused, and for a `PATH` entry the message only says the manager was not found.
 - On Linux an invisible character in `HOME` or `PATH` can give a manager path the drivers refuse, which makes `plan.Build` refuse the whole plan.
 - Some invisible characters (for example U+00A0, U+3000, U+034F) are still shown unquoted in detection messages; in detection the superscript device names (`COM¹`, `LPT¹`) are not treated as reserved (`pkgfile` does treat them as reserved).
 - The real probe opens a file before checking its type, so a device with side effects on open would be opened (from reading the code).
-- winget and scoop are not marked as elevated, but they would also run elevated if envmgr itself runs in an elevated terminal.
-- apt may treat an id containing `.` or `+` as a pattern when no package has that exact name (not verified by running apt).
-- apt ids ending in `+`, such as `g++`, are refused (`+` is an apt-get action suffix).
-- `Plan.ID` covers the actions only, not privilege, trust (`NeedsReview`) or the base environment the commands would run in, so a matching id is not by itself an approval.
-- `plan.Build` does not check the managers in its input against the machine's OS, so a manager listed for another OS could be chosen. `DetectManagers` never lists one, so only simulated input reaches this.
-- `platform.Detect`'s os-release read opens the file normally, so it can still block on a FIFO (`DetectManagers`' own reads cannot).
+- `pkgfile.Locate` still takes a mapped drive letter as a plain drive path (only detection and presence ask the system about the drive).
 - The native-family table (apt, dnf, pacman and their families) is written twice, in `platform/managers.go` and `plan/build.go`.
 
 Built-in catalog:
@@ -291,7 +517,7 @@ Commands and service:
 - `check --public` on a file that has an `origin` line and also an invalid mapping id reports only the "not allowed ... run envmgr packages adopt" reason, not the invalid id or unknown names (the public parse stops at its first error and the best-effort read fails too).
 - A repeated `--target` or `--revision` (any single-value flag) silently takes the last value.
 - Left on purpose: hard links are not detected for the repository-file decision or by `adopt` (`adopt` replaces the file, so a hard link to it is cut; it keeps the permission bits but not the owner); explicit UNC or device paths given to `--catalog`, `--retired` and `-o` are used as given.
-- On Windows the presence check judges `PATH` entries on their text: a `PATH` folder that is a link to a share, or on a mapped drive, is still looked up.
+- On Windows the presence check now asks the system about each drive and reads links first (phase 5), but a `subst` drive of a local folder and a reparse point `os.Readlink` cannot read still pass.
 - The "starts no process" test checks direct imports only; the command package depends on `os/exec` through `internal/dotfiles`.
 - No signal wiring: Ctrl-C ends the process the default way (adopt writes only in its final rename, so an interrupted adopt changes nothing).
 - The setup wizard's `platform.Detect` shell scan still accepts `\\` paths from the environment (only the package service uses `DetectSystem`).

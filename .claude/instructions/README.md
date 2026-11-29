@@ -16,6 +16,7 @@ Add one line per file: `file — what it explains`.
 - `edit-site.md` — run, change and publish the landing page (`site/`), add a feature row, enable Pages, troubleshooting
 - `gopass-references.md` — use gopass secrets in a profile, troubleshoot, test against a real gopass without touching your own store
 - `setup-wizard.md` — run `envmgr setup`, test it without touching your real home, profiles or gopass, add a step
+- `packages.md` — install packages with `envmgr packages install` (plan, print, confirm, `--yes` after one reviewed run, approvals, `--expect-plan`) and `secrets install`; run the install tests safely (fakes only, the two build tags), the CI guard, local podman container runs, outstanding manual checks
 - `add-catalog-package.md` — add or change a package in the built-in catalog: source file rules, confirmed ids only, check with `envmgr packages catalog validate`, regenerate `index.json`, the tests that pin it, the revision
 - `dotfiles.md` — set up the `links` manifest, clone/register a dotfiles repo, status/link/pull/unlink, Windows `--copy`, trying it with a temp home
 

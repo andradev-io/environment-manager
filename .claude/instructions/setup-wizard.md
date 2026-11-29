@@ -11,7 +11,13 @@ envmgr setup --step dotfiles        # one step; on a registered repo it offers p
 envmgr setup --step check,link      # several steps (or repeat --step)
 envmgr setup --skip hook            # all but these
 envmgr setup --yes --dotfiles git@github.com:you/dotfiles.git --link --hook bash
+envmgr setup --step packages --groups base     # install groups of your package file (asks first)
+envmgr setup --yes --step packages --groups base --accept-agreements   # unattended, after one reviewed run
 ```
+
+- Packages: `--groups` names the groups; `--from <file>` picks a package file on this machine; `--accept-agreements` (winget, choco) and `--accept-repo-keys` (dnf, pacman) are never implied by `--yes`. Under `--yes` the step installs only `--groups`, never from someone else's file (`--yes --from` such a file is exit 2), from a dotfiles repository file only what you approved by confirming a run of the same file on this machine, and nothing from a repository registered in the same run. Without `--groups`, `--yes` skips the step. Details: `.claude/docs/setup.md` ("packages states", "packages under `--yes`"), `.claude/docs/packages.md`.
+- gopass: when gopass is not installed, an attended run offers to install it (`secrets.install`, the same install as `envmgr secrets install`); `--yes` and `--plan` never install it.
+- A release build shows apt, dnf and pacman entries as manual (their preflights are unproven), and nothing of the Packages step has run against a real package manager yet.
 
 - Attended runs need stdin and stderr to be terminals; in CI use `--plan` or `--yes` with flags.
 - `--yes` does only what a flag asked for. Without `--link`/`--copy` nothing is linked; without `--hook` no profile file is written. `--link` links only missing entries inside home and never backs anything up: run attended for conflicts.
@@ -26,6 +32,7 @@ The wizard touches real files: dotfiles destinations under the home, `ENVMGR_HOM
 - Real runs without `--plan` only in an isolated home: a throwaway VM, Windows Sandbox, a container, or Go tests that inject `hook.Env` (`setup.Env.HookEnv`). Never on your own account.
 - On your own machine use only `--help` and `--plan` with temp folders, and leave out `hook` (plan runs of `hook` still read your profile files): `--plan --step check,dotfiles,link`.
 - **gopass**: the `secrets` step runs `secretcheck.Check`, which runs a real `gopass` found on `PATH` (the injected `secretcheck.Env.Gopass` is nil in production); an attended run can also start `gopass setup`/`gopass clone` and, after a yes, read every reference. Do not select `secrets` (`--step` without it) or remove gopass from `PATH` for the run. Tests inject a fake: `setup.Env.Secrets.Gopass` (`secretcheck.Gopass`, see `fakeGopass` in `internal/setup/steps/helpers_test.go` and `notInstalledGopass` in `commands/envmgr/setup/setup_test.go`, which fails if the real one is used). Tests that check argv use the built fake binary instead (`f.useFakeBin` in `internal/setup/steps/offer_helpers_test.go`, PATH holding only the fake); the fixture's `runSetup` fails a test that starts gopass without asking for it.
+- **Package managers**: the `packages` step's `Prepare` (also under `--plan`) asks the real managers read-only questions, and a confirmed run installs real packages with sudo; the attended gopass install does the same. On your own machine leave `packages` out (`--skip packages`, or `--step` without it) and do not confirm the gopass install offer. Tests inject a fake engine host (`steps.Packages{Service, Host}`; `NewGopassInstaller` shares it) and never reach a real manager; real installs only on throwaway machines (`.claude/instructions/packages.md`).
 - **OS credential store**: the `profiles` step looks API keys up for config-server profiles (`configsrc.FindKeyContext`, read only, 3 s) even under `--plan`, and an attended run stores a typed key there. On your own machine leave `profiles` out of a plan run when you have such profiles, or use a temp `ENVMGR_HOME` without them. Tests inject `steps.Options.FindKey`/`SaveKey` (the command: `deps.findKey`/`saveKey`) and call `keyring.MockInit()` in `TestMain`, so nothing reaches the real store.
 
 PowerShell, plan only, with temp folders (`$S` any new temp folder):
@@ -45,6 +52,7 @@ Go tests (no real home, no real gopass, temp everything):
 
 ```bash
 go test -buildvcs=false ./internal/setup/... ./commands/envmgr/setup ./internal/prompt ./internal/exitcode ./internal/profileops
+go test -buildvcs=false -tags envmgr_preflightprobe ./internal/setup/steps   # Packages step cases with preflights treated as proven
 ```
 
 - Step tests use `newFixture` (`internal/setup/steps/helpers_test.go`): a temp home and `ENVMGR_HOME`, `HOME`/`USERPROFILE`/`XDG_*`/`GIT_*`/`ENVMGR_*`/`GOPASS*` cleaned from the environment, a fake gopass, faked probes (`system`: `lookPath`, `output`, `symlinks`, `tempDir`) and a local bare git repository. No test may use `hook.CurrentEnv()`.
@@ -56,7 +64,7 @@ Manual checks still outstanding (plan section 1): Windows Terminal with PowerShe
 
 ## Add a step
 
-1. Pick a declared id in `internal/setup/types.go` (`IDPackages` is reserved for phase 5). A new id must be added to the constants and to `declared` in `registry.go` (the run order).
+1. Pick a declared id in `internal/setup/types.go` (every declared id now has a step). A new id must be added to the constants and to `declared` in `registry.go` (the run order).
 2. Create `internal/setup/steps/<id>.go` with a type holding `d *deps`, implementing `setup.Step`: `ID`, `Title`, `After` (only for ordering), `Detect` (reads only: no writes, prompts, network or decryption), `Prepare` (asks through the `Asker` only, writes nothing; return nil for nothing to do, `skipf(...)` to skip with a reason, `*setup.PersonNeeded` with leftovers when a person must act, and pass `setup.ErrQuit` on).
 3. If `Detect` or `Prepare` runs a program from `PATH` or a user-writable folder, implement `Programs() []string` and honour `env.ProgramsNotAllowed` (report `unknown: not checked as administrator`). Run programs through the `system` probes (time limit, no stdin, empty working folder) so tests can fake them.
    Under `env.PlanOnly` or `env.Unattended` a step that only offers something must not ask at all (decide from the state; never pass a flag value into a menu that is not that flag's question). A note that is not a question goes through `note(ask, ...)` (`setup.Noter`). Hidden input only through `ask.Secret`; treat `*setup.PersonNeeded` from it as "a person must do this" and name the command.
