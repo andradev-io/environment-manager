@@ -104,4 +104,4 @@ case ":$PATH:" in
     say "  export PATH=\"$INSTALL_DIR:\$PATH\""
     ;;
 esac
-say "next: see the README to install the shell hook; update later with: envmgr update"
+say "next: run envmgr setup; update later with: envmgr update"
