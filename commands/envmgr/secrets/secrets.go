@@ -4,7 +4,10 @@
 package secrets
 
 import (
+	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/check"
 	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/ref"
+	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/setup"
+	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/status"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/types"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -24,7 +27,7 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) {
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "secrets",
-		Short: "Point profile variables at gopass secrets (envmgr only reads secrets)",
+		Short: "Point profile variables at gopass secrets and check them (envmgr only reads secrets)",
 		Long: `Point profile variables at secrets kept in gopass instead of storing their
 values in the profile file. The profile keeps only the reference (a gopass
 path); "envmgr use" and "envmgr run" read the value at activation time and
@@ -36,7 +39,10 @@ insert, gopass edit). Works with gopass 1.17.0 or newer.
   envmgr secrets ref dev API_KEY work/api/dev                  # the password (first line)
   envmgr secrets ref dev DB_USER work/db/dev --field username  # one field
   envmgr profile show dev                                      # lists references, reads nothing
-  envmgr unset dev API_KEY                                     # forgets the reference`,
+  envmgr unset dev API_KEY                                     # forgets the reference
+  envmgr secrets status                                        # is gopass ready (stderr only)
+  envmgr secrets check [profile...] [--decrypt]                # are the references there
+  envmgr secrets setup [--clone <url>]                         # runs gopass setup / clone`,
 		Args: cobra.NoArgs,
 		Run:  c.runCommand,
 	}
@@ -49,6 +55,9 @@ insert, gopass edit). Works with gopass 1.17.0 or newer.
 
 func (c *commandDefinition) defineSubCommands() {
 	ref.CreateCommand(c.context, c.cmd)
+	status.CreateCommand(c.context, c.cmd)
+	check.CreateCommand(c.context, c.cmd)
+	setup.CreateCommand(c.context, c.cmd)
 }
 
 func (c *commandDefinition) defineFlags() {
