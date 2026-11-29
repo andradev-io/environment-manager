@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
 	"github.com/andradev-io/environment-manager/internal/resolve"
 	"github.com/andradev-io/environment-manager/internal/secrets"
@@ -124,17 +125,24 @@ func stillHas() string {
 }
 
 // explain turns a failed activation into the reason shown in parentheses and
-// the retry prefix; ok is false for errors notApplied leaves alone.
+// the retry prefix: "Run: " when following again may work as it is (a
+// prompt, more time, the server back), "Fix it, then run: " when something
+// must change first (a key, the app name, the reference). ok is false only
+// for the cmd refusal, which following cannot help and which names its own
+// alternative.
 func explain(name string, err error, budget time.Duration) (reason, next string, ok bool) {
 	var secretsErr *resolve.SecretsError
 	isSecrets := errors.As(err, &secretsErr)
+	var unavailable *configsrc.Unavailable
 	switch {
+	case errors.Is(err, shell.ErrCmdSecrets):
+		return "", "", false
 	case errors.Is(err, selected.ErrResolveOff):
 		return "the hook reads no secrets and no config server: " + EnvHookResolve + "=off", "Run: ", true
 	case errors.Is(err, stdcontext.Canceled):
 		return "interrupted", "Run: ", true
 	case errors.Is(err, stdcontext.DeadlineExceeded) || errors.Is(err, secrets.ErrBatchBudget):
-		detail := strings.TrimPrefix(err.Error(), fmt.Sprintf("profile %q: ", name))
+		detail := withoutProfile(name, err)
 		if isSecrets {
 			detail = secretsErr.Err.Error()
 		}
@@ -145,8 +153,16 @@ func explain(name string, err error, budget time.Duration) (reason, next string,
 			next = "Fix it, then run: "
 		}
 		return secretsErr.Err.Error(), next, true
+	case errors.As(err, &unavailable):
+		return withoutProfile(name, err), "Run: ", true
 	}
-	return "", "", false
+	return withoutProfile(name, err), "Fix it, then run: ", true
+}
+
+// withoutProfile is err's text without the leading `profile "name": `, which
+// the not-applied message already says.
+func withoutProfile(name string, err error) string {
+	return strings.TrimPrefix(err.Error(), fmt.Sprintf("profile %q: ", name))
 }
 
 func followCommand(k shell.Kind) string {
