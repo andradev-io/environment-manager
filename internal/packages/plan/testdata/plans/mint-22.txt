@@ -5,7 +5,7 @@ Managers: apt, flatpak (system, flathub)      Not usable: brew (brew not found),
   git      present  found at /usr/bin/git
   ripgrep  install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- ripgrep
   bat      install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- bat
-  neovim   blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
+  neovim   blocked  the catalog has no apt entry for this machine (its apt entries are limited by distro version); needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
   gopass   blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh; not run by envmgr: The Debian and Ubuntu package named gopass is another program; see the gopass setup docs. https://www.gopass.pw/docs/setup
   yazi     blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
   lazygit  blocked  needs brew, which is not installed https://brew.sh
