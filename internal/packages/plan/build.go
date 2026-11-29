@@ -118,6 +118,9 @@ func (b *builder) check() error {
 			return invalidf("manager %s is listed twice", info.Manager)
 		}
 		seenMgr[info.Manager] = true
+		if err := checkManagerOS(info, in.Machine.OS); err != nil {
+			return err
+		}
 	}
 	if f := in.File; f != nil {
 		if f.Version != fileVersion {
@@ -139,6 +142,27 @@ func (b *builder) check() error {
 			return invalidf("package %s is listed twice", it.Name)
 		}
 		seen[it.Name] = true
+	}
+	return nil
+}
+
+// osManagers are the managers platform.DetectManagers can report usable on
+// each OS. Any other OS has none.
+var osManagers = map[string]map[pkgid.Manager]bool{
+	"linux":   {pkgid.Apt: true, pkgid.Dnf: true, pkgid.Pacman: true, pkgid.Brew: true, pkgid.Nix: true, pkgid.Flatpak: true},
+	"darwin":  {pkgid.Brew: true, pkgid.BrewCask: true, pkgid.Nix: true},
+	"windows": {pkgid.Winget: true, pkgid.Scoop: true, pkgid.Choco: true},
+}
+
+// checkManagerOS refuses a manager the machine's OS cannot have
+// (settlement S7): apt or brew on Windows, winget on Linux, brew-cask
+// outside macOS, zypper or apk at all, any manager on an OS envmgr does not
+// manage packages on. Only usable entries (or entries with a path) are
+// judged: detection lists not-usable managers with a reason on any OS (every
+// manager on Termux and unsupported systems), and those are never run.
+func checkManagerOS(info platform.ManagerInfo, goos string) error {
+	if (info.Usable || info.Path != "") && !osManagers[goos][info.Manager] {
+		return invalidf("manager %s cannot be used on %s", info.Manager, quote(goos))
 	}
 	return nil
 }
