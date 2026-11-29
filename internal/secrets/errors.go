@@ -113,6 +113,17 @@ func (e *RefError) Error() string {
 
 func (e *RefError) Unwrap() error { return e.Cause }
 
+// forVar returns a copy of e that names the variable name instead of e.Var
+// (the same reference read once for several variables).
+func (e *RefError) forVar(name string) *RefError {
+	c := *e
+	c.Var = name
+	if e.msg != "" {
+		c.msg = refPrefix(name, e.Ref) + strings.TrimPrefix(e.msg, refPrefix(e.Var, e.Ref))
+	}
+	return &c
+}
+
 func newError(cause error, detail, hint string) *Error {
 	return &Error{Cause: cause, Detail: detail, msg: compose(cause.Error(), detail, hint)}
 }

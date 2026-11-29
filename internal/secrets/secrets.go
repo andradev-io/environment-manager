@@ -7,6 +7,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"time"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
@@ -22,7 +23,7 @@ const (
 	Interactive
 )
 
-// Options configure one Read.
+// Options configure one Read (and Missing, Probe, Verify).
 type Options struct {
 	Mode Mode
 	// Env is the environment to start the provider from, as "NAME=value"
@@ -32,6 +33,18 @@ type Options struct {
 	// Stdin and Stderr are the terminal, used in Interactive mode only.
 	Stdin  *os.File
 	Stderr io.Writer
+	// BatchLimit lowers the never-prompt budget for the whole call (version
+	// check, listing and reads; 15 s in production). 0, a negative value or a
+	// value above the production budget keeps the production budget. When it
+	// is set, a deadline on the caller's context that comes first is the
+	// budget too: running out of either fails with ErrBatchBudget, so a caller
+	// can pass the time it has left. Ignored in Interactive mode, which has no
+	// budget.
+	BatchLimit time.Duration
+	// WaitDelay is how long a command's output is still read after gopass
+	// exited or was killed (a process it started may hold the pipes); then the
+	// pipes are closed. 0 or negative keeps the production default (2 s).
+	WaitDelay time.Duration
 }
 
 // Provider reads secrets for a batch of references.
