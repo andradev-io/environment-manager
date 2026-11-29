@@ -1,6 +1,8 @@
 package dotfiles
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -22,19 +24,26 @@ type Root struct {
 // written, and a repository can commit symlinks).
 type Guard struct {
 	Repo      string // the repository: every source must resolve inside it
-	Home      string // what ~ means: a destination may not be it or above it
-	Protected []Root // the repository, ENVMGR_HOME, the tools folder
+	Home      string // what ~ and $HOME mean (--home): a destination may not be it or above it
+	RealHome  string // the user's real home when --home names another folder; protected the same way
+	Protected []Root // the repository, ENVMGR_HOME, the tools folder(s)
 }
 
-// NewGuard protects the repository, envmgrHome (ENVMGR_HOME) and the tools
-// folder. An empty repo or envmgrHome is left out.
-func NewGuard(repo, home, envmgrHome, goos string, env func(string) string) Guard {
-	g := Guard{Repo: repo, Home: home}
-	for _, r := range []Root{
+// NewGuard protects home and realHome, the repository, envmgrHome
+// (ENVMGR_HOME) and the tools folder of each home. Empty values are left out.
+func NewGuard(repo, home, realHome, envmgrHome, goos string, env func(string) string) Guard {
+	g := Guard{Repo: repo, Home: home, RealHome: realHome}
+	roots := []Root{
 		{"the repository", repo},
 		{"ENVMGR_HOME", envmgrHome},
 		{"the envmgr tools folder", ToolsDir(home, goos, env)},
-	} {
+	}
+	if realHome != "" {
+		if t := ToolsDir(realHome, goos, env); !samePath(t, roots[2].Path) {
+			roots = append(roots, Root{"the envmgr tools folder of your real home", t})
+		}
+	}
+	for _, r := range roots {
 		if r.Path != "" {
 			g.Protected = append(g.Protected, r)
 		}
@@ -192,15 +201,20 @@ func (g Guard) checkDest(d spot) error {
 	if g.Home == "" {
 		return errors.New("no home folder to check against")
 	}
-	home, err := resolve(g.Home)
-	if err != nil {
-		return fmt.Errorf("home %s: %w", g.Home, err)
-	}
-	if within(home, d) {
-		if within(d, home) {
-			return errors.New("is your home folder")
+	for _, h := range []string{g.Home, g.RealHome} {
+		if h == "" {
+			continue
 		}
-		return errors.New("contains your home folder")
+		home, err := resolve(h)
+		if err != nil {
+			return fmt.Errorf("home %s: %w", h, err)
+		}
+		if within(home, d) {
+			if within(d, home) {
+				return fmt.Errorf("is your home folder (%s)", h)
+			}
+			return fmt.Errorf("contains your home folder (%s)", h)
+		}
 	}
 	for _, r := range g.Protected {
 		rs, err := resolve(r.Path)
@@ -306,4 +320,103 @@ func nested(items []Item) error {
 		}
 	}
 	return nil
+}
+
+// where locates dest and applies every destination rule to it: the names the
+// OS would silently change (checkName), the rules on the real path
+// (checkDest) and, when dest exists, its identity (checkObject). The spot is
+// returned when dest could be located, also with a refusal.
+func (g Guard) where(dest string) (spot, bool, error) {
+	if err := checkName(dest); err != nil {
+		return spot{}, false, err
+	}
+	loc, err := locate(dest)
+	if err != nil {
+		return spot{}, false, err
+	}
+	if err := g.checkDest(loc); err != nil {
+		return loc, true, fmt.Errorf("dest %w", err)
+	}
+	if err := g.checkObject(dest); err != nil {
+		return loc, true, fmt.Errorf("dest %w", err)
+	}
+	return loc, true, nil
+}
+
+// checkObject compares an existing dest by identity with each home and
+// protected root and every folder above them, so no other spelling of one of
+// them (short names, case, links above it) passes. dest itself is not
+// followed: a link or junction there is the thing envmgr would move.
+func (g Guard) checkObject(dest string) error {
+	dfi, err := os.Lstat(dest)
+	if err != nil {
+		return nil
+	}
+	targets := []Root{{"your home folder", g.Home}}
+	if g.RealHome != "" {
+		targets = append(targets, Root{"your home folder", g.RealHome})
+	}
+	for _, r := range append(targets, g.Protected...) {
+		if r.Path == "" {
+			continue
+		}
+		for a := filepath.Clean(r.Path); ; {
+			for _, stat := range []func(string) (os.FileInfo, error){os.Lstat, os.Stat} {
+				if fi, err := stat(a); err == nil && os.SameFile(fi, dfi) {
+					if samePath(a, r.Path) {
+						return fmt.Errorf("is %s (%s)", r.Name, r.Path)
+					}
+					return fmt.Errorf("contains %s (%s)", r.Name, r.Path)
+				}
+			}
+			up := filepath.Dir(a)
+			if up == a {
+				break
+			}
+			a = up
+		}
+	}
+	return nil
+}
+
+// tmpName is the temp a copy is written to: next to dest, with a random part,
+// so a path of that form that exists was made by envmgr (it is created with
+// exclusive create).
+func tmpName(dest string) (string, error) {
+	b := make([]byte, 8)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	return dest + tmpSuffix + "-" + hex.EncodeToString(b), nil
+}
+
+// ownTmp reports whether tmp is a temp envmgr makes for dest: right next to
+// it, named <dest>.envmgr-tmp-<16 hex>, still where the intent put it (real),
+// and allowed by the guard.
+func (g Guard) ownTmp(dest, tmp, real string) error {
+	base := filepath.Base(dest) + tmpSuffix + "-"
+	name := filepath.Base(tmp)
+	if !samePath(filepath.Dir(tmp), filepath.Dir(dest)) || len(name) != len(base)+16 || !sameName(name[:len(base)], base) {
+		return fmt.Errorf("%s is not a temp name envmgr makes for %s", tmp, dest)
+	}
+	if _, err := hex.DecodeString(name[len(base):]); err != nil {
+		return fmt.Errorf("%s is not a temp name envmgr makes for %s", tmp, dest)
+	}
+	loc, _, err := g.where(tmp)
+	if err != nil {
+		return err
+	}
+	if real != "" && !samePath(loc.String(), filepath.Join(filepath.Dir(real), name)) {
+		return fmt.Errorf("%s now leads to %s", tmp, loc)
+	}
+	return nil
+}
+
+// ownBackup reports whether backup is a name envmgr gives a backup of dest:
+// <dest>.envmgr-bak-..., next to it. A record naming anything else (it is a
+// hand-editable file) is not followed.
+func ownBackup(dest, backup string) bool {
+	prefix := filepath.Base(dest) + ".envmgr-bak-"
+	name := filepath.Base(backup)
+	return samePath(filepath.Dir(backup), filepath.Dir(dest)) && len(name) > len(prefix) && sameName(name[:len(prefix)], prefix)
 }

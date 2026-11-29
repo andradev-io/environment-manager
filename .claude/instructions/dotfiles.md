@@ -65,5 +65,7 @@ envmgr dotfiles link --home "$(mktemp -d)" --dry-run
 - `(real path: ...)` after a destination: a parent folder is a link or junction, so the entry is really written there. Check it is where you expect before linking.
 - A destination shows `interrupted`: an earlier `link` was stopped half way. `envmgr dotfiles link` completes it; `envmgr dotfiles unlink` undoes it and puts the original back. The detail names where the original is.
 - `putting the original back failed ... it is at <path>`: the original is safe at that path and recorded; run `link` again, or `unlink` to restore it, or move it back by hand.
-- `<dest>.envmgr-tmp is in the way`: a temp name envmgr did not make; move it away (envmgr does not delete it).
+- `left <path> alone (...)` or `... is not something envmgr can show it made`: after an interrupted link, envmgr found a temp or a destination it cannot prove it created (for example a file you put there). It does not delete it: `link` backs it up like any conflict, `unlink` leaves it. Look at it and remove it yourself if you do not need it.
+- `name "x." ends with a dot or a space` / `is another name (a short 8.3 name)` (Windows): write the destination with its full, exact name.
+- `the record names ... as the backup, which is not a name envmgr makes`: `dotfiles-applied.json` was edited by hand; envmgr only restores `<dest>.envmgr-bak-...` files next to the destination. Fix the record or restore by hand.
 - `changed since it was checked`: something changed between the preview and the write (often an earlier entry of the same manifest); run `status` and look at the real paths.

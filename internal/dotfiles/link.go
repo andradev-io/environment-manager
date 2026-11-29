@@ -1,6 +1,8 @@
 package dotfiles
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -27,8 +29,8 @@ const (
 	StateInterrupted State = "interrupted" // an earlier link stopped half way; link completes it, unlink undoes it
 )
 
-// tmpSuffix names the folder or file a copy is written to before it is
-// renamed into place.
+// tmpSuffix starts the name of the folder or file a copy is written to before
+// it is renamed into place: <dest>.envmgr-tmp-<16 hex> (see tmpName).
 const tmpSuffix = ".envmgr-tmp"
 
 // Item is one manifest entry resolved for this machine.
@@ -78,14 +80,12 @@ func BuildPlan(m Manifest, goos string, g Guard, env func(string) string, applie
 // an interrupted record, then what is on disk.
 func (g Guard) examine(it *Item, applied Applied) {
 	it.Real, it.located = "", false
-	loc, err := locate(it.Dest)
+	loc, located, err := g.where(it.Dest)
+	if located {
+		it.loc, it.located, it.Real = loc, true, loc.String()
+	}
 	if err != nil {
 		it.State, it.Detail = StateRefused, err.Error()
-		return
-	}
-	it.loc, it.located, it.Real = loc, true, loc.String()
-	if err := g.checkDest(loc); err != nil {
-		it.State, it.Detail = StateRefused, "dest "+err.Error()
 		return
 	}
 	if i := applied.find(it.Dest); i >= 0 && applied.Links[i].Intent != nil {
@@ -105,7 +105,7 @@ func (g Guard) examine(it *Item, applied Applied) {
 
 func interruptedDetail(rec AppliedLink) string {
 	d := "an earlier link stopped half way; link completes it, unlink undoes it"
-	if b := rec.Intent.Backup; b != "" && exists(b) {
+	if b := rec.Intent.Backup; b != "" && ownBackup(rec.Dest, b) && exists(b) {
 		d += "; the original is at " + b
 	}
 	return d
@@ -224,6 +224,7 @@ type linker struct {
 	opt     Options
 	applied *Applied
 	now     time.Time
+	tmpMade bool // this run created the temp copy (exclusive create)
 }
 
 func (l *linker) save() error {
@@ -246,15 +247,21 @@ func (l *linker) place(it Item) Action {
 	if l.opt.Copy {
 		mode, op = "copy", "copied"
 	}
+	var note string // what settling an interrupted link left alone
 	if it.State == StateInterrupted {
 		if l.opt.DryRun {
 			return Action{Item: it, Op: "would-complete"}
 		}
+		previewed := it.Real
 		if i := l.applied.find(it.Dest); i >= 0 && l.applied.Links[i].Intent != nil {
-			rec, keep, err := settle(l.applied.Links[i], false)
+			if r := l.applied.Links[i].Intent.Real; r != "" && !samePath(r, it.Real) {
+				return fail(it, "", fmt.Errorf("a parent folder now leads to %s, not to %s as when the link started; leaving it alone", it.Real, r))
+			}
+			rec, keep, n, err := settle(g, l.applied.Links[i], false)
 			if err != nil {
 				return fail(it, "", fmt.Errorf("completing the interrupted link: %w", err))
 			}
+			note = n
 			if keep {
 				l.applied.Links[i] = rec
 			} else {
@@ -265,12 +272,15 @@ func (l *linker) place(it Item) Action {
 			}
 		}
 		g.examine(&it, *l.applied)
+		if !samePath(it.Real, previewed) {
+			return Action{Item: it, Op: "failed", Note: note, Err: fmt.Errorf("changed since it was checked: now leads to %s", it.Real)}
+		}
 		switch it.State {
 		case StateOK, StateCopied:
-			return Action{Item: it, Op: "completed"}
+			return Action{Item: it, Op: "completed", Note: note}
 		case StateMissing, StateConflict, StateWrongLink:
 		default:
-			return fail(it, "", fmt.Errorf("after the interrupted link it is %s: %s", it.State, it.Detail))
+			return Action{Item: it, Op: "failed", Note: note, Err: fmt.Errorf("after the interrupted link it is %s: %s", it.State, it.Detail)}
 		}
 	} else if !l.opt.DryRun {
 		cur := it
@@ -293,9 +303,9 @@ func (l *linker) place(it Item) Action {
 	}
 	tmp := ""
 	if l.opt.Copy {
-		tmp = it.Dest + tmpSuffix
-		if exists(tmp) {
-			return fail(it, "", fmt.Errorf("%s is in the way and envmgr did not make it; move it away", tmp))
+		var err error
+		if tmp, err = tmpName(it.Dest); err != nil {
+			return fail(it, "", err)
 		}
 	}
 
@@ -329,7 +339,7 @@ func (l *linker) place(it Item) Action {
 		return l.undo(it, prev, had, backup, tmp, err)
 	}
 
-	err := l.create(it, tmp)
+	sum, err := l.create(it, tmp)
 	if errors.Is(err, errStop) {
 		return fail(it, backup, err)
 	}
@@ -338,7 +348,7 @@ func (l *linker) place(it Item) Action {
 	}
 
 	// confirm
-	final := AppliedLink{Src: it.Src, Dest: it.Dest, Mode: mode, Backup: backup, Real: it.Real}
+	final := AppliedLink{Src: it.Src, Dest: it.Dest, Mode: mode, Backup: backup, Real: it.Real, Sum: sum}
 	if had && prev.Backup != "" && !exists(prev.Backup) {
 		prev.Backup = "" // the old backup is gone from disk: this one is the original now
 	}
@@ -347,9 +357,9 @@ func (l *linker) place(it Item) Action {
 		final = mergeRecord(prev, final)
 	}
 	l.applied.put(final)
-	a := Action{Item: it, Op: op, Backup: backup}
+	a := Action{Item: it, Op: op, Backup: backup, Note: note}
 	if backup != "" && final.Backup != backup {
-		a.Note = "unlink restores the older backup " + final.Backup
+		a.Note = joinNotes(a.Note, "unlink restores the older backup "+final.Backup)
 	}
 	if err := l.save(); err != nil {
 		a.Err = fmt.Errorf("%s, but saving the record failed (the next link completes it): %w", op, err)
@@ -358,54 +368,68 @@ func (l *linker) place(it Item) Action {
 }
 
 // create makes the parents, checks the place again and puts the link or the
-// copy there (a copy is written to tmp first, then renamed into place).
-func (l *linker) create(it Item, tmp string) error {
+// copy there. A copy is written to tmp (created exclusively), its fingerprint
+// is saved in the intent, and then it is renamed into place; the fingerprint
+// is how a later run tells envmgr's copy from a file someone put there.
+func (l *linker) create(it Item, tmp string) (sum string, err error) {
 	g := l.opt.Guard
 	if err := os.MkdirAll(filepath.Dir(it.Dest), 0o755); err != nil {
-		return err
+		return "", err
 	}
 	if err := l.opt.at("parents"); err != nil {
-		return err
+		return "", err
 	}
-	loc, err := locate(it.Dest)
+	loc, _, err := g.where(it.Dest)
 	if err != nil {
-		return err
-	}
-	if err := g.checkDest(loc); err != nil {
-		return fmt.Errorf("refused: dest %w", err)
+		return "", fmt.Errorf("refused: %w", err)
 	}
 	if !samePath(loc.String(), it.Real) {
-		return fmt.Errorf("refused: %s now leads to %s", it.Dest, loc)
+		return "", fmt.Errorf("refused: %s now leads to %s", it.Dest, loc)
 	}
 	if exists(it.Dest) {
-		return fmt.Errorf("%s appeared while linking", it.Dest)
+		return "", fmt.Errorf("%s appeared while linking", it.Dest)
 	}
 	if tmp == "" {
 		err = os.Symlink(it.Src, it.Dest)
 		if err != nil && runtime.GOOS == "windows" {
 			err = fmt.Errorf("%w (Windows needs Developer Mode or an elevated shell to create symlinks; or use --copy)", err)
 		}
-	} else {
-		if err = l.copyTree(it.Src, tmp); err == nil {
-			if exists(it.Dest) {
-				return fmt.Errorf("%s appeared while copying", it.Dest)
-			}
-			err = os.Rename(tmp, it.Dest)
+		if err != nil {
+			return "", err
 		}
+		return "", l.opt.at("place")
 	}
-	if err != nil {
-		return err
+	if err := l.copyTree(it.Src, tmp); err != nil {
+		return "", err
 	}
-	return l.opt.at("place")
+	if sum, err = fingerprint(tmp); err != nil {
+		return "", err
+	}
+	if i := l.applied.find(it.Dest); i >= 0 && l.applied.Links[i].Intent != nil {
+		l.applied.Links[i].Intent.Sum = sum
+	}
+	if err := l.save(); err != nil {
+		return "", fmt.Errorf("saving the record: %w", err)
+	}
+	if err := l.opt.at("copied"); err != nil {
+		return "", err
+	}
+	if exists(it.Dest) {
+		return "", fmt.Errorf("%s appeared while copying", it.Dest)
+	}
+	if err := os.Rename(tmp, it.Dest); err != nil {
+		return "", err
+	}
+	return sum, l.opt.at("place")
 }
 
-// undo puts things back after a failed write: removes envmgr's own temp copy
-// and, only into an empty place, moves the original back. When that fails the
-// intent stays in the record and the action names where the original is.
-// Nothing is deleted to force the restore.
+// undo puts things back after a failed write: removes the temp copy envmgr
+// made in this run and, only into an empty place, moves the original back.
+// When that fails the intent stays in the record and the action names where
+// the original is. Nothing is deleted to force the restore.
 func (l *linker) undo(it Item, prev AppliedLink, had bool, backup, tmp string, cause error) Action {
-	if tmp != "" {
-		_ = os.RemoveAll(tmp) // envmgr made it in this run
+	if tmp != "" && l.tmpMade {
+		_ = os.RemoveAll(tmp) // created exclusively by this run
 	}
 	if backup == "" {
 		l.revert(it.Dest, prev, had)
@@ -425,17 +449,18 @@ func (l *linker) undo(it Item, prev AppliedLink, had bool, backup, tmp string, c
 	return fail(it, backup, fmt.Errorf("%v; putting the original back failed (%v): it is at %s", cause, restoreErr, backup))
 }
 
-// restoreInto renames backup to dest when dest is free and still where it was.
+// restoreInto renames backup to dest when backup is a name envmgr gives a
+// backup of dest, dest is free, allowed, and still where it was.
 func restoreInto(g Guard, backup, dest, real string) error {
+	if !ownBackup(dest, backup) {
+		return fmt.Errorf("refused: %s is not a backup name envmgr makes for %s", backup, dest)
+	}
 	if exists(dest) {
 		return fmt.Errorf("%s is in the way", dest)
 	}
-	loc, err := locate(dest)
+	loc, _, err := g.where(dest)
 	if err != nil {
-		return err
-	}
-	if err := g.checkDest(loc); err != nil {
-		return fmt.Errorf("refused: dest %w", err)
+		return fmt.Errorf("refused: %w", err)
 	}
 	if real != "" && !samePath(loc.String(), real) {
 		return fmt.Errorf("%s now leads to %s", dest, loc)
@@ -451,22 +476,39 @@ func (l *linker) revert(dest string, prev AppliedLink, had bool) {
 	}
 }
 
-// settle turns an unconfirmed intent into what really happened: envmgr's
-// leftover temp copy is removed, a link or copy envmgr made is recorded, and a
-// backup that was made becomes (or stays behind the older) restore target.
-// keep is false when nothing is left to remember. With dry, nothing on disk
-// changes.
-func settle(rec AppliedLink, dry bool) (out AppliedLink, keep bool, err error) {
+// settle turns an unconfirmed intent into what can be shown to have happened.
+// A temp is removed only when it is one envmgr makes for this destination
+// (Guard.ownTmp); a link is envmgr's when it points at the source; a copy is
+// envmgr's only when its fingerprint is the one saved before the rename. Any
+// other thing at the destination is left alone and named in note, and a backup
+// that was made stays recorded as the restore target. keep is false when
+// nothing is left to remember. With dry, nothing on disk changes.
+func settle(g Guard, rec AppliedLink, dry bool) (out AppliedLink, keep bool, note string, err error) {
 	in := rec.Intent
-	tmpThere := in.Tmp != "" && exists(in.Tmp)
-	if tmpThere && !dry {
-		if err := os.RemoveAll(in.Tmp); err != nil { // envmgr's own half-written copy
-			return rec, true, err
+	var notes []string
+	tmpThere := false
+	if in.Tmp != "" && exists(in.Tmp) {
+		if err := g.ownTmp(rec.Dest, in.Tmp, in.Real); err != nil {
+			notes = append(notes, "left "+in.Tmp+" alone ("+err.Error()+")")
+		} else {
+			tmpThere = true
+			if !dry {
+				if err := os.RemoveAll(in.Tmp); err != nil { // envmgr's own half-written copy
+					return rec, true, "", err
+				}
+			}
 		}
 	}
 	out = rec
 	out.Intent = nil
-	backed := in.Backup != "" && exists(in.Backup)
+	backed := false
+	if in.Backup != "" {
+		if ownBackup(rec.Dest, in.Backup) {
+			backed = exists(in.Backup)
+		} else {
+			notes = append(notes, "ignored the backup "+in.Backup+" named in the record (not a name envmgr makes)")
+		}
+	}
 	present, ours := false, false
 	if fi, err := os.Lstat(rec.Dest); err == nil {
 		present = true
@@ -475,9 +517,13 @@ func settle(rec AppliedLink, dry bool) (out AppliedLink, keep bool, err error) {
 		case "symlink":
 			ours = isLink && linksTo(rec.Dest, in.Src)
 		case "copy":
-			// the copy was renamed into place: the temp is gone, and the
-			// original (if there was one) had been moved away before
-			ours = !isLink && !tmpThere && (in.Backup == "" || backed)
+			if !isLink && !tmpThere && in.Sum != "" {
+				sum, err := fingerprint(rec.Dest)
+				ours = err == nil && sum == in.Sum
+			}
+		}
+		if !ours {
+			notes = append(notes, "what is at "+rec.Dest+" is not something envmgr can show it made, so it is not treated as envmgr's")
 		}
 	}
 	if backed && out.Backup != "" && !exists(out.Backup) {
@@ -486,14 +532,74 @@ func settle(rec AppliedLink, dry bool) (out AppliedLink, keep bool, err error) {
 	switch {
 	case ours || (backed && !present):
 		next := AppliedLink{Src: in.Src, Dest: rec.Dest, Mode: in.Mode, Real: in.Real}
+		if ours && in.Mode == "copy" {
+			next.Sum = in.Sum
+		}
 		if backed {
 			next.Backup = in.Backup
 		}
 		out = mergeRecord(out, next)
 	case backed: // something else took the place: only remember where the original is
-		out = mergeRecord(out, AppliedLink{Src: out.Src, Dest: rec.Dest, Mode: out.Mode, Real: out.Real, Backup: in.Backup})
+		out = mergeRecord(out, AppliedLink{Src: out.Src, Dest: rec.Dest, Mode: out.Mode, Real: out.Real, Sum: out.Sum, Backup: in.Backup})
 	}
-	return out, out.Src != "" || out.Backup != "", nil
+	if backed && !ours && present {
+		notes = append(notes, "the original stays at "+in.Backup)
+	}
+	return out, out.Src != "" || out.Backup != "", strings.Join(notes, "; "), nil
+}
+
+// fingerprint hashes a file or a tree (names, kinds, link targets, sizes and
+// contents; links are not followed).
+func fingerprint(p string) (string, error) {
+	h := sha256.New()
+	err := filepath.WalkDir(p, func(q string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, _ := filepath.Rel(p, q)
+		rel = filepath.ToSlash(rel)
+		switch {
+		case d.Type()&fs.ModeSymlink != 0:
+			t, err := os.Readlink(q)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "L %q %q\n", rel, t)
+		case d.IsDir():
+			fmt.Fprintf(h, "D %q\n", rel)
+		case d.Type().IsRegular():
+			f, err := os.Open(q)
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			fi, err := f.Stat()
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(h, "F %q %d\n", rel, fi.Size())
+			if _, err := io.Copy(h, f); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("%s is not a file, folder or link", q)
+		}
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
+func joinNotes(a, b string) string {
+	switch {
+	case a == "":
+		return b
+	case b == "":
+		return a
+	}
+	return a + "; " + b
 }
 
 func backupName(dest string, now time.Time) string {
@@ -515,7 +621,7 @@ func Unlink(applied *Applied, restore, force bool, opt Options) []Action {
 	var acts []Action
 	for _, rec := range append([]AppliedLink(nil), applied.Links...) {
 		if rec.Intent != nil {
-			settled, keep, err := settle(rec, opt.DryRun)
+			settled, keep, note, err := settle(opt.Guard, rec, opt.DryRun)
 			if err != nil {
 				acts = append(acts, Action{Item: Item{Src: rec.Intent.Src, Dest: rec.Dest}, Op: "kept", Err: err})
 				continue
@@ -524,13 +630,17 @@ func Unlink(applied *Applied, restore, force bool, opt Options) []Action {
 				if !opt.DryRun {
 					applied.drop(rec.Dest)
 				}
-				acts = append(acts, Action{Item: Item{Src: rec.Intent.Src, Dest: rec.Dest}, Op: "gone", Note: "an interrupted link left nothing to undo"})
+				acts = append(acts, Action{Item: Item{Src: rec.Intent.Src, Dest: rec.Dest}, Op: "gone", Note: joinNotes("an interrupted link left nothing to undo", note)})
 				continue
 			}
 			rec = settled
 			if !opt.DryRun {
 				applied.put(rec)
 			}
+			a := unlinkOne(applied, rec, restore, force, opt)
+			a.Note = joinNotes(a.Note, note)
+			acts = append(acts, a)
+			continue
 		}
 		acts = append(acts, unlinkOne(applied, rec, restore, force, opt))
 	}
@@ -544,14 +654,16 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 		a.Op, a.Err = "kept", errors.New("no guard given: refusing to remove")
 		return a
 	}
-	loc, err := locate(rec.Dest)
+	loc, located, err := g.where(rec.Dest)
+	if located {
+		a.Item.Real = loc.String()
+	}
 	if err != nil {
-		a.Op, a.Err = "kept", err
+		a.Op, a.Err = "kept", fmt.Errorf("refused: %w; remove it yourself if you want it gone", err)
 		return a
 	}
-	a.Item.Real = loc.String()
-	if err := g.checkDest(loc); err != nil {
-		a.Op, a.Err = "kept", fmt.Errorf("refused: dest %w; remove it yourself if you want it gone", err)
+	if restore && rec.Backup != "" && !ownBackup(rec.Dest, rec.Backup) {
+		a.Op, a.Err = "kept", fmt.Errorf("refused: the record names %s as the backup, which is not a name envmgr makes for this destination", rec.Backup)
 		return a
 	}
 	if rec.Real != "" && !samePath(loc.String(), rec.Real) {
@@ -626,7 +738,11 @@ func (l *linker) copyTree(src, dest string) error {
 		rel, _ := filepath.Rel(root, p)
 		target := filepath.Join(dest, rel)
 		if d.IsDir() {
-			return os.MkdirAll(target, 0o755)
+			if err := os.Mkdir(target, 0o755); err != nil { // exclusive: never into an existing folder
+				return err
+			}
+			l.tmpMade = l.tmpMade || rel == "."
+			return nil
 		}
 		if err := l.opt.at("copy"); err != nil {
 			return err
@@ -651,6 +767,7 @@ func (l *linker) copyTree(src, dest string) error {
 		if err != nil {
 			return err
 		}
+		l.tmpMade = l.tmpMade || rel == "."
 		if _, err := io.Copy(out, in); err != nil {
 			out.Close()
 			return err

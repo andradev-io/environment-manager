@@ -126,13 +126,13 @@ func noEnv(string) string { return "" }
 
 // withGuard adds the guard for a repository and home (no ENVMGR_HOME).
 func withGuard(repo, home string, o Options) Options {
-	o.Guard = NewGuard(repo, home, "", runtime.GOOS, noEnv)
+	o.Guard = NewGuard(repo, home, "", "", runtime.GOOS, noEnv)
 	return o
 }
 
 func plan(t *testing.T, repo, home string, m Manifest, a Applied) []Item {
 	t.Helper()
-	items, err := BuildPlan(m, runtime.GOOS, NewGuard(repo, home, "", runtime.GOOS, noEnv), noEnv, a)
+	items, err := BuildPlan(m, runtime.GOOS, NewGuard(repo, home, "", "", runtime.GOOS, noEnv), noEnv, a)
 	if err != nil {
 		t.Fatal(err)
 	}

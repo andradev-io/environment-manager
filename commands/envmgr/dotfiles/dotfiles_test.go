@@ -198,3 +198,44 @@ func TestRelinkKeepsBackupThroughCommands(t *testing.T) {
 		t.Fatalf("not restored: %q", b)
 	}
 }
+
+// F4: with --home different from $HOME, "$HOME" means --home, and the home
+// $HOME names (here a fake one) is protected as well.
+func TestHomeFlagGovernsHomeVariables(t *testing.T) {
+	sandbox(t)
+	realHome := t.TempDir()
+	t.Setenv("HOME", realHome)
+	t.Setenv("USERPROFILE", realHome)
+	precious := filepath.Join(realHome, "precious")
+	os.WriteFile(precious, []byte("mine"), 0o644)
+	r := manifestRepo(t, `{"src": ".zshrc", "dest": "$HOME/.zshrc-test"}`)
+	home := t.TempDir()
+	must(t, "register", r)
+	out, _, _ := run(t, "status", "--home", home)
+	if strings.Contains(out, realHome) {
+		t.Errorf("$HOME expanded to the real home:\n%s", out)
+	}
+	run(t, "link", "--home", home, "--copy")
+	if b, _ := os.ReadFile(precious); string(b) != "mine" {
+		t.Fatal("the real home was changed")
+	}
+	if _, err := os.Stat(filepath.Join(home, ".zshrc-test")); err != nil {
+		t.Errorf("$HOME/.zshrc-test not linked under --home: %v", err)
+	}
+
+	for _, dest := range []string{"$HOME", filepath.ToSlash(realHome)} {
+		r2 := manifestRepo(t, `{"src": "d", "dest": "`+dest+`"}`)
+		must(t, "register", r2)
+		out, _, _ = run(t, "status", "--home", home)
+		if !strings.Contains(out, "refused") {
+			t.Errorf("%s as a destination was not refused:\n%s", dest, out)
+		}
+		run(t, "link", "--home", home, "--copy")
+		if b, _ := os.ReadFile(precious); string(b) != "mine" {
+			t.Fatal("the real home was changed")
+		}
+		if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
+			t.Fatal("--home was moved")
+		}
+	}
+}
