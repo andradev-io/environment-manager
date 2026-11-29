@@ -1,0 +1,16 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: fd
+description: Simple and fast alternative to find
+homepage: https://github.com/sharkdp/fd
+repository: https://github.com/sharkdp/fd
+binaries: [fd]
+sources:
+  apt: {id: fd-find}
+  dnf: {id: fd-find}
+  pacman: {id: fd}
+  brew: {id: fd}
+  winget: {id: sharkdp.fd}
+  scoop: {id: fd, bucket: main}
+  choco: {id: fd}
+  nix: {id: fd}

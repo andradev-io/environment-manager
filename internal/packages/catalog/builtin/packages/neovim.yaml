@@ -1,0 +1,16 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: neovim
+description: Vim-based text editor (nvim)
+homepage: https://neovim.io
+repository: https://github.com/neovim/neovim
+binaries: [nvim]
+sources:
+  apt: {id: neovim}
+  dnf: {id: neovim}
+  pacman: {id: neovim}
+  brew: {id: neovim}
+  winget: {id: Neovim.Neovim}
+  scoop: {id: neovim, bucket: main}
+  choco: {id: neovim}
+  nix: {id: neovim}

@@ -1,0 +1,16 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: jq
+description: Command-line JSON processor
+homepage: https://jqlang.org
+repository: https://github.com/jqlang/jq
+binaries: [jq]
+sources:
+  apt: {id: jq}
+  dnf: {id: jq}
+  pacman: {id: jq}
+  brew: {id: jq}
+  winget: {id: jqlang.jq}
+  scoop: {id: jq, bucket: main}
+  choco: {id: jq}
+  nix: {id: jq}

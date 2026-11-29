@@ -1,0 +1,17 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: wget
+description: Command-line tool for downloading files over HTTP, HTTPS and FTP
+homepage: https://www.gnu.org/software/wget
+repository: https://gitlab.com/gnuwget/wget
+binaries: [wget]
+sources:
+  apt: {id: wget}
+  # Fedora: wget is only a Provides of wget2-wget.
+  dnf: {id: wget2-wget}
+  pacman: {id: wget}
+  brew: {id: wget}
+  winget: {id: JernejSimoncic.Wget}
+  scoop: {id: wget, bucket: main}
+  choco: {id: wget}
+  nix: {id: wget}

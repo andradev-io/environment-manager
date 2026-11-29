@@ -1,0 +1,15 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: helm
+description: Package manager for Kubernetes
+homepage: https://helm.sh
+repository: https://github.com/helm/helm
+binaries: [helm]
+sources:
+  dnf: {id: helm}
+  pacman: {id: helm}
+  brew: {id: helm}
+  winget: {id: Helm.Helm}
+  scoop: {id: helm, bucket: main}
+  choco: {id: kubernetes-helm}
+  nix: {id: kubernetes-helm}

@@ -1,0 +1,13 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: zsh
+description: The Z shell
+homepage: https://www.zsh.org
+repository: https://sourceforge.net/projects/zsh
+binaries: [zsh]
+sources:
+  apt: {id: zsh}
+  dnf: {id: zsh}
+  pacman: {id: zsh}
+  brew: {id: zsh}
+  nix: {id: zsh}

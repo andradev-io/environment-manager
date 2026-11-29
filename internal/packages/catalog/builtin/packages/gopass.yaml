@@ -1,0 +1,20 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: gopass
+description: Password manager for the command line and for teams
+homepage: https://www.gopass.pw
+repository: https://github.com/gopasspw/gopass
+binaries: [gopass]
+sources:
+  # Fedora itself only: RHEL-family systems list fedora in ID_LIKE but have no gopass package.
+  dnf: {id: gopass, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: gopass}
+  brew: {id: gopass}
+  winget: {id: gopass.gopass}
+  scoop: {id: gopass, bucket: main}
+  choco: {id: gopass}
+  nix: {id: gopass}
+manual:
+  - when: {os: [linux], distro: [debian, ubuntu]}
+    note: The Debian and Ubuntu package named gopass is a different program; install gopass as its setup guide describes.
+    url: https://www.gopass.pw/docs/setup
