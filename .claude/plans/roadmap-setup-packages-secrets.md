@@ -1,6 +1,6 @@
 # Plan: machine setup (packages, shared setups, wizard) and gopass secrets
 
-Status: **phases 0 and 1 done** (2026-11-28; spikes in `.claude/docs/spike-gopass.md` and `.claude/docs/spike-package-mapping.md`; gopass references in `.claude/docs/secrets.md`, merged and not released yet). Phases 2 to 8 have **proposed plans** (one file each, linked below), each reviewed once for security and once for consistency, then fixed; the fixes were not given a second independent review. Nothing from phase 2 onward is built. From the design discussion of 2026-11-28.
+Status: **phases 0 and 1 done** (2026-11-28; spikes in `.claude/docs/spike-gopass.md` and `.claude/docs/spike-package-mapping.md`; gopass references in `.claude/docs/secrets.md`, merged and not released yet). Phases 2 to 8 have **proposed plans** (one file each, linked below), each reviewed once for security and once for consistency, then fixed; the fixes were not given a second independent review. Update 2026-11-29: **phase 2 is built** (merged, not released); its manual checklist (`phase-2-gopass-tui.md` section 6) has not been run, so nothing that needs a real machine is verified. The FX fixes are merged. Of phase 3 only the hook and dotfiles refactors (and `internal/platform`) are built, of phase 4 only the package id rules (`internal/packages/pkgid`); phases 5 to 8 are not built. From the design discussion of 2026-11-28.
 
 Marks used below: **[idea]** asked for by the owner · **[decided]** confirmed by the owner · **[proposed]** recommended in discussion, not yet confirmed · **[verify]** a fact or behavior that has not been checked and must be before the design depends on it.
 
@@ -160,10 +160,10 @@ Phase 1 plan: `phase-1-gopass-references.md` (done). It replaced the `set ... --
 |---|---|---|---|---|
 | 0 | **Done.** Spikes: gopass behavior (Linux only); auto-mapping of 54 packages | — | results written down, hit rate measured | — |
 | 1 | **Done.** gopass references (`secrets ref`, `use`, `run`, `profile show`) plus parent restrictions | 0 | a profile resolves a secret on all three OSes; a parent is refused | `phase-1-gopass-references.md` |
-| FX | Fix PR for today's `hook` and `dotfiles` commands (data loss, containment) | — | the failing tests pass | `phase-3-setup-wizard.md`, 3.4 |
-| 2 | gopass in TUI; safe hook and tray behavior. Already in from phase 1: the hook and the TUI never prompt and give up after a time limit, and the tray reads no secrets. Left: managing references in the TUI, TUI activation without a freeze of up to 15 s | 1 | hook and tray never block | `phase-2-gopass-tui.md` |
-| 3 | Wizard with existing features (check, dotfiles, profiles, hook, secrets without install) | 1, 2 | re-runnable on a fresh machine | `phase-3-setup-wizard.md` |
-| 4 | Catalog format, package file, `packages plan` with a built-in catalog | 0; parts need 2 and 3 | correct commands on each target OS | `phase-4-package-plan.md` |
+| FX | **Merged** (not released). Fix PR for today's `hook` and `dotfiles` commands (data loss, containment) | — | the failing tests pass | `phase-3-setup-wizard.md`, 3.4 |
+| 2 | **Built** (merged, not released; manual checklist outstanding). gopass in TUI; safe hook and tray behavior: hook budget and off switch, `current` hint, tray retry, `secrets status|check|setup`, TUI reference editing, Secrets tab, activation without a freeze | 1 | hook and tray never block | `phase-2-gopass-tui.md` |
+| 3 | Wizard with existing features (check, dotfiles, profiles, hook, secrets without install). Built so far: only the hook per-file API and the dotfiles `Service` with its lock (plan section 3.3), and `internal/platform` | 1, 2 | re-runnable on a fresh machine | `phase-3-setup-wizard.md` |
+| 4 | Catalog format, package file, `packages plan` with a built-in catalog. Built so far: only the package id rules (`internal/packages/pkgid`), no command | 0; parts need 2 and 3 | correct commands on each target OS | `phase-4-package-plan.md` |
 | 5 | `packages install`; wizard Packages step; gopass install menu and step | 2, 3, 4 | installs verified in CI/containers | `phase-5-package-install.md` |
 | 6 | Catalog repo, CI checks, site submissions. Publishing to users also needs offline-signed envmgr releases first | 4, 5 (CI installs with envmgr) | a community PR reaches users | `phase-6-catalog-repo.md` |
 | 7 | Setups repo, `--from hub:`, publish and copy | 5, 6 | ownership check tested adversarially before auto-merge | `phase-7-setups-repo.md` |
@@ -173,7 +173,7 @@ The gopass references come first because they are small, depend on no new repo, 
 
 ## Known defects in current commands
 
-Found while planning, confirmed by reading the code, not reproduced. They are in the FX row above.
+Found while planning, confirmed by reading the code, not reproduced. They are in the FX row above, which fixed them (merged; see `CHANGELOG.md`, Unreleased).
 
 - `hook --install` / `--uninstall`: a shell profile with a begin marker and no end marker can lose the user's own lines.
 - `dotfiles link`: linking a deleted link again drops the record of the first backup, so `unlink` no longer restores it (the backup file stays on disk). A failed restore also leaves its backup unreported.

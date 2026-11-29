@@ -99,6 +99,7 @@ A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17
 ```bash
 envmgr secrets ref dev API_KEY work/api/dev          # --field name reads one field
 envmgr run dev -- some-command                       # the value reaches only this command
+envmgr secrets check dev                             # is every reference in gopass (status, setup: see --help)
 ```
 
 This keeps secrets off disk; after `use` the value is in your shell's environment. cmd cannot activate such a profile (use `run`). See [`.claude/docs/secrets.md`](.claude/docs/secrets.md).
@@ -114,6 +115,8 @@ envmgr hook --install bash        # or zsh, fish, powershell; run once, then ope
 envmgr select dev                 # every following shell switches to dev
 envmgr select --none
 ```
+
+The hook never prompts: for a profile with secrets or a config-server source it gives up after a short budget (5 s, `ENVMGR_HOOK_TIMEOUT`), keeps the shell as it was and tells you to run `envmgr follow`.
 
 On Windows, `envmgr tray` shows a tray icon with a menu per profile (environment, hosts, both). It runs in the background and starts with Windows if you tick that option. See [`.claude/docs/tray.md`](.claude/docs/tray.md) and [`.claude/instructions/install-shell-hook.md`](.claude/instructions/install-shell-hook.md).
 
@@ -169,7 +172,7 @@ A file already at a destination is moved to `<dest>.envmgr-bak-<timestamp>`, nev
 
 ### Terminal UI
 
-`envmgr tui` (or just `envmgr` in a terminal) opens an interactive screen to browse, edit and activate profiles. To activate from it, run it through your shell as shown in [`.claude/docs/tui.md`](.claude/docs/tui.md).
+`envmgr tui` (or just `envmgr` in a terminal) opens an interactive screen to browse, edit and activate profiles, add gopass references (`s`), and check them in the Secrets tab. To activate from it, run it through your shell as shown in [`.claude/docs/tui.md`](.claude/docs/tui.md).
 
 ## Updating
 

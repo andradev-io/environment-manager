@@ -14,7 +14,8 @@ Run once per shell with the envmgr binary you will keep using (the block embeds 
 | fish | `envmgr hook --install fish` | `$XDG_CONFIG_HOME/fish/config.fish` or `~/.config/fish/config.fish` |
 
 - The file is created if missing; a marked block (`# >>> envmgr hook >>>` ... `# <<< envmgr hook <<<`) is appended. Running it again only refreshes the block (prints `already installed` / `updated`). Paths are printed. A symlinked profile file is updated through the link.
-- A file is left unchanged (and the command exits 1 after handling the other files) when it prints `damaged` (a marker without its pair; the line is named) , `unsupported encoding` (a UTF-16 file; the line to add by hand is shown) or `not writable` (read-only, or a symlink to a missing file; the line to add by hand is shown). See Troubleshooting.
+- Before the first change to an existing profile file, a copy is kept next to it: `<file>.envmgr-hook-bak-<UTC time>`, printed on stderr. Only once per file (later installs and uninstalls make no new copy). Delete it yourself when you no longer need it.
+- A file is left unchanged (and the command exits 1 after handling the other files) when it prints `damaged` (a marker without its pair; the line is named), `unsupported encoding` (a UTF-16 file; the line to add by hand is shown), `not writable` (read-only, or a symlink to a missing file; the line to add by hand is shown) or `unreadable` (envmgr could not read it, for example no permission; the reason and the line to add by hand are shown). See Troubleshooting.
 - The markers count only when each is alone on its line (indentation is fine). A comment that mentions a marker is left alone.
 - A hard-linked profile file is replaced by a new file: its other names keep the old content. Use a symlink if you need two names (a symlink is followed).
 - `--dry-run` prints what would change and the block, without writing.
@@ -34,7 +35,7 @@ cmd has no prompt hook: use `envmgr follow --shell cmd > "%TEMP%\envmgr.cmd" && 
 
 ## Uninstall
 
-`envmgr hook --uninstall <shell>` removes only the marked block (and the blank line added before it); the rest of the file is untouched. `not installed` means no block was found. `damaged` and `unsupported encoding` leave the file unchanged, as for install. Open a new shell afterwards (the current one keeps the hook until it exits).
+`envmgr hook --uninstall <shell>` removes only the marked block (and the blank line added before it); the rest of the file is untouched. `not installed` means no block was found. `damaged`, `unsupported encoding`, `not writable` and `unreadable` leave the file unchanged, as for install. Open a new shell afterwards (the current one keeps the hook until it exits).
 
 ## Use
 
@@ -43,7 +44,7 @@ envmgr select dev        # every following shell switches at its next prompt
 envmgr select --none     # following shells deactivate
 envmgr use prod          # this shell only: activate and pin (ignores the selection)
 envmgr follow            # this shell: unpin and apply the selection now (eval it like use)
-envmgr current --status  # dev + "(pinned)" or "(following tray)"
+envmgr current --status  # dev + "(pinned)" or "(following tray)", or that the selection is not applied here
 ```
 
 Try it with a throwaway home (PowerShell):
@@ -76,5 +77,9 @@ envmgr select a          # next prompt: echo $URL -> http://a
 - **`not writable: <file>`**: the file is read-only (`chmod u+w <file>`, or clear the read-only attribute on Windows), or it is a symlink whose target does not exist (a dotfiles link whose repository moved: fix or remove the link). envmgr writes nothing; fix it and run the command again, or add the printed line by hand.
 - **Binary moved or reinstalled elsewhere**: the block silently does nothing when the embedded path is gone; run `envmgr hook --install <shell>` again with the new binary.
 - **A prompt framework replaced the prompt after the hook**: move the envmgr block to the end of the profile (`--uninstall` then `--install`).
+- **`unreadable: <file>`**: envmgr could not read the file (the reason is printed). Fix its permissions and run the command again, or add the printed line by hand.
+- **`changed`** (the command stops): the file changed between reading and writing it (an editor or another envmgr). Nothing was written; run the command again.
 - **Errors from sync** (for example a selected profile with a value cmd cannot hold) are printed once per selection change on stderr; the shell is left unchanged.
+- **`profile "x" NOT applied (...)`**: the hook could not apply a profile with secret references or a config-server source without prompting, within its budget, or was interrupted. The shell keeps what it had. Do what the message says: `Run:` means the `envmgr follow` command shown should work as it is (it may ask for a passphrase); `Fix it, then run:` means the reason in parentheses must be fixed first. The hook tries again only when the selection changes (`envmgr select <p>` again, or the tray's `Retry in open shells`). `envmgr current` shows `selected "x" is not applied here` meanwhile.
+- **The prompt is slow on a secret profile**: the hook waits at most `ENVMGR_HOOK_TIMEOUT` (default `5s`, `1s` to `15s`) and says so after 1 s; Ctrl-C skips the read. Export `ENVMGR_HOOK_RESOLVE=off` in the shell (for example in its profile file: `export ENVMGR_HOOK_RESOLVE=off`, PowerShell `$env:ENVMGR_HOOK_RESOLVE = 'off'`) so the hook never reads secrets or config servers (such profiles are then reported as not applied; use `envmgr follow`). Details: `.claude/docs/secrets.md`, "Prompt hook budget".
 - **Git Bash on Windows**: use Windows paths with forward slashes for `ENVMGR_HOME` (`C:/Users/me/envmgr`), so both bash and envmgr.exe read the same file.
