@@ -1,6 +1,6 @@
 # Plan: phase 1, gopass secret references in profiles
 
-Status: **approved with the recommended answers; being built** on branch `feature/gopass-references` (2026-11-28). How it works now: `.claude/docs/secrets.md`. Parent plan: `roadmap-setup-packages-secrets.md` section 5. Behaviour facts come from `.claude/docs/spike-gopass.md`.
+Status: **done and merged** (2026-11-28, [pull request 4](https://github.com/andradev-io/environment-manager/pull/4), merge `8110c22`); not released yet. The "done when" below is met: the real-gopass CI job passed on Linux (1.17.4), Windows (1.17.3) and macOS (1.17.4), 22 passes each and no skips, and parent refusals are covered by the normal tests. This plan is kept as the record of what was approved: where it differs from the code, `.claude/docs/secrets.md` is right (for example, gopass error output from `show` is never quoted, the provider interface and the hook message changed). Still unchecked: a real pinentry window, the prompt hook in a real Windows console, GnuPG error messages against a real gpg, PowerShell logging, macOS Keychain. Parent plan: `roadmap-setup-packages-secrets.md` section 5. Behaviour facts come from `.claude/docs/spike-gopass.md`.
 
 Marks: **[decided]** confirmed by the owner · **[proposed]** recommended here, change if wrong · **[verify]** not checked yet.
 

@@ -1,6 +1,6 @@
 # Plan: machine setup (packages, shared setups, wizard) and gopass secrets
 
-Status: **nothing implemented; phase 0 spikes done** (2026-11-28, `.claude/docs/spike-gopass.md`, `.claude/docs/spike-package-mapping.md`). From the design discussion of 2026-11-28.
+Status: **phases 0 and 1 done** (2026-11-28; spikes in `.claude/docs/spike-gopass.md` and `.claude/docs/spike-package-mapping.md`; gopass references in `.claude/docs/secrets.md`, merged and not released yet). Phase 2 is next; nothing from it onward is planned in detail. From the design discussion of 2026-11-28.
 
 Marks used below: **[idea]** asked for by the owner · **[decided]** confirmed by the owner · **[proposed]** recommended in discussion, not yet confirmed · **[verify]** a fact or behavior that has not been checked and must be before the design depends on it.
 
@@ -115,7 +115,7 @@ This part can ship with a small built-in catalog plus local mappings, before the
 **License (checked 2026-11-28):** gopass is MIT (copyright 2017 JustWatch GmbH), as is envmgr. Running the user's installed `gopass` adds no license obligation; shipping its binary or importing its code needs its notice. `age` is reported BSD-3-Clause by GitHub; GnuPG is GPL (not re-checked): do not bundle it. Check other providers' licenses/terms separately. No trademark policy was looked for; say "works with gopass", imply no endorsement. Not legal advice.
 
 **[proposed]**
-- `envmgr set dev API_KEY --gopass work/api/dev [--field password]`.
+- `envmgr set dev API_KEY --gopass work/api/dev [--field password]`. Built as `envmgr secrets ref` instead (see the phase 1 plan).
 - Separate `secrets` field in the profile, so a literal value is never read as a reference: `{"API_KEY": {"provider": "gopass", "path": "work/api/dev"}}`. Provider is an interface in Go.
 - Run the `gopass` command; do not import it as a library.
 - Never store or cache values, never print them in logs or errors; all or nothing (any failure: no shell code on stdout, shell unchanged). `profile show` lists references; revealing is explicit.
@@ -133,9 +133,11 @@ This part can ship with a small built-in catalog plus local mappings, before the
 
 - Windows: on timeout kill the **process tree** (job object); killing only `gopass.exe` leaves its pinentry running, and with GPG that blocks the next read. Each age read took about 0.6 s, so many references make `use` and the hook slow. gopass finds gpg only through PATH here: without Gpg4win it finds none (even with Git for Windows installed), and programs started before installing it need a restart.
 
-**[verify]** Windows in a real terminal and with the real pinentry window, macOS (nothing run; blocks phase 1's "all three OSes"). Also other gopass versions, a real GUI pinentry, macOS Keychain, OS keyring and hardware identities for age.
+**[verified later]** (phase 1 CI) A sandboxed real-gopass test with the age backend passes on Linux, Windows and macOS.
 
-Detailed phase 1 plan (for review): `phase-1-gopass-references.md`. It replaces the `set ... --gopass` syntax above, which the current `set` command cannot parse.
+**[verify]** Windows in a real terminal and with the real pinentry window. Also other gopass versions, a real GUI pinentry, macOS Keychain, OS keyring and hardware identities for age.
+
+Phase 1 plan: `phase-1-gopass-references.md` (done). It replaced the `set ... --gopass` syntax above, which the `set` command cannot parse.
 
 ## 6. Installing gopass (menu and wizard step)
 
@@ -157,8 +159,8 @@ Detailed phase 1 plan (for review): `phase-1-gopass-references.md`. It replaces 
 | # | Phase | Needs | Done when |
 |---|---|---|---|
 | 0 | **Done.** Spikes: gopass behavior (Linux only); auto-mapping of 54 packages | — | results written down, hit rate measured |
-| 1 | gopass references (`set`, `use`, `run`, `profile show`) plus parent restrictions | 0 | a profile resolves a secret on all three OSes; a parent is refused |
-| 2 | gopass in TUI; safe hook and tray behavior | 1 | hook and tray never block |
+| 1 | **Done.** gopass references (`secrets ref`, `use`, `run`, `profile show`) plus parent restrictions | 0 | a profile resolves a secret on all three OSes; a parent is refused |
+| 2 | gopass in TUI; safe hook and tray behavior. Already in from phase 1: the hook and the TUI never prompt and give up after a time limit, and the tray reads no secrets. Left: managing references in the TUI, TUI activation without a freeze of up to 15 s | 1 | hook and tray never block |
 | 3 | Wizard with existing features (check, dotfiles, profiles, hook, secrets without install) | 1 | re-runnable on a fresh machine |
 | 4 | Catalog format, package file, `packages plan` with a built-in catalog | 0 | correct commands on each target OS |
 | 5 | `packages install`; wizard Packages step; gopass install menu and step | 4 | installs verified in CI/containers |
