@@ -1,0 +1,16 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: fzf
+description: Command-line fuzzy finder
+homepage: https://junegunn.github.io/fzf
+repository: https://github.com/junegunn/fzf
+binaries: [fzf]
+sources:
+  apt: {id: fzf}
+  dnf: {id: fzf}
+  pacman: {id: fzf}
+  brew: {id: fzf}
+  winget: {id: junegunn.fzf}
+  scoop: {id: fzf, bucket: main}
+  choco: {id: fzf}
+  nix: {id: fzf}

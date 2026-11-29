@@ -1,0 +1,15 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: nushell
+description: Shell that works with structured data (nu)
+homepage: https://www.nushell.sh
+repository: https://github.com/nushell/nushell
+binaries: [nu]
+sources:
+  dnf: {id: nushell}
+  pacman: {id: nushell}
+  brew: {id: nushell}
+  winget: {id: Nushell.Nushell}
+  scoop: {id: nu, bucket: main}
+  choco: {id: nushell}
+  nix: {id: nushell}

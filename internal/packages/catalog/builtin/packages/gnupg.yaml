@@ -1,0 +1,10 @@
+# No source: the package-mapping spike did not measure GnuPG, so no id is confirmed yet.
+# The homepage URL was not taken from the spike.
+schema: 1
+name: gnupg
+description: GNU Privacy Guard, an OpenPGP implementation (gpg)
+homepage: https://gnupg.org
+binaries: [gpg]
+manual:
+  - note: envmgr has no confirmed package id for GnuPG yet; install it (the gpg command) with your system's package manager or as the GnuPG website describes.
+    url: https://gnupg.org

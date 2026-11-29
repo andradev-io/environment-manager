@@ -1,0 +1,14 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: yazi
+description: Terminal file manager
+homepage: https://yazi-rs.github.io
+repository: https://github.com/sxyazi/yazi
+binaries: [yazi]
+sources:
+  pacman: {id: yazi}
+  brew: {id: yazi}
+  winget: {id: sxyazi.yazi}
+  scoop: {id: yazi, bucket: main}
+  choco: {id: yazi}
+  nix: {id: yazi}

@@ -1,16 +1,18 @@
 // Package catalog holds envmgr's package catalog: the types of a catalog
 // (phase 4 plan, section 3.2), the reader of a built JSON index
-// (ParseIndex, tolerant as section 4.5 says), search, and the validation
-// rules of sections 4.1-4.3 that apply to catalog contents.
+// (ParseIndex, tolerant as section 4.5 says), search, the validation rules
+// of sections 4.1-4.3, the strict reader of hand-written catalog source
+// files (ParseSourceFile, ParseRetired, Validate), the index builder (Build)
+// and the embedded built-in catalog (Builtin).
 //
 // A catalog index is untrusted input: whatever ParseIndex returns has passed
 // pkgid.CheckID, the deny list, pkgid.CheckText and the URL rules, so it is
-// safe to print and safe to put on a command line.
+// safe to print and safe to put on a command line. Source files are read
+// with strictyaml, the only YAML entry point; check.go and rules.go hold the
+// rules both readers share.
 //
-// The strict YAML reader of catalog source files (ParseSourceFile,
-// ParseRetired, Validate, Build) and the built-in catalog data are not in
-// this package yet: they need a YAML library that has not been approved.
-// The checks in check.go and rules.go are written to be shared with them.
+// The package reads no clock, starts no process and opens no network
+// connection: Validate and Build read only the fs.FS they are given.
 package catalog
 
 import (

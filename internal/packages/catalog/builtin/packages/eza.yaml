@@ -1,0 +1,16 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: eza
+description: Modern replacement for ls
+homepage: https://eza.rocks
+repository: https://github.com/eza-community/eza
+binaries: [eza]
+sources:
+  apt: {id: eza}
+  dnf: {id: eza}
+  pacman: {id: eza}
+  brew: {id: eza}
+  winget: {id: eza-community.eza}
+  scoop: {id: eza, bucket: main}
+  choco: {id: eza}
+  nix: {id: eza}

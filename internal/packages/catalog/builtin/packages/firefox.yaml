@@ -1,0 +1,18 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: firefox
+description: Mozilla Firefox web browser
+homepage: https://www.mozilla.org/firefox
+binaries: [firefox]
+sources:
+  # Ubuntu and its derivatives first (they also match debian); Debian ships firefox-esr.
+  apt:
+    - {id: firefox, when: {distro: [ubuntu]}}
+    - {id: firefox-esr, when: {distro: [debian]}}
+  dnf: {id: firefox}
+  pacman: {id: firefox}
+  brew-cask: {id: firefox}
+  winget: {id: Mozilla.Firefox}
+  scoop: {id: firefox, bucket: extras}
+  choco: {id: firefox}
+  nix: {id: firefox}

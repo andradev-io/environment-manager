@@ -1,0 +1,16 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: age
+description: Simple, modern file encryption tool
+homepage: https://age-encryption.org
+repository: https://github.com/FiloSottile/age
+binaries: [age]
+sources:
+  apt: {id: age}
+  dnf: {id: age}
+  pacman: {id: age}
+  brew: {id: age}
+  winget: {id: FiloSottile.age}
+  scoop: {id: age, bucket: extras}
+  choco: {id: age.portable}
+  nix: {id: age}

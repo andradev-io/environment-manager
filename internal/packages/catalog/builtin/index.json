@@ -1,0 +1,1494 @@
+{
+ "catalog": "envmgr-builtin",
+ "commit": "",
+ "generated": "2026-11-29T00:00:00Z",
+ "packages": {
+  "age": {
+   "binaries": [
+    "age"
+   ],
+   "description": "Simple, modern file encryption tool",
+   "homepage": "https://age-encryption.org",
+   "repository": "https://github.com/FiloSottile/age",
+   "sources": {
+    "apt": [
+     {
+      "id": "age"
+     }
+    ],
+    "brew": [
+     {
+      "id": "age"
+     }
+    ],
+    "choco": [
+     {
+      "id": "age.portable"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "age"
+     }
+    ],
+    "nix": [
+     {
+      "id": "age"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "age"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "extras",
+      "id": "age"
+     }
+    ],
+    "winget": [
+     {
+      "id": "FiloSottile.age"
+     }
+    ]
+   }
+  },
+  "bat": {
+   "binaries": [
+    "bat"
+   ],
+   "description": "cat clone with syntax highlighting and git integration",
+   "homepage": "https://github.com/sharkdp/bat",
+   "repository": "https://github.com/sharkdp/bat",
+   "sources": {
+    "apt": [
+     {
+      "binaries": [
+       "batcat"
+      ],
+      "id": "bat"
+     }
+    ],
+    "brew": [
+     {
+      "id": "bat"
+     }
+    ],
+    "choco": [
+     {
+      "id": "bat"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "bat"
+     }
+    ],
+    "nix": [
+     {
+      "id": "bat"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "bat"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "bat"
+     }
+    ],
+    "winget": [
+     {
+      "id": "sharkdp.bat"
+     }
+    ]
+   }
+  },
+  "btop": {
+   "binaries": [
+    "btop"
+   ],
+   "description": "Resource monitor for the terminal",
+   "homepage": "https://github.com/aristocratos/btop",
+   "repository": "https://github.com/aristocratos/btop",
+   "sources": {
+    "apt": [
+     {
+      "id": "btop"
+     }
+    ],
+    "brew": [
+     {
+      "id": "btop"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "btop"
+     }
+    ],
+    "nix": [
+     {
+      "id": "btop"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "btop"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "btop"
+     }
+    ],
+    "winget": [
+     {
+      "id": "aristocratos.btop4win"
+     }
+    ]
+   }
+  },
+  "curl": {
+   "binaries": [
+    "curl"
+   ],
+   "description": "Command-line tool for transferring data with URLs",
+   "homepage": "https://curl.se",
+   "repository": "https://github.com/curl/curl",
+   "sources": {
+    "apt": [
+     {
+      "id": "curl"
+     }
+    ],
+    "brew": [
+     {
+      "id": "curl"
+     }
+    ],
+    "choco": [
+     {
+      "id": "curl"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "curl"
+     }
+    ],
+    "nix": [
+     {
+      "id": "curl"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "curl"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "curl"
+     }
+    ],
+    "winget": [
+     {
+      "id": "cURL.cURL"
+     }
+    ]
+   }
+  },
+  "direnv": {
+   "binaries": [
+    "direnv"
+   ],
+   "description": "Loads and unloads environment variables depending on the current folder",
+   "homepage": "https://direnv.net",
+   "repository": "https://github.com/direnv/direnv",
+   "sources": {
+    "apt": [
+     {
+      "id": "direnv"
+     }
+    ],
+    "brew": [
+     {
+      "id": "direnv"
+     }
+    ],
+    "choco": [
+     {
+      "id": "direnv"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "direnv"
+     }
+    ],
+    "nix": [
+     {
+      "id": "direnv"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "direnv"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "direnv"
+     }
+    ],
+    "winget": [
+     {
+      "id": "direnv.direnv"
+     }
+    ]
+   }
+  },
+  "eza": {
+   "binaries": [
+    "eza"
+   ],
+   "description": "Modern replacement for ls",
+   "homepage": "https://eza.rocks",
+   "repository": "https://github.com/eza-community/eza",
+   "sources": {
+    "apt": [
+     {
+      "id": "eza"
+     }
+    ],
+    "brew": [
+     {
+      "id": "eza"
+     }
+    ],
+    "choco": [
+     {
+      "id": "eza"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "eza"
+     }
+    ],
+    "nix": [
+     {
+      "id": "eza"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "eza"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "eza"
+     }
+    ],
+    "winget": [
+     {
+      "id": "eza-community.eza"
+     }
+    ]
+   }
+  },
+  "fd": {
+   "binaries": [
+    "fd"
+   ],
+   "description": "Simple and fast alternative to find",
+   "homepage": "https://github.com/sharkdp/fd",
+   "repository": "https://github.com/sharkdp/fd",
+   "sources": {
+    "apt": [
+     {
+      "id": "fd-find"
+     }
+    ],
+    "brew": [
+     {
+      "id": "fd"
+     }
+    ],
+    "choco": [
+     {
+      "id": "fd"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "fd-find"
+     }
+    ],
+    "nix": [
+     {
+      "id": "fd"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "fd"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "fd"
+     }
+    ],
+    "winget": [
+     {
+      "id": "sharkdp.fd"
+     }
+    ]
+   }
+  },
+  "firefox": {
+   "binaries": [
+    "firefox"
+   ],
+   "description": "Mozilla Firefox web browser",
+   "homepage": "https://www.mozilla.org/firefox",
+   "sources": {
+    "apt": [
+     {
+      "id": "firefox",
+      "when": {
+       "distro": [
+        "ubuntu"
+       ]
+      }
+     },
+     {
+      "id": "firefox-esr",
+      "when": {
+       "distro": [
+        "debian"
+       ]
+      }
+     }
+    ],
+    "brew-cask": [
+     {
+      "id": "firefox"
+     }
+    ],
+    "choco": [
+     {
+      "id": "firefox"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "firefox"
+     }
+    ],
+    "nix": [
+     {
+      "id": "firefox"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "firefox"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "extras",
+      "id": "firefox"
+     }
+    ],
+    "winget": [
+     {
+      "id": "Mozilla.Firefox"
+     }
+    ]
+   }
+  },
+  "fzf": {
+   "binaries": [
+    "fzf"
+   ],
+   "description": "Command-line fuzzy finder",
+   "homepage": "https://junegunn.github.io/fzf",
+   "repository": "https://github.com/junegunn/fzf",
+   "sources": {
+    "apt": [
+     {
+      "id": "fzf"
+     }
+    ],
+    "brew": [
+     {
+      "id": "fzf"
+     }
+    ],
+    "choco": [
+     {
+      "id": "fzf"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "fzf"
+     }
+    ],
+    "nix": [
+     {
+      "id": "fzf"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "fzf"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "fzf"
+     }
+    ],
+    "winget": [
+     {
+      "id": "junegunn.fzf"
+     }
+    ]
+   }
+  },
+  "gh": {
+   "binaries": [
+    "gh"
+   ],
+   "description": "GitHub's command-line tool",
+   "homepage": "https://cli.github.com",
+   "repository": "https://github.com/cli/cli",
+   "sources": {
+    "apt": [
+     {
+      "id": "gh"
+     }
+    ],
+    "brew": [
+     {
+      "id": "gh"
+     }
+    ],
+    "choco": [
+     {
+      "id": "gh"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "gh"
+     }
+    ],
+    "nix": [
+     {
+      "id": "gh"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "github-cli"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "gh"
+     }
+    ],
+    "winget": [
+     {
+      "id": "GitHub.cli"
+     }
+    ]
+   }
+  },
+  "git": {
+   "binaries": [
+    "git"
+   ],
+   "description": "Distributed version control system",
+   "homepage": "https://git-scm.com",
+   "repository": "https://github.com/git/git",
+   "sources": {
+    "apt": [
+     {
+      "id": "git"
+     }
+    ],
+    "brew": [
+     {
+      "id": "git"
+     }
+    ],
+    "choco": [
+     {
+      "id": "git"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "git"
+     }
+    ],
+    "nix": [
+     {
+      "id": "git"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "git"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "git"
+     }
+    ],
+    "winget": [
+     {
+      "id": "Git.Git"
+     }
+    ]
+   }
+  },
+  "gnupg": {
+   "binaries": [
+    "gpg"
+   ],
+   "description": "GNU Privacy Guard, an OpenPGP implementation (gpg)",
+   "homepage": "https://gnupg.org",
+   "manual": [
+    {
+     "note": "envmgr has no confirmed package id for GnuPG yet; install it (the gpg command) with your system's package manager or as the GnuPG website describes.",
+     "url": "https://gnupg.org"
+    }
+   ]
+  },
+  "go": {
+   "binaries": [
+    "go"
+   ],
+   "description": "The Go programming language toolchain",
+   "homepage": "https://go.dev",
+   "repository": "https://github.com/golang/go",
+   "sources": {
+    "apt": [
+     {
+      "id": "golang-go"
+     }
+    ],
+    "brew": [
+     {
+      "id": "go"
+     }
+    ],
+    "choco": [
+     {
+      "id": "golang"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "golang"
+     }
+    ],
+    "nix": [
+     {
+      "id": "go"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "go"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "go"
+     }
+    ],
+    "winget": [
+     {
+      "id": "GoLang.Go"
+     }
+    ]
+   }
+  },
+  "gopass": {
+   "binaries": [
+    "gopass"
+   ],
+   "description": "Password manager for the command line and for teams",
+   "homepage": "https://www.gopass.pw",
+   "manual": [
+    {
+     "note": "The Debian and Ubuntu package named gopass is a different program; install gopass as its setup guide describes.",
+     "url": "https://www.gopass.pw/docs/setup",
+     "when": {
+      "distro": [
+       "debian",
+       "ubuntu"
+      ],
+      "os": [
+       "linux"
+      ]
+     }
+    }
+   ],
+   "repository": "https://github.com/gopasspw/gopass",
+   "sources": {
+    "brew": [
+     {
+      "id": "gopass"
+     }
+    ],
+    "choco": [
+     {
+      "id": "gopass"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "gopass",
+      "when": {
+       "minVersion": {
+        "fedora": "1"
+       }
+      }
+     }
+    ],
+    "nix": [
+     {
+      "id": "gopass"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "gopass"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "gopass"
+     }
+    ],
+    "winget": [
+     {
+      "id": "gopass.gopass"
+     }
+    ]
+   }
+  },
+  "helm": {
+   "binaries": [
+    "helm"
+   ],
+   "description": "Package manager for Kubernetes",
+   "homepage": "https://helm.sh",
+   "repository": "https://github.com/helm/helm",
+   "sources": {
+    "brew": [
+     {
+      "id": "helm"
+     }
+    ],
+    "choco": [
+     {
+      "id": "kubernetes-helm"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "helm"
+     }
+    ],
+    "nix": [
+     {
+      "id": "kubernetes-helm"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "helm"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "helm"
+     }
+    ],
+    "winget": [
+     {
+      "id": "Helm.Helm"
+     }
+    ]
+   }
+  },
+  "jq": {
+   "binaries": [
+    "jq"
+   ],
+   "description": "Command-line JSON processor",
+   "homepage": "https://jqlang.org",
+   "repository": "https://github.com/jqlang/jq",
+   "sources": {
+    "apt": [
+     {
+      "id": "jq"
+     }
+    ],
+    "brew": [
+     {
+      "id": "jq"
+     }
+    ],
+    "choco": [
+     {
+      "id": "jq"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "jq"
+     }
+    ],
+    "nix": [
+     {
+      "id": "jq"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "jq"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "jq"
+     }
+    ],
+    "winget": [
+     {
+      "id": "jqlang.jq"
+     }
+    ]
+   }
+  },
+  "lazygit": {
+   "binaries": [
+    "lazygit"
+   ],
+   "description": "Terminal user interface for git",
+   "homepage": "https://github.com/jesseduffield/lazygit",
+   "repository": "https://github.com/jesseduffield/lazygit",
+   "sources": {
+    "apt": [
+     {
+      "id": "lazygit"
+     }
+    ],
+    "brew": [
+     {
+      "id": "lazygit"
+     }
+    ],
+    "choco": [
+     {
+      "id": "lazygit"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "lazygit"
+     }
+    ],
+    "nix": [
+     {
+      "id": "lazygit"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "lazygit"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "extras",
+      "id": "lazygit"
+     }
+    ],
+    "winget": [
+     {
+      "id": "JesseDuffield.lazygit"
+     }
+    ]
+   }
+  },
+  "neovim": {
+   "binaries": [
+    "nvim"
+   ],
+   "description": "Vim-based text editor (nvim)",
+   "homepage": "https://neovim.io",
+   "repository": "https://github.com/neovim/neovim",
+   "sources": {
+    "apt": [
+     {
+      "id": "neovim"
+     }
+    ],
+    "brew": [
+     {
+      "id": "neovim"
+     }
+    ],
+    "choco": [
+     {
+      "id": "neovim"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "neovim"
+     }
+    ],
+    "nix": [
+     {
+      "id": "neovim"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "neovim"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "neovim"
+     }
+    ],
+    "winget": [
+     {
+      "id": "Neovim.Neovim"
+     }
+    ]
+   }
+  },
+  "node": {
+   "binaries": [
+    "node"
+   ],
+   "description": "Node.js JavaScript runtime",
+   "homepage": "https://nodejs.org",
+   "repository": "https://github.com/nodejs/node",
+   "sources": {
+    "apt": [
+     {
+      "id": "nodejs"
+     }
+    ],
+    "brew": [
+     {
+      "id": "node"
+     }
+    ],
+    "choco": [
+     {
+      "id": "nodejs-lts"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "nodejs"
+     }
+    ],
+    "nix": [
+     {
+      "id": "nodejs"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "nodejs"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "nodejs-lts"
+     }
+    ],
+    "winget": [
+     {
+      "id": "OpenJS.NodeJS.LTS"
+     }
+    ]
+   }
+  },
+  "nushell": {
+   "binaries": [
+    "nu"
+   ],
+   "description": "Shell that works with structured data (nu)",
+   "homepage": "https://www.nushell.sh",
+   "repository": "https://github.com/nushell/nushell",
+   "sources": {
+    "brew": [
+     {
+      "id": "nushell"
+     }
+    ],
+    "choco": [
+     {
+      "id": "nushell"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "nushell"
+     }
+    ],
+    "nix": [
+     {
+      "id": "nushell"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "nushell"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "nu"
+     }
+    ],
+    "winget": [
+     {
+      "id": "Nushell.Nushell"
+     }
+    ]
+   }
+  },
+  "ripgrep": {
+   "binaries": [
+    "rg"
+   ],
+   "description": "Fast recursive search of files with regular expressions (rg)",
+   "homepage": "https://github.com/BurntSushi/ripgrep",
+   "repository": "https://github.com/BurntSushi/ripgrep",
+   "sources": {
+    "apt": [
+     {
+      "id": "ripgrep"
+     }
+    ],
+    "brew": [
+     {
+      "id": "ripgrep"
+     }
+    ],
+    "choco": [
+     {
+      "id": "ripgrep"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "ripgrep"
+     }
+    ],
+    "nix": [
+     {
+      "id": "ripgrep"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "ripgrep"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "ripgrep"
+     }
+    ],
+    "winget": [
+     {
+      "id": "BurntSushi.ripgrep.MSVC"
+     }
+    ]
+   }
+  },
+  "sops": {
+   "binaries": [
+    "sops"
+   ],
+   "description": "Editor of encrypted files (Secrets OPerationS)",
+   "homepage": "https://getsops.io",
+   "repository": "https://github.com/getsops/sops",
+   "sources": {
+    "brew": [
+     {
+      "id": "sops"
+     }
+    ],
+    "choco": [
+     {
+      "id": "sops"
+     }
+    ],
+    "nix": [
+     {
+      "id": "sops"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "sops"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "sops"
+     }
+    ],
+    "winget": [
+     {
+      "id": "SecretsOPerationS.SOPS"
+     }
+    ]
+   }
+  },
+  "starship": {
+   "binaries": [
+    "starship"
+   ],
+   "description": "Customizable prompt for any shell",
+   "homepage": "https://starship.rs",
+   "repository": "https://github.com/starship/starship",
+   "sources": {
+    "apt": [
+     {
+      "id": "starship"
+     }
+    ],
+    "brew": [
+     {
+      "id": "starship"
+     }
+    ],
+    "choco": [
+     {
+      "id": "starship"
+     }
+    ],
+    "nix": [
+     {
+      "id": "starship"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "starship"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "starship"
+     }
+    ],
+    "winget": [
+     {
+      "id": "Starship.Starship"
+     }
+    ]
+   }
+  },
+  "tmux": {
+   "binaries": [
+    "tmux"
+   ],
+   "description": "Terminal multiplexer",
+   "homepage": "https://github.com/tmux/tmux",
+   "repository": "https://github.com/tmux/tmux",
+   "sources": {
+    "apt": [
+     {
+      "id": "tmux"
+     }
+    ],
+    "brew": [
+     {
+      "id": "tmux"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "tmux"
+     }
+    ],
+    "nix": [
+     {
+      "id": "tmux"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "tmux"
+     }
+    ]
+   }
+  },
+  "unzip": {
+   "binaries": [
+    "unzip"
+   ],
+   "description": "Extracts files from ZIP archives",
+   "homepage": "https://infozip.sourceforge.net",
+   "sources": {
+    "apt": [
+     {
+      "id": "unzip"
+     }
+    ],
+    "brew": [
+     {
+      "id": "unzip"
+     }
+    ],
+    "choco": [
+     {
+      "id": "unzip"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "unzip"
+     }
+    ],
+    "nix": [
+     {
+      "id": "unzip"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "unzip"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "unzip"
+     }
+    ],
+    "winget": [
+     {
+      "id": "GnuWin32.UnZip"
+     }
+    ]
+   }
+  },
+  "uv": {
+   "binaries": [
+    "uv"
+   ],
+   "description": "Python package and project manager",
+   "homepage": "https://docs.astral.sh/uv",
+   "repository": "https://github.com/astral-sh/uv",
+   "sources": {
+    "brew": [
+     {
+      "id": "uv"
+     }
+    ],
+    "choco": [
+     {
+      "id": "uv"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "uv"
+     }
+    ],
+    "nix": [
+     {
+      "id": "uv"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "uv"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "uv"
+     }
+    ],
+    "winget": [
+     {
+      "id": "astral-sh.uv"
+     }
+    ]
+   }
+  },
+  "wget": {
+   "binaries": [
+    "wget"
+   ],
+   "description": "Command-line tool for downloading files over HTTP, HTTPS and FTP",
+   "homepage": "https://www.gnu.org/software/wget",
+   "repository": "https://gitlab.com/gnuwget/wget",
+   "sources": {
+    "apt": [
+     {
+      "id": "wget"
+     }
+    ],
+    "brew": [
+     {
+      "id": "wget"
+     }
+    ],
+    "choco": [
+     {
+      "id": "wget"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "wget2-wget"
+     }
+    ],
+    "nix": [
+     {
+      "id": "wget"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "wget"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "wget"
+     }
+    ],
+    "winget": [
+     {
+      "id": "JernejSimoncic.Wget"
+     }
+    ]
+   }
+  },
+  "yazi": {
+   "binaries": [
+    "yazi"
+   ],
+   "description": "Terminal file manager",
+   "homepage": "https://yazi-rs.github.io",
+   "repository": "https://github.com/sxyazi/yazi",
+   "sources": {
+    "brew": [
+     {
+      "id": "yazi"
+     }
+    ],
+    "choco": [
+     {
+      "id": "yazi"
+     }
+    ],
+    "nix": [
+     {
+      "id": "yazi"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "yazi"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "yazi"
+     }
+    ],
+    "winget": [
+     {
+      "id": "sxyazi.yazi"
+     }
+    ]
+   }
+  },
+  "zellij": {
+   "binaries": [
+    "zellij"
+   ],
+   "description": "Terminal workspace and multiplexer",
+   "homepage": "https://zellij.dev",
+   "repository": "https://github.com/zellij-org/zellij",
+   "sources": {
+    "brew": [
+     {
+      "id": "zellij"
+     }
+    ],
+    "choco": [
+     {
+      "id": "zellij"
+     }
+    ],
+    "nix": [
+     {
+      "id": "zellij"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "zellij"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "zellij"
+     }
+    ],
+    "winget": [
+     {
+      "id": "Zellij.Zellij"
+     }
+    ]
+   }
+  },
+  "zoxide": {
+   "binaries": [
+    "zoxide"
+   ],
+   "description": "Smarter cd command that remembers the folders you use",
+   "homepage": "https://github.com/ajeetdsouza/zoxide",
+   "repository": "https://github.com/ajeetdsouza/zoxide",
+   "sources": {
+    "apt": [
+     {
+      "id": "zoxide"
+     }
+    ],
+    "brew": [
+     {
+      "id": "zoxide"
+     }
+    ],
+    "choco": [
+     {
+      "id": "zoxide"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "zoxide"
+     }
+    ],
+    "nix": [
+     {
+      "id": "zoxide"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "zoxide"
+     }
+    ],
+    "scoop": [
+     {
+      "bucket": "main",
+      "id": "zoxide"
+     }
+    ],
+    "winget": [
+     {
+      "id": "ajeetdsouza.zoxide"
+     }
+    ]
+   }
+  },
+  "zsh": {
+   "binaries": [
+    "zsh"
+   ],
+   "description": "The Z shell",
+   "homepage": "https://www.zsh.org",
+   "repository": "https://sourceforge.net/projects/zsh",
+   "sources": {
+    "apt": [
+     {
+      "id": "zsh"
+     }
+    ],
+    "brew": [
+     {
+      "id": "zsh"
+     }
+    ],
+    "dnf": [
+     {
+      "id": "zsh"
+     }
+    ],
+    "nix": [
+     {
+      "id": "zsh"
+     }
+    ],
+    "pacman": [
+     {
+      "id": "zsh"
+     }
+    ]
+   }
+  }
+ },
+ "revision": 1,
+ "schema": 1
+}

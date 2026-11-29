@@ -1,0 +1,14 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: sops
+description: Editor of encrypted files (Secrets OPerationS)
+homepage: https://getsops.io
+repository: https://github.com/getsops/sops
+binaries: [sops]
+sources:
+  pacman: {id: sops}
+  brew: {id: sops}
+  winget: {id: SecretsOPerationS.SOPS}
+  scoop: {id: sops, bucket: main}
+  choco: {id: sops}
+  nix: {id: sops}

@@ -1,0 +1,13 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: tmux
+description: Terminal multiplexer
+homepage: https://github.com/tmux/tmux
+repository: https://github.com/tmux/tmux
+binaries: [tmux]
+sources:
+  apt: {id: tmux}
+  dnf: {id: tmux}
+  pacman: {id: tmux}
+  brew: {id: tmux}
+  nix: {id: tmux}

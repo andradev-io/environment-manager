@@ -1,0 +1,15 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: uv
+description: Python package and project manager
+homepage: https://docs.astral.sh/uv
+repository: https://github.com/astral-sh/uv
+binaries: [uv]
+sources:
+  dnf: {id: uv}
+  pacman: {id: uv}
+  brew: {id: uv}
+  winget: {id: astral-sh.uv}
+  scoop: {id: uv, bucket: main}
+  choco: {id: uv}
+  nix: {id: uv}

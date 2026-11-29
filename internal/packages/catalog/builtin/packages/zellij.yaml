@@ -1,0 +1,14 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: zellij
+description: Terminal workspace and multiplexer
+homepage: https://zellij.dev
+repository: https://github.com/zellij-org/zellij
+binaries: [zellij]
+sources:
+  pacman: {id: zellij}
+  brew: {id: zellij}
+  winget: {id: Zellij.Zellij}
+  scoop: {id: zellij, bucket: main}
+  choco: {id: zellij}
+  nix: {id: zellij}
