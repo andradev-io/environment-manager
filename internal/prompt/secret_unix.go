@@ -59,6 +59,28 @@ func hideInput(f *os.File) (func() error, error) {
 	}, nil
 }
 
+// discardInput throws away the tty's queued input (typed or pasted before
+// the hidden prompt) and returns how many bytes of complete lines were
+// queued (a partial line is thrown away too but may not be counted). Not a
+// terminal: nothing is touched.
+func discardInput(f *os.File) (int, error) {
+	var (
+		n   int
+		err error
+	)
+	cerr := control(f, func(fd int) {
+		if _, terr := unix.IoctlGetTermios(fd, ioctlGetTermios); terr != nil {
+			return
+		}
+		n, _ = queuedInput(fd)
+		err = flushInput(fd)
+	})
+	if cerr != nil {
+		return 0, cerr
+	}
+	return n, err
+}
+
 // control runs fn on f's descriptor without putting the file in blocking
 // mode (f.Fd would).
 func control(f *os.File, fn func(fd int)) error {

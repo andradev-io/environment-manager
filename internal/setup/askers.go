@@ -87,6 +87,10 @@ func (a *terminalAsker) Secret(ctx context.Context, q Question) (string, error) 
 	if errors.Is(err, prompt.ErrCannotHide) {
 		return "", &PersonNeeded{Reason: err.Error()}
 	}
+	if errors.Is(err, prompt.ErrLineTooLong) {
+		// Cut by the terminal, perhaps: never taken as the answer.
+		return "", skipReason("the hidden answer was too long (the terminal may have cut it); nothing was kept")
+	}
 	if err != nil {
 		return "", mapPromptErr(err)
 	}

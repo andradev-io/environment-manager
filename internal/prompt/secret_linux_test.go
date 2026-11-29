@@ -116,6 +116,39 @@ func TestPTYSecretIsNotEchoedAndEchoComesBack(t *testing.T) {
 	}
 }
 
+// A line typed before the hidden prompt appears is not taken as the key: it
+// is discarded once echo is off, and the person is told.
+func TestPTYSecretDiscardsTypedAhead(t *testing.T) {
+	sr, _, typist, screen, _ := ptySecret(t)
+	typist.WriteString("stray-typed-early\n")
+	time.Sleep(100 * time.Millisecond) // the line is in the tty's queue
+	done := startSecret(sr, context.Background())
+	waitFor(t, func() bool { return strings.Contains(screen.String(), "(input hidden): ") }, "the prompt")
+	typist.WriteString("real-key\n")
+	r := wait(t, done)
+	if r.v != "real-key" || r.err != nil {
+		t.Fatalf("%q %v", r.v, r.err)
+	}
+	if !strings.Contains(screen.String(), "discarded") {
+		t.Errorf("no note: %q", screen.String())
+	}
+}
+
+// Over the tty's line limit the line is cut by the terminal: refused.
+func TestPTYSecretTooLongIsRefused(t *testing.T) {
+	sr, tty, typist, screen, _ := ptySecret(t)
+	done := startSecret(sr, context.Background())
+	waitFor(t, func() bool { return strings.Contains(screen.String(), "(input hidden): ") }, "the prompt")
+	typist.WriteString(strings.Repeat("k", 5000) + "\n")
+	r := wait(t, done)
+	if !errors.Is(r.err, ErrLineTooLong) || r.v != "" || strings.Contains(r.err.Error(), "kkk") {
+		t.Fatalf("%d bytes, %v", len(r.v), r.err)
+	}
+	if !ttyEcho(t, tty) {
+		t.Fatal("echo not restored")
+	}
+}
+
 func TestPTYSecretRestoresOnEveryWayOut(t *testing.T) {
 	cases := map[string]func(t *testing.T, sr *SecretReader, typist *os.File, cancel context.CancelFunc, subs chan chan<- os.Signal) error{
 		"cancel": func(t *testing.T, sr *SecretReader, typist *os.File, cancel context.CancelFunc, subs chan chan<- os.Signal) error {

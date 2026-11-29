@@ -43,6 +43,14 @@ var errSecretBusy = errors.New("prompt: a hidden read is already running")
 //
 // Where echo cannot be turned off (not a terminal, a mintty or Git Bash
 // pty), ReadSecret refuses with ErrCannotHide before printing anything.
+//
+// Once echo is off, input typed before the prompt appeared is discarded
+// (DiscardedNote says so): what the Reader kept and what the terminal queued
+// (a Unix tty's input queue, the Windows console input buffer). A Unix tty
+// echoes such text as it arrives, while echo is still on, and that cannot
+// be taken back; the Windows console echoes only what a read takes, so text
+// typed ahead there was not shown. A line at or above the terminal's line
+// limit (hiddenLineLimit) may have been cut and is refused (ErrLineTooLong).
 type SecretReader struct {
 	In  *Reader
 	Out io.Writer // the prompt (stderr); nil: io.Discard
@@ -56,11 +64,16 @@ type SecretReader struct {
 	hooked  bool               // Restore ended the running read
 
 	// testing knobs; nil: the real ones
-	check  func(*os.File) error
-	hide   func(*os.File) (restore func() error, err error)
-	notify func(chan<- os.Signal)
-	stop   func(chan<- os.Signal)
+	check   func(*os.File) error
+	hide    func(*os.File) (restore func() error, err error)
+	discard func(*os.File) (int, error)
+	notify  func(chan<- os.Signal)
+	stop    func(chan<- os.Signal)
 }
+
+// DiscardedNote is printed before the hidden prompt when input typed before
+// it was thrown away. Text the terminal already echoed cannot be taken back.
+const DiscardedNote = "(what was typed before this prompt was discarded; type the key now)"
 
 // NewSecretReader returns a SecretReader that reads through in (shared with
 // the line and menu questions) and prompts on out.
@@ -110,6 +123,13 @@ func (s *SecretReader) ReadSecret(ctx context.Context, text string) (string, err
 	if err := s.begin(cancel); err != nil {
 		return "", err
 	}
+	if s.In.Pending() {
+		// A read left waiting by a cancel (Windows console) would take what
+		// is typed next, with echo as it was when it started. (Checked once
+		// this read owns the reader: a running ReadLine holds its lock.)
+		s.end()
+		return "", fmt.Errorf("%w: an earlier read of this input is still waiting", ErrCannotHide)
+	}
 	// Signals are caught before echo goes off, so none can end the process
 	// between the two; deferred calls run in reverse, so echo is on again
 	// (end) before the subscription ends.
@@ -147,8 +167,26 @@ func (s *SecretReader) ReadSecret(ctx context.Context, text string) (string, err
 		return "", ErrInterrupted
 	}
 
+	// Echo is off now: throw away what was typed or pasted before the prompt
+	// (what this Reader kept, and what the terminal queued), so a stray line
+	// is never taken as the key. Before the prompt is printed, so nothing the
+	// person types for it is lost.
+	discard := s.discard
+	if discard == nil {
+		discard = discardInput
+	}
+	queued, _ := discard(f)
+	if s.In.discardHeld()+queued > 0 {
+		fmt.Fprintln(out, s.Indent+DiscardedNote)
+	}
+
 	fmt.Fprint(out, s.Indent+Printable(text)+" (input hidden): ")
 	line, rerr := s.In.ReadLine(readCtx)
+	if rerr == nil && len(line) >= hiddenLineLimit {
+		// The terminal cuts a line at its limit: what was read may not be
+		// what was typed.
+		rerr = ErrLineTooLong
+	}
 	// Echo is off, so the Enter the person typed was not shown either.
 	fmt.Fprintln(out)
 	if err := s.restoreEcho(); err != nil {

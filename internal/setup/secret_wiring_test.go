@@ -134,6 +134,16 @@ func TestHiddenInputEndOfInputQuits(t *testing.T) {
 	}
 }
 
+// A hidden answer that may have been cut is never the answer: the question
+// is skipped (the offer is dropped), and the error holds no value.
+func TestHiddenInputTooLongIsSkipped(t *testing.T) {
+	ask := NewTerminalAsker(prompt.NewReader(nil), io.Discard, &lineSecret{refuse: prompt.ErrLineTooLong})
+	_, err := ask.Secret(context.Background(), Question{ID: "k", Text: "API key"})
+	if !errors.Is(err, ErrSkip) || errors.Is(err, ErrQuit) || !strings.Contains(err.Error(), "too long") {
+		t.Errorf("%v", err)
+	}
+}
+
 // Notes reach the person, escaped; askers without a terminal have none.
 func TestTerminalAskerNote(t *testing.T) {
 	var out safeBuffer

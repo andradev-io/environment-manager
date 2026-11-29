@@ -44,13 +44,45 @@ type profilesOp struct {
 }
 
 // plansConfig reports whether a config-server change of name is planned.
-func (o *profilesOp) plansConfig(name string) bool {
+func (o *profilesOp) plansConfig(name string) bool { return o.configFor(name) != nil }
+
+// configFor is the config-server change planned for name, or nil.
+func (o *profilesOp) configFor(name string) *configChange {
 	for _, c := range o.changes {
 		if cc, ok := c.(*configChange); ok && cc.profile == name {
-			return true
+			return cc
 		}
 	}
-	return false
+	return nil
+}
+
+// add plans c. A config-server change replaces the one planned earlier for
+// the same profile, in its place: one source write, one key save (the
+// latest key), one fetch.
+func (o *profilesOp) add(c change) {
+	if cc, ok := c.(*configChange); ok {
+		for i, old := range o.changes {
+			if oc, ok := old.(*configChange); ok && oc.profile == cc.profile {
+				oc.apiKey = ""
+				o.changes[i] = cc
+				return
+			}
+		}
+	}
+	o.changes = append(o.changes, c)
+}
+
+// dropConfig removes the config-server change planned for name (a later
+// answer planned nothing) and puts the profile's planned source back.
+func (o *profilesOp) dropConfig(name string, v *profileView) {
+	for i, c := range o.changes {
+		if cc, ok := c.(*configChange); ok && cc.profile == name {
+			cc.apiKey = ""
+			o.changes = append(o.changes[:i], o.changes[i+1:]...)
+			v.setSourceTo(name, cc.before)
+			return
+		}
+	}
 }
 
 func (o *profilesOp) actions() []setup.Action {
@@ -207,6 +239,7 @@ type configChange struct {
 	setSource bool
 	replace   bool            // the profile had another source (the same choice as --force)
 	expect    *profile.Source // the source when the person chose (nil: none)
+	before    *profile.Source // the source before this batch planned any change (nil: none)
 
 	storeKey bool
 	apiKey   string // never shown, never in an error; dropped after Run
@@ -244,21 +277,42 @@ func (c *configChange) actions(env *setup.Env) []setup.Action {
 	return acts
 }
 
+// confirmed re-reads the profile and returns it only while its source is
+// exactly the one the person confirmed: a key is saved for, and a fetch
+// goes to, nothing else.
+func (c *configChange) confirmed(r *profilesRun) (profile.Profile, error) {
+	p, err := r.env.Store.Get(c.profile)
+	if err != nil {
+		return p, fmt.Errorf("profile %s cannot be read: %w", c.profile, err)
+	}
+	if p.Source == nil || *p.Source != c.src {
+		now := "no config-server source"
+		if p.Source != nil {
+			now = redact(p.Source.Server) + " " + p.Source.App + "/" + p.Source.Env
+		}
+		return p, fmt.Errorf("profile %s: its config-server source changed since the preview (it is now %s, not %s %s); nothing more was done for it: no key was saved and nothing was fetched after that",
+			c.profile, now, redact(c.src.Server), c.target())
+	}
+	return p, nil
+}
+
 func (c *configChange) apply(ctx context.Context, r *profilesRun) ([]string, []setup.Leftover, error) {
 	var changed []string
 	left := append([]setup.Leftover(nil), c.left...)
 	login := loginCommand(c.src)
+	key := c.apiKey
+	c.apiKey = ""
 	if c.setSource {
 		_, err := profileops.SetSource(r.env.Store, c.profile, c.src, profileops.SourceOptions{Force: c.replace, KeepSame: true, Check: profileops.SourceUnchanged(c.expect)})
 		if err != nil {
-			c.apiKey = ""
 			return nil, left, fmt.Errorf("profile %s: the source was not saved (nothing else was done for it): %w", c.profile, err)
 		}
 		changed = append(changed, "profile "+c.profile+": pulls from "+redact(c.src.Server)+" "+c.target())
 	}
 	if c.storeKey {
-		key := c.apiKey
-		c.apiKey = ""
+		if _, err := c.confirmed(r); err != nil {
+			return changed, left, err
+		}
 		switch state, _, _ := r.d.lookupKey(ctx, c.src); state {
 		case keyFound:
 			// Stored meanwhile (another envmgr, or the person): kept.
@@ -279,10 +333,14 @@ func (c *configChange) apply(ctx context.Context, r *profilesRun) ([]string, []s
 		if ctx.Err() != nil {
 			return changed, left, fmt.Errorf("profile %s was not fetched: %w", c.profile, ctx.Err())
 		}
-		p, err := r.env.Store.Get(c.profile)
+		p, err := c.confirmed(r)
 		if err != nil {
-			return changed, left, fmt.Errorf("profile %s cannot be read to fetch it: %w", c.profile, err)
+			return changed, left, err
 		}
+		// Fetch the confirmed source itself, not whatever the file holds by
+		// the time the request is made; the profile's literals only count.
+		src := c.src
+		p.Source = &src
 		n, err := r.d.verify(ctx, r.env, p, r.out)
 		if err != nil {
 			return changed, left, fmt.Errorf("profile %s was saved, but fetching it failed: %w", c.profile, err)
