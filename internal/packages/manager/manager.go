@@ -1,12 +1,16 @@
 // Package manager builds the command lines that install one package with one
-// package manager (phase 4 plan, sections 3.2 and 3.5). Phase 4 only builds
-// them, for "envmgr packages plan"; phase 5 runs them and adds queries and
-// exit codes.
+// package manager (phase 4 plan, sections 3.2 and 3.5), and asks the
+// managers read-only questions about it (phase 5 plan, sections 3.2 to 3.4):
+// is it installed, does the exact name exist, and what an install's exit code
+// means.
 //
-// Nothing here starts a process, reads a file or the environment: a Driver
-// turns a detected manager (platform.ManagerInfo) and a catalog or file source
-// (catalog.Source) into a Command, and refuses anything suspect instead of
-// building it:
+// Building a command (Install) starts no process, reads no file and no
+// environment. The queries (Installed, Available) start programs only through
+// the proc.Runner the caller passes in Query, never directly, and look at
+// files only through the platform.Probe it passes; they never start an
+// installer. A Driver turns a detected manager (platform.ManagerInfo) and a
+// catalog or file source (catalog.Source) into a Command, and refuses
+// anything suspect instead of building it:
 //
 //   - the id is checked again (pkgid.CheckID, the deny list) and so is the
 //     scoop bucket (pkgid.CheckBucket, and it must already be added), even
@@ -85,6 +89,9 @@ type Driver interface {
 	// the id and bucket and returns an error rather than a command built
 	// from anything suspect.
 	Install(info platform.ManagerInfo, s catalog.Source, mode Mode) (Command, error)
+	// Querier is the read-only side of phase 5: presence, the exact-name
+	// preflight and exit-code verdicts (query.go).
+	Querier
 }
 
 // ErrUnsafe is matched (errors.Is) by every Install error caused by its
@@ -155,6 +162,13 @@ func checkCommon(d Driver, info platform.ManagerInfo, s catalog.Source, mode Mod
 	if err := mode.Check(); err != nil {
 		return err
 	}
+	return checkSource(d, info, s, true)
+}
+
+// checkSource is checkCommon without the mode. requireBucket says whether a
+// scoop bucket must already be added (an install needs it; a presence query
+// looks at the app folder, which does not depend on the bucket).
+func checkSource(d Driver, info platform.ManagerInfo, s catalog.Source, requireBucket bool) error {
 	m := d.Name()
 	if info.Manager != m {
 		return unsafe("manager info is for %s, not %s", quote(string(info.Manager)), m)
@@ -175,7 +189,7 @@ func checkCommon(d Driver, info platform.ManagerInfo, s catalog.Source, mode Mod
 		if err := pkgid.CheckBucket(s.Bucket); err != nil {
 			return fmt.Errorf("%w: %v", ErrUnsafe, err)
 		}
-		if !HasBucket(info, s.Bucket) {
+		if requireBucket && !HasBucket(info, s.Bucket) {
 			return fmt.Errorf("%w: the scoop bucket %s is not added", ErrUnavailable, s.Bucket)
 		}
 	} else if s.Bucket != "" {

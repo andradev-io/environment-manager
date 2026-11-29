@@ -1,0 +1,221 @@
+{
+  "apt": [
+    {
+      "op": "installed",
+      "path": "/usr/bin/dpkg-query",
+      "args": [
+        "-W",
+        "--showformat=${Package} ${db:Status-Status}\\n",
+        "--",
+        "ripgrep"
+      ],
+      "env": [
+        "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    },
+    {
+      "op": "available",
+      "path": "/usr/bin/apt-cache",
+      "args": [
+        "pkgnames",
+        "--",
+        "ripgrep"
+      ],
+      "env": [
+        "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    }
+  ],
+  "brew": [
+    {
+      "op": "installed",
+      "path": "/opt/homebrew/bin/brew",
+      "args": [
+        "list",
+        "--formula",
+        "--versions",
+        "ripgrep"
+      ],
+      "env": [
+        "PATH=/home/ana/bin:/usr/bin",
+        "HOME=/home/ana",
+        "APT_CONFIG=/home/ana/evil.conf",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    }
+  ],
+  "brew-cask": [
+    {
+      "op": "installed",
+      "path": "/opt/homebrew/bin/brew",
+      "args": [
+        "list",
+        "--cask",
+        "--versions",
+        "firefox"
+      ],
+      "env": [
+        "PATH=/home/ana/bin:/usr/bin",
+        "HOME=/home/ana",
+        "APT_CONFIG=/home/ana/evil.conf",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    }
+  ],
+  "choco": [
+    {
+      "op": "installed",
+      "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+      "args": [
+        "list",
+        "ripgrep",
+        "--exact",
+        "--limit-output"
+      ],
+      "env": [
+        "Path=C:\\Windows\\System32",
+        "USERPROFILE=C:\\Users\\ana",
+        "ProgramData=C:\\ProgramData"
+      ],
+      "dir": "C:\\Users\\ana\\AppData\\Local\\Temp\\envmgr-query-1"
+    }
+  ],
+  "dnf": [
+    {
+      "op": "installed",
+      "path": "/usr/bin/rpm",
+      "args": [
+        "-q",
+        "--queryformat",
+        "%{NAME}\\n",
+        "--",
+        "ripgrep"
+      ],
+      "env": [
+        "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    },
+    {
+      "op": "available",
+      "path": "/usr/bin/dnf",
+      "args": [
+        "repoquery",
+        "--quiet",
+        "--cacheonly",
+        "--queryformat",
+        "%{name}\\n",
+        "--",
+        "ripgrep"
+      ],
+      "env": [
+        "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    }
+  ],
+  "flatpak": [
+    {
+      "op": "installed",
+      "path": "/usr/bin/flatpak",
+      "args": [
+        "info",
+        "--",
+        "org.mozilla.firefox"
+      ],
+      "env": [
+        "PATH=/home/ana/bin:/usr/bin",
+        "HOME=/home/ana",
+        "APT_CONFIG=/home/ana/evil.conf",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    }
+  ],
+  "nix": [
+    {
+      "op": "installed",
+      "path": "/nix/var/nix/profiles/default/bin/nix",
+      "args": [
+        "--extra-experimental-features",
+        "nix-command flakes",
+        "profile",
+        "list",
+        "--json"
+      ],
+      "env": [
+        "PATH=/home/ana/bin:/usr/bin",
+        "HOME=/home/ana",
+        "APT_CONFIG=/home/ana/evil.conf",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    }
+  ],
+  "pacman": [
+    {
+      "op": "installed",
+      "path": "/usr/bin/pacman",
+      "args": [
+        "-Q",
+        "--",
+        "ripgrep"
+      ],
+      "env": [
+        "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    },
+    {
+      "op": "available",
+      "path": "/usr/bin/pacman",
+      "args": [
+        "-Si",
+        "--",
+        "ripgrep"
+      ],
+      "env": [
+        "PATH=/usr/sbin:/usr/bin:/sbin:/bin",
+        "LC_ALL=C"
+      ],
+      "dir": "/tmp/envmgr-query-1"
+    }
+  ],
+  "scoop": [
+    {
+      "op": "installed",
+      "stats": [
+        "C:\\Users\\ana\\scoop\\apps\\ripgrep",
+        "C:\\ProgramData\\scoop\\apps\\ripgrep"
+      ]
+    }
+  ],
+  "winget": [
+    {
+      "op": "installed",
+      "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+      "args": [
+        "list",
+        "--id",
+        "BurntSushi.ripgrep.MSVC",
+        "--exact",
+        "--disable-interactivity"
+      ],
+      "env": [
+        "Path=C:\\Windows\\System32",
+        "USERPROFILE=C:\\Users\\ana",
+        "ProgramData=C:\\ProgramData"
+      ],
+      "dir": "C:\\Users\\ana\\AppData\\Local\\Temp\\envmgr-query-1"
+    }
+  ]
+}
