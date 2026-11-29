@@ -295,6 +295,12 @@ func (g Guard) checkTree(src string) error {
 		if err != nil {
 			return err
 		}
+		if d.Type()&(fs.ModeIrregular|fs.ModeNamedPipe|fs.ModeSocket|fs.ModeDevice|fs.ModeCharDevice) != 0 {
+			// a junction (or another reparse point) inside the copied folder,
+			// a pipe or a device: a copy cannot keep it, and opening it would
+			// copy what a junction leads to, or wait on a pipe
+			return fmt.Errorf("the copied folder holds a junction or another special file (%s); envmgr copies only files, folders and links", p)
+		}
 		if d.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}
@@ -354,6 +360,9 @@ func (g Guard) where(dest string) (spot, bool, error) {
 		return spot{}, false, err
 	}
 	if err := remoteRefusal(filepath.Clean(dest), g.Home, g.RealHome); err != nil {
+		return spot{}, false, err
+	}
+	if err := checkNameText(dest); err != nil {
 		return spot{}, false, err
 	}
 	if err := g.checkLinks(filepath.Dir(filepath.Clean(dest))); err != nil {

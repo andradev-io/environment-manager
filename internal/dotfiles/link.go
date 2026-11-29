@@ -140,6 +140,16 @@ func inspect(src, dest string, applied Applied) (State, string) {
 		t, _ := readlink(dest)
 		return StateWrongLink, "points to " + t
 	}
+	if fi.Mode()&os.ModeIrregular != 0 {
+		// a junction (or another reparse point): never something envmgr
+		// made, also where the record says a copy was (envmgr copies into a
+		// new folder); link moves it aside, it is not followed
+		d := "exists and was not created by envmgr (a junction or another special file"
+		if t, err := readlink(dest); err == nil {
+			d += " leading to " + t
+		}
+		return StateConflict, d + ")"
+	}
 	if i := applied.find(dest); i >= 0 && applied.Links[i].Mode == "copy" {
 		return StateCopied, ""
 	}
@@ -151,8 +161,9 @@ func inspect(src, dest string, applied Applied) (State, string) {
 // otherwise the link's target as written is compared.
 func linksTo(dest, src string) bool {
 	if remoteLink(dest, noRemote) == nil && remoteLink(src, noRemote) == nil {
-		a, errA := evalSymlinks(dest)
-		b, errB := evalSymlinks(src)
+		// finalPath, not EvalSymlinks: it follows junctions on Windows too
+		a, errA := finalPath(dest)
+		b, errB := finalPath(src)
 		if errA == nil && errB == nil {
 			return samePath(a, b)
 		}
@@ -701,6 +712,7 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 	}
 	fi, err := lstat(rec.Dest)
 	isLink := err == nil && fi.Mode()&os.ModeSymlink != 0
+	isJunction := err == nil && fi.Mode()&os.ModeIrregular != 0 // or another reparse point
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		a.Op = "gone"
@@ -712,8 +724,8 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 		a.Op, a.Note = "kept", "no longer a link; leaving it alone"
 	case rec.Mode == "symlink" && !linksTo(rec.Dest, rec.Src):
 		a.Op, a.Note = "kept", "now points elsewhere; leaving it alone"
-	case rec.Mode == "copy" && isLink:
-		a.Op, a.Note = "kept", "is now a link, not the copy envmgr made; leaving it alone"
+	case rec.Mode == "copy" && (isLink || isJunction):
+		a.Op, a.Note = "kept", "is now a link or junction, not the copy envmgr made; leaving it alone"
 	case rec.Mode == "copy" && !force:
 		a.Op, a.Note = "kept", "is a copy and may have been edited; use --force to remove it"
 	default:

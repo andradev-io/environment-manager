@@ -2,8 +2,10 @@ package steps
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -52,12 +54,18 @@ type dotfilesFacts struct {
 	source    string // --dotfiles ("" = none)
 	register  bool   // source is an existing folder
 	sourceErr error  // the folder given does not load (no manifest...)
+	// refused says why --dotfiles cannot be used at all (nil = it can): a
+	// clone source in git's remote-helper form, or a folder (to register, or
+	// the clone destination) that the rules of Service.CheckRepoDir refuse.
+	// Nothing is read in a refused folder and git does not run.
+	refused error
 
-	dest     string // clone destination (--dotfiles-dir or ~/dotfiles)
-	destErr  error
-	destKind destKind
-	destNote string
-	checkout checkout
+	dest        string // clone destination (--dotfiles-dir or ~/dotfiles)
+	destErr     error
+	destRefused error // Service.CheckRepoDir refuses dest (nothing is read there)
+	destKind    destKind
+	destNote    string
+	checkout    checkout
 
 	git        string // git on PATH ("" = not found)
 	gitBlocked string // why git may not run ("" = it may)
@@ -85,10 +93,14 @@ func (s *Dotfiles) facts(env *setup.Env) dotfilesFacts {
 	}
 	f.source, _ = answer(env, AnswerDotfilesSource)
 	if f.source != "" {
-		if fi, err := os.Stat(expandHome(f.source, env.Home)); err == nil && fi.IsDir() {
+		if dotfiles.IsRemoteHelper(f.source) {
+			f.refused = dotfiles.ErrRemoteHelper
+		} else if fi, err := os.Stat(expandHome(f.source, env.Home)); err == nil && fi.IsDir() {
 			f.register = true
 			f.source = absPath(expandHome(f.source, env.Home))
-			_, f.sourceErr = dotfiles.LoadManifest(f.source)
+			if f.refused = svc.CheckRepoDir(f.source); f.refused == nil {
+				_, f.sourceErr = dotfiles.LoadManifest(f.source)
+			}
 		}
 	}
 	if d, ok := answer(env, AnswerDotfilesDir); ok {
@@ -97,7 +109,15 @@ func (s *Dotfiles) facts(env *setup.Env) dotfilesFacts {
 		f.dest, f.destErr = svc.DefaultCloneDest()
 	}
 	if f.destErr == nil {
-		f.destKind, f.destNote, f.checkout = inspectDest(f.dest, f.source)
+		f.destRefused = svc.CheckRepoDir(f.dest)
+		if f.destRefused != nil {
+			f.destKind, f.destNote = destOccupied, f.destRefused.Error()
+			if f.refused == nil && f.source != "" && !f.register {
+				f.refused = f.destRefused // the clone would go there
+			}
+		} else {
+			f.destKind, f.destNote, f.checkout = inspectDest(f.dest, f.source)
+		}
 	}
 	return f
 }
@@ -182,7 +202,7 @@ func (s *Dotfiles) status(env *setup.Env, f dotfilesFacts) setup.Status {
 	case f.registered && f.manifestErr != nil:
 		return setup.Status{State: setup.StatePartial, Summary: "the manifest of the registered repository cannot be used",
 			Findings: []setup.Finding{{State: setup.StatePartial, Item: homeShort(f.cfg.Dir, home), Detail: f.manifestErr.Error(),
-				Fix: `add a "links" section to ` + dotfiles.ManifestFile + `, e.g. {"links": [{"src": ".gitconfig", "dest": "~/.gitconfig"}]}; see envmgr dotfiles --help`}}}
+				Fix: manifestFix(f.manifestErr, "the repository's") + "; see envmgr dotfiles --help"}}}
 	case f.registered:
 		st := setup.Status{State: setup.StateDone, Summary: "registered: " + homeShort(f.cfg.Dir, home)}
 		detail := "registered"
@@ -198,11 +218,22 @@ func (s *Dotfiles) status(env *setup.Env, f dotfilesFacts) setup.Status {
 	}
 
 	// Not registered.
+	if f.source != "" && f.refused != nil {
+		item, summary, fix := "--dotfiles", "the clone source is refused", "give the repository's URL or path; envmgr does not clone git's \"<name>::\" helper form"
+		switch {
+		case f.register:
+			item, summary, fix = homeShort(f.source, home), "the folder given cannot be registered", "name a folder inside your home"
+		case !errors.Is(f.refused, dotfiles.ErrRemoteHelper):
+			item, summary, fix = homeShort(f.dest, home), "the clone folder is refused", "choose another folder inside your home (--dotfiles-dir)"
+		}
+		return setup.Status{State: setup.StateBlocked, Summary: summary,
+			Findings: []setup.Finding{{State: setup.StateBlocked, Item: item, Detail: f.refused.Error(), Fix: fix}}}
+	}
 	if f.source != "" && f.register {
 		if f.sourceErr != nil {
 			return setup.Status{State: setup.StateBlocked, Summary: "the folder given cannot be registered",
 				Findings: []setup.Finding{{State: setup.StateBlocked, Item: homeShort(f.source, home), Detail: f.sourceErr.Error(),
-					Fix: `add a "links" section to its ` + dotfiles.ManifestFile + `, or name another folder`}}}
+					Fix: manifestFix(f.sourceErr, "its") + `, or name another folder`}}}
 		}
 		return setup.Status{State: setup.StateTodo, Summary: "no repository registered; will register " + homeShort(f.source, home)}
 	}
@@ -239,6 +270,24 @@ func (s *Dotfiles) status(env *setup.Env, f dotfilesFacts) setup.Status {
 		st.Findings = append(st.Findings, setup.Finding{State: setup.StateDone, Item: "git", Detail: f.gitBlocked + ": cloning is not possible, registering a folder works"})
 	}
 	return st
+}
+
+// manifestFix is the hint for a manifest that does not load (whose: "its",
+// "the repository's"): a JSON mistake is fixed where the error says, a
+// missing file or an empty manifest needs a "links" section, anything else
+// is an entry to correct.
+func manifestFix(err error, whose string) string {
+	var se *json.SyntaxError
+	var te *json.UnmarshalTypeError
+	switch {
+	case errors.As(err, &se), errors.As(err, &te):
+		return "fix the JSON of " + whose + " " + dotfiles.ManifestFile + " at the line the error names (// and /* */ comments are allowed)"
+	case errors.Is(err, fs.ErrNotExist):
+		return "add " + dotfiles.ManifestFile + ` with a "links" section to ` + strings.TrimSuffix(whose, "'s") + `, e.g. {"links": [{"src": ".gitconfig", "dest": "~/.gitconfig"}]}`
+	case errors.Is(err, dotfiles.ErrNoLinks):
+		return `add a "links" section to ` + whose + " " + dotfiles.ManifestFile + `, e.g. {"links": [{"src": ".gitconfig", "dest": "~/.gitconfig"}]}`
+	}
+	return "correct the entry the error names in " + whose + " " + dotfiles.ManifestFile
 }
 
 func originNote(c checkout) string {
@@ -318,6 +367,8 @@ func (s *Dotfiles) equivalent(env *setup.Env, f dotfilesFacts) string {
 // already blocked what cannot be done.
 func (s *Dotfiles) prepareRequested(env *setup.Env, f dotfilesFacts) (setup.Operation, error) {
 	switch {
+	case f.refused != nil:
+		return nil, &setup.PersonNeeded{Reason: f.refused.Error()}
 	case f.register:
 		if f.sourceErr != nil {
 			return nil, &setup.PersonNeeded{Reason: f.sourceErr.Error()}
@@ -337,7 +388,8 @@ func (s *Dotfiles) prepareRequested(env *setup.Env, f dotfilesFacts) (setup.Oper
 
 // prepareGone: the registered folder is gone.
 func (s *Dotfiles) prepareGone(ctx context.Context, env *setup.Env, f dotfilesFacts, ask setup.Asker) (setup.Operation, error) {
-	canClone := f.cfg.Source != "" && f.gitBlocked == ""
+	svc := s.d.service(env)
+	canClone := f.cfg.Source != "" && f.gitBlocked == "" && !dotfiles.IsRemoteHelper(f.cfg.Source) && svc.CheckRepoDir(f.cfg.Dir) == nil
 	if env.Unattended {
 		if f.source != "" && !f.register && canClone && sameSource(f.cfg.Source, f.source) {
 			if k, note, _ := inspectDest(f.cfg.Dir, f.cfg.Source); k != destFree {
@@ -426,7 +478,11 @@ func (s *Dotfiles) prepareAsk(ctx context.Context, env *setup.Env, f dotfilesFac
 // folder; --dotfiles-dir overrides it) and returns the clone, or the register
 // of a finished clone of it already there.
 func (s *Dotfiles) askClone(ctx context.Context, env *setup.Env, ask setup.Asker, def string) (*dotfilesOp, error) {
+	svc := s.d.service(env)
 	src, err := ask.Input(ctx, setup.Question{ID: AnswerDotfilesSource, Text: "Repository URL"}, "", func(v string) error {
+		if dotfiles.IsRemoteHelper(v) {
+			return dotfiles.ErrRemoteHelper
+		}
 		if fi, err := os.Stat(expandHome(v, env.Home)); err == nil && fi.IsDir() {
 			return errors.New("that is a folder on this machine: choose \"use a folder I already have\" for it")
 		}
@@ -440,6 +496,9 @@ func (s *Dotfiles) askClone(ctx context.Context, env *setup.Env, ask setup.Asker
 	}
 	dest, err := ask.Input(ctx, setup.Question{ID: AnswerDotfilesDir, Text: "Folder"}, def, func(v string) error {
 		p := absPath(expandHome(v, env.Home))
+		if err := svc.CheckRepoDir(p); err != nil {
+			return err
+		}
 		if k, note, _ := inspectDest(p, src); k != destFree && k != destMatch {
 			return fmt.Errorf("%s is %s: choose another folder, or remove it yourself (envmgr never deletes it)", p, note)
 		}
@@ -501,6 +560,9 @@ func (s *Dotfiles) prepareDone(ctx context.Context, env *setup.Env, f dotfilesFa
 func (s *Dotfiles) askFolder(ctx context.Context, env *setup.Env, ask setup.Asker) (string, error) {
 	dir, err := ask.Input(ctx, setup.Question{ID: AnswerDotfilesSource, Text: "Folder of your dotfiles repository"}, "", func(v string) error {
 		p := absPath(expandHome(v, env.Home))
+		if err := s.d.service(env).CheckRepoDir(p); err != nil {
+			return err
+		}
 		fi, err := os.Stat(p)
 		if err != nil || !fi.IsDir() {
 			return fmt.Errorf("%s is not a folder", p)

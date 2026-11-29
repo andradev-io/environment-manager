@@ -233,7 +233,7 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 			leftovers = append(leftovers, setup.Leftover{Text: homeShort(it.Dest, p.Home) + ": " + why + "; --yes links only missing entries inside your home", Command: "envmgr dotfiles link"})
 			continue
 		}
-		sel[destKey(it.Dest)] = linkSeen{item: it, srcReal: resolvedSrc(it.Src), intent: intentMode(p.Applied, it.Dest)}
+		sel[destKey(it.Dest)] = linkSeen{item: it, srcReal: resolvedSrc(p.Guard, it.Src), intent: intentMode(p.Applied, it.Dest)}
 	}
 	if len(sel) == 0 {
 		return nil, &setup.PersonNeeded{Reason: "nothing may be linked without a person", Leftovers: leftovers}
@@ -258,7 +258,7 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 			}
 		}
 	}
-	return &linkOp{s: s, env: env, repo: p.Repo, home: p.Home, copy: copyMode, sel: sel, backups: backups,
+	return &linkOp{s: s, env: env, repo: p.Repo, home: p.Home, guard: p.Guard, copy: copyMode, sel: sel, backups: backups,
 		leftovers: leftovers, fromFlag: mode != ""}, nil
 }
 
@@ -280,9 +280,11 @@ type linkSeen struct {
 	backup  bool   // the preview moves what is at the destination aside
 }
 
-// resolvedSrc is p with every link resolved, "" when that fails.
-func resolvedSrc(p string) string {
-	r, err := filepath.EvalSymlinks(p)
+// resolvedSrc is p with every link and junction resolved (Guard.Real:
+// filepath.EvalSymlinks does not follow junctions on Windows, so a junction
+// retargeted after the preview went unseen), "" when that fails.
+func resolvedSrc(g dotfiles.Guard, p string) string {
+	r, err := g.Real(p)
 	if err != nil {
 		return ""
 	}
@@ -308,15 +310,15 @@ func movesAside(st dotfiles.State) bool {
 // previewed entry: "" when it is the same. Source (as named and resolved),
 // state, real destination, detail, an interrupted record's mode and whether
 // something is moved aside must all be as previewed.
-func (pv linkSeen) differs(it dotfiles.Item, applied dotfiles.Applied) string {
+func (pv linkSeen) differs(g dotfiles.Guard, it dotfiles.Item, applied dotfiles.Applied) string {
 	was := pv.item
 	switch {
 	case it.State != was.State:
 		return fmt.Sprintf("was %s, now %s", was.State, it.State)
 	case !samePath(it.Src, was.Src):
 		return fmt.Sprintf("its source was %s, now %s", was.Src, it.Src)
-	case !samePath(resolvedSrc(it.Src), pv.srcReal):
-		return fmt.Sprintf("its source %s now leads to %s, not %s", it.Src, resolvedSrc(it.Src), pv.srcReal)
+	case pv.srcReal == "" || !samePath(resolvedSrc(g, it.Src), pv.srcReal):
+		return fmt.Sprintf("its source %s now leads to %s, not %s", it.Src, resolvedSrc(g, it.Src), pv.srcReal)
 	case !samePath(it.Real, was.Real):
 		return fmt.Sprintf("it now leads to %s, not %s", it.Real, was.Real)
 	case it.Detail != was.Detail:
@@ -334,6 +336,7 @@ type linkOp struct {
 	env       *setup.Env
 	repo      string
 	home      string
+	guard     dotfiles.Guard // of the preview: how sources are resolved again
 	copy      bool
 	sel       map[string]linkSeen // previewed entries by destKey
 	backups   []string
@@ -411,7 +414,7 @@ func (o *linkOp) Run(ctx context.Context, term setup.IO) setup.Result {
 			return false
 		}
 		seen[k] = true
-		if why := pv.differs(it, applied); why != "" {
+		if why := pv.differs(o.guard, it, applied); why != "" {
 			changed = append(changed, homeShort(it.Dest, o.home)+": "+why)
 			return false
 		}
