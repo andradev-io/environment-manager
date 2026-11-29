@@ -192,7 +192,9 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 	if !copyMode {
 		ok, err := s.d.sys.symlinks()
 		for tries := 0; !ok; tries++ {
-			if env.Unattended {
+			// --plan asks nothing either: the menu below shares its ID with the
+			// --link flag, whose value is not one of the menu's choices.
+			if env.Unattended || env.PlanOnly {
 				return nil, &setup.PersonNeeded{Reason: "symbolic links are not allowed here (Developer Mode is off)",
 					Leftovers: []setup.Leftover{{Text: "pass --copy to copy the files instead, or turn on Developer Mode", Command: "envmgr dotfiles link --copy"}}}
 			}
