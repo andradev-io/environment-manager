@@ -183,6 +183,22 @@ envmgr dotfiles unlink                                   # removes only what env
 
 A file already at a destination is moved to `<dest>.envmgr-bak-<timestamp>`, never deleted. On Windows symlinks need Developer Mode or an elevated shell; without them use `link --copy`. See [`.claude/docs/dotfiles.md`](.claude/docs/dotfiles.md).
 
+### Packages (plan only, not released)
+
+On this branch only, not in a release yet. List the packages you want in `.envmgr.packages.yaml` (in your dotfiles repository or the envmgr home) and envmgr shows how this machine would install each one with its own package manager. **envmgr does not install anything yet**: these commands read files and report, and never run a package manager.
+
+```bash
+envmgr packages plan                      # every group of your package file
+envmgr packages plan --group base         # one group
+envmgr packages plan git ripgrep          # catalog names, no file needed
+envmgr packages plan --target linux/amd64:ubuntu:26.04   # simulate another machine
+envmgr packages search ripgrep            # look a name up in the built-in catalog
+envmgr packages check                     # validate the file (--public: rules for sharing it)
+envmgr packages adopt                     # make a copied setup your own (shows it, then asks)
+```
+
+"present" means only that one of the package's programs was found on `PATH`. Exit codes: 0 done, 1 an invalid file or catalog, an unknown group or package name, 2 bad flags or arguments (or `adopt` without a terminal). See [`.claude/docs/packages.md`](.claude/docs/packages.md).
+
 ### Terminal UI
 
 `envmgr tui` (or just `envmgr` in a terminal) opens an interactive screen to browse, edit and activate profiles, add gopass references (`s`), and check them in the Secrets tab. To activate from it, run it through your shell as shown in [`.claude/docs/tui.md`](.claude/docs/tui.md).

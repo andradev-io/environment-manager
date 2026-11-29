@@ -1,6 +1,6 @@
-# Packages (libraries only, no command yet)
+# Packages (plan, search, check, adopt; nothing is installed)
 
-Groundwork for installing packages with the machine's own package managers (phase 4 plan, `.claude/plans/phase-4-package-plan.md`; install is phase 5). **There is no user command**: no `envmgr packages`, no wizard step (`--step packages` is refused, `setup.md`), and nothing here is called by a command. Nothing ever runs a package manager: the code only decides which manager would run and builds its command line.
+Groundwork for installing packages with the machine's own package managers (phase 4 plan, `.claude/plans/phase-4-package-plan.md`; install is phase 5, not built). The `envmgr packages` commands (`plan`, `search`, `check`, `adopt`, and the hidden `catalog validate|build`) only read files and report; see "Commands" below. **Nothing ever runs a package manager**: the code only decides which manager would run and builds its command line for display. There is no wizard step (`--step packages` is refused, `setup.md`). Built on the branch, not released.
 
 YAML is read with `go.yaml.in/yaml/v3` v3.0.6 (the owner approved the dependency), and only through `internal/packages/catalog/strictyaml`: no other package imports the library (import tests enforce it for `strictyaml` and `catalog`).
 
@@ -16,8 +16,53 @@ YAML is read with `go.yaml.in/yaml/v3` v3.0.6 (the owner approved the dependency
 | `internal/packages/plan` | `Build`, the pure planner (statuses `install`, `present`, `manual`, `blocked`, `skipped`, `unknown`), `Plan.ID`, `Action.Canonical`, and the text and JSON renderers |
 | `internal/platform` (`managers*.go`) | `DetectManagers(machine, env, probe)`: which managers this machine has and why one is not usable, with the official install URL when installing it is the fix. Reads files only, through a `Probe` (`OSProbe` for the real machine; tests describe any OS from any OS) |
 | `internal/execpath` | Executable lookup and `NAME=value` helpers, moved out of `internal/secrets/environ.go`; used by gopass lookup and by `DetectManagers` |
+| `internal/packages` | The service the commands call (`service.go`: `Request`, `Service`, `Result`, `PlanDetailed`, `Plan`, `Catalog`; `check.go`: `CheckRequest`, `CheckReport`, `Check`, `Suggest`; `adopt.go`: `PrepareAdopt`, `Adoption.Commit`, `ErrChanged`), binary presence (`presence.go`), `--target` parsing and simulated managers (`target.go`), the envmgr home from the cleaned environment (`home.go`, `EnvmgrHome`), the dotfiles state and the repository-file decision (`repo.go`), `ReadArgFile` for `--catalog`/`--retired` (`readfile.go`), `Safe` and OS error text (`text.go`). Writes nothing except `Adoption.Commit` |
+| `commands/envmgr/packages` | The `envmgr packages` commands (below) |
+| `internal/platform` (`platform.go`) | `DetectSystem(ctx, env)`: `Detect` without the shell scan, reading variables only from `env` |
+| `internal/prompt` (`discard.go`) | `Reader.DiscardTypedAhead`: throws away what was typed before a question (bytes the reader kept, the tty queue or Windows console input buffer); `ErrStaleInput` when that fails or an earlier read is still waiting. Used by `adopt` |
 
-Tests: table and fuzz tests for `pkgid`, `strictyaml`, the index reader, `ParseSourceFile` and `pkgfile.Parse`; tests that pin what the YAML library does (`strictyaml/library_test.go`); golden command lines per manager (`manager/testdata/*.golden.json`); golden plans per machine (`plan/testdata/plans/*`: Ubuntu, Debian, Fedora, Silverblue, Arch, SteamOS, NixOS, macOS, Windows variants, WSL, Termux, FreeBSD and more); the built-in catalog planned on every machine fixture (`catalog/builtin_plan_test.go`); and import tests that fail when `manager` or `plan` imports `os`, `os/exec`, `syscall`, `time` or a network package (`plan` also not `execpath` or `path/filepath`), or calls `platform.Detect`, `DetectManagers` or `OSProbe`, and when `catalog` imports `os`, `os/exec`, `syscall` or `net` or reads the clock.
+Tests: table and fuzz tests for `pkgid`, `strictyaml`, the index reader, `ParseSourceFile` and `pkgfile.Parse`; tests that pin what the YAML library does (`strictyaml/library_test.go`); golden command lines per manager (`manager/testdata/*.golden.json`); golden plans per machine (`plan/testdata/plans/*`: Ubuntu, Debian, Fedora, Silverblue, Arch, SteamOS, NixOS, macOS, Windows variants, WSL, Termux, FreeBSD and more); the built-in catalog planned on every machine fixture (`catalog/builtin_plan_test.go`); and import tests that fail when `manager` or `plan` imports `os`, `os/exec`, `syscall`, `time` or a network package (`plan` also not `execpath` or `path/filepath`), or calls `platform.Detect`, `DetectManagers` or `OSProbe`, and when `catalog` imports `os`, `os/exec`, `syscall` or `net` or reads the clock. `internal/packages/imports_test.go` fails when a file of `internal/packages` or `commands/envmgr/packages` imports `os/exec`, `syscall` (except `open_unix.go`, for `O_NONBLOCK`), a network package other than `net/url`, `plugin` or `unsafe`, or mentions a process start; it checks direct imports only (the command package reaches `os/exec` through `internal/dotfiles`). The same file checks that the remote packages do not depend on `internal/packages` or the commands. Command tests cover exit codes, output, `--target`, `--json`, check and search, adopt with a faked terminal, answers and typed-ahead input, that the read-only commands write nothing, and `catalog build` determinism and refusals (a real junction on Windows).
+
+## Commands (`envmgr packages`)
+
+Reports go to stdout; warnings (`warning: ...`), the adopt review and its question go to stderr. No command prints shell code. Exit codes for every subcommand: **0** done, **1** an invalid file or catalog, an unknown group or package name, problems found, **2** refused before doing anything (bad flags or arguments, an empty value such as `--file ""`, adopt without a terminal). Every flag error of a `packages` command exits 2 (`SetFlagErrorFunc`); required flags are checked by hand for the same reason. Every error text passes `prompt.Printable` or `Safe`. Ctrl-C ends the process the usual way (no signal handling of its own). A bare `envmgr packages` prints help.
+
+| Command | What it does |
+|---|---|
+| `plan [name...] [--group g]... [--file f] [--catalog index.json] [--target os/arch[:distro[:version]]] [--managers a,b] [--json]` | Plans what this machine would install and how. No names and no `--group`: every group. Names need no package file; when a file is found, a name is looked up in it first. Exit 1 also when any entry is `unknown` (after the plan is printed). `--json` prints `plan.RenderJSON` (notes go to stderr). |
+| `search <text>` | Searches the **built-in** catalog only (no `--catalog`) by name, binary or description, ignoring case; one line per hit with the managers it has sources for (`manual` when only manual notes). Exit 0 also when nothing matches; 2 for text over 200 characters or not valid UTF-8. |
+| `check [--file f] [--public] [--catalog index.json]` | Validates the package file. Without `--public` it is read as `Private` (an `origin` line still lowers it) and names neither in the catalog nor mapped by the file are listed as unknown. With `--public`: `CheckPublishable`'s reasons plus one problem per mapping, `binaries` list and non-catalog name. Exit 1 when anything is listed, or when there is no file (with the starter example). |
+| `adopt [--file f]` | Removes the `origin` line after a person read the file and said yes (below). |
+| `catalog validate <dir> [--retired file]` (hidden) | `catalog.Validate` on a folder; prints `<dir>: valid (N packages).` |
+| `catalog build <dir> -o index.json --id <id> --revision <n> --generated <RFC 3339> [--commit <sha>] [--retired file]` (hidden) | `catalog.Build`, written atomically (temporary file in the same folder, mode 0644, renamed). Reads no clock and no git. `-o`, `--id`, `--revision`, `--generated` are required (exit 2 without them); `--id` must be a valid name, `--revision` 1 or more, `--commit` 7-64 lower-case hex. |
+
+`plan` details:
+
+- `--file` is a path the person typed: read as `Private` with origin `path` (its `origin` line, if any, still makes it `Public`). Without `--file` the file is located (`pkgfile.Locate`) and trusted as `Private`.
+- Names only, no file found: the catalog alone. Names only, but a file is found that cannot be used: an error (the file might map the names to other ids).
+- `--target` simulates a machine (`ParseTarget`): OS `linux`, `darwin` or `windows`; arch `amd64`, `arm64`, `386`, `arm`, `riscv64`; distro and version for linux only (lower-case os-release values, 1-32 characters; known distros get their usual `ID_LIKE`). Nothing is detected or present. `--managers` (only with `--target`, else exit 2) lists its managers; default the distro's native manager on linux (an unknown distro needs `--managers`), brew and brew-cask on darwin, winget on windows. A manager the OS cannot have, a reserved one, or another family's native manager is refused (exit 2).
+- The header gets the service's notes (an ignored default file, why the file counts as a dotfiles repository file).
+- "present" means a binary was found on `PATH`; no package manager is asked.
+
+`adopt`:
+
+- Refused (exit 2, nothing read) unless stdin and stderr are terminals. No `--yes`: a flag error on `adopt` says so.
+- `Service.PrepareAdopt` refuses: a file without `origin` (prints the reason, exit 0: "nothing to adopt"), a file that is a link (symbolic link, junction or other reparse point: name the file it leads to with `--file`) or not a regular file, a read-only file, an invalid file or one `pkgfile.Adopt` refuses (exit 1).
+- The review (stderr) shows the origin `ref` and owner id, the exact line removed, the machine and managers, `prefer`, and every group and item (also those that do not apply here, with their filters, mappings and binaries) with what it would do here: manager, id, the command (`sudo` shown where it would elevate), environment and notes. It plans the file as it will be after adopting (`Private`, built-in catalog), one group at a time. Comment lines are counted, not shown. If anything cannot be shown, nothing is adopted.
+- Typed-ahead input is thrown away right before the question (`DiscardTypedAhead`; a note says so when something was discarded). If that fails (`ErrStaleInput`) the question is not asked: exit 2, nothing changed.
+- The answer defaults to no; end of input or quit is no. No: "Not adopted; nothing was changed.", exit 0.
+- Yes: `Adoption.Commit` checks the file is still the same regular file with the same bytes, writes a temporary file next to it with the same permission bits, checks again, then renames it over the file. A change in between gives `ErrChanged` (exit 1, nothing written). Only the permission bits are kept, not ownership. Adopting installs and approves nothing.
+
+`catalog build -o` refuses (exit 2, before anything is written): a folder; a path that is or lies inside the catalog folder or is the retired list, judged on the given and resolved paths (links and junctions followed, case ignored on Windows and macOS); an existing file that is the retired list or one of the catalog's source files under another name (`os.SameFile`, so hard links count here). A missing catalog folder is exit 1. A `--retired` (and `--catalog` for `plan`/`check`) file is read with `ReadArgFile`: a regular file after following links, type checked before and after opening (Unix `O_NONBLOCK`), identity unchanged, at most 256 KiB (retired) or the index limit (8 MiB).
+
+### Service (`internal/packages`)
+
+- `Service{Environ: os.Environ()}` is what the commands build. Every lookup uses `shell.CleanEnviron(Environ)`: the active envmgr profile (perhaps written by a parent machine) cannot choose the managers, `PATH`, the envmgr home, or the `HOME`/`XDG_CONFIG_HOME`/`APPDATA` used to find files.
+- The envmgr home is `EnvmgrHome`: `ENVMGR_HOME`, else the user config dir computed like `os.UserConfigDir` but from the cleaned list (a relative `XDG_CONFIG_HOME` is an error).
+- Machine detection is `platform.DetectSystem(ctx, cleanedEnv)`: no shell scan (no path from the environment is looked up; its `stat` refuses every call), variables read only from the cleaned list; on Linux only the fixed os-release and kernel files are read. Then `DetectManagers` with the cleaned environment.
+- Presence (`binaryPresence`): a package is present when one of its binaries is found on the cleaned `PATH` with `execpath` (absolute entries, regular files, on Windows `.com`/`.exe` only); in WSL nothing under `/mnt/<letter>`; on Windows only plain drive-letter paths (`cleanDrivePath`). Binaries are looked up, never opened or run.
+- Dotfiles state (`repo.go`): the registration and applied record are read from the envmgr home; on Windows a home that is not a plain drive path is not read (and no file is located without `--file`). A registration naming a relative folder is an error. `RepoFile` is true when the file (or its resolved path) is inside the registered repository or a recorded dotfiles destination; when anything cannot be read or resolved it is true, with a note saying why (the safe direction for phase 5).
+- `Request` also has `Content` (fetched bytes, phase 7), `BuiltinOnly`, `IgnoreFile` and `Via` (phase 5 `secrets install`); wrong combinations match `ErrRequest`. No command uses them yet.
 
 ## Strict YAML (`strictyaml.Parse`)
 
@@ -129,7 +174,7 @@ groups:
 - A file with `origin` is read under the `Public` rules whatever the caller says; nothing in a file raises trust.
 - `origin` must be a flow mapping on one line; `ref` is required, in quotes, display text of at most 200 characters, not blank and not starting or ending with a space; `ownerId` is optional, a positive integer.
 - `CheckPublishable(data)` lists every reason a file cannot be published: it must parse under `Public`, have no `origin`, no comment anywhere (the lines are listed, at most 10), at most 64 KiB, 50 groups and 500 items.
-- `Adopt(data)` returns the file without its `origin` line and every other byte unchanged (BOM, CRLF, comments, a missing final line break). The file must be valid apart from what `origin` forbids (a copy with an added mapping can be adopted). The line may hold only the entry and a comment; another key on the line, or a file written as one flow mapping, is refused (remove the line by hand). The result is checked: it parses as `Private`, has no `origin` and means the same. A file without `origin` gives `ErrNothingToAdopt`. Showing the file and asking a person is the command's job (not built).
+- `Adopt(data)` returns the file without its `origin` line and every other byte unchanged (BOM, CRLF, comments, a missing final line break). The file must be valid apart from what `origin` forbids (a copy with an added mapping can be adopted). The line may hold only the entry and a comment; another key on the line, or a file written as one flow mapping, is refused (remove the line by hand). The result is checked: it parses as `Private`, has no `origin` and means the same. A file without `origin` gives `ErrNothingToAdopt`. Showing the file and asking a person is the command's job (`envmgr packages adopt`, "Commands" above).
 
 ### Location (`Locate`, `Read`)
 
@@ -149,7 +194,7 @@ groups:
 ### Detection (`platform.DetectManagers`)
 
 - **No process, no write.** It never starts a manager (not even for its version). Files are opened without blocking and their type is checked on the open file (a FIFO or device is never read); at most 64 KiB per file and 256 directory entries.
-- **Clean environment.** The environment is cleaned of the active envmgr profile first (`shell.CleanEnviron`), so a profile cannot choose which manager runs.
+- **Clean environment.** The environment is cleaned of the active envmgr profile first (`shell.CleanEnviron`), so a profile cannot choose which manager runs. The package service also describes the machine with `platform.DetectSystem` on that cleaned list (no shell scan); the setup wizard still uses `platform.Detect`.
 - **Native managers only at fixed paths.** apt (`/usr/bin/apt-get`), dnf (`/usr/bin/dnf`) and pacman (`/usr/bin/pacman`) run as root, so `PATH` is never searched for them, and they count only when the distribution family matches (`ID` or `ID_LIKE`: debian/ubuntu, fedora/rhel/centos, arch). Not usable, with the reason: NixOS (nix only), unknown distribution (no os-release), an immutable system (`/run/ostree-booted`), SteamOS pacman. zypper and apk are reported as found but not usable.
 - **choco only at `C:\ProgramData\chocolatey\bin\choco.exe`.** choco needs an elevated terminal, and a user can set `ChocolateyInstall`, `ProgramData` and `PATH`, so none of them is used. A choco found elsewhere is reported as not usable (`envmgr runs choco elevated and only from ...`).
 - **Others:** known locations first, then `PATH` (absolute entries only; on Windows only `.com`/`.exe`, never a `.cmd` or `.bat`). winget: its app execution alias at the fixed path under `LOCALAPPDATA` (the one exception to "regular files only"), else `winget.exe` on `PATH`. scoop: only its own `scoop.ps1` under `SCOOP` or `%USERPROFILE%\scoop` (never the shims); its buckets are the folders in `buckets` with valid names. flatpak: usable only with a `flathub` remote already configured (user installation first, then system); envmgr never adds one.
@@ -201,8 +246,9 @@ A catalog index is untrusted input. Whatever `ParseIndex` returns has passed `pk
 
 ## Not built
 
-- `internal/packages` (`Request`, `Service`, no `service.go`), the commands (`packages plan|search|check|catalog|adopt`), presence checks beyond the `Presence` interface (no manager query), and everything of phase 5 (running commands, exit codes, the wizard step, `secrets install`).
+- Presence beyond "a binary was found on `PATH`" (no manager query), and everything of phase 5 (`packages install`, running commands, its exit codes, the wizard step, `secrets install`). No command uses `Request.Content`, `BuiltinOnly`, `IgnoreFile` or `Via` yet.
 - The CI jobs `catalog-verify` and `plan-real` (`.github/workflows/packages.yml`): the built-in ids are confirmed only by the spike.
+- `status`, `add`, `remove`, `import` (phase 4 plan, section 11).
 
 ## To settle before phase 5 runs anything
 
@@ -237,3 +283,17 @@ YAML and package files:
 - The `:` after the drive refusal repeats the path in its message (`package file C:\a:b: C:\a:b has a ':' ...`).
 - Windows link and junction handling in `pkgfile` is unit tested with faked links; one real junction was read by a tester by hand, no other real link case was run.
 - macOS was not tested for any of this.
+
+Commands and service:
+
+- On Windows, `catalog build -o <catalog dir>:stream` or `-o retired.yaml:stream` is not refused up front; the write then fails with exit 1 ("The parameter is incorrect") and nothing is created.
+- `catalog build -o NUL` gives a confusing error (exit 1).
+- `check --public` on a file that has an `origin` line and also an invalid mapping id reports only the "not allowed ... run envmgr packages adopt" reason, not the invalid id or unknown names (the public parse stops at its first error and the best-effort read fails too).
+- A repeated `--target` or `--revision` (any single-value flag) silently takes the last value.
+- Left on purpose: hard links are not detected for the repository-file decision or by `adopt` (`adopt` replaces the file, so a hard link to it is cut; it keeps the permission bits but not the owner); explicit UNC or device paths given to `--catalog`, `--retired` and `-o` are used as given.
+- On Windows the presence check judges `PATH` entries on their text: a `PATH` folder that is a link to a share, or on a mapped drive, is still looked up.
+- The "starts no process" test checks direct imports only; the command package depends on `os/exec` through `internal/dotfiles`.
+- No signal wiring: Ctrl-C ends the process the default way (adopt writes only in its final rename, so an interrupted adopt changes nothing).
+- The setup wizard's `platform.Detect` shell scan still accepts `\\` paths from the environment (only the package service uses `DetectSystem`).
+- The Windows path guards (`cleanDrivePath`, device names), the managers' install URLs and the native-manager table are written again in `internal/packages` (`presence.go`, `target.go`), besides `internal/platform` and `plan/build.go`.
+- Not tested: typed-ahead discard and adopt in a real console, real symbolic links on Windows, macOS.
