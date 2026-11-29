@@ -107,6 +107,15 @@ type Change struct {
 	Exists  bool   // the file exists
 	Changed bool   // After differs from Before
 	Had     bool   // the file already had an envmgr block
+	// Refused is set when the file must not be edited: a damaged block
+	// (*DamagedError, ErrDamaged) or an unsupported encoding (*EncodingError,
+	// ErrUnsupportedEncoding). After then equals Before and Apply returns it.
+	Refused error
+}
+
+// refuse is the Change for a file that is left alone because of err.
+func refuse(path, current string, exists bool, err error) Change {
+	return Change{Path: path, Before: current, After: current, Exists: exists, Refused: err}
 }
 
 // removeBlock strips every marked block (markers included) from content.
@@ -143,8 +152,12 @@ func removeBlock(content string) (string, bool) {
 }
 
 // PlanInstall computes the new content of a profile file with block installed
-// (replacing an existing envmgr block in place, so it is idempotent).
+// (replacing an existing envmgr block in place, so it is idempotent). A file
+// with a damaged block or an unsupported encoding is left alone (c.Refused).
 func PlanInstall(path, current string, exists bool, block string) Change {
+	if err := checkContent(current); err != nil {
+		return refuse(path, current, exists, err)
+	}
 	c := Change{Path: path, Before: current, Exists: exists}
 	nl := "\n"
 	if strings.Contains(current, "\r\n") || (!exists && strings.HasSuffix(strings.ToLower(path), ".ps1") && runtime.GOOS == "windows") {
@@ -176,7 +189,11 @@ func PlanInstall(path, current string, exists bool, block string) Change {
 }
 
 // PlanUninstall computes the content of a profile file without the envmgr block.
+// A file with a damaged block or an unsupported encoding is left alone (c.Refused).
 func PlanUninstall(path, current string, exists bool) Change {
+	if err := checkContent(current); err != nil {
+		return refuse(path, current, exists, err)
+	}
 	after, had := removeBlock(current)
 	return Change{Path: path, Before: current, After: after, Exists: exists, Had: had, Changed: after != current}
 }
@@ -194,8 +211,12 @@ func ReadFile(path string) (string, bool, error) {
 }
 
 // Apply writes c.After to c.Path (creating parent directories), keeping the
-// file mode of an existing file. It does nothing when nothing changed.
+// file mode of an existing file. It does nothing when nothing changed, and
+// returns c.Refused for a file that must be left alone.
 func Apply(c Change) error {
+	if c.Refused != nil {
+		return c.Refused
+	}
 	if !c.Changed {
 		return nil
 	}

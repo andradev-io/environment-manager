@@ -180,8 +180,8 @@ func TestPlanInstallUninstall(t *testing.T) {
 	if u := PlanUninstall("/h/p.ps1", c.After, true); u.After != "Set-Alias g git\r\n" {
 		t.Fatalf("crlf uninstall: %q", u.After)
 	}
-	// An unterminated block is left alone.
-	if u := PlanUninstall("/h/.bashrc", "a\n"+BeginMarker+"\nb\n", true); u.Changed {
+	// An unterminated block is left alone and reported as damaged.
+	if u := PlanUninstall("/h/.bashrc", "a\n"+BeginMarker+"\nb\n", true); u.Changed || !errors.Is(u.Refused, ErrDamaged) {
 		t.Fatalf("unterminated block removed: %q", u.After)
 	}
 }
