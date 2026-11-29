@@ -1,4 +1,4 @@
-﻿package install
+package install
 
 import (
 	"bytes"
@@ -208,8 +208,16 @@ func TestDebianYesIsManual(t *testing.T) {
 	if code != 3 || !strings.Contains(stderr, "packages.gopass.pw") {
 		t.Errorf("code %d\n%s", code, stderr)
 	}
-	if len(h.w.Runner.Queries())+len(h.w.Runner.Attached()) != 0 {
-		t.Error("ran something on Debian")
+	if len(h.w.Runner.Attached()) != 0 {
+		t.Errorf("ran %v on Debian", h.w.Runner.Attached())
+	}
+	// gopass is never asked of apt; git's apt queries run only where apt's
+	// exact-name check counts as proven (the envmgr_preflightprobe build).
+	if q := h.w.Runner.QueriesAbout("gopass"); len(q) != 0 {
+		t.Errorf("queried %v", q)
+	}
+	if q := h.w.Runner.Queries(); !gt.ProbeBuild() && len(q) != 0 {
+		t.Errorf("queried %v on Debian", q)
 	}
 }
 

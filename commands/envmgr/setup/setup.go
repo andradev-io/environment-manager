@@ -58,6 +58,10 @@ type deps struct {
 	now      func() time.Time // nil: time.Now
 	signals  <-chan os.Signal // nil: the OS signals
 	exit     func(int)        // nil: os.Exit
+	// packages is the Packages step; nil: the real machine (its package
+	// service over the run's envmgr home, and the real install engine).
+	// Tests give it a fake service and engine host.
+	packages *steps.Packages
 }
 
 func productionDeps() *deps {
@@ -74,26 +78,33 @@ func productionDeps() *deps {
 }
 
 const long = `Set up this machine with what envmgr already does: check the machine,
-clone or register your dotfiles repository, set up a gopass store (gopass
-does it, on this terminal), link the files, create profiles (a variable, a
+clone or register your dotfiles repository, install the groups of your
+package file (.envmgr.packages.yaml), set up a gopass store (gopass does it,
+on this terminal), link the files, create profiles (a variable, a
 config-server source with its API key, a gopass reference), and add the shell
 hook so open shells follow ` + "`envmgr select`" + `.
 
-Every run looks at the real state again: nothing is remembered, and a step
-that is already done is left alone, so it is safe to run again.
+Every run looks at the real state again, and a step that is already done is
+left alone, so it is safe to run again.
 
   envmgr setup                      guided: shows each change and asks first
   envmgr setup --plan               report only (on stdout); writes nothing
   envmgr setup --step hook          only these steps (repeatable)
   envmgr setup --skip link          all but these steps (repeatable)
   envmgr setup --yes --dotfiles <git url or folder> --link --hook powershell,bash
+  envmgr setup --yes --step packages --groups base
 
-Steps: check, dotfiles, secrets, link, profiles, hook.
+Steps: check, dotfiles, packages, secrets, link, profiles, hook.
 
 --yes never asks: it does only what a flag asked for and loses nothing
 (--link links only missing entries inside your home and backs up nothing)
-and lists the rest. No flag creates profiles, sets up a store or stores keys:
-an API key is only ever read from a hidden prompt.
+and lists the rest. It installs packages only for the groups named with
+--groups, never from someone else's package file (one with an origin line),
+and from your dotfiles repository's file only what a person approved on this
+machine before (a repository registered in the same run installs nothing).
+--yes never accepts a licence or a repository key by itself: that needs
+--accept-agreements or --accept-repo-keys. No flag creates profiles, sets up
+a store or stores keys: an API key is only ever read from a hidden prompt.
 
 Exit codes: 0 done (or nothing to do), 1 a step failed, 2 refused before
 doing anything (bad flags, no terminal, run through sudo, another setup
@@ -108,7 +119,7 @@ func CreateCommand(context *context.EnvContext, parentCommand *cobra.Command) *c
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:           "setup",
-		Short:         "Set up this machine: dotfiles, gopass store, links, profiles and the shell hook (asks before each change)",
+		Short:         "Set up this machine: dotfiles, packages, gopass store, links, profiles and the shell hook (asks before each change)",
 		Long:          long,
 		Args:          refusedArgs(cobra.NoArgs),
 		SilenceUsage:  true,
@@ -138,7 +149,7 @@ func (c *commandDefinition) defineFlags() {
 	f := c.cmd.Flags()
 	v := &c.flags
 	f.BoolVar(&v.plan, flagPlan, false, "detect and print what would happen (stdout); never asks, never writes; wins over --yes")
-	f.StringSliceVar(&v.steps, flagStep, nil, "run only this step (repeatable): check, dotfiles, secrets, link, profiles, hook")
+	f.StringSliceVar(&v.steps, flagStep, nil, "run only this step (repeatable): check, dotfiles, packages, secrets, link, profiles, hook")
 	f.StringSliceVar(&v.skips, flagSkip, nil, "leave this step out (repeatable); not together with --step")
 	f.BoolVar(&v.yes, flagYes, false, "unattended: never ask; do only what the flags ask for and list the rest")
 	f.StringVar(&v.dotfiles, flagDotfiles, "", "dotfiles repository: an existing folder is registered, anything else is cloned")
@@ -148,6 +159,10 @@ func (c *commandDefinition) defineFlags() {
 	f.StringVar(&v.hook, flagHook, "", "shells to add the hook to: comma list of powershell,bash,zsh,fish")
 	f.StringVar(&v.home, flagHome, "", "what ~ means for dotfiles (default: your home); does not move shell profile files")
 	f.BoolVar(&v.allowElevated, flagAllowElevated, false, "Windows: let --yes act in an elevated (administrator) process; no effect elsewhere")
+	f.StringSliceVar(&v.groups, flagGroups, nil, "packages: install these groups of the package file (comma list, repeatable); --yes installs packages only with it")
+	f.StringVar(&v.from, flagFrom, "", "packages: use this package file on this machine (default: the dotfiles repository's, else the envmgr home's)")
+	f.BoolVar(&v.acceptAgreements, flagAgreements, false, "packages: let winget and choco accept package licences and agreements for you")
+	f.BoolVar(&v.acceptRepoKeys, flagRepoKeys, false, "packages: let dnf and pacman answer yes, which may accept a repository signing key")
 }
 
 func (c *commandDefinition) runCommand(cmd *cobra.Command, _ []string) error {
@@ -169,17 +184,26 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, _ []string) error {
 // run builds the wizard's environment and runs it. It returns nil for exit
 // code 0, else an *exitcode.Error. Everything before setup.Run only reads.
 func run(ctx gocontext.Context, req request, d *deps, stdout, stderr io.Writer) error {
+	// --from someone else's file with --yes: refused before any step.
+	if err := checkFromFile(req); err != nil {
+		return err
+	}
 	// Without this binary's path the hook step is blocked (it says why); the
 	// other steps still run.
 	params, _ := d.hookParams()
-	reg, err := isetup.NewRegistry(steps.New(steps.Options{Hook: params, RealHome: d.realHome, Now: d.now, FindKey: d.findKey, SaveKey: d.saveKey})...)
+	pkgStep := d.packages
+	if pkgStep == nil {
+		pkgStep = &steps.Packages{}
+	}
+	all := append(steps.New(steps.Options{Hook: params, RealHome: d.realHome, Now: d.now, FindKey: d.findKey, SaveKey: d.saveKey}), pkgStep)
+	reg, err := isetup.NewRegistry(all...)
 	if err != nil {
 		return exitcode.New(exitcode.Failed, err)
 	}
 	selected, err := reg.Select(req.only, req.skip)
 	if err != nil {
 		// An unknown id was refused by parseFlags; this is a declared id
-		// with no step in this version ("packages").
+		// with no step in this version.
 		return exitcode.New(exitcode.Refused, err)
 	}
 
@@ -203,7 +227,7 @@ func run(ctx gocontext.Context, req request, d *deps, stdout, stderr io.Writer) 
 		Store:         &profile.Store{Dir: dir},
 		HookEnv:       hookEnv,
 		Environ:       environ,
-		Inputs:        isetup.Inputs{Answers: req.answers},
+		Inputs:        isetup.Inputs{Answers: req.answers, Packages: req.packages, AcceptAgreements: req.acceptAgreements, AcceptRepoKeys: req.acceptRepoKeys},
 		Unattended:    req.yes,
 		PlanOnly:      req.plan,
 		AllowElevated: req.allowElevated,

@@ -52,12 +52,30 @@ func entryKey(e plan.Entry, elevated bool) approvalEntry {
 	return approvalEntry{Name: e.Name, Kind: kind, Manager: string(e.Manager), Bucket: e.Bucket, ID: e.ID, Elevated: elevated}
 }
 
-// parseApprovals reads the document strictly: an unknown key, another
+// approvalsKeys is the shape of packages-approved.json: exact lower-case
+// field names; the "files" object is keyed by path (any key, but no two
+// equal ignoring case).
+func approvalsKeys(path []string) (map[string]bool, bool) {
+	switch {
+	case len(path) == 0:
+		return keySet("version", "files"), false
+	case len(path) == 1 && path[0] == "files":
+		return nil, true
+	case len(path) == 2 && path[0] == "files":
+		return keySet("sha256", "approved", "entries"), false
+	case len(path) == 4 && path[0] == "files" && path[2] == "entries" && path[3] == "[]":
+		return keySet("name", "kind", "manager", "bucket", "id", "elevated"), false
+	}
+	return nil, false
+}
+
+// parseApprovals reads the document strictly: an unknown key, a key that
+// matches a field only ignoring case, keys equal ignoring case, another
 // version, a duplicate key or any invalid value makes the whole file
 // invalid.
 func parseApprovals(data []byte) (approvalsDoc, error) {
 	var doc approvalsDoc
-	if err := decodeStrict(data, &doc); err != nil {
+	if err := decodeStrict(data, &doc, approvalsKeys); err != nil {
 		return approvalsDoc{}, err
 	}
 	if doc.Version != approvalsVersion {

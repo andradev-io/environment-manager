@@ -84,10 +84,14 @@ func (osProbe) ReadFile(p string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, maxReadSize))
 }
 
+// ErrPathRefused is matched by the errors of a path envmgr refuses to look
+// at (a WSL drive mount, /proc, a link to a share...).
+var ErrPathRefused = errors.New("envmgr does not look at this path")
+
 var (
 	errNotDir     = errors.New("not a directory")
 	errNotRegular = errors.New("not a regular file")
-	errRefused    = errors.New("envmgr does not look at this path")
+	errRefused    = ErrPathRefused
 )
 
 // guardedProbe passes only the paths allow accepts to the real probe; the
@@ -228,26 +232,31 @@ const (
 // On Windows only plain drive-letter paths (cleanDrivePath) are looked at: a
 // UNC or device path is never opened, and a drive the system reports as
 // remote is refused before any file on it is looked at (fsys must be a
-// DriveProbe), so no network share is contacted. choco runs elevated, so it
-// counts only at C:\ProgramData\chocolatey\bin\choco.exe, never from a
-// variable or PATH, and only when CheckChoco trusts that folder.
+// DriveProbe), so no network share is contacted; the symbolic links and
+// junctions on a path are read (never followed) first, and one whose target
+// is a share or a refused drive is refused (WindowsLinkCheck; fsys must be
+// a LinkProbe). choco runs elevated, so it counts only at
+// C:\ProgramData\chocolatey\bin\choco.exe, never from a variable or PATH,
+// and only when CheckChoco trusts that folder.
 func DetectManagers(m Machine, env []string, fsys Probe) []ManagerInfo {
 	allow := func(string) bool { return true }
 	var gate func(string) (string, error)
 	var dr *drives
+	links, _ := fsys.(LinkProbe)
 	switch {
 	case m.OS == "windows":
 		allow = cleanDrivePath
 		dr = newDrives(fsys)
+		linkCheck := WindowsLinkCheck(links, dr.check)
 		gate = func(p string) (string, error) {
 			if err := dr.check(p); err != nil {
 				return "", &fs.PathError{Op: "stat", Path: p, Err: err}
 			}
-			return p, nil
+			return linkCheck(p)
 		}
 	case m.WSL:
 		allow = func(p string) bool { return !wslForbidden(p) }
-		gate = newWSLResolver(fsys).resolve
+		gate = WSLLinkCheck(links)
 	}
 	probe := guardedProbe{inner: fsys, allow: allow, gate: gate}
 	d := &detector{m: m, env: shell.CleanEnviron(env), probe: probe, raw: fsys, drives: dr,

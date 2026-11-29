@@ -96,11 +96,57 @@ func TestDebianFamilyIsManual(t *testing.T) {
 			if rep.ExitCode() != 3 {
 				t.Errorf("exit %d", rep.ExitCode())
 			}
-			if q, a := w.Runner.Queries(), w.Runner.Attached(); len(q)+len(a) != 0 {
-				t.Errorf("started %v %v", q, a)
+			if a := w.Runner.Attached(); len(a) != 0 {
+				t.Errorf("ran %v", a)
+			}
+			// gopass and gnupg are never asked of any manager here. git is
+			// apt's; apt is queried only where its exact-name check counts as
+			// proven (the envmgr_preflightprobe build), and still not run
+			// without sudo.
+			if q := w.Runner.QueriesAbout("gopass", "gnupg"); len(q) != 0 {
+				t.Errorf("queried %v", q)
+			}
+			if q := w.Runner.Queries(); !gt.ProbeBuild() && len(q) != 0 {
+				t.Errorf("queried %v", q)
+			}
+			if git := item(t, rep.Items, "git"); git.Manager != pkgid.Apt || git.Outcome != install.NeedsPerson {
+				t.Errorf("git %+v", git)
 			}
 			if after := r.After(context.Background(), rep); after.Checked {
 				t.Error("checked gopass after installing nothing")
+			}
+		})
+	}
+}
+
+// With sudo available (and, in the envmgr_preflightprobe build, apt's check
+// counting as proven), gopass is still never asked of apt or planned with it
+// on the Debian family; only git may be an apt step.
+func TestDebianFamilyNeverAptWithSudo(t *testing.T) {
+	for _, name := range []string{"debian-13", "ubuntu-26.04", "mint-22", "pop-24.04", "wsl2-ubuntu"} {
+		t.Run(name, func(t *testing.T) {
+			w := gt.NewWorld(t, gt.Machine(t, name).Without(pkgid.Brew, pkgid.Nix))
+			w.Host.Sudo = func() install.Sudo { return install.Sudo{Path: "/usr/bin/sudo", RootDir: "/"} }
+			for _, unattended := range []bool{false, true} {
+				r := prepare(t, w, gopassinstall.Options{Install: install.Options{Unattended: unattended, PlanOnly: true}})
+				if _, ok := stepFor(r, "gopass"); ok {
+					t.Errorf("gopass has a step: %+v", r.Prepared.Steps())
+				}
+				for _, s := range r.Prepared.Steps() {
+					if s.Kind == install.StepInstall && s.Entry.Name != "git" {
+						t.Errorf("step %+v", s)
+					}
+				}
+				if it := item(t, r.Prepared.Items(), "gopass"); it.Outcome != install.NeedsPerson || it.Manager == pkgid.Apt {
+					t.Errorf("gopass %+v", it)
+				}
+				if !strings.Contains(joined(r.Manual), "packages.gopass.pw") {
+					t.Error("no setup text")
+				}
+				_ = r.Close()
+			}
+			if q := w.Runner.QueriesAbout("gopass"); len(q) != 0 {
+				t.Errorf("queried %v", q)
 			}
 		})
 	}
@@ -177,13 +223,23 @@ func TestUnrelatedGopassIsNotCounted(t *testing.T) {
 	}
 }
 
-// Fedora: dnf; its exact-name check is not proven yet, so the engine runs
-// nothing and says so. Arch: the same for pacman.
+// Fedora: dnf; Arch: pacman. In a release their exact-name check is not
+// proven yet, so the engine starts nothing and says so. Where it counts as
+// proven (the envmgr_preflightprobe build) gopass becomes a sudo step of
+// that manager's fixed path.
 func TestFedoraAndArch(t *testing.T) {
 	for name, mgr := range map[string]pkgid.Manager{"fedora-43": pkgid.Dnf, "arch": pkgid.Pacman} {
 		t.Run(name, func(t *testing.T) {
 			w := gt.NewWorld(t, gt.Machine(t, name))
+			w.Host.Sudo = func() install.Sudo { return install.Sudo{Path: "/usr/bin/sudo", RootDir: "/"} }
 			r := prepare(t, w, gopassinstall.Options{})
+			if gt.ProbeBuild() {
+				s, ok := stepFor(r, "gopass")
+				if !ok || s.Entry.Manager != mgr || !s.Sudo || s.Argv[0] != "/usr/bin/sudo" || s.Argv[len(s.Argv)-1] != "gopass" {
+					t.Errorf("gopass step %+v; items %+v", s, r.Prepared.Items())
+				}
+				return
+			}
 			gp := item(t, r.Prepared.Items(), "gopass")
 			if gp.Outcome != install.NeedsPerson || gp.Manager != mgr || !strings.Contains(gp.Reason, string(mgr)) {
 				t.Errorf("gopass %+v", gp)

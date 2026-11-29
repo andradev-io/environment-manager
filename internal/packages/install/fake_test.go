@@ -376,15 +376,16 @@ var (
 
 // world is one test's machine: the service, the fake programs and a Host.
 type world struct {
-	t        *testing.T
-	m        *fakeMachine
-	svc      *packages.Service
-	host     *Host
-	bins     map[string]bool // binaries found on PATH (presence step 3)
-	workDirs []string
-	removed  []string
-	chocoErr error
-	home     string
+	t            *testing.T
+	m            *fakeMachine
+	svc          *packages.Service
+	host         *Host
+	bins         map[string]bool // binaries found on PATH (presence step 3)
+	workDirs     []string
+	elevatedDirs []bool // per working folder: made admin-only (elevated Windows)
+	removed      []string
+	chocoErr     error
+	home         string
 }
 
 func newWorld(t *testing.T, machine platform.Machine, managers []platform.ManagerInfo) *world {
@@ -421,18 +422,26 @@ func newWorld(t *testing.T, machine platform.Machine, managers []platform.Manage
 		WorkDir: func(elevated bool) (string, func(), error) {
 			n++
 			var dir string
-			if machine.OS == "windows" {
+			switch {
+			case machine.OS == "windows" && elevated:
+				dir = fmt.Sprintf(`C:\Windows\Temp\envmgr-admin-%d`, n)
+			case machine.OS == "windows":
 				dir = fmt.Sprintf(`C:\Users\ana\AppData\Local\Temp\envmgr-run-%d`, n)
-			} else {
+			default:
 				dir = fmt.Sprintf("/tmp/envmgr-run-%d", n)
 			}
 			w.workDirs = append(w.workDirs, dir)
+			w.elevatedDirs = append(w.elevatedDirs, elevated)
 			return dir, func() { w.removed = append(w.removed, dir) }, nil
 		},
 		testProven: true,
+		WinDirs:    func() (winDirs, error) { return testDirs, nil },
 	}
 	return w
 }
+
+// testDirs are the system folders of the pretend Windows machines.
+var testDirs = winDirs{SystemRoot: `C:\Windows`, ProgramFiles: `C:\Program Files`, ProgramFilesX86: `C:\Program Files (x86)`}
 
 // file writes a private package file and returns the request for it.
 func (w *world) file(content string, groups ...string) packages.Request {

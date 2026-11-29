@@ -17,7 +17,9 @@ import (
 // cannot move where the package file and the dotfiles state are looked for.
 //
 // It is the same directory profile.DefaultDir gives whenever no active
-// profile changed ENVMGR_HOME, APPDATA, XDG_CONFIG_HOME or HOME.
+// profile changed ENVMGR_HOME, APPDATA, XDG_CONFIG_HOME or HOME. A relative
+// ENVMGR_HOME is an error (as a relative XDG_CONFIG_HOME is), never a folder
+// that depends on the current directory.
 func EnvmgrHome(environ []string) (string, error) {
 	return envmgrHome(runtime.GOOS, shell.CleanEnviron(environ))
 }
@@ -29,6 +31,11 @@ func envmgrHome(goos string, env []string) (string, error) {
 		return v
 	}
 	if d := get("ENVMGR_HOME"); d != "" {
+		if !sys.IsAbs(d) {
+			// A relative value would depend on the current folder, where
+			// anyone could have put a package file, approvals or a lock.
+			return "", errors.New("ENVMGR_HOME is a relative path, so envmgr has no home directory; set it to an absolute folder")
+		}
 		return d, nil
 	}
 	var dir string

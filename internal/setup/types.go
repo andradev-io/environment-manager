@@ -19,6 +19,7 @@ import (
 	"os"
 
 	"github.com/andradev-io/environment-manager/internal/hook"
+	"github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
@@ -175,6 +176,12 @@ var ErrSkip = errors.New("skipped")
 // skipped by choice. Steps return it unchanged (or wrapped with %w).
 var ErrQuit = errors.New("quit")
 
+// ErrAlreadyDone is returned by Prepare when its own read-only queries found
+// that nothing is left to do although Detect, which may not run them, could
+// not tell (a package installed by a manager whose program is not on PATH).
+// The runner reports the step "already done". It is not a failure.
+var ErrAlreadyDone = errors.New("already done")
+
 // PersonNeeded: Prepare has nothing it may run, and a person must act. An
 // Asker returns it for a question it may not answer.
 type PersonNeeded struct {
@@ -233,6 +240,16 @@ type Operation interface {
 	// Cancelled ctx: start nothing more and return Interrupted. It never
 	// kills a running installer.
 	Run(ctx context.Context, term IO) Result
+}
+
+// Closer is implemented by an Operation that holds something between Prepare
+// and Run (the Packages step holds the package install lock, so that what was
+// queried for the preview is what runs). The runner calls Close exactly once
+// when it is done with the operation: after Run returned, or when Run is not
+// called (a "no", --plan, --yes that may not answer, an interrupt, a preview
+// the runner refused).
+type Closer interface {
+	Close() error
 }
 
 // IO is the terminal of a running operation.
@@ -328,10 +345,16 @@ func (e *Env) StepExplicit(id ID) bool { return e != nil && e.Explicit[id] }
 // Inputs holds the answers given on the command line.
 type Inputs struct {
 	Answers map[string]string // from command-line flags only, by Question.ID
-	// Added by phase 5 (the types do not exist before phase 4):
-	//   Packages         *packages.Request // --from sets File, --groups sets Groups
-	//   AcceptAgreements bool              // set by --accept-agreements and nothing else
-	//   AcceptRepoKeys   bool              // set by --accept-repo-keys and nothing else
+	// Packages is the request of the Packages step (phase 5): --groups sets
+	// Groups, --from sets File with Policy Private and an Origin of kind path
+	// (the file's own origin key still lowers it to Public). nil: neither
+	// flag was given. A package file's content never reaches Answers,
+	// AcceptAgreements, AcceptRepoKeys, AllowElevated or an approval.
+	Packages *packages.Request
+	// AcceptAgreements is set by --accept-agreements and nothing else.
+	AcceptAgreements bool
+	// AcceptRepoKeys is set by --accept-repo-keys and nothing else.
+	AcceptRepoKeys bool
 }
 
 // ElevatedWindows reports whether this is an elevated Windows process, where

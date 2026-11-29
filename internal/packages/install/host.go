@@ -48,6 +48,14 @@ type Host struct {
 	// may change).
 	WorkDir func(elevated bool) (dir string, remove func(), err error)
 
+	// WinDirs gives the Windows system folders choco's environment is built
+	// from (tests that describe a Windows machine from any OS); nil reads them
+	// from the system (GetSystemWindowsDirectory and HKLM; elsewhere there are
+	// none, so choco and its queries are refused). What it returns is checked
+	// like the system's values (plain drive paths), so it cannot widen what
+	// choco gets.
+	WinDirs func() (WinDirs, error)
+
 	// testProven treats every preflight as proven. Unexported: only this
 	// package's own tests can set it (to exercise the apt, dnf and pacman
 	// paths with fakes); release code never does.
@@ -77,6 +85,7 @@ type host struct {
 	checkChoco func(platform.Probe) error
 	sudo       func() Sudo
 	workDir    func(elevated bool) (string, func(), error)
+	winDirs    func() (winDirs, error)
 	testProven bool
 }
 
@@ -95,7 +104,11 @@ type provenDriver struct{ manager.Driver }
 func (provenDriver) PreflightProven() bool { return true }
 
 func (h *Host) resolve(s *packages.Service) host {
-	out := host{runner: h.Runner, now: h.Now, files: h.Files, checkChoco: h.CheckChoco, sudo: h.Sudo, workDir: h.WorkDir, testProven: h.testProven}
+	out := host{runner: h.Runner, now: h.Now, files: h.Files, checkChoco: h.CheckChoco, sudo: h.Sudo, workDir: h.WorkDir,
+		winDirs: h.WinDirs, testProven: h.testProven}
+	if out.winDirs == nil {
+		out.winDirs = systemWinDirs
+	}
 	inTest := testing.Testing()
 	if out.runner == nil {
 		if inTest {
