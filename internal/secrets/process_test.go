@@ -20,7 +20,7 @@ func TestTimeoutKillsTheWholeProcessTree(t *testing.T) {
 	modes := []Mode{NeverPrompt}
 	if runtime.GOOS == "windows" {
 		// On Unix an Interactive read stays in the terminal's group, so only
-		// gopass itself is killed (see proc_unix.go).
+		// gopass itself is killed (see internal/proc/tree_unix.go).
 		modes = append(modes, Interactive)
 	}
 	for _, mode := range modes {
