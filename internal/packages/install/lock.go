@@ -2,7 +2,6 @@ package install
 
 import (
 	"errors"
-	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -23,30 +22,34 @@ type fileLock struct {
 // is released when the process ends, however it ends; the file stays. A
 // lock file that is a link or not a regular file is refused (never
 // followed), so taking the lock never creates or opens someone else's file.
-// Busy: an error matching ErrLocked (and ErrRefused) that names the file.
+//
+// Every failure is a refusal before anything ran (exit 2, phase 5 plan
+// section 2: "the lock"): busy matches ErrLocked and names the file; a lock
+// that cannot be made, opened or taken matches ErrRefused only, and wraps the
+// OS error (its text made safe for a terminal).
 func takeLock(home string) (*fileLock, error) {
 	if home == "" {
-		return nil, errors.New("there is no envmgr home to keep the install lock in")
+		return nil, lockRefusal("there is no envmgr home to keep the install lock in", nil)
 	}
 	if err := os.MkdirAll(home, 0o700); err != nil {
-		return nil, safeErr("the envmgr home "+packages.Safe(home), err)
+		return nil, lockRefusal("the envmgr home "+packages.Safe(home)+": "+packages.Safe(err.Error()), err)
 	}
 	p := filepath.Join(home, LockFile)
 	before, err := os.Lstat(p)
 	switch {
 	case err == nil && !before.Mode().IsRegular():
-		return nil, fmt.Errorf("the install lock %s is a link or a special file; remove it", packages.Safe(p))
+		return nil, lockRefusal("the install lock "+packages.Safe(p)+" is a link or a special file; remove it", nil)
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
-		return nil, safeErr("the install lock "+packages.Safe(p), err)
+		return nil, lockRefusal("the install lock "+packages.Safe(p)+": "+packages.Safe(err.Error()), err)
 	}
 	f, err := openLockFile(p)
 	if err != nil {
-		return nil, safeErr("opening the install lock "+packages.Safe(p), err)
+		return nil, lockRefusal("opening the install lock "+packages.Safe(p)+": "+packages.Safe(err.Error()), err)
 	}
 	after, err := f.Stat()
 	if err != nil || !after.Mode().IsRegular() || (before != nil && !os.SameFile(before, after)) {
 		f.Close()
-		return nil, fmt.Errorf("the install lock %s changed while it was opened", packages.Safe(p))
+		return nil, lockRefusal("the install lock "+packages.Safe(p)+" changed while it was opened", err)
 	}
 	busy, err := lockFile(f)
 	if err != nil || busy {
@@ -54,23 +57,15 @@ func takeLock(home string) (*fileLock, error) {
 		if busy {
 			return nil, refuse(ErrLocked, "%s (%s is held); try again when it has finished", ErrLocked.Error(), packages.Safe(p))
 		}
-		return nil, safeErr("taking the install lock "+packages.Safe(p), err)
+		return nil, lockRefusal("taking the install lock "+packages.Safe(p)+": "+packages.Safe(err.Error()), err)
 	}
 	return &fileLock{f: f}, nil
 }
 
-// safeError is an OS error with a text safe for a terminal (the OS repeats
-// the raw path); errors.Is still finds the cause.
-type safeError struct {
-	msg   string
-	cause error
-}
-
-func (e *safeError) Error() string { return e.msg }
-func (e *safeError) Unwrap() error { return e.cause }
-
-func safeErr(what string, err error) error {
-	return &safeError{msg: what + ": " + packages.Safe(err.Error()), cause: err}
+// lockRefusal is a refusal (exit 2) about the lock file; msg is already safe
+// for a terminal.
+func lockRefusal(msg string, cause error) error {
+	return &refusal{kind: ErrRefused, msg: msg, cause: cause}
 }
 
 // release drops the lock; safe to call more than once and on nil.

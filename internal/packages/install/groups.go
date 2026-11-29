@@ -57,9 +57,17 @@ func RememberedGroups(s *packages.Service) (groups []string, warning string, err
 	return g, "", nil
 }
 
+// groupsKeys is the shape of packages.json: {"version", "groups"} exactly.
+func groupsKeys(path []string) (map[string]bool, bool) {
+	if len(path) == 0 {
+		return keySet("version", "groups"), false
+	}
+	return nil, false
+}
+
 func parseGroups(data []byte) ([]string, error) {
 	var doc groupsDoc
-	if err := decodeStrict(data, &doc); err != nil {
+	if err := decodeStrict(data, &doc, groupsKeys); err != nil {
 		return nil, err
 	}
 	if doc.Version != groupsVersion {

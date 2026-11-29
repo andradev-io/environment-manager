@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -46,10 +47,16 @@ type Prepared struct {
 
 	presence plan.Presence
 	files    platform.Probe
+	// dirs are the system folders choco's environment is built from
+	// (Windows); dirsErr when they could not be read: choco then runs
+	// nothing.
+	dirs    winDirs
+	dirsErr error
 
-	lock  *fileLock
-	noRun string // why Run runs nothing; "" when it may run
-	ran   bool
+	lock    *fileLock
+	noRun   string // why Run runs nothing; "" when it may run
+	ran     bool
+	running bool // Run is running: Close leaves the lock to Run
 
 	adminRefused []string
 }
@@ -69,9 +76,12 @@ type step struct {
 	driver manager.Driver
 	info   platform.ManagerInfo
 	src    catalog.Source
-	env    []string // the whole environment of the program
+	env    []string // the whole environment of the program (unless choco)
 	dir    string   // fixed working directory (through sudo: sudo.RootDir); "" = a new one
 	stdin  bool     // gets Terminal.In (attended)
+	// choco: the environment is chocoEnv, built in Run with the step's own
+	// working folder as TEMP.
+	choco bool
 }
 
 // Plan returns a copy of the plan the steps were made from.
@@ -108,7 +118,9 @@ func (p *Prepared) Notes() []string { return cloneStrings(p.notes) }
 func (p *Prepared) Warnings() []string { return cloneStrings(p.warnings) }
 
 // ID is the plan id that --plan prints and --expect-plan compares (see
-// computeID). It is not Plan.ID.
+// computeID). It is not Plan.ID. It covers every step the plan has before
+// approvals are applied (an unreviewed run of a repository file then runs
+// only its approved steps, and with --expect-plan none if one is missing).
 func (p *Prepared) ID() string { return p.id }
 
 // NeedsReview reports a plan that needs a person: someone else's file, a
@@ -125,10 +137,18 @@ func (p *Prepared) AdminRefused() []string { return cloneStrings(p.adminRefused)
 func (p *Prepared) Runnable() bool { return p.noRun == "" && len(p.steps) > 0 }
 
 // Close releases the install lock without running. Safe to call more than
-// once, and after Run (which releases it itself).
+// once, and after Run (which releases it itself). While Run runs, Close only
+// marks the Prepared closed: the lock is released when Run returns, never
+// under a running installer. A Prepared closed before Run runs nothing.
 func (p *Prepared) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.noRun == "" {
+		p.noRun = "it was closed before it ran"
+	}
+	if p.running {
+		return nil
+	}
 	p.lock.release()
 	p.lock = nil
 	return nil
@@ -136,13 +156,16 @@ func (p *Prepared) Close() error {
 
 // refusal is an error that matches ErrRefused and its kind.
 type refusal struct {
-	kind error
-	msg  string
+	kind  error
+	msg   string
+	cause error // what went wrong underneath, when anything did
 }
 
 func (e *refusal) Error() string { return e.msg }
 
 func (e *refusal) Is(t error) bool { return t == ErrRefused || t == e.kind }
+
+func (e *refusal) Unwrap() error { return e.cause }
 
 func refuse(kind error, format string, a ...any) error {
 	return &refusal{kind: kind, msg: packages.Safe(fmt.Sprintf(format, a...))}
@@ -185,6 +208,15 @@ func (h *Host) Prepare(ctx context.Context, s *packages.Service, req packages.Re
 	if req.Target != nil {
 		return nil, refuse(ErrOptions, "envmgr installs on this machine only; --target only plans")
 	}
+	// The lock, approvals and remembered groups live in the envmgr home:
+	// without a usable, absolute one nothing is planned or run.
+	home, err := s.Home()
+	if err != nil {
+		return nil, refuse(ErrRefused, "envmgr has no usable home folder for its install lock and approvals: %v", err)
+	}
+	if !absPath(runtime.GOOS, home) {
+		return nil, refuse(ErrRefused, "the envmgr home %s is not an absolute path; set ENVMGR_HOME to an absolute folder", home)
+	}
 	hs := h.resolve(s)
 	mode := manager.Mode{Unattended: o.Unattended, Ask: o.Ask, AcceptAgreements: o.AcceptAgreements, AcceptRepoKeys: o.AcceptRepoKeys}
 	res, basis, err := s.PlanBasis(ctx, req, mode)
@@ -206,11 +238,6 @@ func (h *Host) Prepare(ctx context.Context, s *packages.Service, req packages.Re
 			return nil, refuse(ErrNeedsReview, "remembered groups are not used: %s. Name the groups with --group, the packages, or --all", reviewWhy(pl, content))
 		}
 	}
-	home, err := s.Home()
-	if err != nil {
-		return nil, err
-	}
-
 	p := &Prepared{
 		h: hs, svc: s, plan: pl, opts: o, review: review, content: content, home: home,
 		env: cloneStrings(basis.Env), presence: basis.Input.Presence, groups: cloneStrings(req.Groups),
@@ -221,6 +248,10 @@ func (h *Host) Prepare(ctx context.Context, s *packages.Service, req packages.Re
 	p.files = hs.files
 	if m.OS == "windows" {
 		p.files = newWindowsFiles(hs.files)
+		p.dirs, p.dirsErr = hs.winDirs()
+		if p.dirsErr == nil {
+			p.dirsErr = p.dirs.check()
+		}
 	}
 	for _, n := range res.Notes {
 		p.notes = append(p.notes, packages.Safe(n))
@@ -291,9 +322,13 @@ func (h *Host) Prepare(ctx context.Context, s *packages.Service, req packages.Re
 		p.noRun = "the plan changed"
 		return p, refuse(ErrPlanChanged, "%s: its id is now %s, not the expected %s; nothing was run. Review the new plan", ErrPlanChanged.Error(), p.id, o.ExpectPlan)
 	}
+	// The id stays the one over every step (section 3.1: --expect-plan
+	// compares over all steps, then any unapproved entry means no step
+	// runs), so --plan --yes prints the id --expect-plan accepts, and an
+	// unapproved entry ends as "not approved" (exit 3), not as a changed
+	// plan.
 	if pl.RepoFile && !review && (o.Unattended || o.ExpectPlan != "") {
 		b.applyApprovals()
-		p.finish() // ID is always over the steps that will run
 	}
 	if o.PlanOnly {
 		p.noRun = "prepared for --plan or --print"
@@ -540,6 +575,9 @@ func (b *builder) gated(d manager.Driver) string {
 		return fmt.Sprintf("this terminal is elevated, so %s would run as administrator (it is found through PATH or in a folder you can write); not checked as administrator. Run it again in a normal terminal, or add --allow-elevated", d.Name())
 	}
 	if d.Name() == pkgid.Choco {
+		if b.p.dirsErr != nil {
+			return "envmgr does not run choco: it cannot build choco's environment (" + b.p.dirsErr.Error() + ")"
+		}
 		if err := b.p.h.checkChoco(b.p.h.files); err != nil {
 			return "envmgr does not run choco: " + err.Error()
 		}
@@ -547,19 +585,36 @@ func (b *builder) gated(d manager.Driver) string {
 	return ""
 }
 
-// query runs one manager query in a new empty working folder.
-func (p *Prepared) query(ctx context.Context, f func(manager.Query) error) error {
-	dir, remove, err := p.h.workDir(false)
+// elevatedWindows: everything envmgr starts runs as administrator.
+func (p *Prepared) elevatedWindows() bool {
+	return p.plan.Machine.OS == "windows" && p.plan.Machine.Privilege.Elevated
+}
+
+// query runs one query of driver d in a new empty working folder (one only
+// administrators may change, in an elevated Windows terminal). choco gets
+// chocoEnv, with that folder as TEMP; every other manager the cleaned
+// environment.
+func (p *Prepared) query(ctx context.Context, d manager.Driver, f func(manager.Query) error) error {
+	dir, remove, err := p.h.workDir(p.elevatedWindows())
 	if err != nil {
 		return fmt.Errorf("making a working folder for a query: %w", err)
 	}
 	defer remove()
-	return f(manager.Query{Runner: p.h.runner, Env: cloneStrings(p.env), Dir: dir, Files: p.files})
+	env := cloneStrings(p.env)
+	if d.Name() == pkgid.Choco {
+		if p.dirsErr != nil {
+			return p.dirsErr
+		}
+		if env, err = chocoEnv(p.dirs, dir); err != nil {
+			return err
+		}
+	}
+	return f(manager.Query{Runner: p.h.runner, Env: env, Dir: dir, Files: p.files})
 }
 
 func (p *Prepared) installed(ctx context.Context, d manager.Driver, info platform.ManagerInfo, src catalog.Source) (manager.Presence, error) {
 	pres := manager.PresenceUnknown
-	err := p.query(ctx, func(q manager.Query) error {
+	err := p.query(ctx, d, func(q manager.Query) error {
 		var qerr error
 		pres, qerr = d.Installed(ctx, q, info, src)
 		return qerr
@@ -569,7 +624,7 @@ func (p *Prepared) installed(ctx context.Context, d manager.Driver, info platfor
 
 func (p *Prepared) available(ctx context.Context, d manager.Driver, info platform.ManagerInfo, src catalog.Source) (bool, error) {
 	ok := false
-	err := p.query(ctx, func(q manager.Query) error {
+	err := p.query(ctx, d, func(q manager.Query) error {
 		var qerr error
 		ok, qerr = d.Available(ctx, q, info, src)
 		return qerr
@@ -854,12 +909,21 @@ func (b *builder) makeStep(i int, e plan.Entry, d manager.Driver, info platform.
 	argv := append([]string{cmd.Path}, cmd.Args...)
 	var env []string
 	dir := ""
+	isChoco := d.Name() == pkgid.Choco
 	switch {
 	case d.NeedsRoot() && m.OS != "windows":
 		if len(cmd.Env) > 0 {
 			return step{}, errors.New("a command that runs as root gets no environment from envmgr")
 		}
 		env = rootEnv(p.env)
+	case isChoco:
+		// chocoEnv, built in Run with the step's working folder.
+		if len(cmd.Env) > 0 {
+			return step{}, errors.New("choco runs as administrator and gets no environment from the person")
+		}
+		if p.dirsErr != nil {
+			return step{}, p.dirsErr
+		}
 	default:
 		env = mergeEnv(m.OS, p.env, cmd.Env)
 	}
@@ -869,6 +933,17 @@ func (b *builder) makeStep(i int, e plan.Entry, d manager.Driver, info platform.
 			return step{}, err
 		}
 		dir = p.sudo.RootDir
+	}
+	if d.Name() == pkgid.Scoop && m.OS == "windows" {
+		// scoop's PowerShell path comes from SystemRoot in the environment,
+		// which the person's programs can set: it must be the system's own.
+		if p.dirsErr != nil {
+			return step{}, fmt.Errorf("the system's Windows PowerShell cannot be located: %v", p.dirsErr)
+		}
+		want := strings.TrimRight(p.dirs.SystemRoot, `\`) + `\System32\WindowsPowerShell\v1.0\powershell.exe`
+		if !strings.EqualFold(argv[0], want) {
+			return step{}, fmt.Errorf("scoop would run %s, not the system's Windows PowerShell %s (SystemRoot in the environment is not the system's)", displayArg(argv[0]), displayArg(want))
+		}
 	}
 	if err := checkArgv(argv, cmd.Env); err != nil {
 		return step{}, err
@@ -880,7 +955,7 @@ func (b *builder) makeStep(i int, e plan.Entry, d manager.Driver, info platform.
 	return step{
 		pub: Step{Kind: StepInstall, Entry: entry, Action: cloneAction(*e.Action), Argv: argv, Env: cloneStrings(cmd.Env),
 			Elevated: elevated, Sudo: viaSudo, Marker: markerFor(m, d.NeedsRoot(), viaSudo), Notes: cloneStrings(cmd.Notes)},
-		entry: i, driver: d, info: info, src: src, env: env, dir: dir, stdin: !p.opts.Unattended,
+		entry: i, driver: d, info: info, src: src, env: env, dir: dir, stdin: !p.opts.Unattended, choco: isChoco,
 	}, nil
 }
 

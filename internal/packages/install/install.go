@@ -119,8 +119,13 @@ var (
 )
 
 // ErrorCode is the exit code for an error from Prepare: 0 for nil, 2 for a
-// refusal, 130 for an interrupt (a cancelled context), else 1 (an invalid
-// package file or catalog, an unknown group, other errors).
+// refusal (the lock in every form included, and an envmgr home that is
+// missing or relative), 130 for an interrupt (a cancelled context), else 1
+// (an invalid package file or catalog, an unknown group, other errors).
+//
+// A caller's deadline (context.DeadlineExceeded) is 1, not 130: 130 means a
+// person or a signal stopped the run (phase 3's codes); a deadline is the
+// caller's own limit, and its queries did not finish, which is a failure.
 func ErrorCode(err error) int {
 	switch {
 	case err == nil:

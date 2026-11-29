@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strconv"
 
@@ -70,6 +71,8 @@ type Request struct {
 // empty environment; commands set Environ to os.Environ().
 type Service struct {
 	// HomeDir is the envmgr home (ENVMGR_HOME). Empty: EnvmgrHome(Environ).
+	// It must be absolute (a relative one is an error wherever the home is
+	// needed).
 	HomeDir string
 	// Environ is the process environment ("NAME=value"); it is cleaned of
 	// the active profile before any use.
@@ -428,6 +431,9 @@ func setVia(items []pkgfile.Item, via pkgid.Manager) ([]pkgfile.Item, error) {
 
 func (s *Service) home(env []string) (string, error) {
 	if s.HomeDir != "" {
+		if !filepath.IsAbs(s.HomeDir) {
+			return "", fmt.Errorf("the envmgr home %s is not an absolute path", Safe(s.HomeDir))
+		}
 		return s.HomeDir, nil
 	}
 	return envmgrHome(runtime.GOOS, env)
