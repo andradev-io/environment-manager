@@ -161,6 +161,83 @@ func TestHookInstallUTF16ProfileWritesNothing(t *testing.T) {
 	}
 }
 
+// Comments quoting both markers are the user's text (fix round 1, F5): the
+// uninstall used to delete the lines between them and exit 0.
+func TestHookQuotedMarkersAreUserText(t *testing.T) {
+	home := setup(t, "linux")
+	rc := filepath.Join(home, ".bashrc")
+	content := "# the block starts with \"" + ihook.BeginMarker + "\"\nmy_alias=1\n# and ends with \"" + ihook.EndMarker + "\"\n"
+	if err := os.WriteFile(rc, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := execute("hook", "--uninstall", "bash")
+	if b, _ := os.ReadFile(rc); string(b) != content {
+		t.Fatalf("uninstall changed the file:\n%q", b)
+	}
+	if err != nil || out != "not installed: "+rc+"\n" {
+		t.Errorf("uninstall: %q %v", out, err)
+	}
+	if _, _, err := execute("hook", "--install", "bash"); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := execute("hook", "--uninstall", "bash"); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(rc); string(b) != content {
+		t.Fatalf("install + uninstall changed the user's lines:\n%q", b)
+	}
+}
+
+// A read-only profile is reported and left unchanged (F8); the other states
+// still work and the command fails at the end.
+func TestHookReadOnlyProfileWritesNothing(t *testing.T) {
+	home := setup(t, "linux")
+	rc := filepath.Join(home, ".bashrc")
+	if err := os.WriteFile(rc, []byte("a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(rc, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(rc, 0o644) })
+	for _, args := range [][]string{{"hook", "--install", "bash", "--dry-run"}, {"hook", "--install", "bash"}} {
+		out, errOut, err := execute(args...)
+		if b, _ := os.ReadFile(rc); string(b) != "a\n" {
+			t.Fatalf("%v rewrote a read-only profile: %q", args, b)
+		}
+		if err == nil || !strings.Contains(out, "not writable") || !strings.Contains(out, rc) {
+			t.Errorf("%v: %q %v", args, out, err)
+		}
+		if !strings.Contains(errOut, "read-only") || !strings.Contains(errOut, `eval "$(envmgr hook bash)"`) {
+			t.Errorf("%v: stderr %q", args, errOut)
+		}
+	}
+	// Nothing to write: a read-only profile without a block is fine to uninstall.
+	if out, _, err := execute("hook", "--uninstall", "bash"); err != nil || out != "not installed: "+rc+"\n" {
+		t.Errorf("uninstall: %q %v", out, err)
+	}
+}
+
+// A profile that is a dangling symlink stays a link (F8).
+func TestHookDanglingSymlinkProfileWritesNothing(t *testing.T) {
+	home := setup(t, "linux")
+	rc := filepath.Join(home, ".bashrc")
+	missing := filepath.Join(home, "dotfiles", "bashrc")
+	if err := os.Symlink(missing, rc); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	out, errOut, err := execute("hook", "--install", "bash")
+	if fi, lerr := os.Lstat(rc); lerr != nil || fi.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("link replaced: %v %v", fi, lerr)
+	}
+	if _, serr := os.Stat(missing); serr == nil {
+		t.Error("link target created")
+	}
+	if err == nil || out != "not writable: "+rc+"\n" || !strings.Contains(errOut, missing) {
+		t.Errorf("install: %q %q %v", out, errOut, err)
+	}
+}
+
 func TestHookInstallPowerShellBothProfiles(t *testing.T) {
 	home := setup(t, "windows")
 	out, _, err := execute("hook", "--install", "powershell")

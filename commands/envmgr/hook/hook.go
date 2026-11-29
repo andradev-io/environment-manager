@@ -82,6 +82,7 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		} else {
 			ch = ihook.PlanUninstall(p, cur, exists)
 		}
+		ch = ihook.CheckWrite(ch)
 		if ch.Refused != nil {
 			// Left alone: report it, go on with the other files, fail at the end.
 			refused++
@@ -121,8 +122,11 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 
 // refusedState is the state word printed for a file left alone.
 func refusedState(err error) string {
-	if errors.Is(err, ihook.ErrUnsupportedEncoding) {
+	switch {
+	case errors.Is(err, ihook.ErrUnsupportedEncoding):
 		return "unsupported encoding"
+	case errors.Is(err, ihook.ErrNotWritable):
+		return "not writable"
 	}
 	return "damaged"
 }
@@ -141,6 +145,15 @@ func explainRefusal(w io.Writer, path string, kind shell.Kind, err error, instal
 			fmt.Fprintf(w, "envmgr: or save it as UTF-8 and run %q again\n", again)
 		} else {
 			fmt.Fprintf(w, "envmgr: remove the envmgr block from it yourself, or save it as UTF-8 and run %q again\n", again)
+		}
+		return
+	}
+	if errors.Is(err, ihook.ErrNotWritable) {
+		fmt.Fprintf(w, "envmgr: %s: %v; nothing was written.\n", path, err)
+		if install {
+			fmt.Fprintf(w, "envmgr: fix that and run %q again, or add this line to the profile yourself:\n  %s\n", again, ihook.ManualLine(kind))
+		} else {
+			fmt.Fprintf(w, "envmgr: fix that and run %q again, or remove the envmgr block yourself\n", again)
 		}
 		return
 	}
@@ -187,8 +200,10 @@ running it again only refreshes the block); for PowerShell on Windows both the
 Windows PowerShell 5.1 and the PowerShell 7 profiles. --uninstall removes only
 that block. --dry-run shows what would change. The paths are printed.
 A file is left unchanged, and the command exits with an error, when its
-envmgr block is damaged (a marker without its pair: the line is named) or
-when it is not UTF-8/ANSI text (e.g. UTF-16: the line to add by hand is shown).
+envmgr block is damaged (a marker line without its pair: the line is named),
+when it is not UTF-8/ANSI text (e.g. UTF-16), or when it cannot be written
+(read-only, or a symlink to a missing file); then the line to add by hand is
+shown. Markers count only on lines of their own.
 
 cmd has no prompt hook, so it cannot follow the selection automatically.`,
 		Args:          cobra.ExactArgs(1),
