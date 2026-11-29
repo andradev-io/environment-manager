@@ -645,6 +645,11 @@ func (s *secretsScreen) updateSetupURL(km tea.KeyMsg) tea.Cmd {
 		return nil
 	case "enter":
 		url := s.urlInput.Value()
+		if strings.TrimSpace(url) == "" {
+			// SetupCommand would build "gopass setup" for "".
+			s.setStatus("type the clone URL of the store (esc cancels); nothing was run", true)
+			return nil
+		}
 		// Only checks the URL (and finds gopass); nothing is started.
 		if _, err := secrets.SetupCommand(context.Background(), url, secrets.Options{Env: s.env.cleanEnviron()}); errors.Is(err, secrets.ErrCloneURL) {
 			s.setStatus(printable(err.Error()), true) // never repeats the URL
@@ -655,6 +660,12 @@ func (s *secretsScreen) updateSetupURL(km tea.KeyMsg) tea.Cmd {
 		s.urlInput.Blur()
 		return s.startSetupStatus()
 	}
+	if !inputSafe(km) {
+		// The input would drop those characters silently and gopass would
+		// clone another URL; never shown, as the URL may carry credentials.
+		s.setStatus(refusedInput+" (the URL is never shown)", true)
+		return nil
+	}
 	s.setStatus("", false)
 	var cmd tea.Cmd
 	s.urlInput, cmd = s.urlInput.Update(km)
@@ -664,6 +675,11 @@ func (s *secretsScreen) updateSetupURL(km tea.KeyMsg) tea.Cmd {
 // startSetupStatus checks, right before gopass runs, that gopass still has
 // no store (as `envmgr secrets setup` does).
 func (s *secretsScreen) startSetupStatus() tea.Cmd {
+	if s.clone && strings.TrimSpace(s.cloneURL) == "" {
+		s.cloneURL, s.mode = "", secretsNormal
+		s.setStatus("no clone URL was given; nothing was run", true)
+		return nil
+	}
 	checker := s.env.checker
 	jb, cmd := s.env.jobs.start(func(ctx context.Context, gen uint64) tea.Msg {
 		return setupStatusMsg{gen: gen, status: secretcheck.Status(ctx, checker)}
@@ -710,6 +726,10 @@ func (s *secretsScreen) finishSetupStatus(msg setupStatusMsg) tea.Cmd {
 	name := "gopass setup"
 	if s.clone {
 		name = "gopass clone"
+		if strings.TrimSpace(url) == "" {
+			s.setStatus("no clone URL was given; nothing was run", true)
+			return nil
+		}
 	}
 	gopass, err := secrets.SetupCommand(context.Background(), url, secrets.Options{Env: s.env.cleanEnviron()})
 	if err != nil {
@@ -729,7 +749,7 @@ func (s *secretsScreen) finishSetupStatus(msg setupStatusMsg) tea.Cmd {
 func (s *secretsScreen) finishSetup(msg setupDoneMsg) tea.Cmd {
 	cmd := s.startCheck()
 	if msg.err != nil {
-		s.setStatus(fmt.Sprintf("%s did not finish (%s); checking again", msg.name, printable(msg.err.Error())), true)
+		s.setStatus(endedText(msg.name, msg.err)+"; checking again", true)
 	} else {
 		s.setStatus(msg.name+" finished; checking again", false)
 	}

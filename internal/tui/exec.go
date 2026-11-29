@@ -35,6 +35,10 @@ type terminalCommand struct {
 
 var _ tea.ExecCommand = (*terminalCommand)(nil)
 
+// windowsCtrlCExit is the exit code of a Windows console program ended by
+// Ctrl-C (STATUS_CONTROL_C_EXIT).
+const windowsCtrlCExit = 0xC000013A
+
 // errNoTerminal: there is no terminal to hand to a program.
 var errNoTerminal = errors.New("no terminal to run it in")
 
@@ -78,15 +82,24 @@ func (c *terminalCommand) Run() error {
 
 // outcome is one line about how the child ended. It never quotes the
 // child's arguments.
-func (c *terminalCommand) outcome(err error) string {
+func (c *terminalCommand) outcome(err error) string { return endedText(c.name, err) }
+
+// endedText says how the program name ended (err from its Run).
+func endedText(name string, err error) string {
 	var exit *exec.ExitError
 	switch {
 	case err == nil:
-		return c.name + " finished"
+		return name + " finished"
+	case errors.As(err, &exit) && exit.ExitCode() == -1:
+		// Unix: ended by a signal (Ctrl-C sends SIGINT to the terminal's
+		// foreground group), e.g. "signal: interrupt".
+		return fmt.Sprintf("%s was interrupted (%s)", name, printable(exit.String()))
+	case errors.As(err, &exit) && uint32(exit.ExitCode()) == windowsCtrlCExit:
+		return name + " was interrupted (Ctrl-C)"
 	case errors.As(err, &exit):
-		return fmt.Sprintf("%s ended with exit code %d", c.name, exit.ExitCode())
+		return fmt.Sprintf("%s ended with exit code %d", name, exit.ExitCode())
 	default:
-		return c.name + " could not be run: " + printable(err.Error())
+		return name + " could not be run: " + printable(err.Error())
 	}
 }
 
