@@ -2,21 +2,147 @@
 
 Groundwork for installing packages with the machine's own package managers (phase 4 plan, `.claude/plans/phase-4-package-plan.md`; install is phase 5). **There is no user command**: no `envmgr packages`, no wizard step (`--step packages` is refused, `setup.md`), and nothing here is called by a command. Nothing ever runs a package manager: the code only decides which manager would run and builds its command line.
 
-The half that needs YAML is not built: adding a YAML library needs the owner's approval to download it (`go.mod` has none). See "Not built".
+YAML is read with `go.yaml.in/yaml/v3` v3.0.6 (the owner approved the dependency), and only through `internal/packages/catalog/strictyaml`: no other package imports the library (import tests enforce it for `strictyaml` and `catalog`).
 
 ## What exists
 
 | Package | What it holds |
 |---|---|
 | `internal/packages/pkgid` | Leaf (imports nothing from envmgr). Manager keys (`apt`, `dnf`, `pacman`, `brew`, `brew-cask`, `winget`, `scoop`, `choco`, `nix`, `flatpak`; `zypper`, `apk` and `release` are reserved, refused with a reason), `CheckID` per manager, the deny list (`Denied`), `CheckBucket`, `CheckBinary`, `ValidName` (catalog and group names), `CheckText` (display text) |
-| `internal/packages/catalog` | Catalog types (`Package`, `Source`, `When`, `Manual`, `Catalog`), `ParseIndex` (reader of a built JSON index), `Search`, and the checks of plan sections 4.1-4.3 (`check.go`, `rules.go`) written to be shared with the YAML reader later |
-| `internal/packages/pkgfile` | Package file types (`File`, `Group`, `Item`, `Mapping`, `Policy` with `Public` as the zero value, `Origin`, `Location`), `Hash` (sha256 after dropping a UTF-8 BOM and turning CRLF into LF) and `File.Select` (items to plan, deduplicated; the same name with different options is an error) |
+| `internal/packages/catalog/strictyaml` | The strict YAML reader for hand-written files (`Parse`, `Document`, `Node` accessors, `Error` with line and key, `UnknownKey` with "did you mean", `Suggest`, `Quote`). Imports only the standard library and the YAML library; callers never see a `yaml.Node` |
+| `internal/packages/catalog` | Catalog types (`Package`, `Source`, `When`, `Manual`, `Catalog`, `Meta`, `Retired`, `Warning`), `ParseIndex` (reader of a built JSON index), `Search`, the shared checks of plan sections 4.1-4.3 (`check.go`, `rules.go`), `ParseSourceFile`, `ParseRetired`, `Validate` and `Build` (source files to index), and `Builtin` (the embedded built-in catalog). Reads no clock, starts no process, opens no connection; `Validate` and `Build` read only the `fs.FS` they are given |
+| `internal/packages/pkgfile` | Package file types (`File`, `Group`, `Item`, `Mapping`, `Policy` with `Public` as the zero value, `FileOrigin`, `Origin`, `Location`), `Parse`, `CheckPublishable`, `Adopt`, `Locate`, `Read`, `Hash` (sha256 after dropping a UTF-8 BOM and turning CRLF into LF), `File.Select` (items to plan, deduplicated; the same name with different options is an error), `StarterExample` |
 | `internal/packages/manager` | One driver per manager that builds the install `Command` (`Path`, `Args`, `Env`, `Elevate`, `Notes`) from a detected manager and a source. Builds only |
 | `internal/packages/plan` | `Build`, the pure planner (statuses `install`, `present`, `manual`, `blocked`, `skipped`, `unknown`), `Plan.ID`, `Action.Canonical`, and the text and JSON renderers |
 | `internal/platform` (`managers*.go`) | `DetectManagers(machine, env, probe)`: which managers this machine has and why one is not usable, with the official install URL when installing it is the fix. Reads files only, through a `Probe` (`OSProbe` for the real machine; tests describe any OS from any OS) |
 | `internal/execpath` | Executable lookup and `NAME=value` helpers, moved out of `internal/secrets/environ.go`; used by gopass lookup and by `DetectManagers` |
 
-Tests: table and fuzz tests for `pkgid` and the index reader, golden command lines per manager (`manager/testdata/*.golden.json`), golden plans per machine (`plan/testdata/plans/*`: Ubuntu, Debian, Fedora, Silverblue, Arch, SteamOS, NixOS, macOS, Windows variants, WSL, Termux, FreeBSD and more), and import tests that fail when `manager` or `plan` imports `os`, `os/exec`, `syscall`, `time` or a network package (`plan` also not `execpath` or `path/filepath`), or calls `platform.Detect`, `DetectManagers` or `OSProbe`.
+Tests: table and fuzz tests for `pkgid`, `strictyaml`, the index reader, `ParseSourceFile` and `pkgfile.Parse`; tests that pin what the YAML library does (`strictyaml/library_test.go`); golden command lines per manager (`manager/testdata/*.golden.json`); golden plans per machine (`plan/testdata/plans/*`: Ubuntu, Debian, Fedora, Silverblue, Arch, SteamOS, NixOS, macOS, Windows variants, WSL, Termux, FreeBSD and more); the built-in catalog planned on every machine fixture (`catalog/builtin_plan_test.go`); and import tests that fail when `manager` or `plan` imports `os`, `os/exec`, `syscall`, `time` or a network package (`plan` also not `execpath` or `path/filepath`), or calls `platform.Detect`, `DetectManagers` or `OSProbe`, and when `catalog` imports `os`, `os/exec`, `syscall` or `net` or reads the clock.
+
+## Strict YAML (`strictyaml.Parse`)
+
+Every hand-written file (catalog source, retired list, package file) goes through it. It is stricter than plan section 4.1. Refused, each with an error naming the line (and the key where there is one):
+
+- Encoding: UTF-16 or UTF-32 (a UTF-16 BOM, or any NUL byte), with how to re-save as UTF-8; invalid UTF-8. A UTF-8 BOM is allowed.
+- Characters anywhere, comments included: tabs; a carriage return not followed by a line feed; control characters, U+0085, U+2028, U+2029, a BOM inside the text, and bidi controls (U+061C, U+200E, U+200F, U+202A-U+202E, U+2066-U+2069). The same characters, line feeds and tabs are refused in decoded values (as double-quote escapes could write them).
+- Documents: an empty file, a file of only comments, a second document (also an empty one after `---`).
+- Anchors, aliases, merge keys (`<<`), explicit tags (also `!`, `!!str`) and `%YAML`/`%TAG` directives, anywhere, keys included.
+- Duplicate keys at any level; keys that are not strings (null, numbers, booleans, dates, lists, mappings).
+- Block text (`|`, `>`), and any key or value, quoted or not, that continues on the next line: every key and value fits on one line.
+- More than 32 levels of nesting or more than 50 000 values (defaults); more bytes than the caller allows (256 KiB for hand-written files, 64 KiB for public ones).
+
+Type rules: a string value written unquoted that YAML reads as something else (`1.0`, `true`, `null`, `2026-01-01`) is an error that says to quote it; integers are plain decimal digits in a range. Comments are found by the package's own scan, which also accounts for every byte outside values, so a tag, anchor or directive the library does not report is still refused; `Document.Comments` lists every comment (used by `CheckPublishable`). A panic in the library becomes an error.
+
+Unknown keys are errors with a "did you mean" for near matches and "a newer envmgr may support it".
+
+## Catalog source files (`catalog.ParseSourceFile`, `ParseRetired`, `Validate`, `Build`)
+
+One file per package, `packages/<name>.yaml`; the file name must be exactly `<name>.yaml` (lower-case `.yaml`, not `.yml`, no folder) and equal the `name` key.
+
+```yaml
+schema: 1                                    # required, only 1
+name: bat                                    # required
+description: cat with syntax highlighting    # required, at most 200 characters
+homepage: https://github.com/sharkdp/bat     # required
+repository: https://github.com/sharkdp/bat   # optional
+binaries: [bat]                              # may be empty: no binary check
+sources:                                     # manager key: one source, or a list (first match wins)
+  apt: {id: bat, binaries: [batcat]}
+  dnf: {id: bat, when: {minVersion: {fedora: "1"}}}
+  scoop: {id: bat, bucket: main}             # bucket required: main or extras
+manual:                                      # optional; shown, never run
+  - when: {distro: [example]}
+    note: See the project's installation page.   # required, at most 500 characters
+    url: https://github.com/sharkdp/bat#installation
+```
+
+- Source keys: `id` (required), `bucket` (scoop only), `binaries`, `when` (`os`, `arch`, `distro`, `minVersion`; an empty `when` is an error), `requires` (no token is known, so any token is an error), `sharedWith`. Manual keys: `when`, `note`, `url`. Any other key is an error.
+- Ids pass `pkgid.CheckID` and the deny list; the reserved keys `zypper`, `apk` and `release` are refused. A package needs at least one source or one manual entry. Empty lists and empty `repository`/`url` values are errors (remove the key instead).
+- The schema is checked first, so a file of a newer schema says so instead of naming its new keys.
+- `ParseRetired` reads `schema: 1` and `retired: [{name, reason}]` (both keys required, `retired: []` for none; each name once, a reason of at most 500 characters).
+- `Validate(dir fs.FS, retired)` checks a folder: only regular `<name>.yaml` files (a link, folder or other file is an error), 1 to 20 000 of them, each at most 256 KiB, each passing `ParseSourceFile`; then the whole-catalog rules of plan 4.3: Windows device names (`con`, `nul`, `com1`... before the first `.`), lookalike names (equal without `.`, `_`, `-`), retired names (also folded), one id per package (manager, bucket, id; case-folded for winget, scoop and choco) unless both sources list each other in `sharedWith` (one-sided, unknown, self and unused names are errors). It reports every problem, files by name first.
+- `Build(dir, meta, retired)` validates, then writes the index: JSON with sorted keys, indented by one space, ending in a line break, no carriage return. It is deterministic: `meta.Generated` and `meta.Commit` are written as given (no clock, no git). `meta.ID` must be a valid name, `Revision` 1 to 999999999999999999, `Generated` non-zero, `Commit` empty or 7-64 lower-case hex digits. It then reads its own output with `ParseIndex` and fails unless that gives exactly the validated packages with no warning (`sharedWith` is not in an index).
+
+## Built-in catalog (`catalog.Builtin`)
+
+Data: `internal/packages/catalog/builtin/packages/*.yaml` (31 packages) and `builtin/retired.yaml` (empty). Only the generated `builtin/index.json` is embedded, and `Builtin()` reads it through `ParseIndex` (the path a downloaded index will take), refuses any warning, and returns a new copy on each call (it panics if the embedded index is invalid, which `TestBuiltinIndexUpToDate` rules out). Fixed meta in `builtin.go`: catalog `envmgr-builtin`, revision 1, generated `2026-11-29T00:00:00Z`, no commit.
+
+Regenerate the index after changing the data (how-to: `.claude/instructions/add-catalog-package.md`):
+
+```
+go test -buildvcs=false ./internal/packages/catalog -run TestBuiltinIndexUpToDate -update
+```
+
+`TestBuiltinIndexUpToDate` fails while the committed index is stale (a CRLF checkout is tolerated).
+
+Packages: git, curl, wget, jq, ripgrep, fd, bat, fzf, eza, zoxide, direnv, starship, neovim, tmux, zellij, zsh, unzip, lazygit, nushell, gh, age, gopass, uv, go, node, yazi, sops, helm, btop, firefox, gnupg.
+
+Content rules (pinned by tests in `builtin_test.go` and `builtin_plan_test.go`):
+
+- Ids come only from the package-mapping spike's `truth` (`.claude/tools/spikes/package-mapping/packages.json`), each found in the manager's own index. No CI job has checked them since (`catalog-verify` is not built). apt ids were measured on Debian 13 (trixie) and Ubuntu 26.04 (resolute) only; dnf ids on Fedora only.
+- No flatpak source (none confirmed); one `brew-cask` source (firefox).
+- **Every dnf source is limited to Fedora** (`when: {minVersion: {fedora: "1"}}`), which matches `ID=fedora` with a numeric `VERSION_ID` only. RHEL-family systems (which list `fedora` in `ID_LIKE`), Fedora derivatives with their own `ID` (such as Nobara), and a Fedora without `VERSION_ID` or with a non-numeric one get no dnf install from the built-in catalog; the plan points them to nix or brew, and the reason says the catalog has no dnf entry for this machine (`its dnf entries are limited by distro version`). A test checks RHEL 9 and Rocky 9 plan no dnf command; Nobara and a Fedora without `VERSION_ID` follow from the matching code and are not tested.
+- **gnupg has no source**, only a manual note (`binaries: [gpg]`, URL `https://gnupg.org`, which was not taken from the spike): the spike did not measure GnuPG. Phase 5's `secrets install` needs gnupg, so it has nothing to install it with yet.
+- gopass: no apt source (the deny list also refuses `apt: gopass`); a manual note for `os: [linux], distro: [debian, ubuntu]` with `https://www.gopass.pw/docs/setup`; dnf for Fedora only.
+- Renamed binaries: apt bat looks for `batcat`; apt fd (`fd-find`) for `fdfind`, then `fd`; Debian firefox (`firefox-esr`) for `firefox-esr`, then `firefox`. `fdfind` and the firefox-esr binary names are not confirmed by the spike.
+- firefox on apt: `firefox` for `distro: [ubuntu]` (Ubuntu's is a transitional package that installs the snap), `firefox-esr` for `distro: [debian]`.
+- node: each manager's default or LTS id (winget `OpenJS.NodeJS.LTS`); wget on Fedora is `wget2-wget`.
+- Gaps (no source on that manager): apt for gopass, helm, nushell, sops, uv, yazi, zellij; dnf for sops, starship, yazi, zellij; winget, scoop and choco for tmux and zsh; choco for btop; brew for firefox (it is a cask). gnupg has none at all.
+- python, dotnet, kubectl and docker are left out (plan section 5).
+
+## Package file (`pkgfile`)
+
+`.envmgr.packages.yaml`. This example parses under `Private` (checked):
+
+```yaml
+version: 1                     # required; a higher version says to update envmgr
+description: my workstation    # optional, at most 200 characters
+prefer:                        # optional, per OS: manager keys, native (Linux only), release (no effect)
+  linux:   [native, nix, flatpak]
+  darwin:  [brew]
+  windows: [winget, scoop, choco]
+groups:                        # required, at least one
+  base: [git, ripgrep, neovim]
+  dev:
+    - go
+    - node: {os: [linux, darwin]}
+  desktop:
+    - firefox: {via: flatpak}
+  work:
+    - my-tool: {apt: my-tool-pkg, binaries: [mytool]}    # Private only
+    - other:   {scoop: {id: other, bucket: my-bucket}}   # Private only; scoop needs a bucket
+```
+
+- Top-level keys: `version`, `description`, `prefer`, `groups`, `origin`. `releases` is reserved (an error in version 1). An item is a name, or a mapping with one key (the name) whose value is a mapping of options: `os`, `arch`, `distro` (non-empty lists), `via` (a manager key; `via: release` is an error), `binaries`, and manager keys (an id, or `{id, bucket}`). `version` on an item says version pinning is not supported. Names follow `pkgid.ValidName`; mapped ids pass `CheckID` and the deny list.
+- Limits: 100 groups, 1000 items, 256 KiB (`Private`) or 64 KiB (`Public`, and any file with `origin`).
+- `Parse(data, policy)`: only `Private` is private; the zero value and any other value are `Public`. Under `Public` a mapping or `binaries` is an error (naming `envmgr packages adopt` when the cause is the file's `origin`). `File.Effective` is the policy that applied.
+
+### Trust and `origin`
+
+```yaml
+version: 1
+origin: {ref: "hub:ana/work", ownerId: 123}
+groups:
+  base: [git, ripgrep]
+```
+
+- A file with `origin` is read under the `Public` rules whatever the caller says; nothing in a file raises trust.
+- `origin` must be a flow mapping on one line; `ref` is required, in quotes, display text of at most 200 characters, not blank and not starting or ending with a space; `ownerId` is optional, a positive integer.
+- `CheckPublishable(data)` lists every reason a file cannot be published: it must parse under `Public`, have no `origin`, no comment anywhere (the lines are listed, at most 10), at most 64 KiB, 50 groups and 500 items.
+- `Adopt(data)` returns the file without its `origin` line and every other byte unchanged (BOM, CRLF, comments, a missing final line break). The file must be valid apart from what `origin` forbids (a copy with an added mapping can be adopted). The line may hold only the entry and a comment; another key on the line, or a file written as one flow mapping, is refused (remove the line by hand). The result is checked: it parses as `Private`, has no `origin` and means the same. A file without `origin` gives `ErrNothingToAdopt`. Showing the file and asking a person is the command's job (not built).
+
+### Location (`Locate`, `Read`)
+
+`Locate(explicit, dotfilesDir, home)` looks only at file information, never content:
+
+- `explicit` (`--file`): must exist; origin `path`.
+- else `<dotfilesDir>/.envmgr.packages.yaml` (origin `dotfiles`), else `<home>/.envmgr.packages.yaml` (origin `home`). When both exist the dotfiles one is used and `Location.Ignored` names the other; when the dotfiles folder is the envmgr home, the file counts once.
+- A file that is given or found but unusable (a folder, a link that leads nowhere, not a regular file, cannot be looked up) is an error, never a reason to try the next location.
+- A registered dotfiles folder that is missing or not a folder is an error (its file would win, so falling back to the home file could plan something else). A repository without a package file is normal. A missing envmgr home is normal; one that is not a folder is an error.
+- None found: an error matching `ErrNoFile` listing the paths looked at; the command can offer `StarterExample`.
+- Windows: a path with a device name element (`NUL`, `CON`, `COM1`, `CONIN$`, with any extension, also the superscript `COM¹`-`LPT³`), a device or NT path (`\\.\...`, `\\?\...`, `\??\...`; `\\?\C:\...` and `\\.\C:\...` are read as `C:\...`), or a `:` after the drive (a stream or device) is refused before it is looked up. Links and junctions are read top down with `Lstat` and `Readlink` (at most 63), so a path leading to a device is never opened. A network (UNC) path is used only when given explicitly: a default location on a share, or reached through a link to one, is an error that says to pass `--file`. Outside Windows none of this applies (devices are refused by type).
+- `Read(location)` checks the path again, refuses anything but a regular file before and after opening it (on Unix opened with `O_NONBLOCK`), refuses a file that changed identity in between, and reads at most 256 KiB. It does not parse.
+- Error text is safe for a terminal: paths with invisible characters are quoted, and the OS error is shown without the raw path it repeats.
 
 ## Security rules
 
@@ -39,6 +165,12 @@ A catalog index is untrusted input. Whatever `ParseIndex` returns has passed `pk
 - Skipped with a warning: an invalid package; every variant of a manager when one variant is invalid or denied (first match wins, so a partial list could pick another variant); an invalid manual entry; all packages whose names are lookalikes (equal without `.`, `_`, `-`). Unknown fields are ignored; an unknown manager key or `requires` token is recorded in `NeedsNewer`.
 - URLs: https only, no user info, no port, an ASCII DNS name of two or more labels (no IP literal, punycode or localhost). They are only shown.
 - It never panics (fuzz tested).
+
+### Hand-written files (source files, package files)
+
+- Strict YAML as above; every value is checked with the same rules as the index reader (ids, deny list, buckets, binaries, display text, URLs), and errors quote file text, so a message is safe for a terminal.
+- A catalog source may name only scoop buckets `main` and `extras` and no `requires` token. A package file under `Public` may name only catalog names, with no mapping and no `binaries`.
+- Binary names are only looked for, never run.
 
 ### Command lines (`manager`)
 
@@ -63,22 +195,25 @@ A catalog index is untrusted input. Whatever `ParseIndex` returns has passed `pk
 - Pure: it reads no file, starts no process, reads no clock or environment (enforced by the import test). The same `Input` always gives the same `Plan`.
 - Anything suspect in the input refuses the whole plan (`ErrInvalidInput`): invalid or denied ids, a mapping or binaries list in someone else's (`Public`) file, an unknown `prefer` token, a catalog scoop bucket other than `main` or `extras`.
 - Only managers listed in `Input.Managers` are used. A file is `Private` only when explicitly so and without an `origin` key; any other value is `Public`. `NeedsReview` is true for a `Public` file or a `--catalog` index.
+- When a usable manager has catalog entries for a package but none matches this machine, the reason says so first and names the kinds of condition that failed: `the catalog has no dnf entry for this machine (its dnf entries are limited by distro version)`. It claims nothing more (not that the manager lacks the package).
 - `Plan.ID` is a sha256 over a length-prefixed encoding of every action with its entry name; an action that cannot be encoded gives `""`, which never matches a stored id.
 - Renderers print text from a catalog, a file or the machine only when it is safe for a terminal, else Go-quoted; the JSON output escapes unsafe characters as `\uXXXX`.
 
 ## Not built
 
-- The YAML half: catalog source files (`ParseSourceFile`, `ParseRetired`, `Validate`, `Build`), the built-in catalog (`Builtin`), package file parsing (`pkgfile.Parse`, `CheckPublishable`, `Adopt`, `Locate`).
-- `internal/packages` (`Request`, `Service`, no `service.go`), the commands (`packages plan|search|check|catalog|adopt`), presence checks beyond the `Presence` interface, and everything of phase 5 (running commands, queries, exit codes, the wizard step).
+- `internal/packages` (`Request`, `Service`, no `service.go`), the commands (`packages plan|search|check|catalog|adopt`), presence checks beyond the `Presence` interface (no manager query), and everything of phase 5 (running commands, exit codes, the wizard step, `secrets install`).
+- The CI jobs `catalog-verify` and `plan-real` (`.github/workflows/packages.yml`): the built-in ids are confirmed only by the spike.
 
 ## To settle before phase 5 runs anything
 
+Detection and planner:
+
 - choco's folder permissions are not checked. On the one machine looked at, `Users` may create folders in `C:\ProgramData`, so when choco is absent a standard user can create the fixed path and detection reports their program as usable.
 - The WSL drive-mount skip is judged on the path text only: a symbolic link that points into `/mnt/<letter>` is followed, and `/proc/self/root/mnt/<letter>` or `/proc/1/root/...` is not recognised.
-- On Windows a mapped or `subst` drive letter passes as a plain drive path, so a network share behind it can be contacted (from reading the code; not tested).
+- On Windows a mapped or `subst` drive letter passes as a plain drive path, in detection and in `pkgfile.Locate`, so a network share behind it can be contacted (from reading the code; not tested).
 - Windows paths with forward slashes, doubled backslashes or `.` elements (in `PATH`, `SCOOP`, `USERPROFILE`, `LOCALAPPDATA`) are refused, and for a `PATH` entry the message only says the manager was not found.
 - On Linux an invisible character in `HOME` or `PATH` can give a manager path the drivers refuse, which makes `plan.Build` refuse the whole plan.
-- Some invisible characters (for example U+00A0, U+3000, U+034F) are still shown unquoted in detection messages; the superscript device names (`COM¹`, `LPT¹`) are not treated as reserved.
+- Some invisible characters (for example U+00A0, U+3000, U+034F) are still shown unquoted in detection messages; in detection the superscript device names (`COM¹`, `LPT¹`) are not treated as reserved (`pkgfile` does treat them as reserved).
 - The real probe opens a file before checking its type, so a device with side effects on open would be opened (from reading the code).
 - winget and scoop are not marked as elevated, but they would also run elevated if envmgr itself runs in an elevated terminal.
 - apt may treat an id containing `.` or `+` as a pattern when no package has that exact name (not verified by running apt).
@@ -87,3 +222,18 @@ A catalog index is untrusted input. Whatever `ParseIndex` returns has passed `pk
 - `plan.Build` does not check the managers in its input against the machine's OS, so a manager listed for another OS could be chosen. `DetectManagers` never lists one, so only simulated input reaches this.
 - `platform.Detect`'s os-release read opens the file normally, so it can still block on a FIFO (`DetectManagers`' own reads cannot).
 - The native-family table (apt, dnf, pacman and their families) is written twice, in `platform/managers.go` and `plan/build.go`.
+
+Built-in catalog:
+
+- apt ids were measured on Debian 13 and Ubuntu 26.04 only, but the catalog plans them on older bases too (for example lazygit and starship on Mint 22 or Pop!_OS 24.04, Ubuntu 24.04 based): unverified there.
+- Ubuntu's apt `firefox` is a transitional package that installs the snap.
+- The binary names `fdfind` (apt fd) and `firefox-esr`/`firefox` (Debian firefox) are not confirmed.
+- gnupg has no confirmed id, so `secrets install` (phase 5) cannot install it from the catalog.
+
+YAML and package files:
+
+- Display text rules refuse Unicode Cc, Cf, Zl, Zp and Co, but invisible letters and marks outside them pass: U+3164 (Hangul filler), U+FE0F (a variation selector), combining marks.
+- A syntax error found by the YAML library names the line where the construct it was reading starts, which can be one line above the bad one.
+- The `:` after the drive refusal repeats the path in its message (`package file C:\a:b: C:\a:b has a ':' ...`).
+- Windows link and junction handling in `pkgfile` is unit tested with faked links; one real junction was read by a tester by hand, no other real link case was run.
+- macOS was not tested for any of this.
