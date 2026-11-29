@@ -62,39 +62,78 @@ func checkEncoding(content string) error {
 	return nil
 }
 
-// checkMarkers requires every begin marker to be followed by its own end
-// marker before the next begin marker, and every end marker to close a begin
-// marker. Otherwise the block's extent is a guess, and a guess can delete the
-// user's own lines.
-func checkMarkers(content string) error {
-	open := -1 // offset of the begin marker waiting for its end marker
-	for pos := 0; ; {
-		b := strings.Index(content[pos:], BeginMarker)
-		e := strings.Index(content[pos:], EndMarker)
-		switch {
-		case b < 0 && e < 0:
-			if open >= 0 {
-				return damagedAt(content, open, "\""+BeginMarker+"\" has no \""+EndMarker+"\" after it")
-			}
-			return nil
-		case e < 0 || (b >= 0 && b < e):
-			at := pos + b
-			if open >= 0 {
-				return damagedAt(content, open, "\""+BeginMarker+"\" has no \""+EndMarker+"\" before the next \""+BeginMarker+"\"")
-			}
-			open, pos = at, at+len(BeginMarker)
-		default:
-			at := pos + e
-			if open < 0 {
-				return damagedAt(content, at, "\""+EndMarker+"\" has no \""+BeginMarker+"\" before it")
-			}
-			open, pos = -1, at+len(EndMarker)
-		}
-	}
+const utf8BOM = "\xef\xbb\xbf"
+
+// markerLine is a line that holds a marker and nothing else. Surrounding
+// whitespace (a trailing CR included) is allowed, and on the first line a
+// UTF-8 byte order mark. A marker quoted inside other text is the user's text.
+// envmgr has always written each marker on a line of its own.
+type markerLine struct {
+	begin bool
+	line  int // 1-based line number
+	start int // offset of the line (after a byte order mark)
+	end   int // offset just past the line break (or the end of content)
 }
 
-func damagedAt(content string, offset int, reason string) error {
-	return &DamagedError{Line: strings.Count(content[:offset], "\n") + 1, Reason: reason}
+// markerLines returns the marker lines of content in order.
+func markerLines(content string) []markerLine {
+	var ms []markerLine
+	for start, n := 0, 1; start < len(content); n++ {
+		end := len(content)
+		if i := strings.IndexByte(content[start:], '\n'); i >= 0 {
+			end = start + i + 1
+		}
+		from := start
+		if start == 0 && strings.HasPrefix(content, utf8BOM) {
+			from = len(utf8BOM)
+		}
+		switch strings.TrimSpace(content[from:end]) {
+		case BeginMarker:
+			ms = append(ms, markerLine{begin: true, line: n, start: from, end: end})
+		case EndMarker:
+			ms = append(ms, markerLine{begin: false, line: n, start: from, end: end})
+		}
+		start = end
+	}
+	return ms
+}
+
+// firstBlock returns the extent of the first begin marker line followed by an
+// end marker line: from the start of the begin line to past the end line.
+func firstBlock(content string) (start, end int, ok bool) {
+	ms := markerLines(content)
+	for i := 0; i+1 < len(ms); i++ {
+		if ms[i].begin && !ms[i+1].begin {
+			return ms[i].start, ms[i+1].end, true
+		}
+	}
+	return 0, 0, false
+}
+
+// checkMarkers requires every begin marker line to be followed by its own end
+// marker line before the next begin marker line, and every end marker line to
+// close a begin marker line. Otherwise the block's extent is a guess, and a
+// guess can delete the user's own lines.
+func checkMarkers(content string) error {
+	var open *markerLine // the begin marker waiting for its end marker
+	ms := markerLines(content)
+	for i := range ms {
+		m := &ms[i]
+		switch {
+		case m.begin && open != nil:
+			return &DamagedError{Line: open.line, Reason: "\"" + BeginMarker + "\" has no \"" + EndMarker + "\" before the next \"" + BeginMarker + "\""}
+		case m.begin:
+			open = m
+		case open == nil:
+			return &DamagedError{Line: m.line, Reason: "\"" + EndMarker + "\" has no \"" + BeginMarker + "\" before it"}
+		default:
+			open = nil
+		}
+	}
+	if open != nil {
+		return &DamagedError{Line: open.line, Reason: "\"" + BeginMarker + "\" has no \"" + EndMarker + "\" after it"}
+	}
+	return nil
 }
 
 // ManualLine is the line a user can add to the profile file of shell k by hand
