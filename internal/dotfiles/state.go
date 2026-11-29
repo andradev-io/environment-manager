@@ -16,12 +16,27 @@ type Config struct {
 	Source string `json:"source,omitempty"` // where it was cloned from
 }
 
-// AppliedLink records one destination envmgr created.
+// AppliedLink records one destination envmgr created. Records written before
+// Others, Real and Intent existed load unchanged (those fields stay empty).
 type AppliedLink struct {
+	Src    string   `json:"src"`
+	Dest   string   `json:"dest"`
+	Mode   string   `json:"mode"`                    // "symlink" or "copy"
+	Backup string   `json:"backup,omitempty"`        // the original, put back by unlink: the oldest backup
+	Others []string `json:"newer_backups,omitempty"` // later backups of things found in the way; never restored by envmgr
+	Real   string   `json:"real,omitempty"`          // where dest really was when linked (parents resolved)
+	Intent *Intent  `json:"intent,omitempty"`        // a link that started and was not confirmed
+}
+
+// Intent is saved before envmgr moves or writes anything for an entry and
+// cleared once the entry is in place, so an interrupted run leaves a record
+// of what it was doing (and where the original went).
+type Intent struct {
 	Src    string `json:"src"`
-	Dest   string `json:"dest"`
-	Mode   string `json:"mode"`             // "symlink" or "copy"
-	Backup string `json:"backup,omitempty"` // what was moved out of the way
+	Mode   string `json:"mode"`
+	Backup string `json:"backup,omitempty"` // where dest is being moved
+	Tmp    string `json:"tmp,omitempty"`    // a copy is written here first
+	Real   string `json:"real,omitempty"`
 }
 
 // Applied is everything envmgr created; unlink touches nothing else.
@@ -66,12 +81,62 @@ func (a *Applied) find(dest string) int {
 	return -1
 }
 
-func (a *Applied) set(l AppliedLink) {
+func (a *Applied) get(dest string) (AppliedLink, bool) {
+	if i := a.find(dest); i >= 0 {
+		return a.Links[i], true
+	}
+	return AppliedLink{}, false
+}
+
+// put stores l as it is, replacing any record for the same destination.
+func (a *Applied) put(l AppliedLink) {
 	if i := a.find(l.Dest); i >= 0 {
 		a.Links[i] = l
 		return
 	}
 	a.Links = append(a.Links, l)
+}
+
+// set stores l, keeping the backups of the record it replaces (mergeRecord).
+func (a *Applied) set(l AppliedLink) {
+	if old, ok := a.get(l.Dest); ok {
+		l = mergeRecord(old, l)
+	}
+	a.put(l)
+}
+
+// mergeRecord is l replacing old without losing a backup: an empty backup
+// keeps the old one; when both exist the older stays the restore target and
+// the newer is listed in Others.
+func mergeRecord(old, l AppliedLink) AppliedLink {
+	switch {
+	case l.Backup == "":
+		l.Backup = old.Backup
+		l.Others = appendNew(old.Others, l.Others...)
+	case old.Backup == "" || samePath(old.Backup, l.Backup):
+		l.Others = appendNew(old.Others, l.Others...)
+	default:
+		l.Others = appendNew(old.Others, append([]string{l.Backup}, l.Others...)...)
+		l.Backup = old.Backup
+	}
+	if l.Real == "" {
+		l.Real = old.Real
+	}
+	return l
+}
+
+func appendNew(list []string, more ...string) []string {
+	out := append([]string(nil), list...)
+	for _, m := range more {
+		dup := false
+		for _, o := range out {
+			dup = dup || samePath(o, m)
+		}
+		if !dup && m != "" {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 func (a *Applied) drop(dest string) {
