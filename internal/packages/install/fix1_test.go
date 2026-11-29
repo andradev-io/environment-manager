@@ -164,7 +164,7 @@ func TestChocoEnvironmentList(t *testing.T) {
 // Without the system folders choco runs nothing (not even a query).
 func TestChocoWithoutSystemFoldersRunsNothing(t *testing.T) {
 	w := winWorld(t, elevated(winMachine))
-	w.host.testWinDirs = func() (winDirs, error) { return winDirs{}, errNoWinDirs }
+	w.host.WinDirs = func() (winDirs, error) { return winDirs{}, errNoWinDirs }
 	p := w.prepare(winRequest(w), Options{AcceptAgreements: true})
 	if queried(w.m, "choco") {
 		t.Error("choco was queried")

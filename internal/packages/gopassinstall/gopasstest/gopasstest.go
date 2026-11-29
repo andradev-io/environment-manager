@@ -22,6 +22,7 @@ import (
 
 	"github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/packages/install"
+	"github.com/andradev-io/environment-manager/internal/packages/manager"
 	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
 	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/proc"
@@ -136,6 +137,29 @@ type Runner struct {
 	files             map[string]bool // Windows: paths that exist (true: folder)
 }
 
+// ProbeBuild reports the envmgr_preflightprobe build, where the apt, dnf and
+// pacman exact-name checks count as proven, so their queries run.
+func ProbeBuild() bool { return manager.PreflightProbeBuild() }
+
+// QueriesAbout are the queries whose last argument is one of ids.
+func (r *Runner) QueriesAbout(ids ...string) []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, s := range r.queries {
+		if len(s.Args) == 0 {
+			continue
+		}
+		last := s.Args[len(s.Args)-1]
+		for _, id := range ids {
+			if last == id || strings.HasSuffix(last, "#"+id) {
+				out = append(out, strings.Join(append([]string{s.Path}, s.Args...), " "))
+			}
+		}
+	}
+	return out
+}
+
 // Key is "manager:id".
 func Key(m pkgid.Manager, id string) string { return string(m) + ":" + id }
 
@@ -218,12 +242,34 @@ func (r *Runner) Query(ctx context.Context, s proc.Spec, limit time.Duration) (p
 			return res(0, "Name Id Version\nX "+args[2]+" 1.0\n"), nil
 		}
 		return res(wingetNotFound, ""), nil
-	case p == "/usr/bin/rpm":
+	case s.Path == manager.RpmPath:
 		// dnf's presence query (asked as "another manager" on RHEL).
 		if r.has(pkgid.Dnf, last) {
 			return res(0, last+"\n"), nil
 		}
 		return res(1, "package "+last+" is not installed\n"), nil
+	// The apt, dnf and pacman queries below run only where their exact-name
+	// check counts as proven (the envmgr_preflightprobe build): every id is
+	// known to the repositories, nothing is installed unless Installed says.
+	case s.Path == manager.DpkgQueryPath:
+		if r.has(pkgid.Apt, last) {
+			return res(0, "installed"), nil
+		}
+		return res(1, ""), nil
+	case s.Path == manager.AptCachePath:
+		return res(0, last+"\n"), nil
+	case s.Path == manager.DnfPath && len(args) > 0 && args[0] == "repoquery":
+		return res(0, last+"\n"), nil
+	case s.Path == manager.PacmanPath && len(args) > 0 && args[0] == "-Q":
+		if r.has(pkgid.Pacman, last) {
+			return res(0, last+" 1.0\n"), nil
+		}
+		return res(1, ""), nil
+	case s.Path == "/usr/bin/sudo" && len(args) > 2 && args[0] == "-n" && args[1] == "-l":
+		// Unattended: sudo would need a password (no NOPASSWD rule).
+		return res(1, ""), nil
+	case s.Path == manager.PacmanPath && len(args) > 0 && args[0] == "-Si":
+		return res(0, "Repository : extra\nName : "+last+"\n"), nil
 	case strings.HasSuffix(p, `\choco.exe`) && len(args) > 1 && args[0] == "list":
 		if r.has(pkgid.Choco, args[1]) {
 			return res(0, args[1]+"|1.0\n"), nil
@@ -390,6 +436,10 @@ func NewWorld(t testing.TB, fx Fixture) *World {
 		Now:        func() time.Time { return time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC) },
 		Files:      files{w.Runner},
 		CheckChoco: func(platform.Probe) error { return nil },
+		// The Windows machine is described, not read: on any OS.
+		WinDirs: func() (install.WinDirs, error) {
+			return install.WinDirs{SystemRoot: `C:\Windows`, ProgramFiles: `C:\Program Files`, ProgramFilesX86: `C:\Program Files (x86)`}, nil
+		},
 		WorkDir: func(bool) (string, func(), error) {
 			n++
 			if machine.OS == "windows" {

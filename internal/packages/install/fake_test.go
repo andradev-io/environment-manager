@@ -434,8 +434,8 @@ func newWorld(t *testing.T, machine platform.Machine, managers []platform.Manage
 			w.elevatedDirs = append(w.elevatedDirs, elevated)
 			return dir, func() { w.removed = append(w.removed, dir) }, nil
 		},
-		testProven:  true,
-		testWinDirs: func() (winDirs, error) { return testDirs, nil },
+		testProven: true,
+		WinDirs:    func() (winDirs, error) { return testDirs, nil },
 	}
 	return w
 }
