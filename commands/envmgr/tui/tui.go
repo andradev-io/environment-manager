@@ -93,6 +93,9 @@ func Run(cmd *cobra.Command, shellName string) error {
 		st := tuiapp.NewStyles(r)
 		o.Styles = &st
 		o.Copy = tuiapp.SystemCopy(errOut)
+		// "gopass setup" from the Secrets tab writes to this terminal (the
+		// stderr file), never to stdout, which the shell evaluates.
+		o.Terminal, _ = errOut.(*os.File)
 	}
 
 	app := tuiapp.New(o)
@@ -149,6 +152,12 @@ like "envmgr use" / "envmgr deactivate". Start it so the shell evaluates it:
 
 When stdout is a terminal the UI shows the command to run (and can copy it)
 instead of printing code. Quitting (q, esc, ctrl+c) prints nothing.
+
+In the Profiles tab, s points a variable at a gopass secret (envmgr only
+reads secrets). The Secrets tab (tab) checks gopass, its store and every
+secret reference, tests reads without prompting (the value is thrown away),
+and can hand the terminal to "gopass setup" or "gopass clone" when gopass has
+no store yet.
 Running "envmgr" with no arguments in a terminal opens the same UI.`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,

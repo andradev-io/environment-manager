@@ -49,6 +49,7 @@ func newHarness(t *testing.T, o setupOpts) *harness {
 	}
 	h := &harness{t: t, store: store}
 	h.app = New(Options{
+		Checker:          missingChecker(),
 		Store:            store,
 		Shell:            o.kind,
 		Lookup:           shell.MapLookup(o.env),

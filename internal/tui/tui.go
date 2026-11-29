@@ -9,12 +9,13 @@
 // how to wrap the command instead of exiting with code.
 //
 // The App is a frame (header, tabs, status, help bar, help overlay) around a
-// list of Screen values; v1 has one screen, Profiles.
+// list of Screen values: Profiles and Secrets.
 package tui
 
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -23,6 +24,7 @@ import (
 
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/secretcheck"
 	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
@@ -86,6 +88,22 @@ type Options struct {
 	// means the resolver's default. It gets the activation's context, which is
 	// cancelled by esc, ctrl+c and Shutdown. See KeyLookup.
 	KeyLookup KeyLookup
+	// Checker checks gopass and its store for the Secrets tab and the
+	// reference form (status, listing, test reads); nil: the real gopass.
+	// Tests pass a fake.
+	Checker secretcheck.Gopass
+	// Environ is the environment gopass is looked up and run in (nil:
+	// os.Environ()). The active profile is always undone first
+	// (shell.CleanEnviron), so a profile never chooses the gopass or store.
+	Environ []string
+	// Terminal is the terminal (envmgr's stderr) a program handed the screen
+	// gets as its stdout and stderr: "gopass setup" and "gopass clone" from
+	// the Secrets tab. nil: such programs cannot be run from the TUI. It must
+	// never be envmgr's stdout, which the shell evaluates.
+	Terminal *os.File
+	// Installer installs gopass. Declared for phase 5; nothing uses it yet
+	// (no key offers an install while it is nil).
+	Installer secretcheck.Installer
 }
 
 // KeyLookup finds the API key for app/env on a config server (key, where it
@@ -114,6 +132,39 @@ type env struct {
 	jobs        *jobs
 	activeName  string
 	activeState shell.State
+	// checker is where gopass comes from for checks (secretcheck cleans the
+	// environment itself).
+	checker   secretcheck.Env
+	terminal  *os.File
+	installer secretcheck.Installer // phase 5; unused
+	// escHeld: esc just cancelled running work (holdEsc). Until another key
+	// is pressed, esc does not quit, so pressing esc repeatedly to cancel
+	// never leaves the TUI.
+	escHeld bool
+	// exec hands the terminal to a program (tea.Exec; tests capture it).
+	exec func(tea.ExecCommand, tea.ExecCallback) tea.Cmd
+}
+
+// holdEsc makes the next esc presses (until another key) not quit; call it
+// when esc cancelled running work.
+func (e *env) holdEsc() { e.escHeld = true }
+
+// gopass is the checker's gopass (the real one when none was given).
+func (e *env) gopass() secretcheck.Gopass {
+	if e.checker.Gopass != nil {
+		return e.checker.Gopass
+	}
+	return secrets.NewGopass()
+}
+
+// cleanEnviron is the environment gopass runs in: the given one (or the
+// process's) with the active profile undone, as secretcheck does it.
+func (e *env) cleanEnviron() []string {
+	environ := e.checker.Environ
+	if environ == nil {
+		environ = os.Environ()
+	}
+	return shell.CleanEnviron(environ)
 }
 
 // App is the root Bubble Tea model.
@@ -143,6 +194,10 @@ func New(o Options) *App {
 		tick:      o.Tick,
 		keyLookup: o.KeyLookup,
 		jobs:      newJobs(),
+		checker:   secretcheck.Env{Gopass: o.Checker, Environ: o.Environ},
+		terminal:  o.Terminal,
+		installer: o.Installer,
+		exec:      tea.Exec,
 	}
 	if e.hostsFile == "" {
 		e.hostsFile, _ = hosts.ResolvePath("")
@@ -166,7 +221,7 @@ func New(o Options) *App {
 	return &App{
 		env: e,
 		// Extension point: append further screens (remotes, parents) here.
-		screens: []Screen{newProfilesScreen(e)},
+		screens: []Screen{newProfilesScreen(e), newSecretsScreen(e)},
 	}
 }
 
@@ -185,6 +240,11 @@ func (a *App) Init() tea.Cmd { return nil }
 
 // Update implements tea.Model.
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if a.done {
+		// The program is ending: no late result (a read that finished after
+		// ctrl+c, say) may produce code or change the result.
+		return a, nil
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = msg.Width, msg.Height
@@ -198,6 +258,10 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.Type == tea.KeyCtrlC {
 			return a.quit()
 		}
+		escHeld := a.env.escHeld
+		if msg.String() != "esc" {
+			a.env.escHeld = false
+		}
 		if a.showHelp {
 			a.showHelp = false
 			return a, nil
@@ -208,23 +272,45 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if !a.screens[a.active].Capturing() && !claimed {
 			switch msg.String() {
-			case "q", "esc":
+			case "esc":
+				if escHeld {
+					return a, nil // esc just cancelled something: stay
+				}
+				return a.quit()
+			case "q":
 				return a.quit()
 			case "?":
 				a.showHelp = true
 				return a, nil
 			case "tab":
-				a.active = (a.active + 1) % len(a.screens)
-				return a, nil
+				return a, a.show((a.active + 1) % len(a.screens))
 			case "shift+tab":
-				a.active = (a.active + len(a.screens) - 1) % len(a.screens)
-				return a, nil
+				return a, a.show((a.active + len(a.screens) - 1) % len(a.screens))
 			}
 		}
+		s, cmd := a.screens[a.active].Update(msg)
+		a.screens[a.active] = s
+		return a, cmd
 	}
-	s, cmd := a.screens[a.active].Update(msg)
-	a.screens[a.active] = s
-	return a, cmd
+	// Every other message (results of asynchronous work, ticks) goes to all
+	// screens, so a result is not lost after a tab switch; each screen ignores
+	// messages that are not its own.
+	var cmds []tea.Cmd
+	for i, scr := range a.screens {
+		s, cmd := scr.Update(msg)
+		a.screens[i] = s
+		cmds = append(cmds, cmd)
+	}
+	return a, tea.Batch(cmds...)
+}
+
+// show makes screen i the active one and tells it (Shower).
+func (a *App) show(i int) tea.Cmd {
+	a.active = i
+	if sh, ok := a.screens[i].(Shower); ok {
+		return sh.OnShow()
+	}
+	return nil
 }
 
 // quit ends the program without output. Running work is cancelled at once;

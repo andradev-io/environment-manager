@@ -111,6 +111,7 @@ func (s *profilesScreen) updateActivating(km tea.KeyMsg) tea.Cmd {
 	}
 	name := s.act.name
 	s.env.jobs.cancel(s.act.job)
+	s.env.holdEsc() // a second esc (pressed to be sure) must not quit
 	s.act = nil
 	s.mode = modeNormal
 	s.setStatus(fmt.Sprintf("activation of %q cancelled; nothing was changed", name), false)
