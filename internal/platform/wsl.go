@@ -2,20 +2,46 @@ package platform
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"path"
 	"strings"
 )
 
 // wslForbidden reports a path that detection in WSL never looks at: a
-// Windows drive mount (/mnt/<letter>) or anything under /proc. /proc's links
+// Windows drive mount (/mnt/<letter>, and Docker Desktop's
+// /run/desktop/mnt/host/<letter>) or anything under /proc. /proc's links
 // (/proc/<pid>/root, /proc/self/cwd, /proc/<pid>/fd/<n>...) lead into other
 // roots and mount namespaces, and their text is not always the path they
 // reach, so a path through them cannot be judged; no package manager lives
-// there.
+// there. The path is judged cleaned, so //mnt/./c counts too.
 func wslForbidden(p string) bool {
 	c := path.Clean(p)
-	return isWindowsMount(c) || c == "/proc" || strings.HasPrefix(c, "/proc/")
+	return isWindowsMount(c) || driveMountUnder(c, "/run/desktop/mnt/host/") ||
+		c == "/proc" || strings.HasPrefix(c, "/proc/")
+}
+
+// WSLForbidden is the rule above, for other packages (presence).
+func WSLForbidden(p string) bool { return wslForbidden(p) }
+
+// driveMountUnder reports c (clean) at or under base<letter>.
+func driveMountUnder(c, base string) bool {
+	rest, ok := strings.CutPrefix(c, base)
+	return ok && rest != "" && isLetter(rest[0]) && (len(rest) == 1 || rest[1] == '/')
+}
+
+// LinkCheck judges the links on a path before the path is looked at: it
+// returns the path to look at, or an error (matching ErrPathRefused when the
+// path is refused).
+type LinkCheck func(path string) (string, error)
+
+// WSLLinkCheck resolves a path link by link through links, judging every
+// step before it is taken (see wslResolver), and returns the resolved path.
+// Results are cached, so one LinkCheck serves one detection. A nil links
+// refuses every path.
+func WSLLinkCheck(links LinkProbe) LinkCheck {
+	r := &wslResolver{lp: links, cache: map[string]string{}}
+	return r.resolve
 }
 
 // maxLinks is the number of links one resolution follows (Linux: 40).
@@ -23,7 +49,7 @@ const maxLinks = 40
 
 var (
 	errTooManyLinks = errors.New("too many levels of symbolic links")
-	errNoLinkProbe  = errors.New("the probe cannot read links, so the path cannot be judged")
+	errNoLinkProbe  = fmt.Errorf("%w: the probe cannot read links, so the path cannot be judged", ErrPathRefused)
 )
 
 // wslResolver resolves paths link by link for one detection. Every path is
