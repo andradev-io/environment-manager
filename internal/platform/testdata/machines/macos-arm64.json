@@ -1,0 +1,6 @@
+{
+  "description": "macOS arm64: brew in /opt/homebrew is chosen over an Intel brew in /usr/local (first on PATH); multi-user nix",
+  "goos": "darwin", "goarch": "arm64",
+  "env": {"HOME": "/Users/ana", "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"},
+  "exec": ["/opt/homebrew/bin/brew", "/usr/local/bin/brew", "/nix/var/nix/profiles/default/bin/nix"]
+}

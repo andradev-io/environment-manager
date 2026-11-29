@@ -4,9 +4,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strings"
+
+	"github.com/andradev-io/environment-manager/internal/execpath"
 )
 
 // Variables that make gopass log secrets or write profiles; never passed on.
@@ -50,22 +50,22 @@ func isDroppedVar(name string, mode Mode) bool {
 	if hasPrefixName(name, "GOPASS_DEBUG") || hasPrefixName(name, "GOPASS_CONFIG_KEY_") || hasPrefixName(name, "GOPASS_CONFIG_VALUE_") {
 		return true
 	}
-	if containsName(gopassDebugVars, name) || containsName(gopassFixedVars, name) {
+	if execpath.ContainsName(gopassDebugVars, name) || execpath.ContainsName(gopassFixedVars, name) {
 		return true
 	}
-	return mode == NeverPrompt && containsName(neverPromptVars, name)
+	return mode == NeverPrompt && execpath.ContainsName(neverPromptVars, name)
 }
 
 func neverPromptGPGOpts(base []string) string {
-	userOpts, _ := lookupEnv(base, "GOPASS_GPG_OPTS")
+	userOpts, _ := execpath.LookupEnv(base, "GOPASS_GPG_OPTS")
 	if userOpts == "" {
-		userOpts, _ = lookupEnv(base, "PASSWORD_STORE_GPG_OPTS")
+		userOpts, _ = execpath.LookupEnv(base, "PASSWORD_STORE_GPG_OPTS")
 	}
 	return strings.TrimSpace(userOpts + " " + pinentryErrorFlag)
 }
 
 func agePassword(base []string, sentinel string) string {
-	if userPassword, _ := lookupEnv(base, "GOPASS_AGE_PASSWORD"); userPassword != "" {
+	if userPassword, _ := execpath.LookupEnv(base, "GOPASS_AGE_PASSWORD"); userPassword != "" {
 		return userPassword
 	}
 	return sentinel
@@ -81,124 +81,16 @@ func newAgeSentinel() (string, error) {
 	return "envmgr-never-prompt-" + hex.EncodeToString(buf), nil
 }
 
-// findExecutable looks name up in the PATH of env, never in the current
-// directory: empty and relative PATH entries are skipped. On Windows only the
-// .com and .exe extensions of PATHEXT are tried, so no batch file (run through
-// cmd.exe) is ever started.
-func findExecutable(env []string, name string) (string, bool) {
-	pathValue, _ := lookupEnv(env, "PATH")
-	for _, dir := range filepath.SplitList(pathValue) {
-		if dir == "" || !filepath.IsAbs(dir) {
-			continue
-		}
-		if found, ok := firstExecutable(executableCandidates(env, filepath.Join(dir, name))); ok {
-			return found, true
-		}
-	}
-	return "", false
-}
-
-func firstExecutable(candidates []string) (string, bool) {
-	for _, candidate := range candidates {
-		if isExecutableFile(candidate) {
-			return candidate, true
-		}
-	}
-	return "", false
-}
-
-func executableCandidates(env []string, base string) []string {
-	if runtime.GOOS != "windows" {
-		return []string{base}
-	}
-	exts := windowsExecutableExts(env)
-	candidates := make([]string, 0, len(exts))
-	for _, ext := range exts {
-		candidates = append(candidates, base+ext)
-	}
-	return candidates
-}
-
-func windowsExecutableExts(env []string) []string {
-	pathExt, _ := lookupEnv(env, "PATHEXT")
-	var exts []string
-	for _, ext := range strings.Split(strings.ToLower(pathExt), ";") {
-		if (ext == ".com" || ext == ".exe") && !containsName(exts, ext) {
-			exts = append(exts, ext)
-		}
-	}
-	if len(exts) == 0 {
-		return []string{".com", ".exe"}
-	}
-	return exts
-}
-
-func isExecutableFile(path string) bool {
-	info, err := os.Stat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return false
-	}
-	return runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0
-}
-
-// envName returns the name of a "NAME=value" entry. Windows has entries such
-// as "=C:=C:\dir" whose name starts with "=".
-func envName(entry string) string {
-	if entry == "" {
-		return ""
-	}
-	end := strings.IndexByte(entry[1:], '=')
-	if end < 0 {
-		return entry
-	}
-	return entry[:end+1]
-}
-
-func envValue(entry string) string {
-	name := envName(entry)
-	if len(entry) <= len(name) {
-		return ""
-	}
-	return entry[len(name)+1:]
-}
-
-// lookupEnv returns the last value of name in env (the one a process sees).
-// Names compare case-insensitively on Windows.
-func lookupEnv(env []string, name string) (string, bool) {
-	for i := len(env) - 1; i >= 0; i-- {
-		if sameName(envName(env[i]), name) {
-			return envValue(env[i]), true
-		}
-	}
-	return "", false
-}
-
 func withoutVars(env []string, drop func(name string) bool) []string {
 	kept := make([]string, 0, len(env))
 	for _, entry := range env {
-		if !drop(envName(entry)) {
+		if !drop(execpath.EnvName(entry)) {
 			kept = append(kept, entry)
 		}
 	}
 	return kept
 }
 
-func sameName(a, b string) bool {
-	if runtime.GOOS == "windows" {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
-}
-
 func hasPrefixName(name, prefix string) bool {
-	return len(name) >= len(prefix) && sameName(name[:len(prefix)], prefix)
-}
-
-func containsName(names []string, name string) bool {
-	for _, n := range names {
-		if sameName(n, name) {
-			return true
-		}
-	}
-	return false
+	return len(name) >= len(prefix) && execpath.SameName(name[:len(prefix)], prefix)
 }

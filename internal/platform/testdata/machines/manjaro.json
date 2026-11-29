@@ -1,0 +1,10 @@
+{
+  "description": "Manjaro (ID_LIKE arch): pacman; flathub in the user installation under XDG_DATA_HOME",
+  "goos": "linux", "goarch": "amd64", "osRelease": "manjaro",
+  "env": {"HOME": "/home/ana", "XDG_DATA_HOME": "/data/ana", "PATH": "/usr/local/bin:/usr/bin"},
+  "exec": ["/usr/bin/pacman", "/usr/bin/flatpak"],
+  "files": {
+    "/data/ana/flatpak/repo/config": "[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\n",
+    "/home/ana/.local/share/flatpak/repo/config": "[core]\nrepo_version=1\n"
+  }
+}

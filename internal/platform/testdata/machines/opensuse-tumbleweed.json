@@ -1,0 +1,7 @@
+{
+  "description": "openSUSE Tumbleweed: zypper found but not supported yet; system flathub",
+  "goos": "linux", "goarch": "amd64", "osRelease": "opensuse-tumbleweed",
+  "env": {"HOME": "/home/ana", "PATH": "/usr/local/bin:/usr/bin:/bin"},
+  "exec": ["/usr/bin/zypper", "/usr/bin/flatpak"],
+  "files": {"/var/lib/flatpak/repo/config": "[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\n"}
+}

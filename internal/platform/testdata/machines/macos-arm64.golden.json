@@ -1,0 +1,39 @@
+{
+  "OS": "darwin",
+  "Arch": "arm64",
+  "Distro": {
+    "ID": "",
+    "IDLike": null,
+    "VersionID": ""
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "brew",
+      "Path": "/opt/homebrew/bin/brew",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew-cask",
+      "Path": "/opt/homebrew/bin/brew",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "/nix/var/nix/profiles/default/bin/nix",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

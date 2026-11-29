@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/andradev-io/environment-manager/internal/execpath"
 )
 
 func TestParseVersion(t *testing.T) {
@@ -48,7 +50,7 @@ func TestChildEnvGPGOptions(t *testing.T) {
 	}
 	for _, tc := range cases {
 		env := childEnv(tc.base, NeverPrompt, nil, "sentinel")
-		if got, _ := lookupEnv(env, "GOPASS_GPG_OPTS"); got != tc.want {
+		if got, _ := execpath.LookupEnv(env, "GOPASS_GPG_OPTS"); got != tc.want {
 			t.Errorf("base %q: GOPASS_GPG_OPTS = %q, want %q", tc.base, got, tc.want)
 		}
 		if count := countName(env, "GOPASS_GPG_OPTS"); count != 1 {
@@ -68,11 +70,11 @@ func TestChildEnvAgePassword(t *testing.T) {
 	}
 	for name, tc := range cases {
 		env := childEnv(append(tc.base, "GOPASS_AGE_STDIN_PASSPHRASE=1"), NeverPrompt, nil, "sentinel")
-		got, _ := lookupEnv(env, "GOPASS_AGE_PASSWORD")
+		got, _ := execpath.LookupEnv(env, "GOPASS_AGE_PASSWORD")
 		if got != tc.want || countName(env, "GOPASS_AGE_PASSWORD") != 1 {
 			t.Errorf("%s: GOPASS_AGE_PASSWORD = %q, want %q once", name, got, tc.want)
 		}
-		if _, set := lookupEnv(env, "GOPASS_AGE_STDIN_PASSPHRASE"); set {
+		if _, set := execpath.LookupEnv(env, "GOPASS_AGE_STDIN_PASSPHRASE"); set {
 			t.Errorf("%s: GOPASS_AGE_STDIN_PASSPHRASE kept", name)
 		}
 	}
@@ -103,12 +105,12 @@ func TestEnvNamesOnWindowsIgnoreCase(t *testing.T) {
 	env := childEnv([]string{"gopass_debug_log_secrets=1", "Gopass_Config_Key_0=x", "=C:=C:\\", "Path=C:\\bin"}, NeverPrompt, nil, "s")
 	for _, gone := range []string{"GOPASS_DEBUG_LOG_SECRETS", "GOPASS_CONFIG_KEY_0=x"} {
 		for _, entry := range env {
-			if strings.EqualFold(entry, gone) || strings.EqualFold(envName(entry), gone) {
+			if strings.EqualFold(entry, gone) || strings.EqualFold(execpath.EnvName(entry), gone) {
 				t.Errorf("%q kept", entry)
 			}
 		}
 	}
-	if got, _ := lookupEnv(env, "PATH"); got != `C:\bin` {
+	if got, _ := execpath.LookupEnv(env, "PATH"); got != `C:\bin` {
 		t.Errorf("PATH = %q", got)
 	}
 	if !slices.Contains(env, `=C:=C:\`) {
@@ -125,9 +127,9 @@ func TestFindExecutableOnWindowsSkipsBatchFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := []string{"Path=" + shims + ";" + fakeBinDir, "PATHEXT=.CMD;.BAT;.EXE"}
-	got, ok := findExecutable(env, "gopass")
+	got, ok := execpath.Find(env, "gopass")
 	if want := filepath.Join(fakeBinDir, "gopass.exe"); !ok || got != want {
-		t.Fatalf("findExecutable = %q, %v; want %q", got, ok, want)
+		t.Fatalf("execpath.Find = %q, %v; want %q", got, ok, want)
 	}
 }
 
@@ -140,9 +142,9 @@ func TestFindExecutableOnUnixNeedsTheExecuteBit(t *testing.T) {
 		t.Fatal(err)
 	}
 	env := []string{"PATH=" + dir + ":" + fakeBinDir}
-	got, ok := findExecutable(env, "gopass")
+	got, ok := execpath.Find(env, "gopass")
 	if want := filepath.Join(fakeBinDir, "gopass"); !ok || got != want {
-		t.Fatalf("findExecutable = %q, %v; want %q", got, ok, want)
+		t.Fatalf("execpath.Find = %q, %v; want %q", got, ok, want)
 	}
 }
 
@@ -172,7 +174,7 @@ func TestCappedBuffer(t *testing.T) {
 func countName(env []string, name string) int {
 	count := 0
 	for _, entry := range env {
-		if sameName(envName(entry), name) {
+		if execpath.SameName(execpath.EnvName(entry), name) {
 			count++
 		}
 	}

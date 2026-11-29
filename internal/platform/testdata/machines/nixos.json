@@ -1,0 +1,6 @@
+{
+  "description": "NixOS: no native manager; nix from the system profile",
+  "goos": "linux", "goarch": "amd64", "osRelease": "nixos",
+  "env": {"HOME": "/home/ana", "PATH": "/run/wrappers/bin:/home/ana/.nix-profile/bin:/run/current-system/sw/bin"},
+  "exec": ["/run/current-system/sw/bin/nix"]
+}

@@ -1,0 +1,6 @@
+{
+  "description": "Alpine: apk found but not supported yet",
+  "goos": "linux", "goarch": "arm64", "osRelease": "alpine",
+  "env": {"HOME": "/root", "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"},
+  "exec": ["/sbin/apk"]
+}

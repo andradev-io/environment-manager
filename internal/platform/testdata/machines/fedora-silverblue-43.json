@@ -1,0 +1,7 @@
+{
+  "description": "Fedora Silverblue 43: immutable (ostree), so dnf is not usable; system flathub",
+  "goos": "linux", "goarch": "amd64", "osRelease": "fedora-silverblue-43",
+  "env": {"HOME": "/var/home/ana", "PATH": "/usr/local/bin:/usr/bin:/bin"},
+  "exec": ["/usr/bin/dnf", "/usr/bin/flatpak"],
+  "files": {"/run/ostree-booted": "", "/var/lib/flatpak/repo/config": "[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\n"}
+}

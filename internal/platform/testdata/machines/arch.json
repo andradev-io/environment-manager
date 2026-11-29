@@ -1,0 +1,6 @@
+{
+  "description": "Arch: pacman; brew only on PATH (a home install), found there; relative PATH entries ignored",
+  "goos": "linux", "goarch": "amd64", "osRelease": "arch",
+  "env": {"HOME": "/home/ana", "PATH": "relative/bin:/home/ana/.linuxbrew/bin:/usr/local/bin:/usr/bin"},
+  "exec": ["/usr/bin/pacman", "/home/ana/.linuxbrew/bin/brew", "/usr/bin/apt-get", "relative/bin/nix"]
+}

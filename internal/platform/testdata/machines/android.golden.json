@@ -1,0 +1,102 @@
+{
+  "OS": "android",
+  "Arch": "arm64",
+  "Distro": {
+    "ID": "",
+    "IDLike": null,
+    "VersionID": ""
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "apt",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "dnf",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "pacman",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew-cask",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "winget",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "scoop",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "choco",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "flatpak",
+      "Path": "",
+      "Usable": false,
+      "Why": "envmgr does not manage packages on android",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

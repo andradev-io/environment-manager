@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/execpath"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
@@ -237,4 +238,4 @@ func assertNoValue(t *testing.T, err error, values ...string) {
 	}
 }
 
-func lookupLogged(env []string, name string) (string, bool) { return lookupEnv(env, name) }
+func lookupLogged(env []string, name string) (string, bool) { return execpath.LookupEnv(env, name) }

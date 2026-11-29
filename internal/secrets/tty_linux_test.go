@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/andradev-io/environment-manager/internal/execpath"
 )
 
 // openPTY opens a pseudo-terminal pair through /dev/ptmx, without cgo.
@@ -43,11 +45,11 @@ func TestTerminalNameFindsThePTY(t *testing.T) {
 func TestInteractiveEnvSetsGPGTTYOnlyWhenUnset(t *testing.T) {
 	slave, name := openPTY(t)
 	env := childEnv([]string{"GPG_TTY="}, Interactive, slave, "s")
-	if got, _ := lookupEnv(env, "GPG_TTY"); got != name || countName(env, "GPG_TTY") != 1 {
+	if got, _ := execpath.LookupEnv(env, "GPG_TTY"); got != name || countName(env, "GPG_TTY") != 1 {
 		t.Fatalf("GPG_TTY = %q, want %q once", got, name)
 	}
 	env = childEnv([]string{"GPG_TTY=/dev/pts/999"}, Interactive, slave, "s")
-	if got, _ := lookupEnv(env, "GPG_TTY"); got != "/dev/pts/999" {
+	if got, _ := execpath.LookupEnv(env, "GPG_TTY"); got != "/dev/pts/999" {
 		t.Fatalf("GPG_TTY = %q, want the user's", got)
 	}
 }

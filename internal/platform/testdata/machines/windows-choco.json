@@ -1,0 +1,10 @@
+{
+  "description": "Windows with Chocolatey alone, at its default place",
+  "goos": "windows", "goarch": "amd64",
+  "env": {
+    "Path": "C:\\WINDOWS\\system32;C:\\WINDOWS;C:\\ProgramData\\chocolatey\\bin",
+    "LOCALAPPDATA": "C:\\Users\\ana\\AppData\\Local", "USERPROFILE": "C:\\Users\\ana",
+    "ProgramData": "C:\\ProgramData", "SystemRoot": "C:\\WINDOWS"
+  },
+  "exec": ["C:\\ProgramData\\chocolatey\\bin\\choco.exe"]
+}

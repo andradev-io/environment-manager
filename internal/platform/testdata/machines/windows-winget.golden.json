@@ -1,0 +1,39 @@
+{
+  "OS": "windows",
+  "Arch": "amd64",
+  "Distro": {
+    "ID": "",
+    "IDLike": null,
+    "VersionID": ""
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "winget",
+      "Path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "scoop",
+      "Path": "",
+      "Usable": false,
+      "Why": "scoop not found (C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1)",
+      "HowTo": "https://scoop.sh",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "choco",
+      "Path": "",
+      "Usable": false,
+      "Why": "choco not found",
+      "HowTo": "https://chocolatey.org/install",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}
