@@ -23,4 +23,5 @@ The constructor builds the cobra command, calls `defineFlags()` / `defineSubComm
 ## Notes
 
 - Commands that must change the user's shell (activate/deactivate a profile) write the shell code to **stdout** only and send messages/errors to stderr, so `eval "$(envmgr use dev)"` / `| Invoke-Expression` is not polluted.
+- Any returned error exits 1 (`main.go` calls `exitcode.Report`). For another exit code return `exitcode.New(code, err)` (`internal/exitcode`); with a nil `err` nothing is printed. `commands/envmgr/setup` shows how flag and argument errors become exit 2 (`SetFlagErrorFunc`, a wrapped `Args` check).
 - Use `helpers.CobraHelper.ShowHelp` to print help with a colored title when a command is run without required args.

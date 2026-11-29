@@ -51,6 +51,18 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   `<server>|<app>/<env>`). The key is read from a hidden prompt or one stdin
   line; there is no flag for it (shell history). `--server-wide` stores one
   key for every app/env on that server. `config logout` removes it.
+- Hidden input (`prompt.SecretReader`, used by `config login`, the only
+  secret prompt today): when stdin is a terminal, echo is turned off and
+  nothing else changes (line editing and Ctrl-C keep working). Echo is turned
+  on again on every way out: an answer, an error, end of input, Ctrl-C or a
+  termination signal. Ctrl-C prints `interrupted; nothing was saved` and exits
+  130 (before, the process could end with echo still off). Ctrl-D (end of
+  input) ends the prompt with `end of input` and exit 1 (before, it hung).
+  In mintty and Git Bash (a Cygwin pty) echo cannot be turned off, so the
+  prompt is refused before anything is read: `cannot read the API key here:
+  ... use Windows Terminal or the Windows console; or set
+  $ENVMGR_CONFIG_API_KEY instead`. Stdin that is not a terminal is read as
+  one line, as before. The key is saved through `profileops.SaveAPIKey`.
 - Lookup order: `$ENVMGR_CONFIG_API_KEY`, the app/env key, the server-wide key.
   Use the env var in CI/containers or Linux without a Secret Service.
 - The credential-store lookup has no time limit of its own (a locked Linux
@@ -126,7 +138,10 @@ answers at once, cancel), `sanitize_test.go` (body sanitising, worded
 refused connection and deadline), `redact_test.go` (an echoed key in every
 form, short and empty keys, skipped names, a redirect URL in a transport
 error; end to end: `synccmd` `TestSyncEchoedAPIKeyIsRedacted`); `internal/resolve/budget_test.go` (half the
-time for the server, cache fallback leaves time for secrets). Manual
+time for the server, cache fallback leaves time for secrets);
+`commands/envmgr/config/config_linux_test.go` (a real pty: echo off while
+the key is read, restored after an answer, Ctrl-C (exit 130), SIGTERM and
+Ctrl-D) and `config_windows_test.go` (a fake mintty pty is refused). Manual
 walkthrough: `.claude/instructions/config-server.md`. A locked Secret Service
 or Keychain was not tried on a real machine.
 

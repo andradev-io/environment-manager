@@ -64,6 +64,19 @@ go install github.com/andradev-io/environment-manager@latest   # binary is named
 
 ## Quick start
 
+### Set up a machine
+
+`envmgr setup` checks the machine, clones or registers your dotfiles repository, links its files and adds the shell hook. It shows each change and asks before making it, and leaves alone what is already done, so it is safe to run again. Secrets and profiles are only reported for now, with the command to run.
+
+```bash
+envmgr setup --plan          # what it would do (on stdout); changes nothing
+envmgr setup                 # guided
+envmgr setup --step hook     # one step: check, dotfiles, secrets, link, profiles, hook
+envmgr setup --yes --dotfiles git@github.com:you/dotfiles.git --link --hook bash   # unattended
+```
+
+`--yes` does only what the flags ask for: `--link` links only missing entries inside your home and backs nothing up, and nothing creates profiles or stores keys. Exit codes: 0 done, 1 a step failed, 2 refused (bad flags, no terminal, `sudo`, another setup running), 3 something needs you (listed), 130 interrupted. On a fresh machine a bare `envmgr` offers the wizard once. See [`.claude/docs/setup.md`](.claude/docs/setup.md).
+
 ### Profiles
 
 ```bash

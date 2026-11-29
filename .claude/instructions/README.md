@@ -15,6 +15,7 @@ Add one line per file: `file — what it explains`.
 - `record-showcase.md` — regenerate the showcase GIFs with `docs/showcase/render.sh` (VHS via nix/WSL), add or edit a tape, manual shot list for the tray and remote
 - `edit-site.md` — run, change and publish the landing page (`site/`), add a feature row, enable Pages, troubleshooting
 - `gopass-references.md` — use gopass secrets in a profile, troubleshoot, test against a real gopass without touching your own store
+- `setup-wizard.md` — run `envmgr setup`, test it without touching your real home, profiles or gopass, add a step
 - `dotfiles.md` — set up the `links` manifest, clone/register a dotfiles repo, status/link/pull/unlink, Windows `--copy`, trying it with a temp home
 
 - `cut-a-release.md` — tag and publish a release, check assets/checksums, try the install scripts and `envmgr update`, roll back a bad release
