@@ -381,6 +381,14 @@ func TestWindowsScoopAndChoco(t *testing.T) {
 	if !ok || s.Entry.Manager != pkgid.Choco || !s.Elevated || !strings.Contains(s.Line(), "administrator") {
 		t.Fatalf("elevated choco %+v", s)
 	}
+	// The Secrets tab and secrets install show Lines: the choco plan warns
+	// that the administrator PowerShell can load modules from Documents.
+	if l := joined(re.Lines()); !strings.Contains(l, `warning: choco runs Windows PowerShell as administrator`) || !strings.Contains(l, `Documents\WindowsPowerShell\Modules`) {
+		t.Errorf("choco lines without the module warning:\n%s", l)
+	}
+	if strings.Contains(joined(r.Lines()), "choco runs Windows PowerShell") {
+		t.Error("a scoop plan warns about choco")
+	}
 	if rep := re.Run(context.Background(), install.Terminal{}); rep.ExitCode() != 0 {
 		t.Errorf("choco exit %d %+v", rep.ExitCode(), rep.Items)
 	}
@@ -544,5 +552,40 @@ func TestNilStatusRunsNothing(t *testing.T) {
 	defer r.Close()
 	if r.Before.State != secretcheck.Failed {
 		t.Errorf("before %+v", r.Before)
+	}
+}
+
+// A too old or unchecked gopass counts as present (envmgr never upgrades),
+// but every adapter says so: a note in the plan lines (secrets install, the
+// Secrets tab) and a warning in the report summary (FixReport).
+func TestTooOldOrUncheckedGopassIsNoted(t *testing.T) {
+	for _, before := range []secretcheck.StoreStatus{
+		{State: secretcheck.TooOld, Version: "1.12.0", Executable: "/opt/homebrew/bin/gopass"},
+		{State: secretcheck.Failed, Executable: "/opt/homebrew/bin/gopass", Err: errors.New("it crashed")},
+	} {
+		w := gt.NewWorld(t, gt.Machine(t, "macos-arm64"))
+		w.Runner.Installed[gt.Key(pkgid.Brew, "gopass")] = true
+		w.Runner.Installed[gt.Key(pkgid.Brew, "git")] = true
+		w.Before = before
+		r := prepare(t, w, gopassinstall.Options{NoGPG: true, Install: install.Options{Unattended: true}})
+		want := "older than envmgr supports"
+		if before.State == secretcheck.Failed {
+			want = "could not be checked"
+		}
+		if !strings.Contains(joined(r.Notes), want) || !strings.Contains(joined(r.Lines()), "Note: the gopass found first on PATH (/opt/homebrew/bin/gopass)") {
+			t.Errorf("%v: notes %q", before.State, r.Notes)
+		}
+		rep := r.FixReport(install.Report{Items: r.Prepared.Items()})
+		if !strings.Contains(joined(rep.Warnings), want) {
+			t.Errorf("%v: summary warnings %q", before.State, rep.Warnings)
+		}
+		var b strings.Builder
+		_ = rep.WriteSummary(&b)
+		if !strings.Contains(b.String(), "warning: the gopass found first on PATH") || item(t, rep.Items, "gopass").Outcome != install.Already {
+			t.Errorf("%v: summary %s", before.State, b.String())
+		}
+		if gopassinstall.StatusNote(secretcheck.StoreStatus{State: secretcheck.NoStore, Version: "1.17.5"}) != "" {
+			t.Error("a working gopass gets a note")
+		}
 	}
 }

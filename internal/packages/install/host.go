@@ -52,8 +52,10 @@ type Host struct {
 	// from (tests that describe a Windows machine from any OS); nil reads them
 	// from the system (GetSystemWindowsDirectory and HKLM; elsewhere there are
 	// none, so choco and its queries are refused). What it returns is checked
-	// like the system's values (plain drive paths), so it cannot widen what
-	// choco gets.
+	// like the system's values, but that check only requires plain drive
+	// paths: any such folder is accepted and ends up in choco's PATH,
+	// PSModulePath and ComSpec. It is safe only because only Go code can set
+	// it (no flag, file or environment variable reaches it).
 	WinDirs func() (WinDirs, error)
 
 	// testProven treats every preflight as proven. Unexported: only this

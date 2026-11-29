@@ -115,7 +115,25 @@ func (p *Prepared) decidedItems() []Item {
 func (p *Prepared) Notes() []string { return cloneStrings(p.notes) }
 
 // Warnings are for stderr (safe for a terminal).
-func (p *Prepared) Warnings() []string { return cloneStrings(p.warnings) }
+func (p *Prepared) Warnings() []string { return p.allWarnings() }
+
+// chocoModulesWarning is shown with every plan that has a choco install step
+// (chocoenv.go): envmgr cannot keep the person's module folder out of the
+// administrator PowerShell that choco hosts, so it says so.
+const chocoModulesWarning = `choco runs Windows PowerShell as administrator, which can also load PowerShell modules from your Documents folder (Documents\WindowsPowerShell\Modules), and any program running as you can put files there; envmgr cannot prevent that. Install only if you trust what runs as you on this machine`
+
+// allWarnings are the warnings with the choco one added when a choco
+// install step is planned (computed, so it follows the steps as they are
+// after approvals).
+func (p *Prepared) allWarnings() []string {
+	out := cloneStrings(p.warnings)
+	for _, s := range p.steps {
+		if s.pub.Kind == StepInstall && s.pub.Entry.Manager == pkgid.Choco {
+			return append(out, chocoModulesWarning)
+		}
+	}
+	return out
+}
 
 // ID is the plan id that --plan prints and --expect-plan compares (see
 // computeID). It is not Plan.ID. It covers every step the plan has before
@@ -389,6 +407,10 @@ func retryBase(req packages.Request, o Options) string {
 	if req.File != "" {
 		base += " --file " + shellWord(req.File)
 	}
+	if req.CatalogPath != "" {
+		// Retrying with the built-in catalog could install something else.
+		base += " --catalog " + shellWord(req.CatalogPath)
+	}
 	if req.Via != "" {
 		base += " --via " + string(req.Via)
 	}
@@ -398,12 +420,13 @@ func retryBase(req packages.Request, o Options) string {
 var plainWord = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./\\-]+$`)
 
 // shellWord shows a path as one word: bare, in single quotes, or Go-quoted
-// when it is not safe text or holds a quote.
+// when it is not safe text or holds a quote (the typographic single quotes
+// included, which PowerShell also reads as quotes).
 func shellWord(s string) string {
 	switch {
 	case plainWord.MatchString(s):
 		return s
-	case !strings.ContainsAny(s, `'"`) && packages.Safe(s) == s:
+	case !strings.ContainsAny(s, "'\"\u2018\u2019\u201a\u201b") && packages.Safe(s) == s:
 		return "'" + s + "'"
 	}
 	return packages.Safe(fmt.Sprintf("%q", s))

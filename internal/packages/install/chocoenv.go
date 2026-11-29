@@ -64,9 +64,14 @@ func (d winDirs) check() error {
 //	                              can write is found first
 //	PATHEXT                       Windows' default list: command lookup in cmd.exe
 //	                              and PowerShell
-//	PSModulePath                  the system's two module folders only, so package
-//	                              scripts autoload no module from the person's
-//	                              Documents
+//	PSModulePath                  the system's two module folders only. This does
+//	                              NOT keep the person's modules out: Windows
+//	                              PowerShell 5.1 (which choco hosts) always puts
+//	                              Documents\WindowsPowerShell\Modules in front of
+//	                              PSModulePath, whatever the environment says, and
+//	                              no variable stops it. Any program running as
+//	                              the person can write there, so every plan with a
+//	                              choco step warns about it (chocoModulesWarning)
 //	ProgramFiles, ProgramW6432,   from HKLM: where package scripts install
 //	ProgramFiles(x86)
 //	OS                            Windows_NT: scripts test it
