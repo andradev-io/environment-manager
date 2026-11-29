@@ -2,21 +2,30 @@ package setup
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/exitcode"
+	ipkg "github.com/andradev-io/environment-manager/internal/packages"
+	"github.com/andradev-io/environment-manager/internal/packages/pkgfile"
+	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	isetup "github.com/andradev-io/environment-manager/internal/setup"
 	"github.com/andradev-io/environment-manager/internal/setup/steps"
 )
 
 // flagValues are the flags of `envmgr setup` as cobra parsed them (plan
-// .claude/plans/phase-3-setup-wizard.md section 2). The phase 5 flags
-// (--groups, --from, --accept-agreements, --accept-repo-keys) do not exist
-// yet, and no flag creates profiles or stores keys.
+// .claude/plans/phase-3-setup-wizard.md section 2, and the Packages step's
+// flags of .claude/plans/phase-5-package-install.md section 4). No flag
+// creates profiles or stores keys, and no flag reaches the steps through a
+// file: --from names a package file, whose content only ever fills the
+// package request.
 type flagValues struct {
 	plan, yes, link, copy, allowElevated bool
-	steps, skips                         []string
+	acceptAgreements, acceptRepoKeys     bool
+	steps, skips, groups                 []string
 	dotfiles, dotfilesDir, hook, home    string
+	from                                 string
 }
 
 // Flag names.
@@ -32,6 +41,10 @@ const (
 	flagHook          = "hook"
 	flagHome          = "home"
 	flagAllowElevated = "allow-elevated"
+	flagGroups        = "groups"
+	flagFrom          = "from"
+	flagAgreements    = "accept-agreements"
+	flagRepoKeys      = "accept-repo-keys"
 )
 
 // request is what a run needs from the flags, checked.
@@ -42,6 +55,10 @@ type request struct {
 	plan, yes     bool
 	allowElevated bool
 	home          string
+	// packages is the Packages step's request (--groups, --from); nil when
+	// neither was given.
+	packages                         *ipkg.Request
+	acceptAgreements, acceptRepoKeys bool
 }
 
 // hookShells are the shells --hook accepts, in this order.
@@ -124,8 +141,100 @@ func parseFlags(v flagValues, changed func(string) bool) (request, error) {
 	if changed(flagHome) {
 		r.home = v.home
 	}
+
+	if err := parsePackageFlags(&r, v, changed); err != nil {
+		return request{}, err
+	}
 	return r, nil
 }
+
+// parsePackageFlags checks --groups, --from, --accept-agreements and
+// --accept-repo-keys. --from takes a local file only in this version (hub
+// and URL forms are phase 7); a path the person typed is trusted as theirs
+// (Private, origin path), and the file's own origin key still lowers it.
+func parsePackageFlags(r *request, v flagValues, changed func(string) bool) error {
+	r.acceptAgreements = changed(flagAgreements) && v.acceptAgreements
+	r.acceptRepoKeys = changed(flagRepoKeys) && v.acceptRepoKeys
+	var groups []string
+	if changed(flagGroups) {
+		seen := map[string]bool{}
+		for _, g := range v.groups {
+			g = strings.TrimSpace(g)
+			switch {
+			case g == "":
+				continue
+			case !pkgid.ValidName(g):
+				return refusef("--groups: %q is not a group name (1-64 lower-case letters, digits, '.', '_' and '-')", g)
+			case seen[g]:
+				continue
+			}
+			seen[g] = true
+			groups = append(groups, g)
+		}
+		if len(groups) == 0 {
+			return refusef("--groups needs at least one group name")
+		}
+	}
+	from := ""
+	if changed(flagFrom) {
+		from = strings.TrimSpace(v.from)
+		switch {
+		case from == "":
+			return refusef("--from needs a value: a package file on this machine")
+		case strings.HasPrefix(strings.ToLower(from), "hub:") || strings.Contains(from, "://"):
+			return refusef("--from takes a package file on this machine in this version of envmgr, not %q", from)
+		}
+		abs, err := filepath.Abs(from)
+		if err != nil {
+			return refusef("--from %q: %v", from, err)
+		}
+		from = abs
+	}
+	if len(groups) == 0 && from == "" {
+		return nil
+	}
+	req := &ipkg.Request{Groups: groups}
+	if from != "" {
+		req.File, req.Policy, req.Origin = from, pkgfile.Private, pkgfile.Origin{Kind: pkgfile.OriginPath, Ref: from}
+	}
+	r.packages = req
+	return nil
+}
+
+// checkFromFile is the review rule of --from (phase 5 plan, section 4): the
+// file must be there, and someone else's file (it carries an origin key) is
+// refused with --yes before any step runs, since nothing of it may be
+// installed unattended. A file that does not parse is left to the Packages
+// step, which reports it blocked with the line to fix.
+func checkFromFile(req request) error {
+	if req.packages == nil || req.packages.File == "" {
+		return nil
+	}
+	p := req.packages.File
+	loc, err := pkgfile.Locate(p, "", "")
+	if err != nil {
+		return refusef("--from: %s", printable(err.Error()))
+	}
+	if !req.yes || req.plan {
+		return nil
+	}
+	data, err := pkgfile.Read(loc)
+	if err != nil {
+		return refusef("--from: %s", printable(err.Error()))
+	}
+	f, err := pkgfile.Parse(data, pkgfile.Private)
+	if err != nil || f.Effective == pkgfile.Private {
+		return nil
+	}
+	ref := ""
+	if f.Origin != nil && f.Origin.Ref != "" {
+		ref = " (" + ipkg.Safe(f.Origin.Ref) + ")"
+	}
+	return refusef("--from %s is a copy of someone else's setup%s: --yes installs nothing of it. Run envmgr setup --from %s in a terminal and confirm it yourself, or make the copy yours first: envmgr packages adopt --file %s",
+		printable(p), ref, printable(p), printable(p))
+}
+
+func printable(s string) string { return prompt.Printable(s) }
 
 // parseHookShells checks a --hook list and returns it normalized (lower
 // case, each shell once, in the order of hookShells).

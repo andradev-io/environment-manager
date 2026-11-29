@@ -291,6 +291,11 @@ func (r *runner) classify(ctx context.Context, err error, e *Entry) {
 	case errors.Is(err, ErrQuit):
 		e.Outcome, e.Reason = Skipped, "you chose to quit"
 		r.rep.Quit = true
+	case errors.Is(err, ErrAlreadyDone):
+		e.Outcome, e.Reason = AlreadyDone, ""
+		if err.Error() != ErrAlreadyDone.Error() {
+			e.Reason = err.Error()
+		}
 	case errors.Is(err, ErrSkip):
 		e.Outcome, e.Reason = Skipped, ""
 		if err.Error() != ErrSkip.Error() {
@@ -415,11 +420,20 @@ func (r *runner) prepare(ctx context.Context, s Step, e *Entry) Operation {
 	}
 	acts := op.Preview()
 	if reason := r.checkPreview(acts); reason != "" {
+		closeOp(op)
 		e.Outcome, e.Reason = Failed, "internal error: "+reason
 		return nil
 	}
 	e.Planned = acts
 	return op
+}
+
+// closeOp releases what an operation holds (Closer), once the runner is done
+// with it.
+func closeOp(op Operation) {
+	if c, ok := op.(Closer); ok {
+		_ = c.Close()
+	}
 }
 
 // plan computes the --plan report: Prepare with the plan asker, previews,
@@ -452,6 +466,7 @@ func (r *runner) plan(ctx context.Context) {
 		}
 		writePreview(r.out, r.env, e.Planned)
 		q := r.confirmation(op)
+		closeOp(op)
 		fmt.Fprintf(r.out, "  Would ask: %s\n", printable(q.Text))
 		e.Outcome, e.Reason = Skipped, "--plan: not run"
 		fmt.Fprintln(r.out)
@@ -518,6 +533,7 @@ func (r *runner) runStep(ctx context.Context, s Step, e *Entry) {
 	if op == nil {
 		return
 	}
+	defer closeOp(op)
 	writePreview(r.out, r.env, e.Planned)
 	if r.blockedElevated {
 		e.Outcome, e.Reason = NeedsPerson, "--yes in an elevated process needs --allow-elevated"

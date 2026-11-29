@@ -65,6 +65,10 @@ type fixture struct {
 	homeFn func() (string, error)
 	// The fake credential store: no key is found, saved keys are recorded.
 	saved []string
+	// pm plays the package managers of the Packages step (no process ever
+	// starts); managers are what manager detection reports.
+	pm       *fakePM
+	managers []platform.ManagerInfo
 }
 
 func (f *fixture) findKey(gocontext.Context, string, string, string) (string, string, error) {
@@ -124,6 +128,7 @@ func newFixture(t *testing.T) *fixture {
 	f.environ = isolatedEnviron(f.home, gitcfg)
 	f.machine = platform.Machine{OS: runtime.GOOS, Arch: runtime.GOARCH, Shells: []platform.Shell{{Kind: shell.Bash, Path: "/bin/bash"}}}
 	f.signals = make(chan os.Signal, 1)
+	f.pm = newFakePM(t)
 	return f
 }
 
@@ -149,6 +154,7 @@ func (f *fixture) deps(stdin *os.File, gp *notInstalledGopass) *deps {
 		now:      func() time.Time { return time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC) },
 		signals:  f.signals,
 		exit:     func(int) {},
+		packages: f.packagesStep(),
 	}
 }
 
@@ -411,7 +417,12 @@ func TestCommandRefusals(t *testing.T) {
 		{"--from", "x.json"},
 		{"--accept-agreements"},
 		{"--plan=maybe"},
-		{"--step", "packages", "--plan"},
+		{"--groups", "Bad Name", "--plan"},
+		{"--groups=", "--plan"},
+		{"--from", "x.json", "--plan"},
+		{"--from=", "--plan"},
+		{"--from", "hub:ana/work", "--plan"},
+		{"--from", "https://example.invalid/p.yaml", "--plan"},
 		{"--step", "nope", "--plan"},
 		{"--step", "hook", "--skip", "link", "--plan"},
 		{"--link", "--copy", "--plan"},
@@ -436,18 +447,21 @@ func TestCommandRefusals(t *testing.T) {
 	}
 }
 
-func TestHelpHasOnlyThisPhasesFlags(t *testing.T) {
+// The help lists every flag, the Packages step's included; setup has no
+// --catalog flag (a catalog given by file always needs a person).
+func TestHelpListsTheFlags(t *testing.T) {
 	f := newFixture(t)
 	res := f.run(nil, "--help")
 	res.want(t, exitcode.OK)
-	for _, flag := range []string{"--plan", "--step", "--skip", "--yes", "--dotfiles", "--dotfiles-dir", "--link", "--copy", "--hook", "--home", "--allow-elevated"} {
+	for _, flag := range []string{"--plan", "--step", "--skip", "--yes", "--dotfiles", "--dotfiles-dir", "--link", "--copy", "--hook", "--home", "--allow-elevated",
+		"--groups", "--from", "--accept-agreements", "--accept-repo-keys", "packages"} {
 		if !strings.Contains(res.stdout, flag) {
 			t.Errorf("help lacks %s", flag)
 		}
 	}
-	for _, flag := range []string{"--groups", "--from", "--accept-agreements", "--accept-repo-keys"} {
+	for _, flag := range []string{"--catalog", "--expect-plan"} {
 		if strings.Contains(res.stdout, flag) {
-			t.Errorf("help names the phase 5 flag %s", flag)
+			t.Errorf("help names %s", flag)
 		}
 	}
 }
