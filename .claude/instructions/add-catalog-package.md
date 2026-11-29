@@ -20,7 +20,15 @@ The built-in catalog is the data in `internal/packages/catalog/builtin/`: one so
 - When a distribution renames the binary, give the source its own `binaries` (apt bat: `[batcat]`).
 - Leaving a package out is fine; removing one that was released means adding its name to `retired.yaml` (`{name: ..., reason: ...}`), so the name never comes back as another program.
 
-## 3. Regenerate the index
+## 3. Validate, then regenerate the index
+
+Optional quick check of the source files with the same rules (`catalog.Validate`), from the repository root; it writes nothing:
+
+```
+go run -buildvcs=false . packages catalog validate internal/packages/catalog/builtin/packages --retired internal/packages/catalog/builtin/retired.yaml
+```
+
+Do not write the built-in index with `envmgr packages catalog build`: its fixed meta (`builtinMeta`) lives in `builtin.go`, and the test below is what writes and checks `index.json`.
 
 ```
 go test -buildvcs=false ./internal/packages/catalog -run TestBuiltinIndexUpToDate -update
