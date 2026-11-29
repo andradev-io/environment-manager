@@ -51,7 +51,13 @@ A file already at a destination is never deleted: it is moved to
 <dest>.envmgr-bak-<timestamp>, and unlink puts it back. A destination that is
 a filesystem root, your home or a folder above it, or at, above or inside the
 repository, ENVMGR_HOME or the envmgr tools folder is refused, and so is a
-source that leads outside the repository. On Windows, symlinks
+source that leads outside the repository, a network (UNC) or device path,
+and a destination using a variable other than $HOME, $USERPROFILE,
+$XDG_CONFIG_HOME, $XDG_DATA_HOME, $XDG_STATE_HOME, $XDG_CACHE_HOME, $APPDATA
+and $LOCALAPPDATA. clone and register refuse a folder that is, is inside or
+contains ENVMGR_HOME or the tools folder, a filesystem root, or your home or
+a folder above it, and clone refuses git remote helpers ("<name>::"). What
+git prints is shown with the source's credentials hidden. On Windows, symlinks
 need Developer Mode or an elevated shell (envmgr never elevates itself);
 without them use --copy.`,
 		Run: c.runCommand,

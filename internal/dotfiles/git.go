@@ -8,9 +8,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
+
+	"golang.org/x/term"
 )
 
 // GitOptions change how git is run by Clone and Pull.
@@ -31,50 +34,126 @@ type GitOptions struct {
 // killed git (a helper such as ssh may still hold the output open).
 const gitWaitDelay = 10 * time.Second
 
+// remoteHelper matches git's "<transport>::<address>" form (ext::, fd::, any
+// helper), which can run a command or wait on a file descriptor. It is the
+// rule of the gopass clone URL check (internal/secrets).
+var remoteHelper = regexp.MustCompile(`^[A-Za-z0-9+.-]+::`)
+
+// ErrRemoteHelper is returned (wrapped) by Clone for a source that uses a git
+// remote helper; git is not run.
+var ErrRemoteHelper = errors.New(`the clone source uses a git remote helper ("<name>::"), which can run commands or wait for ever; envmgr does not clone such sources`)
+
 // Clone runs `git clone -- source dest`; dest must be missing or an empty
-// directory. A cancelled ctx stops git; whatever git left in dest stays (envmgr
-// never deletes it).
+// directory. A source that uses a git remote helper ("fd::17", "ext::...") is
+// refused before git runs. Everything git writes reaches out with the
+// source's credentials, query values and fragment redacted. A cancelled ctx
+// stops git; whatever git left in dest stays (envmgr never deletes it).
 func Clone(ctx context.Context, source, dest string, out io.Writer, opt GitOptions) error {
+	if remoteHelper.MatchString(source) || remoteHelper.MatchString(strings.TrimSpace(source)) {
+		return ErrRemoteHelper
+	}
 	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
 		return fmt.Errorf("%s already exists and is not empty", dest)
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	return git(ctx, out, opt, "", "clone", "--", source, dest)
+	args := []string{"clone"}
+	if isTerminal(out) {
+		args = append(args, "--progress")
+	}
+	return git(ctx, out, opt, "", []string{source}, append(args, "--", source, dest)...)
 }
 
 // Pull fast-forwards the repository at dir; it never merges or rewrites.
+// Everything git writes reaches out with the credentials, query values and
+// fragments of the repository's remote URLs redacted.
 func Pull(ctx context.Context, dir string, out io.Writer, opt GitOptions) error {
-	return git(ctx, out, opt, dir, "-C", dir, "pull", "--ff-only")
+	return pull(ctx, dir, out, opt)
+}
+
+// pull is Pull with more sources to redact (the registered clone source).
+func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, sources ...string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	sources = append(sources, remoteURLs(ctx, gitEnviron(opt), dir)...)
+	args := []string{"-C", dir, "pull", "--ff-only"}
+	if isTerminal(out) {
+		args = append(args, "--progress")
+	}
+	return git(ctx, out, opt, dir, sources, args...)
+}
+
+// remoteURLs reads the URLs of the repository's remotes from its
+// configuration (reading configuration runs no program); none when git
+// cannot read it.
+func remoteURLs(ctx context.Context, env []string, dir string) []string {
+	if _, err := exec.LookPath("git"); err != nil {
+		return nil
+	}
+	q := exec.CommandContext(ctx, "git", "-C", dir, "config", "--get-regexp", `^remote\..*\.(url|pushurl)$`)
+	q.Env = env
+	q.WaitDelay = gitWaitDelay
+	b, err := q.Output()
+	if err != nil {
+		return nil
+	}
+	var urls []string
+	for _, line := range strings.Split(string(b), "\n") {
+		if _, v, ok := strings.Cut(strings.TrimRight(line, "\r"), " "); ok && v != "" {
+			urls = append(urls, v)
+		}
+	}
+	return urls
+}
+
+// isTerminal reports whether out is a terminal. git shows progress only on a
+// terminal; its output now goes through a pipe (to be redacted), so it is
+// asked for progress explicitly when the user would have seen it.
+func isTerminal(out io.Writer) bool {
+	f, ok := out.(*os.File)
+	return ok && term.IsTerminal(int(f.Fd()))
+}
+
+func gitEnviron(opt GitOptions) []string {
+	if opt.Env != nil {
+		return opt.Env
+	}
+	return os.Environ()
 }
 
 // git runs git with args; repo is the repository whose configuration may name
-// an ssh command ("" for a clone: only the user's and the system's).
-func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, args ...string) error {
+// an ssh command ("" for a clone: only the user's and the system's). Its
+// stdout and stderr go to out through a redactWriter for sources; stdin is
+// opt.Stdin (git and ssh ask their questions on the terminal itself, not on
+// these streams, so prompting is unchanged).
+func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, sources []string, args ...string) error {
 	if _, err := exec.LookPath("git"); err != nil {
 		return errors.New("git is not installed or not in PATH")
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	env := opt.Env
-	if env == nil {
-		env = os.Environ()
-	}
+	env := gitEnviron(opt)
 	if opt.NoPrompt {
 		env = noPromptEnv(ctx, env, repo)
 	}
+	w := newRedactWriter(out, sources...)
 	cmd := exec.CommandContext(ctx, "git", args...)
 	cmd.Env = env
 	cmd.Stdin = opt.Stdin
-	cmd.Stdout = out
-	cmd.Stderr = out
+	cmd.Stdout = w
+	cmd.Stderr = w
 	cmd.WaitDelay = gitWaitDelay
 	name := args[0]
 	if name == "-C" && len(args) > 2 {
 		name = args[2]
 	}
-	if err := cmd.Run(); err != nil {
+	err := cmd.Run()
+	if cerr := w.Close(); err == nil && cerr != nil {
+		err = cerr
+	}
+	if err != nil {
 		if ctx.Err() != nil {
 			return fmt.Errorf("git %s: %w", name, ctx.Err())
 		}

@@ -77,18 +77,18 @@ func TestValidate(t *testing.T) {
 func TestExpandDest(t *testing.T) {
 	home := t.TempDir()
 	env := func(k string) string {
-		if k == "XDG" {
+		if k == "XDG_CONFIG_HOME" {
 			return filepath.Join(home, "xdg")
 		}
 		return ""
 	}
 	for in, want := range map[string]string{
-		"~":                   home,
-		"~/.zshrc":            filepath.Join(home, ".zshrc"),
-		"$XDG/nvim":           filepath.Join(home, "xdg", "nvim"),
-		"${HOME}/.config/x":   filepath.Join(home, ".config", "x"),
-		"$USERPROFILE/.tmux":  filepath.Join(home, ".tmux"),
-		`~\Documents\profile`: filepath.Join(home, "Documents", "profile"),
+		"~":                     home,
+		"~/.zshrc":              filepath.Join(home, ".zshrc"),
+		"$XDG_CONFIG_HOME/nvim": filepath.Join(home, "xdg", "nvim"),
+		"${HOME}/.config/x":     filepath.Join(home, ".config", "x"),
+		"$USERPROFILE/.tmux":    filepath.Join(home, ".tmux"),
+		`~\Documents\profile`:   filepath.Join(home, "Documents", "profile"),
 	} {
 		got, err := ExpandDest(in, home, env)
 		if err != nil {
@@ -101,7 +101,7 @@ func TestExpandDest(t *testing.T) {
 			t.Errorf("%s = %s, want %s", in, got, want)
 		}
 	}
-	if _, err := ExpandDest("$NOPE/x", home, env); err == nil {
+	if _, err := ExpandDest("$XDG_DATA_HOME/x", home, env); err == nil {
 		t.Error("undefined variable accepted")
 	}
 	if _, err := ExpandDest("relative/x", home, env); err == nil {

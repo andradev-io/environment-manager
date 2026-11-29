@@ -86,7 +86,7 @@ func resolve(p string) (spot, error) {
 	cur := filepath.Clean(p)
 	var rest []string
 	for {
-		_, err := os.Lstat(cur)
+		_, err := lstat(cur)
 		if err == nil {
 			break
 		}
@@ -105,7 +105,7 @@ func resolve(p string) (spot, error) {
 		return spot{}, fmt.Errorf("%s is a link that leads nowhere", cur)
 	}
 	if len(rest) > 0 {
-		fi, err := os.Stat(real)
+		fi, err := stat(real)
 		if err != nil {
 			return spot{}, err
 		}
@@ -140,13 +140,13 @@ func within(child, parent spot) bool {
 	if hasPrefix(split(child.String()), split(parent.String())) {
 		return true
 	}
-	pfi, err := os.Stat(parent.real)
+	pfi, err := stat(parent.real)
 	if err != nil {
 		return false
 	}
 	var between []string
 	for a := child.real; ; {
-		if fi, err := os.Stat(a); err == nil && os.SameFile(fi, pfi) {
+		if fi, err := stat(a); err == nil && os.SameFile(fi, pfi) {
 			names := append(append([]string(nil), between...), child.rest...)
 			return hasPrefix(names, parent.rest)
 		}
@@ -233,8 +233,26 @@ func (g Guard) checkDest(d spot) error {
 	return nil
 }
 
+// checkLinks refuses p when an existing element of it is a link or junction
+// to a network or device path (Windows; elsewhere such a target is a local
+// path), unless that target lies inside a home or the repository that is
+// itself on the network. The links are read top down without following them.
+func (g Guard) checkLinks(p string) error {
+	return remoteLink(p, g.remoteOK)
+}
+
+// remoteOK reports whether the network or device path p lies inside a home or
+// the repository that the user put on one.
+func (g Guard) remoteOK(p string) bool { return insideRemote(p, g.Home, g.RealHome, g.Repo) }
+
+// noRemote accepts no network or device path.
+func noRemote(string) bool { return false }
+
 // checkSrc refuses a source that, with every link resolved, leaves the repository.
 func (g Guard) checkSrc(src string) error {
+	if err := g.checkLinks(src); err != nil {
+		return err
+	}
 	repo, err := g.repo()
 	if err != nil {
 		return err
@@ -280,12 +298,12 @@ func (g Guard) checkTree(src string) error {
 		if d.Type()&fs.ModeSymlink == 0 {
 			return nil
 		}
-		return checkTreeLink(p, root, repo)
+		return g.checkTreeLink(p, root, repo)
 	})
 }
 
-func checkTreeLink(p, root string, repo spot) error {
-	t, err := os.Readlink(p)
+func (g Guard) checkTreeLink(p, root string, repo spot) error {
+	t, err := readlink(p)
 	if err != nil {
 		return err
 	}
@@ -295,6 +313,9 @@ func checkTreeLink(p, root string, repo spot) error {
 	target := filepath.Join(filepath.Dir(p), t)
 	if !hasPrefix(split(target), split(root)) {
 		return fmt.Errorf("the copied folder holds a link leading out of it (%s -> %s)", p, t)
+	}
+	if err := g.checkLinks(target); err != nil {
+		return fmt.Errorf("%s -> %s: %w", p, t, err)
 	}
 	ts, err := resolve(target)
 	if err != nil {
@@ -327,6 +348,17 @@ func nested(items []Item) error {
 // (checkDest) and, when dest exists, its identity (checkObject). The spot is
 // returned when dest could be located, also with a refusal.
 func (g Guard) where(dest string) (spot, bool, error) {
+	// first, before any file-system call: a network or device path, or a
+	// parent that is a link to one, is never looked up
+	if err := remoteRefusal(dest, g.Home, g.RealHome); err != nil {
+		return spot{}, false, err
+	}
+	if err := remoteRefusal(filepath.Clean(dest), g.Home, g.RealHome); err != nil {
+		return spot{}, false, err
+	}
+	if err := g.checkLinks(filepath.Dir(filepath.Clean(dest))); err != nil {
+		return spot{}, false, fmt.Errorf("dest: %w", err)
+	}
 	if err := checkName(dest); err != nil {
 		return spot{}, false, err
 	}
@@ -348,7 +380,7 @@ func (g Guard) where(dest string) (spot, bool, error) {
 // them (short names, case, links above it) passes. dest itself is not
 // followed: a link or junction there is the thing envmgr would move.
 func (g Guard) checkObject(dest string) error {
-	dfi, err := os.Lstat(dest)
+	dfi, err := lstat(dest)
 	if err != nil {
 		return nil
 	}
@@ -361,8 +393,8 @@ func (g Guard) checkObject(dest string) error {
 			continue
 		}
 		for a := filepath.Clean(r.Path); ; {
-			for _, stat := range []func(string) (os.FileInfo, error){os.Lstat, os.Stat} {
-				if fi, err := stat(a); err == nil && os.SameFile(fi, dfi) {
+			for _, st := range []func(string) (os.FileInfo, error){lstat, stat} {
+				if fi, err := st(a); err == nil && os.SameFile(fi, dfi) {
 					if samePath(a, r.Path) {
 						return fmt.Errorf("is %s (%s)", r.Name, r.Path)
 					}

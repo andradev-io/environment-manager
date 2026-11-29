@@ -15,6 +15,8 @@ In the dotfiles repository, add a `links` section to `.dotfiles.config.json` (ke
 ]
 ```
 
+A destination may use `~`, `$HOME`, `$USERPROFILE` (all three mean the `--home` folder), `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_STATE_HOME`, `$XDG_CACHE_HOME`, `$APPDATA` and `$LOCALAPPDATA` (`$NAME` or `${NAME}`). Any other variable refuses that entry. Network (`\\host\share`, `//host/share`) and device (`\\?\`, `\\.\`) paths are refused.
+
 Take the destinations from the repo's own `scripts/zsh/init/*.zsh` (the `create_symbolic_link` calls) if it has them.
 
 ## 2. Get the repository
@@ -59,6 +61,10 @@ envmgr dotfiles link --home "$(mktemp -d)" --dry-run
 - `.dotfiles.config.json not found` / `no "links"`: add the section (step 1).
 - `A required privilege is not held by the client`: Windows symlink rights; see above.
 - `dest uses $X, which is not set`: define the variable or use `~`.
+- `dest uses $X, which envmgr does not expand (only ~, $HOME, ...)`: only the listed path variables are expanded (since the second security round). Write the path with `~` or one of them; the variable's value is never read.
+- `dest ... is a network (UNC) or device path` / `... is a link to \\host\share, a network (UNC) or device path; envmgr does not follow it`: envmgr never looks up a network path from a manifest (on Windows that can send your credentials to that host). Use a local destination, or remove the link in the path. A home that is itself on a share (`--home \\srv\share\me`) may hold destinations.
+- `the clone source uses a git remote helper ("<name>::")`: clone from a URL, an scp-style `user@host:path` or a path instead.
+- `refused: the repository folder ... is inside ENVMGR_HOME` (or the tools folder, your home, a folder above it, a filesystem root): clone or register into a folder inside your home, such as `~/dotfiles`.
 - A destination shows `conflict`: it is a real file envmgr did not create; `link` will back it up and replace it.
 - A destination shows `refused`: it is a filesystem root, your home or a folder above it, or at, above or inside the repository, `ENVMGR_HOME` or the envmgr tools folder; or its `src` leads outside the repository (a committed symlink). Change the manifest; envmgr never writes there.
 - `one destination is the other or inside it`: two links write to the same place or one inside the other (`~/a` and `~/a/b`); give each its own destination.
