@@ -7,21 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
-
-// fakeInfo is a FileInfo for faked links.
-type fakeInfo struct {
-	name string
-	mode fs.FileMode
-}
-
-func (f fakeInfo) Name() string       { return f.name }
-func (f fakeInfo) Size() int64        { return 0 }
-func (f fakeInfo) Mode() fs.FileMode  { return f.mode }
-func (f fakeInfo) ModTime() time.Time { return time.Time{} }
-func (f fakeInfo) IsDir() bool        { return f.mode.IsDir() }
-func (f fakeInfo) Sys() any           { return nil }
 
 // fakeFS replaces the file-system calls: links maps a path to a link
 // target; any path under a network or device prefix fails the test unless
@@ -109,7 +95,7 @@ func TestLocateWindowsExplicitNetwork(t *testing.T) {
 func TestLocateWindowsDevicePaths(t *testing.T) {
 	for _, p := range []string{
 		`\\.\pipe\x`, `\\?\Volume{0}\x.yaml`, `\??\C:\x.yaml`, `//./pipe/x`, `\\.\COM1`,
-		`NUL`, `C:\x\nul.yaml`, `C:\x\CON`, `C:\x\com1.txt\f.yaml`, `c:\x\Lpt9 . yaml`, `C:\x\COM` + "\u00b9",
+		`NUL`, `C:\x\nul.yaml`, `C:\x\CON`, `C:\x\com1.txt\f.yaml`, `c:\x\Lpt9 . yaml`, `C:\x\COM` + "\u00b9", `C:\x\con:`, `C:\x\COM1:`, `C:\x\lpt1:`, `C:\x\nul:stream`, `C:\x\f.yaml:stream`, `C:\x\f.yaml::$DATA`,
 	} {
 		calls := fakeFS(t, nil, false)
 		if _, err := Locate(p, "", ""); err == nil || !strings.Contains(err.Error(), "device") {

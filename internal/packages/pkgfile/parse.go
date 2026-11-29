@@ -3,6 +3,7 @@ package pkgfile
 import (
 	"math"
 	"strings"
+	"unicode"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog/strictyaml"
 	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
@@ -117,8 +118,13 @@ func decode(doc *strictyaml.Document, p Policy, lift bool) (*File, error) {
 		return nil, root.Errorf("the file must be a mapping of keys (version: 1, groups: ...), found %s", found(root))
 	}
 	f := &File{}
-	if err := decodeVersion(root, f); err != nil {
-		return nil, err
+	// A version is read first, so that a newer file says "update envmgr"
+	// rather than naming its new keys; a missing one is reported after the
+	// key check, so that "Version: 1" gets its line and a "did you mean".
+	if v := root.Get(keyVersion); v != nil {
+		if err := decodeVersion(v, f); err != nil {
+			return nil, err
+		}
 	}
 	for _, pr := range root.Pairs() {
 		switch k := pr.Key.Raw(); k {
@@ -128,6 +134,9 @@ func decode(doc *strictyaml.Document, p Policy, lift bool) (*File, error) {
 		default:
 			return nil, strictyaml.UnknownKey(pr.Key, topKeys)
 		}
+	}
+	if f.Version == 0 {
+		return nil, strictyaml.ErrorAt(0, "", "the key %q is required; write version: %d at the top of the file", keyVersion, SupportedVersion)
 	}
 
 	if v := root.Get(keyOrigin); v != nil {
@@ -172,11 +181,7 @@ func decode(doc *strictyaml.Document, p Policy, lift bool) (*File, error) {
 	return f, nil
 }
 
-func decodeVersion(root *strictyaml.Node, f *File) error {
-	v := root.Get(keyVersion)
-	if v == nil {
-		return strictyaml.ErrorAt(0, "", "the key %q is required; write version: %d at the top of the file", keyVersion, SupportedVersion)
-	}
+func decodeVersion(v *strictyaml.Node, f *File) error {
 	n, err := v.AsInt(0, math.MaxInt64)
 	if err != nil {
 		return err
@@ -218,8 +223,13 @@ func decodeOrigin(root *strictyaml.Node) (*FileOrigin, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s == "" {
-		return nil, ref.Errorf("ref is empty")
+	if strings.TrimFunc(s, unicode.IsSpace) == "" {
+		return nil, ref.Errorf("ref is empty or blank")
+	}
+	if strings.TrimFunc(s, unicode.IsSpace) != s {
+		// a ref is an identity shown to the person: "hub:a" and " hub:a "
+		// must not look alike and differ
+		return nil, ref.Errorf("ref %s starts or ends with a space; remove it", strictyaml.Quote(s))
 	}
 	if err := pkgid.CheckText(s, maxOriginRef); err != nil {
 		return nil, ref.Errorf("%v", err)
@@ -507,55 +517,48 @@ func decodeVia(it *Item, v *strictyaml.Node) error {
 
 // decodeMapping reads an id, or {id, bucket}; scoop needs the bucket form.
 func decodeMapping(m pkgid.Manager, v *strictyaml.Node) (Mapping, error) {
-	var mp Mapping
-	idNode := v
+	// The id is checked first, so that a bucket hint never suggests a value
+	// that is still invalid.
+	var idNode, bucketNode *strictyaml.Node
 	switch v.Kind() {
 	case strictyaml.Scalar:
-		s, err := v.AsString()
-		if err != nil {
-			return Mapping{}, err
-		}
-		mp.ID = s
-		if m == pkgid.Scoop {
-			return Mapping{}, v.Errorf("scoop needs a bucket: write scoop: {id: %s, bucket: main}", strictyaml.Quote(s))
-		}
+		idNode = v
 	case strictyaml.Mapping:
 		if err := v.CheckKeys("id", "bucket"); err != nil {
 			return Mapping{}, err
 		}
-		idNode = v.Get("id")
-		if idNode == nil {
+		if idNode = v.Get("id"); idNode == nil {
 			return Mapping{}, v.Errorf("the %s mapping needs id", m)
 		}
-		s, err := idNode.AsString()
-		if err != nil {
-			return Mapping{}, err
-		}
-		mp.ID = s
-		b := v.Get("bucket")
-		switch {
-		case m == pkgid.Scoop && b == nil:
-			return Mapping{}, v.Errorf("scoop needs a bucket: write scoop: {id: %s, bucket: main}", strictyaml.Quote(s))
-		case m != pkgid.Scoop && b != nil:
-			return Mapping{}, b.Errorf("a bucket is for scoop only, not %s", m)
-		case b != nil:
-			bucket, err := b.AsString()
-			if err != nil {
-				return Mapping{}, err
-			}
-			if err := pkgid.CheckBucket(bucket); err != nil {
-				return Mapping{}, b.Errorf("%v", err)
-			}
-			mp.Bucket = bucket
-		}
+		bucketNode = v.Get("bucket")
 	default:
 		return Mapping{}, v.Errorf("a %s mapping is an id or {id: ..., bucket: ...}, found a list", m)
 	}
-	if err := pkgid.CheckID(m, mp.ID); err != nil {
+	id, err := idNode.AsString()
+	if err != nil {
+		return Mapping{}, err
+	}
+	if err := pkgid.CheckID(m, id); err != nil {
 		return Mapping{}, idNode.Errorf("%v", err)
 	}
-	if reason, denied := pkgid.Denied(m, mp.ID); denied {
-		return Mapping{}, idNode.Errorf("%s id %s is on envmgr's deny list: %s", m, strictyaml.Quote(mp.ID), reason)
+	if reason, denied := pkgid.Denied(m, id); denied {
+		return Mapping{}, idNode.Errorf("%s id %s is on envmgr's deny list: %s", m, strictyaml.Quote(id), reason)
+	}
+	mp := Mapping{ID: id}
+	switch {
+	case m == pkgid.Scoop && bucketNode == nil:
+		return Mapping{}, v.Errorf("scoop needs a bucket: write scoop: {id: %s, bucket: main}", strictyaml.Quote(id))
+	case m != pkgid.Scoop && bucketNode != nil:
+		return Mapping{}, bucketNode.Errorf("a bucket is for scoop only, not %s", m)
+	case bucketNode != nil:
+		bucket, err := bucketNode.AsString()
+		if err != nil {
+			return Mapping{}, err
+		}
+		if err := pkgid.CheckBucket(bucket); err != nil {
+			return Mapping{}, bucketNode.Errorf("%v", err)
+		}
+		mp.Bucket = bucket
 	}
 	return mp, nil
 }

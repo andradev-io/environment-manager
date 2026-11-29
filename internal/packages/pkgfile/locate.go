@@ -58,7 +58,60 @@ var (
 	osLstat    = os.Lstat
 	osStat     = os.Stat
 	osReadlink = os.Readlink
+	osOpen     = openNoBlock
 )
+
+// fileError is an error about a path whose text is safe for a terminal: the
+// cause's own text (which can repeat the path raw) is never shown as it is.
+// Unwrap gives the cause, so errors.Is still finds fs.ErrPermission and the
+// like.
+type fileError struct {
+	msg   string
+	cause error
+}
+
+func (e *fileError) Error() string { return e.msg }
+func (e *fileError) Unwrap() error { return e.cause }
+
+// wrap returns msg + ": " + the cause's text without any path it holds,
+// with every invisible character escaped, + tail.
+func wrap(cause error, msg, tail string) error {
+	return &fileError{msg: msg + ": " + causeText(cause) + tail, cause: cause}
+}
+
+// causeText is the text of err for a message: for an *fs.PathError or
+// *os.LinkError only the underlying error (their path is already in the
+// message, quoted), and every character that does not show as itself
+// escaped.
+func causeText(err error) string {
+	var pe *fs.PathError
+	var le *os.LinkError
+	switch {
+	case errors.As(err, &pe):
+		err = pe.Err
+	case errors.As(err, &le):
+		err = le.Err
+	}
+	if err == nil {
+		return "unknown error"
+	}
+	return safeText(err.Error())
+}
+
+// safeText escapes every rune of s that does not show as itself (control,
+// format and bidi characters, separators other than the space).
+func safeText(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+	return b.String()
+}
 
 // Locate finds the package file (section 4.4, "Location"):
 //
@@ -72,7 +125,13 @@ var (
 // other. A file that is given or found but cannot be used (a directory, a
 // link that leads nowhere, something other than a regular file, a path that
 // cannot be looked up) is an error, never a reason to try the next
-// location. With no file given and none found the error matches ErrNoFile.
+// location. So is a registered dotfiles repository folder that does not
+// exist or is not a folder (moved, deleted, a drive not mounted): its file
+// would win, so planning from the envmgr home instead could plan something
+// else than the person expects. A repository without a package file is
+// normal and the home file is used; a missing envmgr home is normal too, but
+// an envmgr home that is not a folder is an error. With no file given and
+// none found the error matches ErrNoFile.
 //
 // Locate only looks at file information; it reads no content. On Windows a
 // path that names a device (NUL, CON, COM1...), or is or leads through a
@@ -85,17 +144,17 @@ func Locate(explicit, dotfilesDir, home string) (Location, error) {
 	if explicit != "" {
 		p, err := absolute(explicit)
 		if err != nil {
-			return Location{}, fmt.Errorf("package file %s: %w", printable(explicit), err)
+			return Location{}, wrap(err, "package file "+printable(explicit), "")
 		}
 		if err := checkPath(p, true); err != nil {
-			return Location{}, fmt.Errorf("package file %s: %w", printable(p), err)
+			return Location{}, wrap(err, "package file "+printable(p), "")
 		}
 		fi, err := osLstat(p)
 		if err != nil {
 			if notExist(err) {
 				return Location{}, fmt.Errorf("package file %s does not exist", printable(p))
 			}
-			return Location{}, fmt.Errorf("package file %s cannot be looked up: %w", printable(p), err)
+			return Location{}, wrap(err, "package file "+printable(p)+" cannot be looked up", "")
 		}
 		if err := usable(p, fi); err != nil {
 			return Location{}, err
@@ -122,19 +181,22 @@ func Locate(explicit, dotfilesDir, home string) (Location, error) {
 		}
 		dir, err := absolute(c.dir)
 		if err != nil {
-			return Location{}, fmt.Errorf("%s %s: %w", c.what, printable(c.dir), err)
+			return Location{}, wrap(err, c.what+" "+printable(c.dir), "")
 		}
 		p := filepath.Join(dir, FileName)
 		if err := checkPath(p, false); err != nil {
-			return Location{}, fmt.Errorf("package file %s in %s: %w; envmgr does not look there by itself: pass --file to use it", printable(p), c.what, err)
+			return Location{}, wrap(err, "package file "+printable(p)+" in "+c.what, "; envmgr does not look there by itself: pass --file to use it")
 		}
 		looked = append(looked, p)
+		if err := checkDir(dir, c.what, c.kind == OriginDotfiles); err != nil {
+			return Location{}, err
+		}
 		fi, err := osLstat(p)
 		if err != nil {
 			if notExist(err) {
 				continue
 			}
-			return Location{}, fmt.Errorf("package file %s cannot be looked up: %w", printable(p), err)
+			return Location{}, wrap(err, "package file "+printable(p)+" cannot be looked up", "")
 		}
 		if len(found) == 1 && samePath(found[0].path, p, found[0].info, fi) {
 			continue // the dotfiles repository is the envmgr home
@@ -155,6 +217,28 @@ func Locate(explicit, dotfilesDir, home string) (Location, error) {
 	return loc, nil
 }
 
+// checkDir checks the folder of a default location (its links were checked
+// by checkPath): it must be a folder; when it is missing that is an error if
+// mustExist (the registered dotfiles repository), else nothing.
+func checkDir(dir, what string, mustExist bool) error {
+	fix := "check ENVMGR_HOME or pass --file"
+	if mustExist {
+		fix = "register the repository again (envmgr dotfiles register) or pass --file"
+	}
+	fi, err := osStat(dir)
+	switch {
+	case err == nil && fi.IsDir():
+		return nil
+	case err == nil:
+		return fmt.Errorf("%s %s is not a folder; %s", what, printable(dir), fix)
+	case notExist(err) && !mustExist:
+		return nil
+	case notExist(err):
+		return fmt.Errorf("%s %s does not exist (moved, deleted or not mounted?); %s", what, printable(dir), fix)
+	}
+	return wrap(err, what+" "+printable(dir)+" cannot be looked up", "")
+}
+
 // usable checks a path that exists (fi from Lstat): it must be, or be a
 // link to, a regular file.
 func usable(p string, fi os.FileInfo) error {
@@ -164,7 +248,7 @@ func usable(p string, fi os.FileInfo) error {
 			if notExist(err) {
 				return fmt.Errorf("package file %s is a link that leads nowhere", printable(p))
 			}
-			return fmt.Errorf("package file %s cannot be looked up: %w", printable(p), err)
+			return wrap(err, "package file "+printable(p)+" cannot be looked up", "")
 		}
 		fi = target
 	}
@@ -230,27 +314,27 @@ func Read(l Location) ([]byte, error) {
 		return nil, fmt.Errorf("package file %s: the path is not absolute", printable(p))
 	}
 	if err := checkPath(p, l.Origin.Kind == OriginPath); err != nil {
-		return nil, fmt.Errorf("package file %s: %w", printable(p), err)
+		return nil, wrap(err, "package file "+printable(p), "")
 	}
 	fi, err := osLstat(p)
 	if err != nil {
-		return nil, fmt.Errorf("package file %s cannot be read: %w", printable(p), err)
+		return nil, wrap(err, "package file "+printable(p)+" cannot be read", "")
 	}
 	if err := usable(p, fi); err != nil {
 		return nil, err
 	}
 	before, err := osStat(p)
 	if err != nil {
-		return nil, fmt.Errorf("package file %s cannot be read: %w", printable(p), err)
+		return nil, wrap(err, "package file "+printable(p)+" cannot be read", "")
 	}
-	f, err := openNoBlock(p)
+	f, err := osOpen(p)
 	if err != nil {
-		return nil, fmt.Errorf("package file %s cannot be read: %w", printable(p), err)
+		return nil, wrap(err, "package file "+printable(p)+" cannot be read", "")
 	}
 	defer f.Close()
 	now, err := f.Stat()
 	if err != nil {
-		return nil, fmt.Errorf("package file %s cannot be read: %w", printable(p), err)
+		return nil, wrap(err, "package file "+printable(p)+" cannot be read", "")
 	}
 	if !now.Mode().IsRegular() || !os.SameFile(before, now) {
 		return nil, fmt.Errorf("package file %s changed while it was opened; try again", printable(p))
@@ -260,7 +344,7 @@ func Read(l Location) ([]byte, error) {
 	}
 	data, err := io.ReadAll(io.LimitReader(f, MaxBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("package file %s cannot be read: %w", printable(p), err)
+		return nil, wrap(err, "package file "+printable(p)+" cannot be read", "")
 	}
 	if len(data) > MaxBytes {
 		return nil, fmt.Errorf("package file %s is larger than the limit of %d bytes", printable(p), MaxBytes)
