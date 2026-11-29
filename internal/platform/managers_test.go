@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"go/ast"
 	"go/parser"
@@ -98,18 +99,32 @@ func (f machineFixture) probe() *fakeProbe {
 	return p
 }
 
-// fakeProbe is a simulated read-only file system with native paths.
+// fakeProbe is a simulated read-only file system with native paths. It is
+// also a LinkProbe, a DriveProbe and a SecurityProbe: every drive is a local
+// fixed disk unless listed in drives, and every existing Windows path (and
+// every drive root) is owned by Administrators with an access list that
+// gives others read and execute only, unless listed in security.
 type fakeProbe struct {
-	sep   string
-	files map[string]fakeNode
-	dirs  map[string]bool
-	calls []string
+	sep      string
+	files    map[string]fakeNode
+	dirs     map[string]bool
+	drives   map[byte]fakeDrive
+	security map[string]FileSecurity
+	// securityErr: FileSecurity fails with this error.
+	securityErr map[string]error
+	calls       []string
 }
 
 type fakeNode struct {
 	mode           fs.FileMode
 	content        string
 	irregularSize0 bool
+	link           string // the target of a symbolic link (mode fs.ModeSymlink)
+}
+
+type fakeDrive struct {
+	info DriveInfo
+	err  error
 }
 
 func newFakeProbe(goos string) *fakeProbe {
@@ -117,7 +132,68 @@ func newFakeProbe(goos string) *fakeProbe {
 	if goos == "windows" {
 		sep = `\`
 	}
-	return &fakeProbe{sep: sep, files: map[string]fakeNode{}, dirs: map[string]bool{}}
+	return &fakeProbe{sep: sep, files: map[string]fakeNode{}, dirs: map[string]bool{},
+		drives: map[byte]fakeDrive{}, security: map[string]FileSecurity{}, securityErr: map[string]error{}}
+}
+
+const fakeVolume = `\Device\HarddiskVolume3`
+
+func (p *fakeProbe) Lstat(path string) (fs.FileInfo, error) {
+	p.calls = append(p.calls, "lstat "+path)
+	if i, ok := p.info(path); ok {
+		return i, nil
+	}
+	return nil, &fs.PathError{Op: "lstat", Path: path, Err: fs.ErrNotExist}
+}
+
+func (p *fakeProbe) Readlink(path string) (string, error) {
+	p.calls = append(p.calls, "readlink "+path)
+	if n, ok := p.files[path]; ok && n.mode&fs.ModeSymlink != 0 {
+		return n.link, nil
+	}
+	return "", &fs.PathError{Op: "readlink", Path: path, Err: errors.New("not a link")}
+}
+
+func (p *fakeProbe) Drive(letter byte) (DriveInfo, error) {
+	p.calls = append(p.calls, "drive "+string(rune(letter))+":")
+	if d, ok := p.drives[letter]; ok {
+		return d.info, d.err
+	}
+	return DriveInfo{Device: fakeVolume, Global: fakeVolume, Type: DriveFixed}, nil
+}
+
+// trustedSecurity is the access list of a folder or file only
+// administrators may change (as choco's installer sets it).
+func trustedSecurity(dir bool) FileSecurity {
+	inherit := uint8(0)
+	if dir {
+		inherit = AceObjectInherit | AceContainerInherit
+	}
+	return FileSecurity{Dir: dir, Owner: sidAdministrators, ACEs: []ACE{
+		{Type: AceAllowed, Flags: inherit, Mask: 0x1F01FF, SID: sidSystem},
+		{Type: AceAllowed, Flags: inherit, Mask: 0x1F01FF, SID: sidAdministrators},
+		{Type: AceAllowed, Flags: inherit, Mask: 0x1200A9, SID: sidUsers},
+	}}
+}
+
+func (p *fakeProbe) FileSecurity(path string) (FileSecurity, error) {
+	p.calls = append(p.calls, "security "+path)
+	if err, ok := p.securityErr[path]; ok {
+		return FileSecurity{}, err
+	}
+	if s, ok := p.security[path]; ok {
+		return s, nil
+	}
+	if len(path) == 3 && path[1] == ':' && path[2] == '\\' {
+		return trustedSecurity(true), nil
+	}
+	i, ok := p.info(path)
+	if !ok {
+		return FileSecurity{}, &fs.PathError{Op: "open", Path: path, Err: fs.ErrNotExist}
+	}
+	s := trustedSecurity(i.IsDir())
+	s.Reparse = i.Mode()&(fs.ModeSymlink|fs.ModeIrregular) != 0
+	return s, nil
 }
 
 func (p *fakeProbe) parent(path string) string {
@@ -241,8 +317,7 @@ var fixtureExpect = map[string]struct {
 	"macos-amd64":          {usable: m("brew", "/usr/local/bin/brew", "brew-cask", "/usr/local/bin/brew"), listed: darwinSet},
 	"windows-winget":       {usable: m("winget", `C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe`), listed: windowsSet},
 	"windows-scoop":        {usable: m("scoop", `C:\Users\ana\scoop\apps\scoop\current\bin\scoop.ps1`), listed: windowsSet, buckets: []string{"extras", "main"}},
-	"windows-choco":        {usable: m("choco", `C:\ProgramData\chocolatey\bin\choco.exe`), listed: windowsSet},
-	"windows-all": {usable: m("winget", `C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe`,
+	"windows-choco":        {usable: m("choco", `C:\ProgramData\chocolatey\bin\choco.exe`), listed: windowsSet}, "windows-all": {usable: m("winget", `C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe`,
 		"scoop", `D:\scoop\apps\scoop\current\bin\scoop.ps1`, "choco", `C:\ProgramData\chocolatey\bin\choco.exe`), listed: windowsSet, buckets: []string{"main"}},
 	"windows-none": {usable: m(), listed: windowsSet},
 	"freebsd":      {usable: m(), listed: pkgid.All()},

@@ -6,7 +6,6 @@ import (
 	"io"
 	"io/fs"
 	"os"
-	"path"
 	"sort"
 	"strconv"
 	"strings"
@@ -46,12 +45,15 @@ const maxDirEntries = 256
 // never block on a FIFO or device: the file is opened without blocking and
 // its type is checked on the opened file, so ReadFile reads regular files only
 // and ReadDir lists directories only (at most maxDirEntries entries, sorted by
-// name).
+// name). It is also a LinkProbe, a DriveProbe and a SecurityProbe (the last
+// two answer on Windows only).
 func OSProbe() Probe { return osProbe{} }
 
 type osProbe struct{}
 
-func (osProbe) Stat(p string) (fs.FileInfo, error) { return os.Stat(p) }
+func (osProbe) Stat(p string) (fs.FileInfo, error)  { return os.Stat(p) }
+func (osProbe) Lstat(p string) (fs.FileInfo, error) { return os.Lstat(p) }
+func (osProbe) Readlink(p string) (string, error)   { return os.Readlink(p) }
 
 func (osProbe) ReadDir(p string) ([]fs.DirEntry, error) {
 	f, fi, err := openProbed(p)
@@ -90,28 +92,41 @@ var (
 
 // guardedProbe passes only the paths allow accepts to the real probe; the
 // others fail without being touched (no stat of a network share or a device,
-// nothing under a WSL drive mount).
+// nothing under a WSL drive mount). gate, when set, then decides with the
+// probe's help and returns the path to use: on Windows it refuses a drive
+// the system reports as remote (asking only the drive type), in WSL it
+// resolves the links (judging each step before it is taken) and the resolved
+// path is used.
 type guardedProbe struct {
 	inner Probe
 	allow func(path string) bool
+	gate  func(path string) (string, error)
 }
 
-func (g guardedProbe) refuse(op, p string) error {
-	return &fs.PathError{Op: op, Path: p, Err: errRefused}
+func (g guardedProbe) admit(op, p string) (string, error) {
+	if !g.allow(p) {
+		return "", &fs.PathError{Op: op, Path: p, Err: errRefused}
+	}
+	if g.gate == nil {
+		return p, nil
+	}
+	return g.gate(p)
 }
 
 func (g guardedProbe) Stat(p string) (fs.FileInfo, error) {
-	if !g.allow(p) {
-		return nil, g.refuse("stat", p)
+	q, err := g.admit("stat", p)
+	if err != nil {
+		return nil, err
 	}
-	return g.inner.Stat(p)
+	return g.inner.Stat(q)
 }
 
 func (g guardedProbe) ReadDir(p string) ([]fs.DirEntry, error) {
-	if !g.allow(p) {
-		return nil, g.refuse("readdir", p)
+	q, err := g.admit("readdir", p)
+	if err != nil {
+		return nil, err
 	}
-	entries, err := g.inner.ReadDir(p)
+	entries, err := g.inner.ReadDir(q)
 	if len(entries) > maxDirEntries {
 		entries = entries[:maxDirEntries]
 	}
@@ -119,10 +134,11 @@ func (g guardedProbe) ReadDir(p string) ([]fs.DirEntry, error) {
 }
 
 func (g guardedProbe) ReadFile(p string) ([]byte, error) {
-	if !g.allow(p) {
-		return nil, g.refuse("read", p)
+	q, err := g.admit("read", p)
+	if err != nil {
+		return nil, err
 	}
-	return g.inner.ReadFile(p)
+	return g.inner.ReadFile(q)
 }
 
 // cleanText: valid UTF-8 with no control, format, line separator,
@@ -172,12 +188,6 @@ func reservedDeviceName(elem string) bool {
 	return len(base) == 4 && (strings.HasPrefix(base, "com") || strings.HasPrefix(base, "lpt")) && base[3] >= '0' && base[3] <= '9'
 }
 
-// wslMount reports a path under a WSL drive mount (/mnt/<letter>), judged on
-// the cleaned path, so //mnt/c, /mnt/./c and /mnt/x/../c count too.
-func wslMount(p string) bool {
-	return isWindowsMount(path.Clean(p))
-}
-
 // Official installation pages, shown when a missing manager could be
 // installed by the person (envmgr never installs a manager).
 const (
@@ -210,29 +220,43 @@ const (
 // first, then on PATH (absolute entries only).
 //
 // Paths are judged before they are touched. In WSL nothing under a Windows
-// drive mount (/mnt/<letter>, after cleaning the path) is looked at, whether
-// it comes from PATH or from a variable such as HOME; a custom
-// automount.root in /etc/wsl.conf is not handled. On Windows only plain
-// drive-letter paths (cleanDrivePath) are looked at: a UNC or device path is
-// never opened, so no network share is contacted. choco runs elevated, so it
+// drive mount (/mnt/<letter>, after cleaning the path) or under /proc is
+// looked at, whether it comes from PATH or from a variable such as HOME, and
+// every path is resolved link by link first (fsys must be a LinkProbe), so a
+// link into a drive mount or through /proc/<pid>/root is refused without
+// being followed; a custom automount.root in /etc/wsl.conf is not handled.
+// On Windows only plain drive-letter paths (cleanDrivePath) are looked at: a
+// UNC or device path is never opened, and a drive the system reports as
+// remote is refused before any file on it is looked at (fsys must be a
+// DriveProbe), so no network share is contacted. choco runs elevated, so it
 // counts only at C:\ProgramData\chocolatey\bin\choco.exe, never from a
-// variable or PATH.
+// variable or PATH, and only when CheckChoco trusts that folder.
 func DetectManagers(m Machine, env []string, fsys Probe) []ManagerInfo {
 	allow := func(string) bool { return true }
+	var gate func(string) (string, error)
+	var dr *drives
 	switch {
 	case m.OS == "windows":
 		allow = cleanDrivePath
+		dr = newDrives(fsys)
+		gate = func(p string) (string, error) {
+			if err := dr.check(p); err != nil {
+				return "", &fs.PathError{Op: "stat", Path: p, Err: err}
+			}
+			return p, nil
+		}
 	case m.WSL:
-		allow = func(p string) bool { return !wslMount(p) }
+		allow = func(p string) bool { return !wslForbidden(p) }
+		gate = newWSLResolver(fsys).resolve
 	}
-	probe := guardedProbe{inner: fsys, allow: allow}
-	d := &detector{m: m, env: shell.CleanEnviron(env), probe: probe,
+	probe := guardedProbe{inner: fsys, allow: allow, gate: gate}
+	d := &detector{m: m, env: shell.CleanEnviron(env), probe: probe, raw: fsys, drives: dr,
 		sys: execpath.System{GOOS: m.OS, Stat: probe.Stat}}
 	switch {
 	case m.OS == "windows":
-		d.sys.SkipDir = func(dir string) bool { return !cleanDrivePath(dir) }
+		d.sys.SkipDir = func(dir string) bool { return !cleanDrivePath(dir) || dr.check(dir) != nil }
 	case m.WSL:
-		d.sys.SkipDir = wslMount
+		d.sys.SkipDir = wslForbidden
 	}
 	switch m.OS {
 	case "linux":
@@ -251,10 +275,23 @@ func DetectManagers(m Machine, env []string, fsys Probe) []ManagerInfo {
 }
 
 type detector struct {
-	m     Machine
-	env   []string
-	probe Probe
-	sys   execpath.System
+	m      Machine
+	env    []string
+	probe  Probe   // guarded
+	raw    Probe   // the caller's probe (CheckChoco reads fixed paths itself)
+	drives *drives // windows only
+	sys    execpath.System
+}
+
+// driveWhy explains a refused drive of a Windows path, or "".
+func (d *detector) driveWhy(p string) string {
+	if d.drives == nil {
+		return ""
+	}
+	if err := d.drives.check(p); err != nil {
+		return strings.TrimPrefix(err.Error(), ErrDriveRefused.Error()+": ")
+	}
+	return ""
 }
 
 func (d *detector) getenv(name string) string {
@@ -541,6 +578,9 @@ func (d *detector) winget() ManagerInfo {
 	if badLocal {
 		return notUsable(pkgid.Winget, "winget not found; "+notDrivePath("LOCALAPPDATA", local), "")
 	}
+	if why := d.driveWhy(local); local != "" && why != "" {
+		return notUsable(pkgid.Winget, fmt.Sprintf("winget not found; LOCALAPPDATA is %s and %s: envmgr does not look there", shown(local), why), "")
+	}
 	return notUsable(pkgid.Winget, "winget not found", howToWinget)
 }
 
@@ -550,8 +590,18 @@ func (d *detector) winget() ManagerInfo {
 // Linux root managers, choco counts only at this literal path.
 const chocoPath = `C:\ProgramData\chocolatey\bin\choco.exe`
 
+// The folder must also be one only administrators can change (CheckChoco):
+// otherwise a standard user could have made it.
 func (d *detector) choco() ManagerInfo {
+	if why := d.driveWhy(chocoPath); why != "" {
+		return notUsable(pkgid.Choco, fmt.Sprintf("choco is not looked for at %s: %s", chocoPath, why), "")
+	}
 	if d.sys.IsExecutable(chocoPath) {
+		if err := checkChoco(d.raw, d.drives); err != nil {
+			why := strings.TrimPrefix(err.Error(), ErrChocoUntrusted.Error()+": ")
+			return notUsable(pkgid.Choco, fmt.Sprintf(
+				"choco at %s is not used: %s (envmgr runs choco elevated, so only administrators may be able to change its folder)", chocoPath, why), "")
+		}
 		return usable(pkgid.Choco, chocoPath)
 	}
 	// Found elsewhere: say why it is not used instead of offering an install.
@@ -584,6 +634,9 @@ func (d *detector) scoop() ManagerInfo {
 	}
 	if root == "" {
 		return notUsable(pkgid.Scoop, "scoop not found (neither SCOOP nor USERPROFILE is set)", howToScoop)
+	}
+	if why := d.driveWhy(root); why != "" {
+		return notUsable(pkgid.Scoop, fmt.Sprintf("scoop is not looked for in %s: %s", shown(root), why), "")
 	}
 	script := d.sys.Join(root, `apps\scoop\current\bin\scoop.ps1`)
 	fi, err := d.probe.Stat(script)

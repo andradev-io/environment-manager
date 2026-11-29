@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io/fs"
 	"path"
+	"runtime"
 	"strings"
 	"unicode/utf8"
 
@@ -24,7 +25,11 @@ import (
 //     (/mnt/<letter>, judged on the cleaned path) is looked at, so a Windows
 //     git does not count as present;
 //   - on Windows only plain drive-letter paths are looked at: no UNC or
-//     device path, so no network share is contacted.
+//     device path, and no path on a drive the system reports as remote
+//     (platform.HostDrive and platform.CheckDrive, asked once per letter
+//     before anything on the drive is looked at), so no network share is
+//     contacted. A subst drive of a local folder passes (a documented
+//     limit).
 //
 // Nothing is opened or started: a binary is only looked up (stat).
 type binaryPresence struct {
@@ -32,11 +37,26 @@ type binaryPresence struct {
 	env []string
 }
 
+// driveInfo describes a Windows drive letter (platform.HostDrive).
+type driveInfo func(letter byte) (platform.DriveInfo, error)
+
+// newPresence is the presence of machine m. Drive types are asked of this
+// machine when it runs Windows; a Windows machine described on another OS
+// (a test) has no drives to ask, so only the path rules apply there.
 func newPresence(m platform.Machine, env []string, stat func(string) (fs.FileInfo, error)) *binaryPresence {
+	var drive driveInfo
+	if m.OS == "windows" && runtime.GOOS == "windows" {
+		drive = platform.HostDrive
+	}
+	return newPresenceWith(m, env, stat, drive)
+}
+
+func newPresenceWith(m platform.Machine, env []string, stat func(string) (fs.FileInfo, error), drive driveInfo) *binaryPresence {
 	allow := func(string) bool { return true }
 	switch {
 	case m.OS == "windows":
-		allow = cleanDrivePath
+		local := localDrives(drive)
+		allow = func(p string) bool { return cleanDrivePath(p) && local(p[0]) }
 	case m.WSL:
 		allow = func(p string) bool { return !wslMount(p) }
 	}
@@ -51,6 +71,27 @@ func newPresence(m platform.Machine, env []string, stat func(string) (fs.FileInf
 }
 
 var errNotLooked = errors.New("envmgr does not look at this path")
+
+// localDrives returns a check, cached per letter, that a drive may be looked
+// at (platform.CheckDrive). A nil drive accepts every letter.
+func localDrives(drive driveInfo) func(letter byte) bool {
+	if drive == nil {
+		return func(byte) bool { return true }
+	}
+	seen := map[byte]bool{}
+	return func(letter byte) bool {
+		if c := letter; c >= 'a' && c <= 'z' {
+			letter = c - 'a' + 'A'
+		}
+		if ok, done := seen[letter]; done {
+			return ok
+		}
+		info, err := drive(letter)
+		ok := platform.CheckDrive(letter, info, err) == nil
+		seen[letter] = ok
+		return ok
+	}
+}
 
 // Find returns where the first of binaries was found.
 func (p *binaryPresence) Find(_ string, binaries []string) (string, bool) {
