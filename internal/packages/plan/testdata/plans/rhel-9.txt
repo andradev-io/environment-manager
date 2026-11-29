@@ -1,0 +1,24 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: linux/amd64, rhel 9.6 (like fedora)
+Managers: dnf      Not usable: brew (brew not found), nix (nix not found), flatpak (flatpak not found)
+
+  git      present  found at /usr/bin/git
+  ripgrep  install  dnf  sudo /usr/bin/dnf install -- ripgrep
+                         (the manager asks its own questions (--accept-repo-keys answers them))
+  bat      install  dnf  sudo /usr/bin/dnf install -- bat
+                         (the manager asks its own questions (--accept-repo-keys answers them))
+  neovim   install  dnf  sudo /usr/bin/dnf install -- neovim
+                         (the manager asks its own questions (--accept-repo-keys answers them))
+  gopass   blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
+  yazi     blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
+  lazygit  blocked  needs brew, which is not installed https://brew.sh
+  tmux     install  dnf  sudo /usr/bin/dnf install -- tmux
+                         (the manager asks its own questions (--accept-repo-keys answers them))
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  blocked  the file says via flatpak, but flatpak cannot be used here: flatpak not found https://flathub.org/setup
+  my-tool  blocked  apt cannot be used here: apt is used on Debian or Ubuntu based distributions only; this is "rhel"
+  other    manual   no source known for this machine
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+4 to run (4 need sudo), 1 present, 2 manual, 5 blocked, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

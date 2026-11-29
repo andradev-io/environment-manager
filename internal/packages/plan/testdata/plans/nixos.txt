@@ -1,0 +1,20 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: linux/amd64, nixos 25.05
+Managers: nix      Not usable: brew (brew not found), flatpak (flatpak not found)
+
+  git      present  found at /usr/bin/git
+  ripgrep  install  nix  /run/current-system/sw/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#ripgrep
+  bat      install  nix  /run/current-system/sw/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#bat
+  neovim   install  nix  /run/current-system/sw/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#neovim
+  gopass   install  nix  /run/current-system/sw/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#gopass
+  yazi     install  nix  /run/current-system/sw/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#yazi
+  lazygit  blocked  needs brew, which is not installed https://brew.sh
+  tmux     install  nix  /run/current-system/sw/bin/nix --extra-experimental-features "nix-command flakes" profile install nixpkgs#tmux
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  blocked  the file says via flatpak, but flatpak cannot be used here: flatpak not found https://flathub.org/setup
+  my-tool  blocked  apt cannot be used here: NixOS has no imperative native package manager; use nix
+  other    manual   no source known for this machine
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+6 to run, 1 present, 2 manual, 3 blocked, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

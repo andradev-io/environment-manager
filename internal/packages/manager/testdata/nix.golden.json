@@ -1,0 +1,95 @@
+{
+  "agreements": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  },
+  "ask": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  },
+  "default": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  },
+  "repo-keys": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  },
+  "unattended": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "/nix/var/nix/profiles/default/bin/nix",
+    "args": [
+      "--extra-experimental-features",
+      "nix-command flakes",
+      "profile",
+      "install",
+      "nixpkgs#ripgrep"
+    ]
+  }
+}

@@ -1,0 +1,24 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: windows/amd64
+Managers: winget      Not usable: scoop (scoop not found (C:\Users\ana\scoop\apps\scoop\current\bin\scoop.ps1)), choco (choco not found)
+
+  git      present  found at C:\Program Files\Git\cmd\git.exe
+  ripgrep  install  winget  C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe install --id BurntSushi.ripgrep.MSVC --exact --source winget --no-upgrade
+                            (Windows may ask for administrator permission)
+  bat      install  winget  C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe install --id sharkdp.bat --exact --source winget --no-upgrade
+                            (Windows may ask for administrator permission)
+  neovim   install  winget  C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe install --id Neovim.Neovim --exact --source winget --no-upgrade
+                            (Windows may ask for administrator permission)
+  gopass   install  winget  C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe install --id gopass.gopass --exact --source winget --no-upgrade
+                            (Windows may ask for administrator permission)
+  yazi     manual   no source known for this machine
+  lazygit  blocked  needs scoop, which is not installed https://scoop.sh
+  tmux     skipped  limited to linux or darwin in the file
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  blocked  the file says via flatpak, but flatpak cannot be used on windows; limit the item with os: if it is for another system
+  my-tool  manual   no source known for this machine
+  other    blocked  needs scoop, which is not installed https://scoop.sh
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+4 to run, 1 present, 3 manual, 3 blocked, 1 skipped, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

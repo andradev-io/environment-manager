@@ -1,0 +1,20 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: linux/amd64, debian 13
+Managers: apt      Not usable: brew (brew not found), nix (nix not found), flatpak (no flathub remote is configured (envmgr never adds one))
+
+  git      present  found at /usr/bin/git
+  ripgrep  install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- ripgrep
+  bat      install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- bat
+  neovim   install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- neovim
+  gopass   blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh; not run by envmgr: The Debian and Ubuntu package named gopass is another program; see the gopass setup docs. https://www.gopass.pw/docs/setup
+  yazi     blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
+  lazygit  blocked  needs brew, which is not installed https://brew.sh
+  tmux     install  apt                   sudo /usr/bin/apt-get install --no-remove -y -- tmux
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  blocked  the file says via flatpak, but flatpak cannot be used here: no flathub remote is configured (envmgr never adds one) https://flathub.org/setup
+  my-tool  install  apt (from your file)  sudo /usr/bin/apt-get install --no-remove -y -- my-tool-pkg
+  other    manual   no source known for this machine
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+5 to run (5 need sudo), 1 present, 2 manual, 4 blocked, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

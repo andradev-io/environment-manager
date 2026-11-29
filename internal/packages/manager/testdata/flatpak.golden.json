@@ -1,0 +1,97 @@
+{
+  "agreements": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "-y",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  },
+  "ask": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  },
+  "default": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "-y",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  },
+  "repo-keys": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "-y",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  },
+  "unattended": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "-y",
+      "--noninteractive",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "-y",
+      "--noninteractive",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "-y",
+      "--noninteractive",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "/usr/bin/flatpak",
+    "args": [
+      "install",
+      "--user",
+      "-y",
+      "--noninteractive",
+      "flathub",
+      "org.mozilla.firefox"
+    ]
+  }
+}

@@ -1,0 +1,21 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: linux/amd64, steamos 3.7.13 (like arch)
+Managers: flatpak (system, flathub)      Not usable: brew (brew not found), nix (nix not found)
+
+  git      present  found at /usr/bin/git
+  ripgrep  blocked  needs nix or brew; neither is installed; pacman cannot be used here: SteamOS has a read-only system image: pacman changes are lost on update https://nixos.org/download/, https://brew.sh
+  bat      blocked  needs nix or brew; neither is installed; pacman cannot be used here: SteamOS has a read-only system image: pacman changes are lost on update https://nixos.org/download/, https://brew.sh
+  neovim   blocked  needs nix or brew; neither is installed; pacman cannot be used here: SteamOS has a read-only system image: pacman changes are lost on update https://nixos.org/download/, https://brew.sh
+  gopass   blocked  needs nix or brew; neither is installed; pacman cannot be used here: SteamOS has a read-only system image: pacman changes are lost on update https://nixos.org/download/, https://brew.sh
+  yazi     blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
+  lazygit  blocked  needs brew, which is not installed; pacman cannot be used here: SteamOS has a read-only system image: pacman changes are lost on update https://brew.sh
+  tmux     blocked  needs nix or brew; neither is installed; pacman cannot be used here: SteamOS has a read-only system image: pacman changes are lost on update https://nixos.org/download/, https://brew.sh
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  install  flatpak  /usr/bin/flatpak install --system -y flathub org.mozilla.firefox
+                             (a system-wide install may ask for your password itself)
+  my-tool  blocked  apt cannot be used here: apt is used on Debian or Ubuntu based distributions only; this is "steamos"
+  other    manual   no source known for this machine
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+1 to run, 1 present, 2 manual, 8 blocked, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

@@ -1,0 +1,207 @@
+{
+  "planVersion": 1,
+  "id": "8675947fa83d64c73c83e204ffc3e73224a0e30644149aca8236caf9981b1f95",
+  "simulated": false,
+  "machine": {
+    "os": "windows",
+    "arch": "amd64",
+    "wsl": false,
+    "root": false,
+    "elevated": false
+  },
+  "managers": [
+    {
+      "manager": "winget",
+      "usable": true,
+      "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe"
+    },
+    {
+      "manager": "scoop",
+      "usable": false,
+      "why": "scoop not found (C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1)",
+      "howTo": "https://scoop.sh"
+    },
+    {
+      "manager": "choco",
+      "usable": false,
+      "why": "choco not found",
+      "howTo": "https://chocolatey.org/install"
+    }
+  ],
+  "thirdParty": false,
+  "localCatalog": false,
+  "needsReview": false,
+  "repoFile": true,
+  "file": {
+    "path": "/home/ana/dotfiles/.envmgr.packages.yaml",
+    "hash": "09bfcc6a14b83e2192b8673677725c84883ee9cd0c70e45c9ec09daa8f2b2847",
+    "origin": {
+      "kind": "dotfiles",
+      "ref": "",
+      "ownerId": 0
+    }
+  },
+  "catalog": {
+    "id": "plan-test",
+    "revision": 7
+  },
+  "entries": [
+    {
+      "name": "git",
+      "status": "present",
+      "reason": "found at C:\\Program Files\\Git\\cmd\\git.exe",
+      "foundAt": "C:\\Program Files\\Git\\cmd\\git.exe"
+    },
+    {
+      "name": "ripgrep",
+      "status": "install",
+      "manager": "winget",
+      "id": "BurntSushi.ripgrep.MSVC",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+          "args": [
+            "install",
+            "--id",
+            "BurntSushi.ripgrep.MSVC",
+            "--exact",
+            "--source",
+            "winget",
+            "--no-upgrade"
+          ],
+          "env": [],
+          "elevate": false,
+          "notes": [
+            "Windows may ask for administrator permission"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bat",
+      "status": "install",
+      "manager": "winget",
+      "id": "sharkdp.bat",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+          "args": [
+            "install",
+            "--id",
+            "sharkdp.bat",
+            "--exact",
+            "--source",
+            "winget",
+            "--no-upgrade"
+          ],
+          "env": [],
+          "elevate": false,
+          "notes": [
+            "Windows may ask for administrator permission"
+          ]
+        }
+      }
+    },
+    {
+      "name": "neovim",
+      "status": "install",
+      "manager": "winget",
+      "id": "Neovim.Neovim",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+          "args": [
+            "install",
+            "--id",
+            "Neovim.Neovim",
+            "--exact",
+            "--source",
+            "winget",
+            "--no-upgrade"
+          ],
+          "env": [],
+          "elevate": false,
+          "notes": [
+            "Windows may ask for administrator permission"
+          ]
+        }
+      }
+    },
+    {
+      "name": "gopass",
+      "status": "install",
+      "manager": "winget",
+      "id": "gopass.gopass",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+          "args": [
+            "install",
+            "--id",
+            "gopass.gopass",
+            "--exact",
+            "--source",
+            "winget",
+            "--no-upgrade"
+          ],
+          "env": [],
+          "elevate": false,
+          "notes": [
+            "Windows may ask for administrator permission"
+          ]
+        }
+      }
+    },
+    {
+      "name": "yazi",
+      "status": "manual",
+      "reason": "no source known for this machine"
+    },
+    {
+      "name": "lazygit",
+      "status": "blocked",
+      "reason": "needs scoop, which is not installed",
+      "howTo": "https://scoop.sh"
+    },
+    {
+      "name": "tmux",
+      "status": "skipped",
+      "reason": "limited to linux or darwin in the file"
+    },
+    {
+      "name": "ripgrp",
+      "status": "unknown",
+      "reason": "not in the catalog or your file; did you mean \"ripgrep\"?"
+    },
+    {
+      "name": "firefox",
+      "status": "blocked",
+      "manager": "flatpak",
+      "reason": "the file says via flatpak, but flatpak cannot be used on windows; limit the item with os: if it is for another system"
+    },
+    {
+      "name": "my-tool",
+      "status": "manual",
+      "reason": "no source known for this machine"
+    },
+    {
+      "name": "other",
+      "status": "blocked",
+      "reason": "needs scoop, which is not installed",
+      "howTo": "https://scoop.sh"
+    },
+    {
+      "name": "newtool",
+      "status": "manual",
+      "reason": "needs a newer envmgr: source \"release\" is not a manager this envmgr knows"
+    }
+  ]
+}

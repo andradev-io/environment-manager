@@ -1,0 +1,26 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: linux/amd64, manjaro (like arch)
+Managers: pacman, flatpak (user, flathub)      Not usable: brew (brew not found), nix (nix not found)
+
+  git      present  found at /usr/bin/git
+  ripgrep  install  pacman   sudo /usr/bin/pacman -S --needed -- ripgrep
+                             (the manager asks its own questions (--accept-repo-keys answers them))
+  bat      install  pacman   sudo /usr/bin/pacman -S --needed -- bat
+                             (the manager asks its own questions (--accept-repo-keys answers them))
+  neovim   install  pacman   sudo /usr/bin/pacman -S --needed -- neovim
+                             (the manager asks its own questions (--accept-repo-keys answers them))
+  gopass   install  pacman   sudo /usr/bin/pacman -S --needed -- gopass
+                             (the manager asks its own questions (--accept-repo-keys answers them))
+  yazi     blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
+  lazygit  install  pacman   sudo /usr/bin/pacman -S --needed -- lazygit
+                             (the manager asks its own questions (--accept-repo-keys answers them))
+  tmux     install  pacman   sudo /usr/bin/pacman -S --needed -- tmux
+                             (the manager asks its own questions (--accept-repo-keys answers them))
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  install  flatpak  /usr/bin/flatpak install --user -y flathub org.mozilla.firefox
+  my-tool  blocked  apt cannot be used here: apt is used on Debian or Ubuntu based distributions only; this is "manjaro"
+  other    manual   no source known for this machine
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+7 to run (6 need sudo), 1 present, 2 manual, 2 blocked, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.
