@@ -7,7 +7,7 @@ import (
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
-	"github.com/andradev-io/environment-manager/internal/resolve"
+	"github.com/andradev-io/environment-manager/internal/profileops"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
@@ -44,7 +44,11 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return err
 	}
 	src := profile.Source{Type: profile.SourceConfigServer, Server: server, App: app, Env: env}
-	p, err := c.setSource(store, name, src)
+	p, err := profileops.SetSource(store, name, src, profileops.SourceOptions{Force: c.force})
+	var exists *profileops.SourceExistsError
+	if errors.As(err, &exists) {
+		return fmt.Errorf("%v; pass --force to change its source", exists)
+	}
 	if err != nil {
 		return err
 	}
@@ -61,46 +65,12 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return nil
 	}
 	// Only the remote part is checked: secret references are not read here.
-	remote, err := resolve.ForStore(store, stderr).Remote(cmd.Context(), p)
+	n, err := profileops.VerifySource(cmd.Context(), store, p, stderr)
 	if err != nil {
 		return fmt.Errorf("profile saved, but fetching it failed: %w", err)
 	}
-	fmt.Fprintf(stderr, "envmgr: fetched %d variable(s) (cached for offline use)\n", mergedCount(remote, p.Vars))
+	fmt.Fprintf(stderr, "envmgr: fetched %d variable(s) (cached for offline use)\n", n)
 	return nil
-}
-
-// setSource points the profile (created when missing) at src as one
-// read-modify-write under the store lock, so literals and secret references
-// written meanwhile are kept. It returns the saved profile.
-func (c *commandDefinition) setSource(store *profile.Store, name string, src profile.Source) (profile.Profile, error) {
-	var saved profile.Profile
-	err := store.WithLock(func(l profile.Locked) error {
-		p, err := l.Get(name)
-		switch {
-		case errors.Is(err, profile.ErrNotFound):
-			p = profile.Profile{Name: name, Vars: map[string]string{}}
-		case err != nil:
-			return err
-		case p.Source != nil && !c.force:
-			return fmt.Errorf("profile %q already pulls from %s %s/%s; pass --force to change its source", name, p.Source.Server, p.Source.App, p.Source.Env)
-		}
-		p.Source = &src
-		saved = p
-		return l.Save(p)
-	})
-	return saved, err
-}
-
-// mergedCount is how many variables the remote ones and the local literals
-// make together (the count the fetch reported before secrets existed).
-func mergedCount(remote, local map[string]string) int {
-	n := len(local)
-	for k := range remote {
-		if _, overridden := local[k]; !overridden {
-			n++
-		}
-	}
-	return n
 }
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {

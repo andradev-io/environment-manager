@@ -12,11 +12,12 @@ import (
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
+	"github.com/andradev-io/environment-manager/internal/exitcode"
+	"github.com/andradev-io/environment-manager/internal/profileops"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/types"
 	"github.com/andradev-io/environment-manager/types/context"
-	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
-	"golang.org/x/term"
 )
 
 type commandDefinition struct {
@@ -50,17 +51,23 @@ func (c *commandDefinition) target(args []string) (server, app, env string, err 
 	return server, app, env, err
 }
 
-// readKey reads the API key: hidden prompt on a terminal, one line from stdin otherwise.
+// readKey reads the API key: hidden input on a terminal (prompt.SecretReader:
+// echo restored on every way out, Ctrl-C included; refused where echo cannot
+// be turned off, such as mintty and Git Bash), one line from stdin otherwise.
 func readKey(cmd *cobra.Command) (string, error) {
 	in := cmd.InOrStdin()
-	if f, ok := in.(*os.File); ok && isatty.IsTerminal(f.Fd()) {
-		fmt.Fprint(cmd.ErrOrStderr(), "API key (input hidden): ")
-		b, err := term.ReadPassword(int(f.Fd()))
-		fmt.Fprintln(cmd.ErrOrStderr())
-		if err != nil {
+	if f, ok := in.(*os.File); ok && prompt.IsTerminal(f) {
+		sr := prompt.NewSecretReader(prompt.NewReader(f), cmd.ErrOrStderr())
+		key, err := sr.ReadSecret(cmd.Context(), "API key")
+		switch {
+		case errors.Is(err, prompt.ErrCannotHide):
+			return "", fmt.Errorf("cannot read the API key here: %w; or set $%s instead", err, configsrc.EnvAPIKey)
+		case errors.Is(err, prompt.ErrInterrupted):
+			return "", exitcode.New(exitcode.Interrupted, errors.New("interrupted; nothing was saved"))
+		case err != nil:
 			return "", err
 		}
-		return strings.TrimSpace(string(b)), nil
+		return strings.TrimSpace(key), nil
 	}
 	line, err := bufio.NewReader(io.LimitReader(in, 4096)).ReadString('\n')
 	if err != nil && !errors.Is(err, io.EOF) {
@@ -79,11 +86,8 @@ func (c *commandDefinition) login(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	if key == "" {
-		return errors.New("empty API key")
-	}
-	if err := configsrc.SaveKey(server, app, env, key); err != nil {
-		return fmt.Errorf("cannot write to the OS credential store: %w (set $%s instead)", err, configsrc.EnvAPIKey)
+	if err := profileops.SaveAPIKey(server, app, env, key); err != nil {
+		return err
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: API key for %s saved in the OS credential store\n", describe(server, app, env))
 	return nil

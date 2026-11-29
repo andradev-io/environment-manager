@@ -4,7 +4,6 @@ package ref
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -13,7 +12,7 @@ import (
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
-	"github.com/andradev-io/environment-manager/internal/secrets"
+	"github.com/andradev-io/environment-manager/internal/profileops"
 	"github.com/andradev-io/environment-manager/internal/shell"
 	envcontext "github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -29,22 +28,10 @@ type commandDefinition struct {
 	acceptParentValues bool
 }
 
-// previous is what the variable was before the reference was saved: the
-// literals and references of the same name in any case.
-type previous struct {
-	literals []string
-	refs     []namedRef
-}
-
-type namedRef struct {
-	name string
-	ref  profile.SecretRef
-}
-
 func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 	name, key, path := args[0], args[1], args[2]
-	if err := checkNames(name, key); err != nil {
+	if err := profileops.CheckNames(name, key); err != nil {
 		return err
 	}
 	if cmd.Flags().Changed("field") && c.field == "" {
@@ -59,9 +46,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return err
 	}
 	stderr := cmd.ErrOrStderr()
-	res, err := saveReference(store, name, key, ref, c.acceptParentValues)
-	if res.remote != nil {
-		reportRemoteValues(stderr, *res.remote)
+	res, err := profileops.SaveReference(store, name, key, ref, profileops.ReferenceOptions{AcceptParentValues: c.acceptParentValues})
+	if res.Remote != nil {
+		reportRemoteValues(stderr, *res.Remote)
 	}
 	if errors.Is(err, profile.ErrRemoteWritten) {
 		return refuseRemote(stderr, name, err)
@@ -69,69 +56,16 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return err
 	}
-	reportReplaced(stderr, name, key, res.was)
+	reportReplaced(stderr, name, key, res.Was)
 	fmt.Fprintf(stderr, "envmgr: %s in profile %q now reads %s at activation (the value is never stored)\n", key, name, describe(ref))
-	if res.remote != nil {
+	if res.Remote != nil {
 		fmt.Fprintf(stderr, "envmgr: accepted the values above; profile %q is now treated as a local profile (a parent can no longer read or change it: it has a secret reference)\n", name)
 	}
-	warnIfNotListed(cmd.Context(), stderr, ref.Path)
+	profileops.WarnIfNotListed(cmd.Context(), stderr, ref.Path)
 	if os.Getenv(shell.EnvProfile) == name {
 		fmt.Fprintf(stderr, "envmgr: profile %q is active; run \"envmgr use %s\" again to apply\n", name, name)
 	}
 	return nil
-}
-
-func checkNames(name, key string) error {
-	if !profile.ValidName(name) {
-		return fmt.Errorf("invalid profile name %q (letters, digits, '_', '.', '-'; must start with a letter or digit)", name)
-	}
-	if !profile.ValidVar(key) {
-		return fmt.Errorf("invalid variable name %q (letters, digits and '_'; must not start with a digit)", key)
-	}
-	if shell.Reserved(key) {
-		return fmt.Errorf("variable %q uses the reserved ENVMGR_ prefix", key)
-	}
-	return nil
-}
-
-// saved is what saveReference saw under the lock: what key was before, and
-// the profile as it was when it is marked as written from another machine.
-type saved struct {
-	was    previous
-	remote *profile.Profile
-}
-
-// saveReference stores ref for key (creating the profile when missing). The
-// check of the RemoteWritten mark, what key was before and the write all
-// happen under one store lock. A marked profile is refused
-// (profile.ErrRemoteWritten, nothing saved) unless accept is set.
-func saveReference(store *profile.Store, name, key string, ref profile.SecretRef, accept bool) (saved, error) {
-	var res saved
-	err := store.WithLock(func(l profile.Locked) error {
-		p, err := l.Get(name)
-		if err != nil && !errors.Is(err, profile.ErrNotFound) {
-			return err
-		}
-		res.was = previousOf(p, key)
-		if p.RemoteWritten {
-			cp := p
-			res.remote = &cp
-		}
-		if accept {
-			return l.SetSecretAccepted(name, key, ref)
-		}
-		return l.SetSecret(name, key, ref)
-	})
-	return res, err
-}
-
-func previousOf(p profile.Profile, key string) previous {
-	literals, refs := p.SameVariable(key)
-	was := previous{literals: literals}
-	for _, k := range refs {
-		was.refs = append(was.refs, namedRef{name: k, ref: p.Secrets[k]})
-	}
-	return was
 }
 
 // reportRemoteValues lists what in p was chosen on another machine:
@@ -170,11 +104,11 @@ func refuseRemote(w io.Writer, name string, err error) error {
 	return fmt.Errorf("nothing was saved: %w", err)
 }
 
-func reportReplaced(w io.Writer, name, key string, was previous) {
-	for _, k := range was.literals {
+func reportReplaced(w io.Writer, name, key string, was profileops.Previous) {
+	for _, k := range was.Literals {
 		reportReplacedLiteral(w, name, key, k)
 	}
-	for _, r := range was.refs {
+	for _, r := range was.Refs {
 		reportReplacedRef(w, name, key, r)
 	}
 }
@@ -187,37 +121,12 @@ func reportReplacedLiteral(w io.Writer, name, key, old string) {
 	fmt.Fprintf(w, "envmgr: removed the literal %s from profile %q; the reference %s replaces it (names differing only by case are one variable)\n", old, name, key)
 }
 
-func reportReplacedRef(w io.Writer, name, key string, old namedRef) {
-	if old.name == key {
-		fmt.Fprintf(w, "envmgr: %s in profile %q pointed to %s; replaced that reference\n", key, name, describe(old.ref))
+func reportReplacedRef(w io.Writer, name, key string, old profile.ReplacedRef) {
+	if old.Name == key {
+		fmt.Fprintf(w, "envmgr: %s in profile %q pointed to %s; replaced that reference\n", key, name, describe(old.Ref))
 		return
 	}
-	fmt.Fprintf(w, "envmgr: removed the reference %s (to %s) from profile %q; the reference %s replaces it (names differing only by case are one variable)\n", old.name, describe(old.ref), name, key)
-}
-
-// warnIfNotListed checks the path against `gopass ls --flat` (never
-// decrypting, never prompting, from the environment without the active
-// profile). The reference is already saved either way: the store may be
-// synced later.
-func warnIfNotListed(ctx context.Context, w io.Writer, path string) {
-	opts := secrets.Options{Mode: secrets.NeverPrompt, Env: shell.CleanEnviron(os.Environ())}
-	missing, err := secrets.NewGopass().Missing(ctx, []string{path}, opts)
-	switch {
-	case errors.Is(err, secrets.ErrNotInstalled):
-		fmt.Fprintf(w, "envmgr: gopass was not found in PATH, so %q could not be checked; saved anyway\n", path)
-	case err != nil:
-		fmt.Fprintf(w, "envmgr: could not check %q in gopass (%v); saved anyway\n", path, err)
-	case len(missing) > 0:
-		fmt.Fprintf(w, "envmgr: warning: gopass has no secret at %q (see `gopass ls`)%s; saved anyway, in case the store is synced later\n", path, slashHint(path))
-	}
-}
-
-// slashHint points out a Windows-style separator: gopass paths use "/".
-func slashHint(path string) string {
-	if !strings.Contains(path, `\`) {
-		return ""
-	}
-	return `; gopass paths use "/" between folders, not "\"`
+	fmt.Fprintf(w, "envmgr: removed the reference %s (to %s) from profile %q; the reference %s replaces it (names differing only by case are one variable)\n", old.Name, describe(old.Ref), name, key)
 }
 
 // describe names a reference for this command's messages with the path (and
