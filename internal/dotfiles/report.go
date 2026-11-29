@@ -60,13 +60,14 @@ func detailNote(d string) string {
 }
 
 // Printable escapes control and format characters (escape sequences,
-// carriage returns, bidirectional overrides...) and invalid UTF-8 in text
-// that came from a manifest, a file name or an error, so that it cannot
-// rewrite what the terminal shows. Other text is returned unchanged.
+// carriage returns, the line and paragraph separators U+2028 and U+2029,
+// bidirectional overrides...) and invalid UTF-8 in text that came from a
+// manifest, a file name or an error, so that it cannot rewrite what the
+// terminal shows. Other text is returned unchanged.
 func Printable(s string) string {
 	clean := true
 	for _, r := range s {
-		if r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if r == utf8.RuneError || unprintableRune(r) {
 			clean = false
 			break
 		}
@@ -82,7 +83,7 @@ func Printable(s string) string {
 			fmt.Fprintf(&b, `\x%02x`, s[i])
 		case r < 0x100 && unicode.IsControl(r):
 			fmt.Fprintf(&b, `\x%02x`, r)
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+		case unprintableRune(r):
 			fmt.Fprintf(&b, `\u%04x`, r)
 		default:
 			b.WriteRune(r)
@@ -90,4 +91,10 @@ func Printable(s string) string {
 		i += size
 	}
 	return b.String()
+}
+
+// unprintableRune: control (Cc), format (Cf), line separator (Zl) and
+// paragraph separator (Zp) characters.
+func unprintableRune(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }

@@ -43,14 +43,15 @@ func IsCygwinTerminal(f *os.File) bool {
 }
 
 // Printable escapes control and format characters (escape sequences, carriage
-// returns, newlines, bidirectional overrides...) and invalid UTF-8 in text
-// that came from a file, a tool or a step, so that it cannot rewrite what the
-// terminal shows. Other text is returned unchanged. It matches
-// dotfiles.Printable, which this package does not import.
+// returns, newlines, the line and paragraph separators U+2028 and U+2029,
+// bidirectional overrides...) and invalid UTF-8 in text that came from a
+// file, a tool or a step, so that it cannot rewrite what the terminal shows.
+// Other text is returned unchanged. It matches dotfiles.Printable, which this
+// package does not import.
 func Printable(s string) string {
 	clean := true
 	for _, r := range s {
-		if r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if r == utf8.RuneError || escaped(r) {
 			clean = false
 			break
 		}
@@ -66,7 +67,7 @@ func Printable(s string) string {
 			fmt.Fprintf(&b, `\x%02x`, s[i])
 		case r < 0x100 && unicode.IsControl(r):
 			fmt.Fprintf(&b, `\x%02x`, r)
-		case unicode.IsControl(r) || unicode.Is(unicode.Cf, r):
+		case escaped(r):
 			fmt.Fprintf(&b, `\u%04x`, r)
 		default:
 			b.WriteRune(r)
@@ -74,6 +75,12 @@ func Printable(s string) string {
 		i += size
 	}
 	return b.String()
+}
+
+// escaped: control (Cc), format (Cf), line separator (Zl) and paragraph
+// separator (Zp) characters.
+func escaped(r rune) bool {
+	return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // hasUnprintable reports whether s holds anything Printable would escape.

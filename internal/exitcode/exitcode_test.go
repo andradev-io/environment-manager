@@ -75,6 +75,25 @@ func TestOutOfRangeCodeIsFailed(t *testing.T) {
 	}
 }
 
+func TestTypedNilErrorIsFailedAndPrinted(t *testing.T) {
+	var nilErr *Error
+	for _, err := range []error{nilErr, fmt.Errorf("wrapped: %w", nilErr)} {
+		var b bytes.Buffer
+		if got := Report(&b, err); got != Failed {
+			t.Fatalf("Report(%v) = %d, want %d", err, got, Failed)
+		}
+		if b.Len() == 0 {
+			t.Fatal("a typed-nil exit error printed nothing")
+		}
+		if got := Code(err); got != Failed {
+			t.Fatalf("Code = %d", got)
+		}
+	}
+	if nilErr.Error() == "" || nilErr.Unwrap() != nil {
+		t.Fatalf("nil receiver: %q %v", nilErr.Error(), nilErr.Unwrap())
+	}
+}
+
 func TestErrorText(t *testing.T) {
 	if New(3, nil).Error() != "exit code 3" {
 		t.Fatal(New(3, nil).Error())

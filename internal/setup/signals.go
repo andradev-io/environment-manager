@@ -70,6 +70,9 @@ func (s *signals) handle() {
 	held := s.heldLocked()
 	s.mu.Unlock()
 	switch {
+	case n == 1 && held != "":
+		s.cancel()
+		fmt.Fprintf(s.out, "\nInterrupted: starting nothing more. Waiting for %s to finish; it must not be interrupted, so Ctrl-C again does not stop it. envmgr stops after it.\n", held)
 	case n == 1:
 		s.cancel()
 		fmt.Fprintln(s.out, "\nInterrupted: starting nothing more; what is running now finishes first. Press Ctrl-C again to stop at once.")
