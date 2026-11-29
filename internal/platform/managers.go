@@ -1,13 +1,16 @@
 package platform
 
 import (
+	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
+	"path"
 	"sort"
 	"strconv"
 	"strings"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/andradev-io/environment-manager/internal/execpath"
 	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
@@ -31,19 +34,149 @@ type ManagerInfo struct {
 // of the machine described (Windows paths for a Windows Machine), so a test can
 // describe any OS from any OS.
 type Probe interface {
-	Stat(path string) (fs.FileInfo, error) // follows symbolic links
-	ReadDir(path string) ([]fs.DirEntry, error)
-	ReadFile(path string) ([]byte, error) // only the first 64 KiB are used
+	Stat(path string) (fs.FileInfo, error)      // follows symbolic links
+	ReadDir(path string) ([]fs.DirEntry, error) // only the first maxDirEntries are used
+	ReadFile(path string) ([]byte, error)       // regular files only; the first 64 KiB are used
 }
 
-// OSProbe is the Probe of this machine's file system.
+// maxDirEntries caps a directory listing (scoop buckets).
+const maxDirEntries = 256
+
+// OSProbe is the Probe of this machine's file system. ReadFile and ReadDir
+// never block on a FIFO or device: the file is opened without blocking and
+// its type is checked on the opened file, so ReadFile reads regular files only
+// and ReadDir lists directories only (at most maxDirEntries entries, sorted by
+// name).
 func OSProbe() Probe { return osProbe{} }
 
 type osProbe struct{}
 
-func (osProbe) Stat(p string) (fs.FileInfo, error)      { return os.Stat(p) }
-func (osProbe) ReadDir(p string) ([]fs.DirEntry, error) { return os.ReadDir(p) }
-func (osProbe) ReadFile(p string) ([]byte, error)       { return readLimited(p) }
+func (osProbe) Stat(p string) (fs.FileInfo, error) { return os.Stat(p) }
+
+func (osProbe) ReadDir(p string) ([]fs.DirEntry, error) {
+	f, fi, err := openProbed(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if !fi.IsDir() {
+		return nil, &fs.PathError{Op: "readdir", Path: p, Err: errNotDir}
+	}
+	entries, err := f.ReadDir(maxDirEntries)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Name() < entries[j].Name() })
+	return entries, nil
+}
+
+func (osProbe) ReadFile(p string) ([]byte, error) {
+	f, fi, err := openProbed(p)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if !fi.Mode().IsRegular() {
+		return nil, &fs.PathError{Op: "read", Path: p, Err: errNotRegular}
+	}
+	return io.ReadAll(io.LimitReader(f, maxReadSize))
+}
+
+var (
+	errNotDir     = errors.New("not a directory")
+	errNotRegular = errors.New("not a regular file")
+	errRefused    = errors.New("envmgr does not look at this path")
+)
+
+// guardedProbe passes only the paths allow accepts to the real probe; the
+// others fail without being touched (no stat of a network share or a device,
+// nothing under a WSL drive mount).
+type guardedProbe struct {
+	inner Probe
+	allow func(path string) bool
+}
+
+func (g guardedProbe) refuse(op, p string) error {
+	return &fs.PathError{Op: op, Path: p, Err: errRefused}
+}
+
+func (g guardedProbe) Stat(p string) (fs.FileInfo, error) {
+	if !g.allow(p) {
+		return nil, g.refuse("stat", p)
+	}
+	return g.inner.Stat(p)
+}
+
+func (g guardedProbe) ReadDir(p string) ([]fs.DirEntry, error) {
+	if !g.allow(p) {
+		return nil, g.refuse("readdir", p)
+	}
+	entries, err := g.inner.ReadDir(p)
+	if len(entries) > maxDirEntries {
+		entries = entries[:maxDirEntries]
+	}
+	return entries, err
+}
+
+func (g guardedProbe) ReadFile(p string) ([]byte, error) {
+	if !g.allow(p) {
+		return nil, g.refuse("read", p)
+	}
+	return g.inner.ReadFile(p)
+}
+
+// cleanText: valid UTF-8 with no control, format, line separator,
+// private-use or noncharacter code point (pkgid.CheckText's rule), and no
+// replacement character.
+func cleanText(s string) bool {
+	return !strings.ContainsRune(s, utf8.RuneError) && pkgid.CheckText(s, len(s)) == nil
+}
+
+// cleanDrivePath reports a plain absolute Windows path on a drive letter,
+// X:\dir\file (a trailing \ is allowed for a folder): no UNC (\\server\share)
+// or device (\\?\, \\.\) form, no forward slash, no quote or wildcard, no
+// stream (":" after the drive), no empty, "." or ".." element, no reserved
+// device name (CON, NUL, COM1...) and only clean text. Every path it accepts
+// is one internal/packages/manager's checkWindowsPath accepts, given the file
+// name the driver expects.
+func cleanDrivePath(p string) bool {
+	if len(p) < 3 || !isLetter(p[0]) || p[1] != ':' || p[2] != '\\' {
+		return false
+	}
+	if strings.ContainsAny(p, `"/*?<>|`) || strings.Contains(p[2:], ":") || !cleanText(p) {
+		return false
+	}
+	rest := strings.TrimSuffix(p[3:], `\`)
+	if rest == "" {
+		return true
+	}
+	for _, elem := range strings.Split(rest, `\`) {
+		if elem == "" || elem == "." || elem == ".." || reservedDeviceName(elem) {
+			return false
+		}
+	}
+	return true
+}
+
+// reservedDeviceName: CON, PRN, AUX, NUL, COM0-9, LPT0-9, CONIN$, CONOUT$,
+// with any extension and trailing dots or spaces (Windows ignores them).
+func reservedDeviceName(elem string) bool {
+	base := strings.ToLower(strings.TrimRight(elem, ". "))
+	if i := strings.IndexByte(base, '.'); i >= 0 {
+		base = strings.TrimRight(base[:i], " ")
+	}
+	switch base {
+	case "con", "prn", "aux", "nul", "conin$", "conout$":
+		return true
+	}
+	return len(base) == 4 && (strings.HasPrefix(base, "com") || strings.HasPrefix(base, "lpt")) && base[3] >= '0' && base[3] <= '9'
+}
+
+// wslMount reports a path under a WSL drive mount (/mnt/<letter>), judged on
+// the cleaned path, so //mnt/c, /mnt/./c and /mnt/x/../c count too.
+func wslMount(p string) bool {
+	return isWindowsMount(path.Clean(p))
+}
 
 // Official installation pages, shown when a missing manager could be
 // installed by the person (envmgr never installs a manager).
@@ -74,13 +207,32 @@ const (
 // distribution's own manager (apt, dnf, pacman) counts only when the distro
 // family matches and its fixed path exists (it runs as root, so PATH is never
 // searched for it). The others are looked for at their known locations
-// first, then on PATH (absolute entries only; in WSL the Windows drive mounts
-// are skipped).
+// first, then on PATH (absolute entries only).
+//
+// Paths are judged before they are touched. In WSL nothing under a Windows
+// drive mount (/mnt/<letter>, after cleaning the path) is looked at, whether
+// it comes from PATH or from a variable such as HOME; a custom
+// automount.root in /etc/wsl.conf is not handled. On Windows only plain
+// drive-letter paths (cleanDrivePath) are looked at: a UNC or device path is
+// never opened, so no network share is contacted. choco runs elevated, so it
+// counts only at C:\ProgramData\chocolatey\bin\choco.exe, never from a
+// variable or PATH.
 func DetectManagers(m Machine, env []string, fsys Probe) []ManagerInfo {
-	d := &detector{m: m, env: shell.CleanEnviron(env), probe: fsys,
-		sys: execpath.System{GOOS: m.OS, Stat: fsys.Stat}}
-	if m.WSL {
-		d.sys.SkipDir = isWindowsMount
+	allow := func(string) bool { return true }
+	switch {
+	case m.OS == "windows":
+		allow = cleanDrivePath
+	case m.WSL:
+		allow = func(p string) bool { return !wslMount(p) }
+	}
+	probe := guardedProbe{inner: fsys, allow: allow}
+	d := &detector{m: m, env: shell.CleanEnviron(env), probe: probe,
+		sys: execpath.System{GOOS: m.OS, Stat: probe.Stat}}
+	switch {
+	case m.OS == "windows":
+		d.sys.SkipDir = func(dir string) bool { return !cleanDrivePath(dir) }
+	case m.WSL:
+		d.sys.SkipDir = wslMount
 	}
 	switch m.OS {
 	case "linux":
@@ -156,10 +308,12 @@ func (d *detector) under(base, rel string) string {
 	return d.sys.Join(base, rel)
 }
 
-// shown returns s for a message, quoted with Go escapes when it holds
-// control or format characters (s may come from an environment variable).
+// shown returns s for a message, quoted with Go escapes unless it is clean
+// text (cleanText: no control, format, line or paragraph separator,
+// private-use or noncharacter code point, valid UTF-8). s may come from an
+// environment variable.
 func shown(s string) string {
-	if strings.IndexFunc(s, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) >= 0 {
+	if !cleanText(s) {
 		return strconv.Quote(s)
 	}
 	return s
@@ -364,33 +518,69 @@ func hasFlathub(config []byte) bool {
 
 // Windows
 
+// notDrivePath explains a Windows folder variable that envmgr does not use.
+func notDrivePath(name, value string) string {
+	return fmt.Sprintf(`%s is %s, not a plain drive-letter path (X:\...): envmgr does not look there`, name, shown(value))
+}
+
+// winget: the app execution alias at its fixed path, else winget.exe on PATH
+// (only .exe: the driver runs winget.exe and nothing else).
+// The LOCALAPPDATA value itself is judged (a join could clean "..").
 func (d *detector) winget() ManagerInfo {
-	if p, ok := d.sys.WingetAlias(d.env); ok {
+	local := d.absEnv("LOCALAPPDATA")
+	badLocal := local != "" && !cleanDrivePath(local)
+	if !badLocal {
+		if p, ok := d.sys.WingetAlias(d.env); ok {
+			return usable(pkgid.Winget, p)
+		}
+	}
+	exeOnly := append(append([]string(nil), d.env...), "PATHEXT=.EXE")
+	if p, ok := d.sys.Find(exeOnly, "winget"); ok {
 		return usable(pkgid.Winget, p)
 	}
-	if p, ok := d.sys.Find(d.env, "winget"); ok {
-		return usable(pkgid.Winget, p)
+	if badLocal {
+		return notUsable(pkgid.Winget, "winget not found; "+notDrivePath("LOCALAPPDATA", local), "")
 	}
 	return notUsable(pkgid.Winget, "winget not found", howToWinget)
 }
 
+// chocoPath is the one place envmgr runs choco from. choco needs an elevated
+// terminal, and a user can set ChocolateyInstall, ProgramData and PATH (a user
+// variable overrides the machine one), so none of them is used: like the
+// Linux root managers, choco counts only at this literal path.
+const chocoPath = `C:\ProgramData\chocolatey\bin\choco.exe`
+
 func (d *detector) choco() ManagerInfo {
-	p := d.find("choco",
+	if d.sys.IsExecutable(chocoPath) {
+		return usable(pkgid.Choco, chocoPath)
+	}
+	// Found elsewhere: say why it is not used instead of offering an install.
+	elsewhere := d.find("choco",
 		d.under(d.absEnv("ChocolateyInstall"), `bin\choco.exe`),
 		d.under(d.absEnv("ProgramData"), `chocolatey\bin\choco.exe`))
-	if p != "" {
-		return usable(pkgid.Choco, p)
+	if elsewhere != "" {
+		return notUsable(pkgid.Choco, fmt.Sprintf(
+			"choco was found at %s, but envmgr runs choco elevated and only from %s", shown(elsewhere), chocoPath), "")
 	}
 	return notUsable(pkgid.Choco, "choco not found", howToChoco)
 }
 
 // scoop is found only at its own script, <root>\apps\scoop\current\bin\scoop.ps1
 // (root: SCOOP, else %USERPROFILE%\scoop): PATH holds only its .cmd and .ps1
-// shims, and envmgr never starts a .cmd.
+// shims, and envmgr never starts a .cmd. A root that is not a plain
+// drive-letter path is not used (and not touched).
 func (d *detector) scoop() ManagerInfo {
-	root := d.absEnv("SCOOP")
-	if root == "" {
-		root = d.under(d.absEnv("USERPROFILE"), "scoop")
+	var root string
+	if v := d.absEnv("SCOOP"); v != "" {
+		if !cleanDrivePath(v) {
+			return notUsable(pkgid.Scoop, notDrivePath("SCOOP", v), "")
+		}
+		root = v
+	} else if v := d.absEnv("USERPROFILE"); v != "" {
+		if !cleanDrivePath(v) {
+			return notUsable(pkgid.Scoop, notDrivePath("USERPROFILE", v), "")
+		}
+		root = d.sys.Join(v, "scoop")
 	}
 	if root == "" {
 		return notUsable(pkgid.Scoop, "scoop not found (neither SCOOP nor USERPROFILE is set)", howToScoop)

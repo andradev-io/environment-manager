@@ -1,5 +1,5 @@
 {
-  "description": "Windows arm64 with winget, scoop (SCOOP set: its root wins over USERPROFILE) and choco (ChocolateyInstall wins over ProgramData)",
+  "description": "Windows arm64 with winget, scoop (SCOOP set: its root wins over USERPROFILE) and choco (only its fixed path counts: ChocolateyInstall is ignored)",
   "goos": "windows", "goarch": "arm64",
   "env": {
     "Path": "C:\\WINDOWS\\system32;D:\\scoop\\shims;C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps;D:\\choco\\bin",

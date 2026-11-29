@@ -30,7 +30,7 @@
     },
     {
       "Manager": "choco",
-      "Path": "D:\\choco\\bin\\choco.exe",
+      "Path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
       "Usable": true,
       "Why": "",
       "HowTo": "",

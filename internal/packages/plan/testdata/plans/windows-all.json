@@ -26,7 +26,7 @@
     {
       "manager": "choco",
       "usable": true,
-      "path": "D:\\choco\\bin\\choco.exe"
+      "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe"
     }
   ],
   "thirdParty": false,
