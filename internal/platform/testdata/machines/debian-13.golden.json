@@ -1,0 +1,66 @@
+{
+  "OS": "linux",
+  "Arch": "amd64",
+  "Distro": {
+    "ID": "debian",
+    "IDLike": null,
+    "VersionID": "13"
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "apt",
+      "Path": "/usr/bin/apt-get",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "dnf",
+      "Path": "",
+      "Usable": false,
+      "Why": "dnf is used on Fedora, RHEL or CentOS based distributions only; this is \"debian\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "pacman",
+      "Path": "",
+      "Usable": false,
+      "Why": "pacman is used on Arch based distributions only; this is \"debian\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew",
+      "Path": "",
+      "Usable": false,
+      "Why": "brew not found",
+      "HowTo": "https://brew.sh",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "",
+      "Usable": false,
+      "Why": "nix not found",
+      "HowTo": "https://nixos.org/download/",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "flatpak",
+      "Path": "",
+      "Usable": false,
+      "Why": "no flathub remote is configured (envmgr never adds one)",
+      "HowTo": "https://flathub.org/setup",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

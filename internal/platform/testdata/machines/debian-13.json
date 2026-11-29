@@ -1,0 +1,7 @@
+{
+  "description": "Debian 13: apt; flatpak installed but no flathub remote",
+  "goos": "linux", "goarch": "amd64", "osRelease": "debian-13",
+  "env": {"HOME": "/home/ana", "PATH": "/usr/local/bin:/usr/bin:/bin"},
+  "exec": ["/usr/bin/apt-get", "/usr/bin/flatpak"],
+  "files": {"/var/lib/flatpak/repo/config": "[core]\nrepo_version=1\nmode=bare-user-only\n"}
+}

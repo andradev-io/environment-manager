@@ -9,6 +9,8 @@ import (
 	"runtime"
 	"strings"
 	"unicode"
+
+	"github.com/andradev-io/environment-manager/internal/execpath"
 )
 
 // ErrCloneURL: SetupCommand refused the clone URL. The error never repeats the
@@ -37,7 +39,7 @@ func SetupCommand(ctx context.Context, cloneURL string, opts Options) (*exec.Cmd
 		args = []string{"clone", cloneURL}
 	}
 	env := setupEnv(opts.Env)
-	exe, found := findExecutable(env, "gopass")
+	exe, found := execpath.Find(env, "gopass")
 	if !found {
 		return nil, newError(ErrNotInstalled, "", "install gopass "+minimumVersion.String()+" or newer and put it on PATH")
 	}
@@ -99,6 +101,6 @@ func isLocalPath(url string) bool {
 // environment.
 func setupEnv(base []string) []string {
 	return withoutVars(base, func(name string) bool {
-		return hasPrefixName(name, "GOPASS_DEBUG") || containsName(gopassDebugVars, name)
+		return hasPrefixName(name, "GOPASS_DEBUG") || execpath.ContainsName(gopassDebugVars, name)
 	})
 }

@@ -9,13 +9,15 @@ import (
 	"strings"
 
 	"golang.org/x/term"
+
+	"github.com/andradev-io/environment-manager/internal/execpath"
 )
 
 // withTerminalName sets GPG_TTY to the name of the terminal on stdin when the
 // user has not set it. age's pinentry-curses needs it, and gopass sets it only
 // for GPG.
 func withTerminalName(env []string, stdin *os.File) []string {
-	if current, _ := lookupEnv(env, "GPG_TTY"); current != "" {
+	if current, _ := execpath.LookupEnv(env, "GPG_TTY"); current != "" {
 		return env
 	}
 	name, ok := terminalName(stdin)

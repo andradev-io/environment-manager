@@ -1,0 +1,66 @@
+{
+  "OS": "linux",
+  "Arch": "amd64",
+  "Distro": {
+    "ID": "linux",
+    "IDLike": null,
+    "VersionID": ""
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "apt",
+      "Path": "",
+      "Usable": false,
+      "Why": "the distribution is unknown (no os-release), so apt is not used",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "dnf",
+      "Path": "",
+      "Usable": false,
+      "Why": "the distribution is unknown (no os-release), so dnf is not used",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "pacman",
+      "Path": "",
+      "Usable": false,
+      "Why": "the distribution is unknown (no os-release), so pacman is not used",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew",
+      "Path": "",
+      "Usable": false,
+      "Why": "brew not found",
+      "HowTo": "https://brew.sh",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "/nix/var/nix/profiles/default/bin/nix",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "flatpak",
+      "Path": "",
+      "Usable": false,
+      "Why": "flatpak not found",
+      "HowTo": "https://flathub.org/setup",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

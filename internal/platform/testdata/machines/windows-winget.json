@@ -1,0 +1,14 @@
+{
+  "description": "Windows with winget alone (its app execution alias); the python Store stub never counts",
+  "goos": "windows", "goarch": "amd64",
+  "env": {
+    "Path": "C:\\WINDOWS\\system32;C:\\WINDOWS;C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps",
+    "PATHEXT": ".COM;.EXE;.BAT;.CMD;.VBS;.VBE;.JS;.JSE;.WSF;.WSH;.MSC;.CPL",
+    "LOCALAPPDATA": "C:\\Users\\ana\\AppData\\Local", "USERPROFILE": "C:\\Users\\ana",
+    "ProgramData": "C:\\ProgramData", "SystemRoot": "C:\\WINDOWS"
+  },
+  "irregular": [
+    "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe"
+  ]
+}

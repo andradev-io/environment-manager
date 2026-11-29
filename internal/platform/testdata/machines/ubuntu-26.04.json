@@ -1,0 +1,10 @@
+{
+  "description": "Ubuntu 26.04: apt, user flathub (before the system one), Linuxbrew; a pacman game and a stray /usr/bin/pacman are never used",
+  "goos": "linux", "goarch": "amd64", "osRelease": "ubuntu-26.04",
+  "env": {"HOME": "/home/ana", "PATH": "/usr/local/bin:/usr/bin:/bin:/usr/games:/home/linuxbrew/.linuxbrew/bin"},
+  "exec": ["/usr/bin/apt-get", "/usr/bin/flatpak", "/usr/games/pacman", "/usr/bin/pacman", "/home/linuxbrew/.linuxbrew/bin/brew"],
+  "files": {
+    "/home/ana/.local/share/flatpak/repo/config": "[core]\nrepo_version=1\n\n[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\ngpg-verify=true\n",
+    "/var/lib/flatpak/repo/config": "[core]\nrepo_version=1\n\n[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\n"
+  }
+}

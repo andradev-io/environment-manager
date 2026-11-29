@@ -1,0 +1,7 @@
+{
+  "description": "Linux Mint 22 (ID_LIKE ubuntu debian): apt, system flathub",
+  "goos": "linux", "goarch": "amd64", "osRelease": "mint-22",
+  "env": {"HOME": "/home/ana", "PATH": "/usr/local/bin:/usr/bin:/bin"},
+  "exec": ["/usr/bin/apt-get", "/usr/bin/flatpak"],
+  "files": {"/var/lib/flatpak/repo/config": "[core]\nrepo_version=1\n\n[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\n"}
+}

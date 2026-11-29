@@ -1,0 +1,78 @@
+{
+  "OS": "linux",
+  "Arch": "amd64",
+  "Distro": {
+    "ID": "opensuse-tumbleweed",
+    "IDLike": [
+      "opensuse",
+      "suse"
+    ],
+    "VersionID": "20251120"
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "apt",
+      "Path": "",
+      "Usable": false,
+      "Why": "apt is used on Debian or Ubuntu based distributions only; this is \"opensuse-tumbleweed\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "dnf",
+      "Path": "",
+      "Usable": false,
+      "Why": "dnf is used on Fedora, RHEL or CentOS based distributions only; this is \"opensuse-tumbleweed\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "pacman",
+      "Path": "",
+      "Usable": false,
+      "Why": "pacman is used on Arch based distributions only; this is \"opensuse-tumbleweed\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew",
+      "Path": "",
+      "Usable": false,
+      "Why": "brew not found",
+      "HowTo": "https://brew.sh",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "",
+      "Usable": false,
+      "Why": "nix not found",
+      "HowTo": "https://nixos.org/download/",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "flatpak",
+      "Path": "/usr/bin/flatpak",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": "system"
+    },
+    {
+      "Manager": "zypper",
+      "Path": "",
+      "Usable": false,
+      "Why": "zypper was found at /usr/bin/zypper, but envmgr cannot use zypper yet",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

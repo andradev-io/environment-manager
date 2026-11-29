@@ -1,0 +1,68 @@
+{
+  "OS": "linux",
+  "Arch": "amd64",
+  "Distro": {
+    "ID": "rhel",
+    "IDLike": [
+      "fedora"
+    ],
+    "VersionID": "9.6"
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "apt",
+      "Path": "",
+      "Usable": false,
+      "Why": "apt is used on Debian or Ubuntu based distributions only; this is \"rhel\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "dnf",
+      "Path": "/usr/bin/dnf",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "pacman",
+      "Path": "",
+      "Usable": false,
+      "Why": "pacman is used on Arch based distributions only; this is \"rhel\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew",
+      "Path": "",
+      "Usable": false,
+      "Why": "brew not found",
+      "HowTo": "https://brew.sh",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "",
+      "Usable": false,
+      "Why": "nix not found",
+      "HowTo": "https://nixos.org/download/",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "flatpak",
+      "Path": "",
+      "Usable": false,
+      "Why": "flatpak not found",
+      "HowTo": "https://flathub.org/setup",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "description": "A Linux binary inside Termux on Android: not supported",
+  "goos": "linux", "goarch": "arm64",
+  "env": {"HOME": "/data/data/com.termux/files/home", "PATH": "/data/data/com.termux/files/usr/bin"},
+  "exec": ["/data/data/com.termux/files/usr/bin/apt-get"],
+  "dirs": ["/data/data/com.termux/files/usr"]
+}

@@ -1,0 +1,6 @@
+{
+  "description": "RHEL 9 (ID_LIKE fedora): dnf only",
+  "goos": "linux", "goarch": "amd64", "osRelease": "rhel-9",
+  "env": {"HOME": "/root", "PATH": "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin"},
+  "exec": ["/usr/bin/dnf"]
+}

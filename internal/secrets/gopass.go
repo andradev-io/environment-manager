@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/execpath"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
@@ -137,7 +138,7 @@ func (g *Gopass) openBatch(ctx context.Context, opts Options) (*batch, StoreInfo
 		return nil, StoreInfo{}, newError(ErrStartFailed, "no random source: "+err.Error(), "")
 	}
 	env := childEnv(opts.Env, opts.Mode, opts.Stdin, sentinel)
-	exe, found := findExecutable(env, "gopass")
+	exe, found := execpath.Find(env, "gopass")
 	if !found {
 		return nil, StoreInfo{}, newError(ErrNotInstalled, "", "install gopass "+minimumVersion.String()+" or newer and put it on PATH")
 	}

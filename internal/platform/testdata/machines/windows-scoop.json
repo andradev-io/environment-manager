@@ -1,0 +1,20 @@
+{
+  "description": "Windows with scoop alone: buckets main and extras; a file and an invalid name in buckets are left out; the .cmd shim on PATH is never used",
+  "goos": "windows", "goarch": "amd64",
+  "env": {
+    "Path": "C:\\Users\\ana\\scoop\\shims;C:\\WINDOWS\\system32;C:\\WINDOWS",
+    "LOCALAPPDATA": "C:\\Users\\ana\\AppData\\Local", "USERPROFILE": "C:\\Users\\ana",
+    "ProgramData": "C:\\ProgramData", "SystemRoot": "C:\\WINDOWS"
+  },
+  "files": {
+    "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1": "# scoop",
+    "C:\\Users\\ana\\scoop\\shims\\scoop.cmd": "@echo off",
+    "C:\\Users\\ana\\scoop\\shims\\scoop.ps1": "# shim",
+    "C:\\Users\\ana\\scoop\\buckets\\notes.txt": "x"
+  },
+  "dirs": [
+    "C:\\Users\\ana\\scoop\\buckets\\main",
+    "C:\\Users\\ana\\scoop\\buckets\\extras",
+    "C:\\Users\\ana\\scoop\\buckets\\bad name"
+  ]
+}
