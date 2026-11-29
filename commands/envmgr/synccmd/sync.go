@@ -3,9 +3,12 @@
 package synccmd
 
 import (
+	stdcontext "context"
 	"errors"
 	"fmt"
 	"io"
+	"strings"
+	"time"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
@@ -31,7 +34,8 @@ var stdinMode = resolve.TerminalMode
 // machine-wide selection (only when something must change) and a one-line
 // message on stderr when it changes something. With follow, the session's pin
 // is ignored and cleared, and secrets may be prompted for when stdin is a
-// terminal; sync (the prompt hook) never prompts. On error stdout stays empty.
+// terminal; sync (the prompt hook) never prompts and is bounded by the hook
+// budget (see runHook). On error stdout stays empty.
 func Run(cmd *cobra.Command, shellName string, follow bool) error {
 	cmd.SilenceUsage = true
 	kind, err := shell.Resolve(shellName)
@@ -42,18 +46,22 @@ func Run(cmd *cobra.Command, shellName string, follow bool) error {
 	if err != nil {
 		return err
 	}
+	if !follow {
+		return runHook(cmd, kind, s)
+	}
 	s.Warn = cmd.ErrOrStderr()
 	s.Resolver = resolve.ForStore(s.Profiles, s.Warn)
-	if follow {
-		s.Resolver.Prompting(stdinMode, cmd.InOrStdin(), cmd.ErrOrStderr())
-	}
+	s.Resolver.Prompting(stdinMode, cmd.InOrStdin(), cmd.ErrOrStderr())
 	res, err := s.Sync(kind, shell.OSLookup, follow)
-	if err != nil && !follow {
-		return notApplied(kind, res.Decision, err)
-	}
 	if err != nil {
 		return resolve.WithTerminalHint(err, followCommand(kind))
 	}
+	return report(cmd, s, res, follow)
+}
+
+// report writes the code of a successful sync on stdout and its messages on
+// stderr. Only the goroutine that runs the command may call it.
+func report(cmd *cobra.Command, s *selected.Selector, res selected.Result, follow bool) error {
 	if _, err := io.WriteString(cmd.OutOrStdout(), res.Code); err != nil {
 		return err
 	}
@@ -81,26 +89,64 @@ func Run(cmd *cobra.Command, shellName string, follow bool) error {
 	return nil
 }
 
-// notApplied explains a selected profile whose secrets could not be read
-// without prompting: this shell keeps what it had (the hook does not retry
-// until the selection changes). Only follow is suggested: use would pin the
-// shell. When a prompt cannot help (missing field, ...), the reference must
-// be fixed first.
-func notApplied(k shell.Kind, d selected.Decision, err error) error {
-	var secretsErr *resolve.SecretsError
-	if d.Action != selected.Activate || !errors.As(err, &secretsErr) {
+// notApplied explains a selected profile that the hook could not activate:
+// its secrets could not be read without prompting, the hook budget ran out,
+// it was interrupted, or resolving is switched off. This shell keeps what it
+// had (the hook does not retry until the selection changes). Only follow is
+// suggested: use would pin the shell. When a prompt cannot help (missing
+// field, ...), the reference must be fixed first. Other errors are returned
+// unchanged.
+func notApplied(k shell.Kind, d selected.Decision, err error, budget time.Duration) error {
+	if d.Action != selected.Activate {
 		return err
 	}
-	still := "this shell has no envmgr profile active"
+	reason, next, ok := explain(d.Profile, err, budget)
+	if !ok {
+		return err
+	}
+	return notAppliedError(k, d.Profile, reason, next)
+}
+
+func notAppliedError(k shell.Kind, name, reason, next string) error {
+	subject := fmt.Sprintf("profile %q", name)
+	if name == "" {
+		subject = "the selected profile"
+	}
+	return fmt.Errorf("envmgr: %s NOT applied (%s); %s. %s%s", subject, reason, stillHas(), next, followCommand(k))
+}
+
+// stillHas says what the calling shell keeps.
+func stillHas() string {
 	if cur := shell.ReadState(shell.OSLookup).Profile; cur != "" {
-		still = fmt.Sprintf("this shell still has %q", cur)
+		return fmt.Sprintf("this shell still has %q", cur)
 	}
-	next := "Run: "
-	if !secrets.PromptMayHelp(secretsErr.Err) {
-		next = "Fix it, then run: "
+	return "this shell has no envmgr profile active"
+}
+
+// explain turns a failed activation into the reason shown in parentheses and
+// the retry prefix; ok is false for errors notApplied leaves alone.
+func explain(name string, err error, budget time.Duration) (reason, next string, ok bool) {
+	var secretsErr *resolve.SecretsError
+	isSecrets := errors.As(err, &secretsErr)
+	switch {
+	case errors.Is(err, selected.ErrResolveOff):
+		return "the hook reads no secrets and no config server: " + EnvHookResolve + "=off", "Run: ", true
+	case errors.Is(err, stdcontext.Canceled):
+		return "interrupted", "Run: ", true
+	case errors.Is(err, stdcontext.DeadlineExceeded) || errors.Is(err, secrets.ErrBatchBudget):
+		detail := strings.TrimPrefix(err.Error(), fmt.Sprintf("profile %q: ", name))
+		if isSecrets {
+			detail = secretsErr.Err.Error()
+		}
+		return fmt.Sprintf("gave up after %s: %s", budget, detail), "Run: ", true
+	case isSecrets:
+		next = "Run: "
+		if !secrets.PromptMayHelp(secretsErr.Err) {
+			next = "Fix it, then run: "
+		}
+		return secretsErr.Err.Error(), next, true
 	}
-	return fmt.Errorf("envmgr: profile %q NOT applied (%v); %s. %s%s",
-		d.Profile, secretsErr.Err, still, next, followCommand(k))
+	return "", "", false
 }
 
 func followCommand(k shell.Kind) string {
@@ -126,6 +172,15 @@ wait for a passphrase). When they cannot be read, nothing is printed on
 stdout, the shell keeps the profile it had, and stderr says which command
 reads them interactively (envmgr follow). cmd never activates a profile with
 secret references (see "envmgr use --help").
+
+It never holds up a prompt for long: reading secrets, the config server and
+its API key together get a budget (5s by default), and when it runs out, or
+on Ctrl-C, sync gives up the same way (nothing on stdout, exit code 1, the
+shell keeps what it had). A read still running after 1s prints one line on
+stderr. Settings (environment):
+  ENVMGR_HOOK_TIMEOUT   the budget, a duration such as 3s (1s to 15s)
+  ENVMGR_HOOK_RESOLVE   off: never read secrets or config servers here; a
+                        profile that needs them is reported as not applied
 
 Only the environment scope of the selection is followed. When the selection
 also asks for the profile's hosts (envmgr select --hosts) and they are not

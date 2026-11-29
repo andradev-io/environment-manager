@@ -98,6 +98,21 @@ func (s *Selector) resolver() *resolve.Resolver {
 // references is refused in cmd before anything is read. On error the code is
 // empty and Result.Decision still says what was attempted.
 func (s *Selector) Sync(k shell.Kind, lookup shell.LookupFunc, follow bool) (Result, error) {
+	return s.SyncContext(context.Background(), k, lookup, follow)
+}
+
+// ErrResolveOff: the selected profile needs resolving (secret references or
+// a config-server source) and Selector.NoResolve is set. Nothing was read.
+var ErrResolveOff = errors.New("reading secrets and config servers is switched off here")
+
+// NeedsResolve reports whether activating p reads secrets or a config server.
+func NeedsResolve(p profile.Profile) bool { return p.Source != nil || p.HasSecrets() }
+
+// SyncContext is Sync bounded by ctx: resolving the profile (key lookup,
+// config fetch, secrets) gives up when ctx ends. Before resolving, OnResolve
+// is called; with NoResolve, a profile that needs resolving fails with
+// ErrResolveOff instead (after the cmd refusal, before anything is read).
+func (s *Selector) SyncContext(ctx context.Context, k shell.Kind, lookup shell.LookupFunc, follow bool) (Result, error) {
 	sel, err := s.Get()
 	if err != nil {
 		return Result{}, err
@@ -128,8 +143,16 @@ func (s *Selector) Sync(k shell.Kind, lookup shell.LookupFunc, follow bool) (Res
 		if err = shell.RefuseCmdSecrets(k, p); err != nil {
 			return Result{Decision: d}, err
 		}
-		if p, err = s.resolver().Resolve(context.Background(), p); err != nil {
-			return Result{Decision: d}, err
+		if NeedsResolve(p) {
+			if s.NoResolve {
+				return Result{Decision: d}, fmt.Errorf("profile %q: %w", p.Name, ErrResolveOff)
+			}
+			if s.OnResolve != nil {
+				s.OnResolve(p)
+			}
+			if p, err = s.resolver().Resolve(ctx, p); err != nil {
+				return Result{Decision: d}, err
+			}
 		}
 		ops, err = shell.FollowUseOps(lookup, p)
 		if err != nil {

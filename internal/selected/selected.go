@@ -77,6 +77,14 @@ type Selector struct {
 	// Resolver resolves the profile to activate; nil means
 	// resolve.ForStore(Profiles, Warn), which never prompts for a secret.
 	Resolver *resolve.Resolver
+	// OnResolve, when set, is called by SyncContext just before it resolves
+	// the profile to activate (it has secret references or a config-server
+	// source), on the goroutine that runs SyncContext. It must not block.
+	OnResolve func(profile.Profile)
+	// NoResolve makes SyncContext fail with ErrResolveOff instead of
+	// resolving a profile that needs it (ENVMGR_HOOK_RESOLVE=off): no secret
+	// provider, config server or key store is touched.
+	NoResolve bool
 	// now is the clock (tests).
 	now func() time.Time
 }
