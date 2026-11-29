@@ -1,0 +1,335 @@
+package dotfiles
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+)
+
+// ErrNoRepository is returned (wrapped) when no repository is given and none
+// is registered.
+var ErrNoRepository = errors.New("no dotfiles repository registered")
+
+// Service is what `envmgr dotfiles` and the setup wizard call: which
+// repository, its plan, clone, register, link and unlink. Link and Unlink hold
+// the dotfiles lock (Store.Lock) while they write and save the record before
+// and after each entry; every write goes through the Guard.
+type Service struct {
+	Store Store  // the state in ENVMGR_HOME
+	Home  string // what ~, $HOME and $USERPROFILE mean in destinations (--home); "" = the user's home
+	// RealHome is the user's real home, protected as well when Home names
+	// another folder; "" = os.UserHomeDir().
+	RealHome string
+	Env      func(string) string // other variables in destinations; nil = os.Getenv
+	Now      func() time.Time    // backup names; nil = time.Now
+}
+
+// HomeDir is what ~ means: Home made absolute, else the user's home.
+func (s Service) HomeDir() (string, error) {
+	if s.Home != "" {
+		return filepath.Abs(s.Home)
+	}
+	return os.UserHomeDir()
+}
+
+// realHome is the user's real home, absolute; "" when unknown (then only
+// HomeDir is protected).
+func (s Service) realHome() string {
+	h := s.RealHome
+	if h == "" {
+		h, _ = os.UserHomeDir()
+	}
+	if h == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(h); err == nil {
+		return abs
+	}
+	return h
+}
+
+// RepoDir returns the repository to work on: dir made absolute when given,
+// else the registered one (an error wrapping ErrNoRepository when none is).
+func (s Service) RepoDir(dir string) (string, error) {
+	if dir != "" {
+		return filepath.Abs(dir)
+	}
+	cfg, ok, err := s.Store.LoadConfig()
+	if err != nil {
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("%w: run `envmgr dotfiles clone <source>` or `envmgr dotfiles register <dir>` (or pass --dir)", ErrNoRepository)
+	}
+	return cfg.Dir, nil
+}
+
+// Guard protects home and the user's real home, the repository (when known),
+// ENVMGR_HOME and the tools folders.
+func (s Service) Guard(repo, home string) Guard {
+	return NewGuard(repo, home, s.realHome(), s.Store.Dir, runtime.GOOS, s.Env)
+}
+
+// Plan is a repository's manifest resolved against this machine.
+type Plan struct {
+	Repo    string
+	Home    string
+	Guard   Guard
+	Items   []Item
+	Applied Applied // the record the plan was made against
+}
+
+// Plan loads the manifest of the repository (dir, else the registered one)
+// and resolves every entry. It writes nothing.
+func (s Service) Plan(dir string) (Plan, error) {
+	repo, err := s.RepoDir(dir)
+	if err != nil {
+		return Plan{}, err
+	}
+	home, err := s.HomeDir()
+	if err != nil {
+		return Plan{}, err
+	}
+	p := Plan{Repo: repo, Home: home, Guard: s.Guard(repo, home)}
+	m, err := LoadManifest(repo)
+	if err != nil {
+		return p, err
+	}
+	if p.Applied, err = s.Store.LoadApplied(); err != nil {
+		return p, err
+	}
+	p.Items, err = BuildPlan(m, runtime.GOOS, p.Guard, s.Env, p.Applied)
+	return p, err
+}
+
+// InsideHome reports whether the real destination of it (its parents
+// resolved) lies inside the resolved home of the guard, not at it. An entry
+// that could not be located is not inside. The setup wizard's --yes --link
+// links only such entries.
+func (g Guard) InsideHome(it Item) bool {
+	if !it.located || g.Home == "" {
+		return false
+	}
+	home, err := resolve(g.Home)
+	if err != nil {
+		return false
+	}
+	return within(it.loc, home) && !within(home, it.loc)
+}
+
+// InPlace reports whether an entry needs nothing: linked, copied, or for
+// another OS.
+func (it Item) InPlace() bool {
+	return it.State == StateOK || it.State == StateCopied || it.State == StateSkipped
+}
+
+// DefaultCloneDest is where Clone puts the repository when no folder is
+// given: ~/dotfiles.
+func (s Service) DefaultCloneDest() (string, error) {
+	home, err := s.HomeDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(home, "dotfiles"), nil
+}
+
+// Clone runs git clone of source into dest ("" = DefaultCloneDest; it must be
+// missing or empty) and registers it. git writes its output to out. The
+// configuration is saved under the dotfiles lock; when it is held, the clone
+// stays and is not registered (the error wraps ErrLocked).
+func (s Service) Clone(ctx context.Context, source, dest string, out io.Writer, opt GitOptions) (Config, error) {
+	var err error
+	if dest == "" {
+		dest, err = s.DefaultCloneDest()
+	} else {
+		dest, err = filepath.Abs(dest)
+	}
+	if err != nil {
+		return Config{}, err
+	}
+	if err := Clone(ctx, source, dest, out, opt); err != nil {
+		return Config{}, err
+	}
+	cfg := Config{Dir: dest, Source: source}
+	return cfg, s.saveConfig(cfg)
+}
+
+// Register makes dir the registered repository after its manifest loads.
+func (s Service) Register(dir string) (Config, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return Config{}, err
+	}
+	if _, err := LoadManifest(abs); err != nil {
+		return Config{}, err
+	}
+	cfg := Config{Dir: abs}
+	return cfg, s.saveConfig(cfg)
+}
+
+func (s Service) saveConfig(c Config) error {
+	unlock, err := s.Store.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.Store.SaveConfig(c)
+}
+
+// Pull runs git pull --ff-only in the repository (dir, else the registered
+// one) and returns which one it was. It does not link.
+func (s Service) Pull(ctx context.Context, dir string, out io.Writer, opt GitOptions) (string, error) {
+	repo, err := s.RepoDir(dir)
+	if err != nil {
+		return "", err
+	}
+	return repo, Pull(ctx, repo, out, opt)
+}
+
+// LinkOptions change what Link does.
+type LinkOptions struct {
+	Dir    string // the repository; "" = the registered one
+	DryRun bool   // plan and report only; no lock, no write
+	Copy   bool   // copy instead of symlink
+	// Only, when set, picks the entries to act on; the others get no action
+	// (they stay in Result.Plan.Items). It sees each entry as planned.
+	Only func(Item) bool
+}
+
+// LinkResult is the plan Link made and what it did.
+type LinkResult struct {
+	Plan    Plan
+	Actions []Action
+}
+
+// Failed counts the actions that failed.
+func (r LinkResult) Failed() int { return failedCount(r.Actions) }
+
+// Link plans the repository and links (or copies) every selected entry,
+// backing up whatever is in the way. Unless DryRun it holds the dotfiles lock
+// from before the plan (so the plan sees the current record) until the record
+// is saved. Entries fail independently (see Actions); the error is for what
+// stops the whole run: no repository, an invalid or refused manifest, the
+// lock, saving the record, or ctx (a cancelled ctx starts no further entry,
+// the result holds what was done, and the error wraps ctx.Err()).
+func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return LinkResult{}, err
+	}
+	if !opt.DryRun {
+		unlock, err := s.Store.Lock()
+		if err != nil {
+			return LinkResult{}, err
+		}
+		defer unlock()
+	}
+	p, err := s.Plan(opt.Dir)
+	res := LinkResult{Plan: p}
+	if err != nil {
+		return res, err
+	}
+	items := p.Items
+	if opt.Only != nil {
+		items = nil
+		for _, it := range p.Items {
+			if opt.Only(it) {
+				items = append(items, it)
+			}
+		}
+	}
+	applied := p.Applied
+	o := Options{DryRun: opt.DryRun, Copy: opt.Copy, Now: s.Now, Guard: p.Guard, ctx: ctx}
+	if !opt.DryRun {
+		o.Save = s.Store.SaveApplied
+	}
+	res.Actions = Apply(items, &applied, o)
+	res.Plan.Applied = applied
+	if !opt.DryRun {
+		if err := s.Store.SaveApplied(applied); err != nil {
+			return res, err
+		}
+	}
+	if err := ctx.Err(); err != nil && len(res.Actions) < len(items) {
+		return res, fmt.Errorf("stopped after %d of %d entries: %w", len(res.Actions), len(items), err)
+	}
+	return res, nil
+}
+
+// UnlinkOptions change what Unlink does.
+type UnlinkOptions struct {
+	Dir       string // the repository, protected too; "" = the registered one (none is fine)
+	DryRun    bool   // report only; no lock, no write
+	NoRestore bool   // do not put the backups back
+	Force     bool   // also remove copies
+}
+
+// UnlinkResult is what Unlink did; Recorded is how many destinations the
+// record held (0: nothing to unlink).
+type UnlinkResult struct {
+	Recorded int
+	Actions  []Action
+}
+
+// Failed counts the actions that failed.
+func (r UnlinkResult) Failed() int { return failedCount(r.Actions) }
+
+// Unlink removes what envmgr created and still matches the record and puts
+// the backups back, under the dotfiles lock (unless DryRun). It works with no
+// repository registered. The error is for what stops the whole run (the lock,
+// reading or saving the record, ctx: see Link).
+func (s Service) Unlink(ctx context.Context, opt UnlinkOptions) (UnlinkResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return UnlinkResult{}, err
+	}
+	if !opt.DryRun {
+		unlock, err := s.Store.Lock()
+		if err != nil {
+			return UnlinkResult{}, err
+		}
+		defer unlock()
+	}
+	applied, err := s.Store.LoadApplied()
+	if err != nil {
+		return UnlinkResult{}, err
+	}
+	res := UnlinkResult{Recorded: len(applied.Links)}
+	if res.Recorded == 0 {
+		return res, nil
+	}
+	home, err := s.HomeDir()
+	if err != nil {
+		return res, err
+	}
+	repo, _ := s.RepoDir(opt.Dir) // unlink also works with no repository registered
+	res.Actions = Unlink(&applied, !opt.NoRestore, opt.Force, Options{DryRun: opt.DryRun, Guard: s.Guard(repo, home), ctx: ctx})
+	if !opt.DryRun {
+		if err := s.Store.SaveApplied(applied); err != nil {
+			return res, err
+		}
+	}
+	if err := ctx.Err(); err != nil && len(res.Actions) < res.Recorded {
+		return res, fmt.Errorf("stopped after %d of %d entries: %w", len(res.Actions), res.Recorded, err)
+	}
+	return res, nil
+}
+
+func failedCount(acts []Action) int {
+	n := 0
+	for _, a := range acts {
+		if a.Err != nil {
+			n++
+		}
+	}
+	return n
+}
