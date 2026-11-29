@@ -13,6 +13,10 @@ import (
 // needs an elevated terminal (NeedsRoot); envmgr never elevates it itself.
 type choco struct{}
 
+// chocoPath is the one program a choco command may start (the same path
+// manager detection accepts).
+const chocoPath = `C:\ProgramData\chocolatey\bin\choco.exe`
+
 func (choco) Name() pkgid.Manager { return pkgid.Choco }
 func (choco) NeedsRoot() bool     { return true }
 
@@ -26,7 +30,9 @@ func (d choco) Install(info platform.ManagerInfo, s catalog.Source, mode Mode) (
 	if err := checkCommon(d, info, s, mode); err != nil {
 		return Command{}, err
 	}
-	if err := checkWindowsPath(pkgid.Choco, info.Path, "choco.exe"); err != nil {
+	// choco runs elevated, so like the Unix root managers it runs from its
+	// fixed path only, whatever detection (or a caller's input) reported.
+	if err := checkFixedPath(pkgid.Choco, info.Path, chocoPath); err != nil {
 		return Command{}, err
 	}
 	args := []string{"install", s.ID, "--no-progress"}

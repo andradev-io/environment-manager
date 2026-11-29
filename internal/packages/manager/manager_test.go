@@ -246,6 +246,7 @@ func TestRootManagersRefuseOtherPaths(t *testing.T) {
 		pkgid.Apt:    "/usr/local/bin/apt-get",
 		pkgid.Dnf:    "/home/ana/bin/dnf",
 		pkgid.Pacman: "/usr/games/pacman",
+		pkgid.Choco:  `C:\Users\ana\bin\choco.exe`,
 	} {
 		info := infos[m]
 		info.Path = p

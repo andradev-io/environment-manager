@@ -44,7 +44,7 @@ A catalog index is untrusted input. Whatever `ParseIndex` returns has passed `pk
 
 - Every check is run again in the driver (id, deny list, bucket, the bucket must be added, no `requires` token), whatever the reader checked. Input errors match `ErrUnsafe` (the planner refuses the whole plan); "cannot be built here" matches `ErrUnavailable` (the entry is blocked).
 - An id is exactly one argument; the id patterns make a leading `-` impossible, and `--` comes before it where the manager supports it. brew ids refuse `/` (no tap); nix ids get `nixpkgs#` from envmgr.
-- apt, dnf and pacman use their fixed path only, whatever detection reported, and get no extra environment.
+- apt, dnf, pacman and choco use their fixed path only, whatever detection or the caller reported; apt, dnf and pacman get no extra environment.
 - Windows: the program is always an `.exe`, never `cmd.exe` or a batch file. scoop runs as `%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe -NoProfile [-NonInteractive] -File <scoop.ps1> install <bucket>/<id>`; the execution policy is never overridden.
 - Flag modes (`manager.Mode`; `Unattended` with `Ask` is refused):
 
@@ -73,7 +73,13 @@ A catalog index is untrusted input. Whatever `ParseIndex` returns has passed `pk
 
 ## To settle before phase 5 runs anything
 
-- choco's folder permissions are not checked: a non-admin may be able to create `C:\ProgramData\chocolatey` when choco is absent, and the fixed path would then lead to their program.
+- choco's folder permissions are not checked. On the one machine looked at, `Users` may create folders in `C:\ProgramData`, so when choco is absent a standard user can create the fixed path and detection reports their program as usable.
+- The WSL drive-mount skip is judged on the path text only: a symbolic link that points into `/mnt/<letter>` is followed, and `/proc/self/root/mnt/<letter>` or `/proc/1/root/...` is not recognised.
+- On Windows a mapped or `subst` drive letter passes as a plain drive path, so a network share behind it can be contacted (from reading the code; not tested).
+- Windows paths with forward slashes, doubled backslashes or `.` elements (in `PATH`, `SCOOP`, `USERPROFILE`, `LOCALAPPDATA`) are refused, and for a `PATH` entry the message only says the manager was not found.
+- On Linux an invisible character in `HOME` or `PATH` can give a manager path the drivers refuse, which makes `plan.Build` refuse the whole plan.
+- Some invisible characters (for example U+00A0, U+3000, U+034F) are still shown unquoted in detection messages; the superscript device names (`COM¹`, `LPT¹`) are not treated as reserved.
+- The real probe opens a file before checking its type, so a device with side effects on open would be opened (from reading the code).
 - winget and scoop are not marked as elevated, but they would also run elevated if envmgr itself runs in an elevated terminal.
 - apt may treat an id containing `.` or `+` as a pattern when no package has that exact name (not verified by running apt).
 - apt ids ending in `+`, such as `g++`, are refused (`+` is an apt-get action suffix).
