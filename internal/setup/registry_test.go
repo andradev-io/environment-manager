@@ -163,6 +163,9 @@ func TestTerminalAskerSecretAndErrors(t *testing.T) {
 	}
 	if _, err := a.Choose(context.Background(), Question{Text: "pick"}, []Choice{{"1", "a"}}); !errors.Is(err, ErrSkip) {
 		t.Fatalf("three invalid answers: %v", err)
+	} else if strings.Contains(err.Error(), "skipped") {
+		// the runner prints "skipped: " before the reason
+		t.Errorf("the reason repeats the word: %q", err.Error())
 	}
 	if _, err := a.Choose(context.Background(), Question{Text: "pick"}, []Choice{{"1", "a"}}); !errors.Is(err, ErrQuit) {
 		t.Fatalf("q: %v", err)

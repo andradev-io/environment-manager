@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 )
 
@@ -153,7 +152,7 @@ func (s Service) Clone(ctx context.Context, source, dest string, out io.Writer, 
 	if err != nil {
 		return Config{}, err
 	}
-	if remoteHelper.MatchString(source) || remoteHelper.MatchString(strings.TrimSpace(source)) {
+	if IsRemoteHelper(source) {
 		return Config{}, ErrRemoteHelper
 	}
 	if err := s.CheckRepoDir(dest); err != nil {
@@ -189,6 +188,22 @@ func (s Service) CheckRepoDir(dir string) error {
 		}
 	}
 	g := NewGuard("", home, s.realHome(), em, runtime.GOOS, s.Env)
+	if filepath.Dir(abs) == abs {
+		return fmt.Errorf("refused: the repository folder %s is a filesystem root; choose a folder inside your home", Printable(abs))
+	}
+	if err := checkNameText(abs); err != nil {
+		return fmt.Errorf("refused: the repository folder %s: %w", Printable(abs), err)
+	}
+	// a link in it that leads to the network is not followed (a folder named
+	// on a share, \\host\share\dots, is the user's choice and is allowed;
+	// device and NT spellings are not)
+	roots := []string{home, g.RealHome}
+	if isUNCName(abs) {
+		roots = append(roots, abs)
+	}
+	if err := CheckLinks(abs, AllowInside(roots...)); err != nil {
+		return fmt.Errorf("refused: the repository folder %s: %w", Printable(abs), err)
+	}
 	if err := checkName(abs); err != nil {
 		return fmt.Errorf("refused: the repository folder %s: %w", Printable(abs), err)
 	}

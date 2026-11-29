@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/setup"
 )
 
@@ -182,7 +183,10 @@ func (s *system) executionPolicy(ctx context.Context, environ []string) (string,
 // change the policy answer (PSExecutionPolicyPreference), choose modules
 // (PSModulePath, set to the system's modules only; PSModuleAnalysisCachePath)
 // or load code into the .NET runtime (profilers: COR_*, CORECLR_*; runtime
-// settings and startup hooks: COMPLUS_*, DOTNET_*).
+// settings and startup hooks: COMPLUS_*, DOTNET_*; an AppDomain manager
+// assembly loaded into every AppDomain: APPDOMAIN_MANAGER_ASM and _TYPE, any
+// APPDOMAIN* name; DEVPATH, a folder the .NET Framework searches for
+// assemblies first when the machine is in developer mode).
 func policyEnviron(environ []string, modules string) []string {
 	env := make([]string, 0, len(environ)+1)
 	for _, kv := range environ {
@@ -198,10 +202,10 @@ func policyEnviron(environ []string, modules string) []string {
 func unsafeForPowerShell(name string) bool {
 	u := strings.ToUpper(name)
 	switch u {
-	case "PSMODULEPATH", "PSEXECUTIONPOLICYPREFERENCE", "PSMODULEANALYSISCACHEPATH":
+	case "PSMODULEPATH", "PSEXECUTIONPOLICYPREFERENCE", "PSMODULEANALYSISCACHEPATH", "DEVPATH":
 		return true
 	}
-	for _, p := range []string{"COR_", "CORECLR_", "COMPLUS_", "DOTNET_"} {
+	for _, p := range []string{"COR_", "CORECLR_", "COMPLUS_", "DOTNET_", "APPDOMAIN"} {
 		if strings.HasPrefix(u, p) {
 			return true
 		}
@@ -226,6 +230,12 @@ func temporaryBinary(exe string, environ []string, tempDir string) (string, bool
 		return "", false
 	}
 	exe = absPath(exe)
+	exes := []string{exe}
+	// links and junctions resolved on both sides (filepath.EvalSymlinks does
+	// not follow junctions on Windows)
+	if r, err := dotfiles.RealPath(exe, nil); err == nil {
+		exes = append(exes, r)
+	}
 	var dirs []string
 	if tempDir != "" {
 		dirs = append(dirs, tempDir)
@@ -240,11 +250,16 @@ func temporaryBinary(exe string, environ []string, tempDir string) (string, bool
 	}
 	for _, d := range dirs {
 		d = absPath(d)
-		if within(exe, d) {
-			return d, true
+		ds := []string{d}
+		if real, err := dotfiles.RealPath(d, nil); err == nil {
+			ds = append(ds, real)
 		}
-		if real, err := filepath.EvalSymlinks(d); err == nil && within(exe, real) {
-			return d, true
+		for _, e := range exes {
+			for _, dd := range ds {
+				if within(e, dd) {
+					return d, true
+				}
+			}
 		}
 	}
 	return "", false

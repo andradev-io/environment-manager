@@ -33,11 +33,19 @@ func mapPromptErr(err error) error {
 	case errors.Is(err, prompt.ErrEndOfInput):
 		return fmt.Errorf("%w (end of input)", ErrQuit)
 	case errors.Is(err, prompt.ErrTooManyTries):
-		return fmt.Errorf("%w: %d invalid answers", ErrSkip, prompt.DefaultMaxTries)
+		return skipReason(fmt.Sprintf("%d invalid answers", prompt.DefaultMaxTries))
 	default:
 		return err
 	}
 }
+
+// skipReason is an ErrSkip whose text is the reason alone: the runner prints
+// "skipped: " before it ("skipped: 3 invalid answers", not "skipped:
+// skipped: ...").
+type skipReason string
+
+func (e skipReason) Error() string { return string(e) }
+func (e skipReason) Unwrap() error { return ErrSkip }
 
 func options(c []Choice) []prompt.Option {
 	o := make([]prompt.Option, len(c))

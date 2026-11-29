@@ -194,6 +194,8 @@ func TestPowerShellProbeEnvironment(t *testing.T) {
 		"PSModuleAnalysisCachePath=C:\\x", "COR_ENABLE_PROFILING=1", "COR_PROFILER={1}", "COR_PROFILER_PATH=C:\\x.dll",
 		"COR_PROFILER_PATH_64=C:\\x.dll", "CORECLR_ENABLE_PROFILING=1", "CORECLR_PROFILER_PATH=C:\\x.dll",
 		"COMPLUS_Version=v1", "DOTNET_STARTUP_HOOKS=C:\\x.dll", "cor_profiler_path_32=C:\\x.dll",
+		// an AppDomain manager loaded into every AppDomain, and DEVPATH
+		"APPDOMAIN_MANAGER_ASM=evil, Version=1.0.0.0", "APPDOMAIN_MANAGER_TYPE=Evil.Manager", "AppDomain_Manager_Asm=x", "DEVPATH=C:\\x",
 	}
 	env.Environ = append(env.Environ, hostile...)
 	st := f.detect(setup.IDCheck, env)
@@ -220,7 +222,7 @@ func TestPowerShellProbeEnvironment(t *testing.T) {
 			modPath = v
 			continue
 		}
-		for _, bad := range []string{"PSEXECUTIONPOLICYPREFERENCE", "PSMODULEANALYSISCACHEPATH", "COR_", "CORECLR_", "COMPLUS_", "DOTNET_"} {
+		for _, bad := range []string{"PSEXECUTIONPOLICYPREFERENCE", "PSMODULEANALYSISCACHEPATH", "COR_", "CORECLR_", "COMPLUS_", "DOTNET_", "APPDOMAIN", "DEVPATH"} {
 			if u == bad || strings.HasPrefix(u, bad) {
 				t.Errorf("passed %s", kv)
 			}

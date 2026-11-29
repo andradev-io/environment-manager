@@ -49,7 +49,7 @@ var ErrRemoteHelper = errors.New(`the clone source uses a git remote helper ("<n
 // source's credentials, query values and fragment redacted. A cancelled ctx
 // stops git; whatever git left in dest stays (envmgr never deletes it).
 func Clone(ctx context.Context, source, dest string, out io.Writer, opt GitOptions) error {
-	if remoteHelper.MatchString(source) || remoteHelper.MatchString(strings.TrimSpace(source)) {
+	if IsRemoteHelper(source) {
 		return ErrRemoteHelper
 	}
 	if entries, err := os.ReadDir(dest); err == nil && len(entries) > 0 {
@@ -64,9 +64,15 @@ func Clone(ctx context.Context, source, dest string, out io.Writer, opt GitOptio
 	return git(ctx, out, opt, "", []string{source}, append(args, "--", source, dest)...)
 }
 
+// ErrRemoteHelperRemote is returned (wrapped) by Pull when a remote URL of the
+// repository uses a git remote helper ("<name>::"); git pull is not run.
+var ErrRemoteHelperRemote = errors.New(`a remote of the repository uses a git remote helper ("<name>::"), which can run commands or wait for ever; envmgr does not pull from it (change the remote URL, or run git pull yourself if you trust it)`)
+
 // Pull fast-forwards the repository at dir; it never merges or rewrites.
 // Everything git writes reaches out with the credentials, query values and
-// fragments of the repository's remote URLs redacted.
+// fragments of the repository's remote URLs redacted. A remote URL in git's
+// remote-helper form (remote.<name>.url, pushurl, or a URL given as
+// branch.<name>.remote) refuses the pull before git pull runs.
 func Pull(ctx context.Context, dir string, out io.Writer, opt GitOptions) error {
 	return pull(ctx, dir, out, opt)
 }
@@ -76,7 +82,12 @@ func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, source
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	sources = append(sources, remoteURLs(ctx, gitEnviron(opt), dir)...)
+	for _, r := range remoteURLs(ctx, gitEnviron(opt), dir) {
+		if IsRemoteHelper(r.value) {
+			return fmt.Errorf("%w: %s is %s", ErrRemoteHelperRemote, Printable(r.key), Printable(RedactSource(r.value)))
+		}
+		sources = append(sources, r.value)
+	}
 	args := []string{"-C", dir, "pull", "--ff-only"}
 	if isTerminal(out) {
 		args = append(args, "--progress")
@@ -84,24 +95,29 @@ func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, source
 	return git(ctx, out, opt, dir, sources, args...)
 }
 
+// configEntry is one key and value of git's configuration.
+type configEntry struct{ key, value string }
+
 // remoteURLs reads the URLs of the repository's remotes from its
-// configuration (reading configuration runs no program); none when git
-// cannot read it.
-func remoteURLs(ctx context.Context, env []string, dir string) []string {
+// configuration (remote.*.url, remote.*.pushurl, and branch.*.remote, which
+// may hold a URL instead of a remote's name; reading configuration runs no
+// program); none when git cannot read it.
+func remoteURLs(ctx context.Context, env []string, dir string) []configEntry {
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil
 	}
-	q := exec.CommandContext(ctx, "git", "-C", dir, "config", "--get-regexp", `^remote\..*\.(url|pushurl)$`)
+	// -z: "key\nvalue\0" per entry, so a value holding a newline stays whole
+	q := exec.CommandContext(ctx, "git", "-C", dir, "config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl)|branch\..*\.remote)$`)
 	q.Env = env
 	q.WaitDelay = gitWaitDelay
 	b, err := q.Output()
 	if err != nil {
 		return nil
 	}
-	var urls []string
-	for _, line := range strings.Split(string(b), "\n") {
-		if _, v, ok := strings.Cut(strings.TrimRight(line, "\r"), " "); ok && v != "" {
-			urls = append(urls, v)
+	var urls []configEntry
+	for _, entry := range strings.Split(string(b), "\x00") {
+		if k, v, ok := strings.Cut(entry, "\n"); ok && v != "" {
+			urls = append(urls, configEntry{k, v})
 		}
 	}
 	return urls

@@ -164,9 +164,38 @@ func TestCloneRefusesRemoteHelpers(t *testing.T) {
 }
 
 // remoteLike reports whether p starts with two path separators (a UNC,
-// device or //host path).
+// device or //host path) or with \??\ (an NT path, either separator), or (on
+// Windows) has an element that names a device (NUL, COM1, CON.txt...).
 func remoteLike(p string) bool {
-	return len(p) >= 2 && (p[0] == '\\' || p[0] == '/') && (p[1] == '\\' || p[1] == '/')
+	sep := func(c byte) bool { return c == '\\' || c == '/' }
+	if len(p) >= 2 && sep(p[0]) && sep(p[1]) {
+		return true
+	}
+	if len(p) >= 3 && sep(p[0]) && p[1] == '?' && p[2] == '?' && (len(p) == 3 || sep(p[3])) {
+		return true
+	}
+	return runtime.GOOS == "windows" && testDeviceIn(p)
+}
+
+// testDeviceIn is the test's own list of Windows device names (any element,
+// any extension).
+func testDeviceIn(p string) bool {
+	for _, e := range strings.FieldsFunc(p, func(r rune) bool { return r == '\\' || r == '/' }) {
+		if i := strings.IndexAny(e, ".:"); i >= 0 {
+			e = e[:i]
+		}
+		switch u := strings.ToUpper(strings.TrimRight(e, " ")); u {
+		case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+			return true
+		default:
+			if len(u) > 3 && (strings.HasPrefix(u, "COM") || strings.HasPrefix(u, "LPT")) {
+				if d := u[3:]; len(d) == 1 && d[0] >= '0' && d[0] <= '9' || d == "¹" || d == "²" || d == "³" {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // noRemoteLookups makes every file-system call of the package on a network or

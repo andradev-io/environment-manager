@@ -253,8 +253,9 @@ func TestDotfilesCredentialsNeverPrinted(t *testing.T) {
 	}
 }
 
-// git's default rules refuse transports that run commands: an ext:: source
-// runs nothing.
+// An ext:: source runs nothing: since the last fix round the step refuses a
+// remote-helper source before the preview (git's default rules would refuse
+// the transport too).
 func TestDotfilesExtSourceRunsNothing(t *testing.T) {
 	f := newFixture(t)
 	needGit(t)
@@ -262,14 +263,12 @@ func TestDotfilesExtSourceRunsNothing(t *testing.T) {
 	src := "ext::sh -c touch% " + filepath.ToSlash(marker)
 	y := yesEnv(f, map[string]string{AnswerDotfilesSource: src})
 	st := f.detect(setup.IDDotfiles, y)
+	wantState(t, st, setup.StateBlocked)
 	op, err := prepare(t, f.step(setup.IDDotfiles), y, st, flagAsker(y))
-	if err != nil || op == nil {
-		t.Fatalf("%v %v", op, err)
+	if op != nil || !isPersonNeeded(err) || !strings.Contains(err.Error(), "remote helper") {
+		t.Errorf("prepared %v %v", op, err)
 	}
-	res, _ := runOp(t, op, true)
-	if res.Outcome != setup.Failed {
-		t.Errorf("outcome %v", res.Outcome)
-	}
+	f.run(yesRun, map[string]string{AnswerDotfilesSource: src}, "").outcome(t, setup.IDDotfiles, setup.NeedsPerson)
 	if _, err := os.Stat(marker); err == nil {
 		t.Fatal("the ext:: command ran")
 	}
@@ -326,7 +325,9 @@ func TestDotfilesAttendedRefusesBadDestination(t *testing.T) {
 	st := f.detect(setup.IDDotfiles, env)
 	ask := &scripted{t: t, choose: map[string]string{qDotfilesAction: "label:clone a repository"},
 		input: map[string]string{AnswerDotfilesSource: "https://example.invalid/x.git", AnswerDotfilesDir: f.home}}
-	if _, err := prepare(t, f.step(setup.IDDotfiles), env, st, ask); err == nil || !strings.Contains(err.Error(), "never deletes") {
+	// refused by the repository-folder rule (Service.CheckRepoDir) before the
+	// folder is looked at
+	if _, err := prepare(t, f.step(setup.IDDotfiles), env, st, ask); err == nil || !strings.Contains(err.Error(), "is your home folder") {
 		t.Errorf("home as destination: %v", err)
 	}
 	ask.input[AnswerDotfilesDir] = filepath.Join(f.home, "notes.txt")

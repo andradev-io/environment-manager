@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -76,18 +77,43 @@ func StripComments(b []byte) []byte {
 	return out
 }
 
-// LoadManifest reads and validates dir/.dotfiles.config.json.
+// ErrNoLinks is the manifest error (wrapped) of a manifest without links.
+var ErrNoLinks = errors.New(`no "links" in the manifest`)
+
+// missingManifest is LoadManifest's error for a repository without the file;
+// it matches fs.ErrNotExist.
+type missingManifest struct{ path string }
+
+func (e *missingManifest) Error() string {
+	return e.path + ` not found: add a "links" section to it (see .claude/instructions/dotfiles.md)`
+}
+
+func (e *missingManifest) Unwrap() error { return fs.ErrNotExist }
+
+// LoadManifest reads and validates dir/.dotfiles.config.json. A missing file
+// matches fs.ErrNotExist, invalid JSON is a *json.SyntaxError (or
+// *json.UnmarshalTypeError) with its line, a manifest without links
+// ErrNoLinks; all are wrapped with the file's path.
 func LoadManifest(dir string) (Manifest, error) {
 	p := filepath.Join(dir, ManifestFile)
 	b, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, fmt.Errorf("%s not found: add a \"links\" section to it (see .claude/instructions/dotfiles.md)", p)
+		return Manifest{}, &missingManifest{p}
 	}
 	if err != nil {
 		return Manifest{}, err
 	}
 	var m Manifest
-	if err := json.Unmarshal(StripComments(b), &m); err != nil {
+	stripped := StripComments(b)
+	if err := json.Unmarshal(stripped, &m); err != nil {
+		var se *json.SyntaxError
+		var te *json.UnmarshalTypeError
+		switch {
+		case errors.As(err, &se):
+			return Manifest{}, fmt.Errorf("%s: line %d: %w", p, lineAt(stripped, se.Offset), err)
+		case errors.As(err, &te):
+			return Manifest{}, fmt.Errorf("%s: line %d: %w", p, lineAt(stripped, te.Offset), err)
+		}
 		return Manifest{}, fmt.Errorf("%s: %w", p, err)
 	}
 	if err := m.Validate(); err != nil {
@@ -96,11 +122,23 @@ func LoadManifest(dir string) (Manifest, error) {
 	return m, nil
 }
 
+// lineAt is the 1-based line of byte offset off in b (StripComments keeps
+// every line break, so it is the line of the file).
+func lineAt(b []byte, off int64) int {
+	if off > int64(len(b)) {
+		off = int64(len(b))
+	}
+	if off < 0 {
+		off = 0
+	}
+	return 1 + strings.Count(string(b[:off]), "\n")
+}
+
 // Validate checks every link: src stays inside the repository, dest is set,
 // no two links share a destination.
 func (m Manifest) Validate() error {
 	if len(m.Links) == 0 {
-		return errors.New(`no "links" in the manifest`)
+		return ErrNoLinks
 	}
 	seen := map[string]int{}
 	for i, l := range m.Links {
@@ -275,22 +313,75 @@ func isHomeVar(name string) bool {
 	return sameVar(name, "HOME") || sameVar(name, "USERPROFILE")
 }
 
-// isRemotePath reports whether p starts with two separators: a network (UNC)
-// path (\\host\share, //host/share) or a device path (\\?\..., \\.\...).
+// isRemotePath reports whether p is a network (UNC) path (\\host\share,
+// //host/share), a device path (\\?\..., \\.\...: any path starting with two
+// separators) or a path in the NT object namespace (\??\UNC\host\share,
+// \??\C:\...; either separator, which Windows and Go both accept there).
 // Looking one up on Windows can open an SMB connection to its host.
 func isRemotePath(p string) bool {
-	return len(p) >= 2 && isSep(p[0]) && isSep(p[1])
+	return len(p) >= 2 && isSep(p[0]) && isSep(p[1]) || isNTPath(p)
+}
+
+// isNTPath reports whether p starts with \??\ (or /??/, \??/ ...): an NT
+// object namespace path, which Windows passes on without converting it.
+func isNTPath(p string) bool {
+	return len(p) >= 3 && isSep(p[0]) && p[1] == '?' && p[2] == '?' && (len(p) == 3 || isSep(p[3]))
 }
 
 func isSep(c byte) bool { return c == '/' || c == '\\' }
 
-// remoteRefusal refuses a network or device path unless it lies inside one of
-// homes that is itself such a path (a home on a network share).
+// isUNCName reports whether p is a plain network path \\host\share\... (not
+// a device path \\?\..., \\.\... or an NT path).
+func isUNCName(p string) bool {
+	return len(p) >= 3 && isSep(p[0]) && isSep(p[1]) && p[2] != '?' && p[2] != '.' && !isSep(p[2])
+}
+
+// remoteRefusal refuses a network, device or NT path unless it lies inside
+// one of homes that is itself such a path (a home on a network share), and
+// (Windows) a path with an element that names a device (NUL, CON, COM1...).
+// It reads nothing from the disk.
 func remoteRefusal(p string, homes ...string) error {
+	if n := deviceElement(p); n != "" {
+		return refuse("dest %s names the Windows device %s; envmgr does not look device names up", Printable(p), Printable(n))
+	}
 	if !isRemotePath(p) || insideRemote(p, homes...) {
 		return nil
 	}
 	return refuse("dest %s is a network (UNC) or device path; envmgr does not look such paths up", Printable(p))
+}
+
+// isDeviceBase reports whether name, with anything from its first dot or
+// colon on and trailing spaces dropped, is a reserved Windows device name:
+// CON, PRN, AUX, NUL, COM0-9, LPT0-9 (also with superscript digits), CONIN$,
+// CONOUT$. Such a name opens the device in any folder on older Windows (with
+// an extension too: NUL.txt), so it is refused with any extension.
+func isDeviceBase(name string) bool {
+	if i := strings.IndexAny(name, ".:"); i >= 0 {
+		name = name[:i]
+	}
+	name = strings.ToUpper(strings.TrimRight(name, " "))
+	switch name {
+	case "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$":
+		return true
+	}
+	if len(name) > 3 && (strings.HasPrefix(name, "COM") || strings.HasPrefix(name, "LPT")) {
+		switch name[3:] {
+		case "0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "\u00b9", "\u00b2", "\u00b3":
+			return true
+		}
+	}
+	return false
+}
+
+// deviceElements returns the first element of p (split at either separator)
+// that names a Windows device, or "".
+func deviceElements(p string) string {
+	for _, e := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if isDeviceBase(e) {
+			return e
+		}
+	}
+	return ""
 }
 
 // insideRemote reports whether p lies, by name, inside one of roots that is a
