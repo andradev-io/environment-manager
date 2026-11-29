@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -96,4 +97,103 @@ func TestCatalogValidate(t *testing.T) {
 	if r := w.run("packages", "--help"); strings.Contains(r.stdout, "catalog ") && strings.Contains(r.stdout, "Validate and build") {
 		t.Fatalf("catalog listed in help:\n%s", r.stdout)
 	}
+}
+
+// copySources copies the built-in sources to a temporary folder, so that a
+// refusal that failed could only damage the copy.
+func copySources(t *testing.T) (dir, retired string) {
+	t.Helper()
+	src, ret := builtinSources(t)
+	root := t.TempDir()
+	dir = filepath.Join(root, "packages")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		b, err := os.ReadFile(filepath.Join(src, e.Name()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(dir, e.Name()), string(b))
+	}
+	b, err := os.ReadFile(ret)
+	if err != nil {
+		t.Fatal(err)
+	}
+	retired = writeFile(t, filepath.Join(root, "policy", "retired.yaml"), string(b))
+	return dir, retired
+}
+
+func TestCatalogBuildNeverWritesItsInputs(t *testing.T) {
+	w := newWorld(t)
+	dir, retired := copySources(t)
+	meta := []string{"--id", "x", "--revision", "1", "--generated", "2026-11-29T00:00:00Z", "--retired", retired}
+	outs := map[string]string{
+		"a source file":           filepath.Join(dir, "git.yaml"),
+		"a new file in the input": filepath.Join(dir, "index.json"),
+		"through ..":              filepath.Join(dir, "..", "packages", "index.json"),
+		"the retired list":        retired,
+		"the retired list via ..": filepath.Join(filepath.Dir(retired), "..", "policy", "retired.yaml"),
+		"a folder":                filepath.Dir(retired),
+		"the input folder":        dir,
+	}
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		outs["another letter case"] = strings.ToUpper(filepath.Join(dir, "git.yaml"))
+		outs["retired, another case"] = strings.ToUpper(retired)
+	}
+	hard := filepath.Join(t.TempDir(), "hard.json")
+	if err := os.Link(filepath.Join(dir, "jq.yaml"), hard); err == nil {
+		outs["a hard link to a source"] = hard
+	} else {
+		t.Logf("hard link case skipped: %v", err)
+	}
+	hardR := filepath.Join(t.TempDir(), "hard-retired.json")
+	if err := os.Link(retired, hardR); err == nil {
+		outs["a hard link to the retired list"] = hardR
+	}
+	sym := filepath.Join(t.TempDir(), "sym")
+	if err := os.Symlink(dir, sym); err == nil {
+		outs["a link to the input folder"] = filepath.Join(sym, "index.json")
+	} else {
+		t.Logf("symlink case skipped: %v", err)
+	}
+	// Directory times are left out here: NTFS updates a folder's entry
+	// lazily after a hard link to one of its files is made.
+	before := withoutDirTimes(snapshot(t, filepath.Dir(dir)))
+	for name, o := range outs {
+		r := w.run(append([]string{"packages", "catalog", "build", dir, "-o", o}, meta...)...)
+		if r.code != 2 {
+			t.Errorf("%s (%s): code %d %q", name, o, r.code, r.msg())
+		}
+	}
+	if r := w.run(append([]string{"packages", "catalog", "build", dir, "-o", filepath.Dir(retired)}, meta...)...); !strings.Contains(r.msg(), "is a folder") {
+		t.Errorf("folder message %q", r.msg())
+	}
+	after := withoutDirTimes(snapshot(t, filepath.Dir(dir)))
+	for p, v := range before {
+		if after[p] != v {
+			t.Errorf("%s changed", p)
+		}
+	}
+	if len(after) != len(before) {
+		t.Errorf("files before %d, after %d", len(before), len(after))
+	}
+	if r := w.run("packages", "catalog", "validate", dir, "--retired", retired); r.code != 0 {
+		t.Fatalf("validate afterwards: %d %q", r.code, r.msg())
+	}
+}
+
+func withoutDirTimes(m map[string]string) map[string]string {
+	out := map[string]string{}
+	for p, v := range m {
+		if strings.HasPrefix(v, "d") {
+			v = "dir"
+		}
+		out[p] = v
+	}
+	return out
 }

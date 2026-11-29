@@ -88,6 +88,7 @@ func TestAdoptReviewAndYes(t *testing.T) {
 		"here: present: /usr/bin/git",
 		"Machine: linux/amd64, ubuntu 26.04", "Managers: apt",
 		"installs nothing and approves nothing", "Adopt this file as your own? [y/N]",
+		"removes its origin line 3 (ref \"hub:ana/work\", owner id 123) and makes it your own.\n  Adopt this file",
 	} {
 		if !strings.Contains(review, want) {
 			t.Errorf("review lacks %q:\n%s", want, review)
@@ -189,5 +190,26 @@ func TestReviewIsSafe(t *testing.T) {
 	a.Plans = []plan.Plan{p}
 	if _, err := renderReview(a); err == nil {
 		t.Fatal("missing entry accepted")
+	}
+}
+
+// Typed-ahead input is discarded after the review and before the question;
+// when that fails, no answer is taken and nothing changes.
+func TestAdoptDiscardsTypedAheadInput(t *testing.T) {
+	w := newWorld(t)
+	p := writeFile(t, filepath.Join(w.home, pkgfile.FileName), copied)
+	w.answer = func() (bool, error) { return true, nil }
+	w.discardErr = prompt.ErrStaleInput
+	r := w.run("packages", "adopt")
+	if r.code != 2 || w.asked != 0 || !strings.Contains(r.msg(), "not asked") {
+		t.Fatalf("discard failed: %d %q asked %d", r.code, r.msg(), w.asked)
+	}
+	if got, _ := os.ReadFile(p); string(got) != copied {
+		t.Fatal("file changed")
+	}
+	w.discardErr = nil
+	r = w.run("packages", "adopt")
+	if r.code != 0 || !w.sawReview || w.discards != 2 || w.asked != 1 {
+		t.Fatalf("discard order: code %d review %v discards %d asked %d", r.code, w.sawReview, w.discards, w.asked)
 	}
 }

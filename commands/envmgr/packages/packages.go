@@ -7,8 +7,9 @@
 // Reports go to stdout; warnings, the adopt review and its question to
 // stderr. No command prints shell code. Exit codes: 0 done, 1 an invalid
 // file or catalog, an unknown group or package name, 2 refused before doing
-// anything (bad flags or arguments, adopt without a terminal), 130
-// interrupted.
+// anything (bad flags or arguments, adopt without a terminal). Ctrl-C ends
+// the process the usual way; adopt writes only in its final rename, so an
+// interrupted adopt changes nothing.
 package packages
 
 import (
@@ -18,6 +19,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
@@ -36,18 +38,43 @@ type deps struct {
 	service func() (*ipkg.Service, error)
 	// terminal reports whether stdin and stderr are both terminals (adopt).
 	terminal func() bool
+	// discard throws away input typed ahead of the question (what the
+	// terminal queued and the reader kept), saying so on w; called right
+	// before confirm. An error matches prompt.ErrStaleInput.
+	discard func(w io.Writer) error
 	// confirm asks a yes/no question on w (default no).
 	confirm func(ctx gocontext.Context, w io.Writer, question string) (bool, error)
 }
 
+// discardedNote is printed when typed-ahead input was thrown away.
+const discardedNote = "  (what was typed before this question was discarded; answer now)"
+
 func defaultDeps() deps {
+	// One reader of stdin for discard and confirm, made only when adopt
+	// asks (no other command reads stdin).
+	var once sync.Once
+	var in *prompt.Reader
+	reader := func() *prompt.Reader {
+		once.Do(func() { in = prompt.NewReader(os.Stdin) })
+		return in
+	}
 	return deps{
 		service: func() (*ipkg.Service, error) {
 			return &ipkg.Service{Environ: os.Environ()}, nil
 		},
 		terminal: func() bool { return prompt.IsTerminal(os.Stdin) && prompt.IsTerminal(os.Stderr) },
+		discard: func(w io.Writer) error {
+			n, err := reader().DiscardTypedAhead()
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				fmt.Fprintln(w, discardedNote)
+			}
+			return nil
+		},
 		confirm: func(ctx gocontext.Context, w io.Writer, question string) (bool, error) {
-			p := &prompt.Prompter{In: prompt.NewReader(os.Stdin), Out: w}
+			p := &prompt.Prompter{In: reader(), Out: w}
 			return p.Confirm(ctx, question)
 		},
 	}
@@ -169,9 +196,6 @@ func failed(err error) error {
 	var xe *exitcode.Error
 	if errors.As(err, &xe) {
 		return err
-	}
-	if errors.Is(err, gocontext.Canceled) {
-		return exitcode.New(exitcode.Interrupted, errors.New("interrupted; nothing was changed"))
 	}
 	return exitcode.New(exitcode.Failed, errors.New(printableMultiline(err.Error())))
 }

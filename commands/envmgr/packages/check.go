@@ -72,7 +72,9 @@ func (c *commandDefinition) runCheck(cmd *cobra.Command, r ipkg.CheckRequest) er
 		rules = "publication rules"
 	}
 	b.WriteString("Checked with: " + rules + "\n")
-	if rep.Parsed {
+	// With --public it is the publisher's own file: the publication rules
+	// decide, and an origin line is one of the problems listed.
+	if !r.Public && rep.Parsed {
 		switch {
 		case rep.OriginRef != "":
 			owner := ""
@@ -85,6 +87,8 @@ func (c *commandDefinition) runCheck(cmd *cobra.Command, r ipkg.CheckRequest) er
 		default:
 			b.WriteString("Read as: someone else's setup\n")
 		}
+	}
+	if rep.Groups > 0 {
 		b.WriteString(fmt.Sprintf("%d %s, %d %s\n", rep.Groups, plural(rep.Groups, "group", "groups"), rep.Items, plural(rep.Items, "item", "items")))
 	}
 	if len(rep.Problems) > 0 {

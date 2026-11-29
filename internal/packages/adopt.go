@@ -86,16 +86,21 @@ func (s *Service) PrepareAdopt(ctx context.Context, file string) (*Adoption, err
 	if err := adoptable(loc.Path, fi); err != nil {
 		return nil, err
 	}
+	if fi.Mode().Perm()&0o200 == 0 {
+		// Windows cannot replace a read-only file, and on Unix replacing it
+		// would quietly rewrite a file someone marked read-only.
+		return nil, fmt.Errorf("package file %s is read-only; adopting rewrites it, so make it writable first if you want to adopt it (nothing was changed)", Safe(loc.Path))
+	}
 	adopted, err := pkgfile.Adopt(data)
 	if err != nil {
 		if errors.Is(err, pkgfile.ErrNothingToAdopt) {
 			return nil, fmt.Errorf("package file %s: %w", Safe(loc.Path), err)
 		}
-		return nil, err
+		return nil, inFile(loc.Path, err)
 	}
 	after, err := pkgfile.Parse(adopted, pkgfile.Private)
 	if err != nil {
-		return nil, err
+		return nil, inFile(loc.Path, err)
 	}
 	a := &Adoption{Location: loc, Data: data, Adopted: adopted, File: after, info: fi, read: s.readFn()}
 	if err := a.readOrigin(); err != nil {
@@ -136,7 +141,7 @@ func (s *Service) PrepareAdopt(ctx context.Context, file string) (*Adoption, err
 		// planned together.
 		items, err := after.Select([]string{g.Name}, nil)
 		if err != nil {
-			return nil, fmt.Errorf("group %s cannot be shown: %w", quote(g.Name), err)
+			return nil, inFile(loc.Path, fmt.Errorf("group %s cannot be shown: %w", quote(g.Name), err))
 		}
 		in := base
 		in.Items = items

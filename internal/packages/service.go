@@ -75,7 +75,8 @@ type Service struct {
 	// the active profile before any use.
 	Environ []string
 
-	// Detect describes this machine; nil is platform.Detect.
+	// Detect describes this machine; nil is platform.DetectSystem with the
+	// cleaned environment.
 	Detect func(context.Context) platform.Machine
 	// Probe is the file access of manager detection; nil is
 	// platform.OSProbe().
@@ -187,7 +188,7 @@ func (s *Service) machine(ctx context.Context, t *Target, env []string, in *plan
 		in.Drivers = manager.Config{SystemRoot: simulatedSystemRoot}
 		return nil, nil
 	}
-	in.Machine = s.detect(ctx)
+	in.Machine = s.detect(ctx, env)
 	var warns []string
 	for _, w := range in.Machine.Warnings {
 		warns = append(warns, "machine: "+Safe(w))
@@ -283,6 +284,12 @@ func (s *Service) source(ctx context.Context, r Request, env []string) (source, 
 		return source{items: applyVia(items, r.Via)}, nil
 	}
 
+	// Names come from the command line: refuse an invalid one before any
+	// file is involved (so the error is not blamed on the file).
+	if _, err := (*pkgfile.File)(nil).Select(nil, r.Names); err != nil {
+		return source{}, err
+	}
+	namesOnly := r.File == "" && len(r.Names) > 0 && len(r.Groups) == 0
 	goos := runtime.GOOS // the host's path rules: a simulated target changes only the plan
 	home, err := s.home(env)
 	if err != nil && r.File == "" {
@@ -290,13 +297,18 @@ func (s *Service) source(ctx context.Context, r Request, env []string) (source, 
 	}
 	st := s.state(goos, home)
 	loc, data, err := s.find(r.File, home, st)
-	if errors.Is(err, pkgfile.ErrNoFile) && r.File == "" && len(r.Names) > 0 && len(r.Groups) == 0 {
+	if errors.Is(err, pkgfile.ErrNoFile) && namesOnly {
 		// Names need no package file: catalog names work on their own.
 		items, serr := (*pkgfile.File)(nil).Select(nil, r.Names)
 		if serr != nil {
 			return source{}, serr
 		}
 		return source{items: applyVia(items, r.Via)}, nil
+	}
+	if err != nil && namesOnly {
+		// The file may map these names to other ids, so planning them from
+		// the catalog alone could show something else than the file means.
+		return source{}, fmt.Errorf("%w; package names are looked up in your package file first (it may map them to other ids), so envmgr does not plan them while that file cannot be used", err)
 	}
 	if err != nil {
 		return source{}, err
@@ -311,15 +323,15 @@ func (s *Service) source(ctx context.Context, r Request, env []string) (source, 
 	}
 	f, err := pkgfile.Parse(data, policy)
 	if err != nil {
-		return source{}, err
+		return source{}, inFile(loc.Path, err)
 	}
 	items, err := f.Select(r.Groups, r.Names)
 	if err != nil {
-		return source{}, err
+		return source{}, inFile(loc.Path, err)
 	}
 	if r.Via != "" {
 		if items, err = setVia(items, r.Via); err != nil {
-			return source{}, err
+			return source{}, inFile(loc.Path, err)
 		}
 	}
 	if f.Origin != nil && origin.Kind != pkgfile.OriginHub && origin.Kind != pkgfile.OriginURL {
@@ -340,6 +352,11 @@ func (s *Service) source(ctx context.Context, r Request, env []string) (source, 
 	return out, nil
 }
 
+// inFile names the package file in an error about its content.
+func inFile(path string, err error) error {
+	return fmt.Errorf("package file %s: %w", Safe(path), err)
+}
+
 // find locates and reads the package file.
 func (s *Service) find(explicit, home string, st dotfilesState) (pkgfile.Location, []byte, error) {
 	locate, read := pkgfile.Locate, pkgfile.Read
@@ -354,7 +371,7 @@ func (s *Service) find(explicit, home string, st dotfilesState) (pkgfile.Locatio
 		if st.configErr != nil {
 			// Its file would win: planning from the home file instead could
 			// plan something else than the person expects.
-			return pkgfile.Location{}, nil, fmt.Errorf("the registered dotfiles repository could not be read (%s); fix it or pass --file", osText(st.configErr))
+			return pkgfile.Location{}, nil, fmt.Errorf("%v (or pass --file)", st.configErr)
 		}
 		if st.skipped != "" && home != "" {
 			return pkgfile.Location{}, nil, fmt.Errorf("envmgr does not look for a package file by itself because %s; pass --file", st.skipped)
@@ -408,11 +425,14 @@ func (s *Service) state(goos, home string) dotfilesState {
 	return readDotfilesState(goos, home)
 }
 
-func (s *Service) detect(ctx context.Context) platform.Machine {
+// detect describes this machine from the cleaned environment only, with no
+// shell scan (platform.DetectSystem): no path from the environment is
+// looked up.
+func (s *Service) detect(ctx context.Context, env []string) platform.Machine {
 	if s.Detect != nil {
 		return s.Detect(ctx)
 	}
-	return platform.Detect(ctx)
+	return platform.DetectSystem(ctx, env)
 }
 
 func (s *Service) probe() platform.Probe {

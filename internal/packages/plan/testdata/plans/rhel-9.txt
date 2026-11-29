@@ -4,16 +4,16 @@ Managers: dnf      Not usable: brew (brew not found), nix (nix not found), flatp
 
   git      present  found at /usr/bin/git
   ripgrep  install  dnf  sudo /usr/bin/dnf install -- ripgrep
-                         (the manager asks its own questions (--accept-repo-keys answers them))
+                         (the manager asks its own questions)
   bat      install  dnf  sudo /usr/bin/dnf install -- bat
-                         (the manager asks its own questions (--accept-repo-keys answers them))
+                         (the manager asks its own questions)
   neovim   install  dnf  sudo /usr/bin/dnf install -- neovim
-                         (the manager asks its own questions (--accept-repo-keys answers them))
+                         (the manager asks its own questions)
   gopass   blocked  the catalog has no dnf entry for this machine (its dnf entries are limited by distro version); needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
   yazi     blocked  needs nix or brew; neither is installed https://nixos.org/download/, https://brew.sh
   lazygit  blocked  needs brew, which is not installed https://brew.sh
   tmux     install  dnf  sudo /usr/bin/dnf install -- tmux
-                         (the manager asks its own questions (--accept-repo-keys answers them))
+                         (the manager asks its own questions)
   ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
   firefox  blocked  the file says via flatpak, but flatpak cannot be used here: flatpak not found https://flathub.org/setup
   my-tool  blocked  apt cannot be used here: apt is used on Debian or Ubuntu based distributions only; this is "rhel"

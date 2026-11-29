@@ -16,6 +16,7 @@ import (
 	"os"
 	"runtime"
 
+	"github.com/andradev-io/environment-manager/internal/execpath"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
@@ -89,7 +90,37 @@ func readLimited(path string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, maxReadSize))
 }
 
-func detect(ctx context.Context, in inputs) Machine {
+// DetectSystem describes this machine like Detect, without the shell scan
+// (Shells stays empty) and reading environment variables only from env
+// ("NAME=value" entries; package planning passes shell.CleanEnviron's
+// result, so an active profile cannot change what is detected). It looks up
+// no path taken from the environment: the only files it reads are the fixed
+// os-release and kernel release files on Linux. It changes nothing.
+func DetectSystem(ctx context.Context, env []string) Machine {
+	in := realInputs()
+	in.getenv = envGetter(in.goos, env)
+	in.stat = refuseStat
+	return detectSystem(ctx, in)
+}
+
+// envGetter looks names up in env the way the system compares them
+// (ignoring case on Windows).
+func envGetter(goos string, env []string) func(string) string {
+	env = append([]string(nil), env...)
+	sys := execpath.System{GOOS: goos}
+	return func(name string) string {
+		v, _ := sys.LookupEnv(env, name)
+		return v
+	}
+}
+
+// refuseStat is the stat of DetectSystem: it never needs one.
+func refuseStat(p string) (fs.FileInfo, error) {
+	return nil, &fs.PathError{Op: "stat", Path: p, Err: errRefused}
+}
+
+// detectSystem is everything of detect but the shell scan.
+func detectSystem(ctx context.Context, in inputs) Machine {
 	m := Machine{OS: in.goos, Arch: in.goarch}
 	if in.goos == "linux" {
 		var warn []string
@@ -99,6 +130,11 @@ func detect(ctx context.Context, in inputs) Machine {
 		m.Warnings = append(m.Warnings, warn...)
 	}
 	m.Privilege = detectPrivilege(in)
+	return m
+}
+
+func detect(ctx context.Context, in inputs) Machine {
+	m := detectSystem(ctx, in)
 	if ctx.Err() != nil {
 		m.Warnings = append(m.Warnings, "shell detection skipped: "+ctx.Err().Error())
 		return m

@@ -23,7 +23,7 @@ func (choco) NeedsRoot() bool     { return true }
 // Notes of choco commands.
 const (
 	NoteChocoElevated   = "needs an elevated (administrator) terminal"
-	NoteChocoAgreements = "not run unattended without --accept-agreements: choco would ask to accept the licence"
+	NoteChocoAgreements = "not run unattended: choco would ask to accept the licence"
 )
 
 func (d choco) Install(info platform.ManagerInfo, s catalog.Source, mode Mode) (Command, error) {

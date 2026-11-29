@@ -349,6 +349,9 @@ func (b *builder) entry(it pkgfile.Item) (Entry, error) {
 	if !inCatalog && len(it.Map) == 0 {
 		e.Status = Unknown
 		e.Reason = "not in the catalog or your file"
+		if b.in.File == nil {
+			e.Reason = "not in the catalog"
+		}
 		if s := suggest(it.Name, b.in.Catalog); len(s) > 0 {
 			e.Reason += "; did you mean " + strings.Join(s, " or ") + "?"
 		}

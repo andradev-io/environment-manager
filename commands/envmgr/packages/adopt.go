@@ -29,10 +29,12 @@ is no unless you type y. On yes only the origin line is removed, atomically;
 if the file changed while you were reading, nothing is written.
 
 Adopting installs nothing and approves nothing. There is no --yes: a person
-must read and answer, so stdin and stderr must be a terminal.
+must read and answer, so stdin and stderr must be a terminal. Anything typed
+while the file is shown is thrown away before the question.
 
 Exit codes: 0 adopted, answered no, or nothing to adopt; 1 invalid file, or
-the file changed; 2 bad flags or no terminal.`
+the file changed; 2 bad flags, no terminal, or typed-ahead input that could
+not be thrown away.`
 
 func (c *commandDefinition) adoptCommand() {
 	var file string
@@ -73,6 +75,11 @@ func (c *commandDefinition) runAdopt(cmd *cobra.Command, file string) error {
 	}
 	if _, err := io.WriteString(stderr, review); err != nil {
 		return failed(err)
+	}
+	// Input typed while the review was printed must not answer the
+	// question. If it cannot be thrown away, no answer is taken.
+	if err := c.deps.discard(stderr); err != nil {
+		return refusef("%s; the question was not asked and nothing was changed", printable(err.Error()))
 	}
 	yes, err := c.deps.confirm(ctx, stderr, "Adopt this file as your own?")
 	switch {
@@ -197,7 +204,13 @@ func renderReview(a *ipkg.Adoption) (string, error) {
 			}
 		}
 	}
-	b.WriteString("\n")
+	// Repeated right before the question, so it has not scrolled away.
+	owner := "no owner id"
+	if a.OwnerID > 0 {
+		owner = fmt.Sprintf("owner id %d", a.OwnerID)
+	}
+	fmt.Fprintf(&b, "\nAdopting %s removes its origin line %d (ref %s, %s) and makes it your own.\n",
+		ipkg.Safe(a.Location.Path), a.OriginLine, strconv.Quote(a.OriginRef), owner)
 	return b.String(), nil
 }
 

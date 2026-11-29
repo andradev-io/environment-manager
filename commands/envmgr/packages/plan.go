@@ -131,7 +131,11 @@ func (c *commandDefinition) runPlan(cmd *cobra.Command, args []string, v planFla
 		if len(unknown) > 1 {
 			word = "packages"
 		}
-		return exitcode.New(exitcode.Failed, fmt.Errorf("unknown %s %s: not in the catalog or the package file (envmgr packages search <text> looks one up)", word, strings.Join(unknown, ", ")))
+		where := "the catalog"
+		if res.Plan.FilePath != "" || res.Plan.FileHash != "" {
+			where = "the catalog or the package file"
+		}
+		return exitcode.New(exitcode.Failed, fmt.Errorf("unknown %s %s: not in %s (envmgr packages search <text> looks one up)", word, strings.Join(unknown, ", "), where))
 	}
 	return nil
 }

@@ -57,6 +57,11 @@ type world struct {
 	terminal bool
 	answer   func() (bool, error)
 	asked    int
+	// discardErr is what the discard step returns; discards counts calls
+	// and sawReview whether the review was on stderr by then.
+	discardErr error
+	discards   int
+	sawReview  bool
 }
 
 func newWorld(t *testing.T) *world {
@@ -76,7 +81,17 @@ func (w *world) deps() deps {
 			}, nil
 		},
 		terminal: func() bool { return w.terminal },
+		discard: func(out io.Writer) error {
+			w.discards++
+			if b, ok := out.(*bytes.Buffer); ok {
+				w.sawReview = strings.Contains(b.String(), "removes its origin line")
+			}
+			return w.discardErr
+		},
 		confirm: func(_ gocontext.Context, out io.Writer, q string) (bool, error) {
+			if w.discards == 0 {
+				w.t.Error("asked before discarding typed-ahead input")
+			}
 			w.asked++
 			io.WriteString(out, "  "+q+" [y/N] ")
 			return w.answer()
@@ -426,4 +441,31 @@ func listDir(t *testing.T, dir string) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+func TestPlanMentionsNoFutureFlags(t *testing.T) {
+	w := newWorld(t)
+	for _, target := range []string{"linux/amd64:fedora:43", "linux/amd64:arch", "windows/amd64"} {
+		args := []string{"packages", "plan", "--target", target, "git", "ripgrep"}
+		if target == "windows/amd64" {
+			args = append(args, "--managers", "choco")
+		}
+		r := w.run(args...)
+		if r.code != 0 || strings.Contains(r.stdout, "--accept") {
+			t.Errorf("%s: %d\n%s", target, r.code, r.stdout)
+		}
+	}
+	r := w.run("packages", "plan", "nosuch")
+	if strings.Contains(r.stdout+r.msg(), "your file") || strings.Contains(r.msg(), "package file") {
+		t.Errorf("no file, yet the file is named:\n%s\n%s", r.stdout, r.msg())
+	}
+}
+
+func TestCheckPublicWordsForAPublisher(t *testing.T) {
+	w := newWorld(t)
+	f := writeFile(t, filepath.Join(t.TempDir(), "p.yaml"), "version: 1\norigin: {ref: \"hub:a/b\"}\ngroups:\n  base: [git]\n  work:\n    - my-tool: {apt: my-tool-pkg}\n")
+	r := w.run("packages", "check", "--public", "--file", f)
+	if r.code != 1 || strings.Contains(r.stdout, "adopt") || strings.Contains(r.stdout, "someone else's setup (") || !strings.Contains(r.stdout, "gives its own apt id") {
+		t.Fatalf("%d\n%s", r.code, r.stdout)
+	}
 }

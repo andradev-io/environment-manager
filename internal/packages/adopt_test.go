@@ -174,3 +174,15 @@ func TestAdoptLocatedFile(t *testing.T) {
 		t.Fatal("origin still there")
 	}
 }
+
+func TestAdoptRefusesAReadOnlyFile(t *testing.T) {
+	s, _ := testService(t)
+	f := writeFile(t, filepath.Join(t.TempDir(), "p.yaml"), originFile)
+	if err := os.Chmod(f, 0o444); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(f, 0o644)
+	if _, err := s.PrepareAdopt(bg, f); err == nil || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("read-only: %v", err)
+	}
+}

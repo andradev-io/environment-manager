@@ -47,6 +47,6 @@ func repoKeyNotes(mode Mode) []string {
 
 // Notes of dnf and pacman commands.
 const (
-	NoteRepoKeysAsk        = "the manager asks its own questions (--accept-repo-keys answers them)"
-	NoteRepoKeysUnattended = "not run unattended without --accept-repo-keys: the manager would ask its own questions"
+	NoteRepoKeysAsk        = "the manager asks its own questions"
+	NoteRepoKeysUnattended = "not run unattended: the manager would ask its own questions"
 )

@@ -70,7 +70,7 @@
     "elevate": true,
     "notes": [
       "needs an elevated (administrator) terminal",
-      "not run unattended without --accept-agreements: choco would ask to accept the licence"
+      "not run unattended: choco would ask to accept the licence"
     ]
   },
   "unattended+agreements": {
@@ -112,7 +112,7 @@
     "elevate": true,
     "notes": [
       "needs an elevated (administrator) terminal",
-      "not run unattended without --accept-agreements: choco would ask to accept the licence"
+      "not run unattended: choco would ask to accept the licence"
     ]
   }
 }

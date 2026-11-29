@@ -10,7 +10,9 @@ import (
 	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog"
+	"github.com/andradev-io/environment-manager/internal/packages/catalog/strictyaml"
 	"github.com/andradev-io/environment-manager/internal/packages/pkgfile"
+	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
@@ -82,42 +84,60 @@ func (s *Service) Check(ctx context.Context, r CheckRequest) (CheckReport, error
 	}
 	rep.Path, rep.Origin, rep.Ignored = loc.Path, loc.Origin, loc.Ignored
 
-	var f *pkgfile.File
+	var f *pkgfile.File // parsed under the rules that apply
+	if r.Public {
+		f, _ = pkgfile.Parse(data, pkgfile.Public)
+	} else if f, err = pkgfile.Parse(data, pkgfile.Private); err != nil {
+		rep.Problems = append(rep.Problems, err.Error())
+	}
+	// The names are checked even when the file fails for another reason:
+	// every reason that can be found is listed.
+	names, shift := f, 0
+	if names == nil {
+		names, shift = bestEffort(data)
+	}
 	if r.Public {
 		if err := pkgfile.CheckPublishable(data); err != nil {
 			var pe *pkgfile.PublishError
+			reasons := []error{err}
 			if errors.As(err, &pe) {
-				for _, reason := range pe.Reasons {
-					rep.Problems = append(rep.Problems, reason.Error())
+				reasons = pe.Reasons
+			}
+			for _, reason := range reasons {
+				if names != nil && isItemRefusal(reason) {
+					continue // reported below, per item, in words for a publisher
 				}
-			} else {
-				rep.Problems = append(rep.Problems, err.Error())
+				rep.Problems = append(rep.Problems, reason.Error())
 			}
 		}
-		// The names are checked even when the file cannot be published for
-		// another reason: every reason is listed.
-		if f, err = pkgfile.Parse(data, pkgfile.Public); err != nil {
-			f, _ = pkgfile.Parse(data, pkgfile.Private)
-		}
-	} else {
-		f, err = pkgfile.Parse(data, pkgfile.Private)
-		if err != nil {
-			rep.Problems = append(rep.Problems, err.Error())
+	}
+	if f != nil {
+		rep.Parsed = true
+		rep.Effective = f.Effective
+		if f.Origin != nil {
+			rep.OriginRef, rep.OwnerID = f.Origin.Ref, f.Origin.OwnerID // checked display text
 		}
 	}
-	if f == nil {
+	if names == nil {
 		return rep, nil
 	}
-	rep.Parsed = true
-	rep.Effective = f.Effective
-	if f.Origin != nil {
-		rep.OriginRef, rep.OwnerID = f.Origin.Ref, f.Origin.OwnerID // checked display text
-	}
-	rep.Groups = len(f.Groups)
+	rep.Groups = len(names.Groups)
 	seen := map[string]bool{}
-	for _, g := range f.Groups {
+	for _, g := range names.Groups {
 		rep.Items += len(g.Items)
 		for _, it := range g.Items {
+			line := it.Line
+			if shift > 0 && line >= shift {
+				line++ // names was read without the origin line
+			}
+			if r.Public {
+				for _, m := range sortedMappings(it) {
+					rep.Problems = append(rep.Problems, fmt.Sprintf("line %d: package %s gives its own %s id; a published setup may use catalog names only, without ids of its own", line, strconv.Quote(it.Name), m))
+				}
+				if it.Binaries != nil {
+					rep.Problems = append(rep.Problems, fmt.Sprintf("line %d: package %s names its own binaries; a published setup may not", line, strconv.Quote(it.Name)))
+				}
+			}
 			if seen[it.Name] {
 				continue
 			}
@@ -128,14 +148,58 @@ func (s *Service) Check(ctx context.Context, r CheckRequest) (CheckReport, error
 			switch {
 			case r.Public:
 				rep.Problems = append(rep.Problems, fmt.Sprintf("line %d: package %s is not in the catalog %s; a published setup may name catalog packages only%s",
-					it.Line, strconv.Quote(it.Name), Safe(cat.ID), didYouMean(it.Name, cat)))
+					line, strconv.Quote(it.Name), Safe(cat.ID), didYouMean(it.Name, cat)))
 			case len(it.Map) == 0:
 				rep.Unknown = append(rep.Unknown, fmt.Sprintf("line %d: %s is not in the catalog %s and the file maps it to no manager%s",
-					it.Line, strconv.Quote(it.Name), Safe(cat.ID), didYouMean(it.Name, cat)))
+					line, strconv.Quote(it.Name), Safe(cat.ID), didYouMean(it.Name, cat)))
 			}
 		}
 	}
 	return rep, nil
+}
+
+// bestEffort reads the groups and items of a file that fails its rules, for
+// the names check only: as a Private file, else (a copy with origin to
+// which mappings were added) without its origin line. shift is the removed
+// line (0 when none): items at or after it are one line further down in
+// the file.
+func bestEffort(data []byte) (*pkgfile.File, int) {
+	if f, err := pkgfile.Parse(data, pkgfile.Private); err == nil {
+		return f, 0
+	}
+	adopted, err := pkgfile.Adopt(data)
+	if err != nil {
+		return nil, 0
+	}
+	f, err := pkgfile.Parse(adopted, pkgfile.Private)
+	if err != nil {
+		return nil, 0
+	}
+	i := 0
+	for i < len(adopted) && data[i] == adopted[i] {
+		i++
+	}
+	return f, strings.Count(string(data[:i]), "\n") + 1
+}
+
+// isItemRefusal reports pkgfile's refusal of a mapping or binaries under
+// the Public rules (its advice is for someone who copied a setup, not for a
+// publisher); Check reports those per item instead.
+func isItemRefusal(err error) bool {
+	var se *strictyaml.Error
+	if !errors.As(err, &se) || !strings.Contains(se.Msg, "is not allowed") {
+		return false
+	}
+	return se.Key == "binaries" || pkgid.Known(pkgid.Manager(se.Key))
+}
+
+func sortedMappings(it pkgfile.Item) []string {
+	out := make([]string, 0, len(it.Map))
+	for m := range it.Map {
+		out = append(out, string(m))
+	}
+	sort.Strings(out)
+	return out
 }
 
 // didYouMean returns "; did you mean ...?" with up to three catalog names

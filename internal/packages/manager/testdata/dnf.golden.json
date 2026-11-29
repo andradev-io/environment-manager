@@ -8,7 +8,7 @@
     ],
     "elevate": true,
     "notes": [
-      "the manager asks its own questions (--accept-repo-keys answers them)"
+      "the manager asks its own questions"
     ]
   },
   "ask": {
@@ -20,7 +20,7 @@
     ],
     "elevate": true,
     "notes": [
-      "the manager asks its own questions (--accept-repo-keys answers them)"
+      "the manager asks its own questions"
     ]
   },
   "ask+agreements+repo-keys": {
@@ -32,7 +32,7 @@
     ],
     "elevate": true,
     "notes": [
-      "the manager asks its own questions (--accept-repo-keys answers them)"
+      "the manager asks its own questions"
     ]
   },
   "default": {
@@ -44,7 +44,7 @@
     ],
     "elevate": true,
     "notes": [
-      "the manager asks its own questions (--accept-repo-keys answers them)"
+      "the manager asks its own questions"
     ]
   },
   "repo-keys": {
@@ -66,7 +66,7 @@
     ],
     "elevate": true,
     "notes": [
-      "not run unattended without --accept-repo-keys: the manager would ask its own questions"
+      "not run unattended: the manager would ask its own questions"
     ]
   },
   "unattended+agreements": {
@@ -78,7 +78,7 @@
     ],
     "elevate": true,
     "notes": [
-      "not run unattended without --accept-repo-keys: the manager would ask its own questions"
+      "not run unattended: the manager would ask its own questions"
     ]
   },
   "unattended+agreements+repo-keys": {

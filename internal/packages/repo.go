@@ -2,6 +2,7 @@ package packages
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"runtime"
@@ -40,12 +41,31 @@ func readDotfilesState(goos, home string) dotfilesState {
 	cfg, ok, err := st.LoadConfig()
 	switch {
 	case err != nil:
-		out.configErr = err
+		out.configErr = stateErr("the dotfiles registration", filepath.Join(abs, "dotfiles.json"), err)
+	case ok && !filepath.IsAbs(cfg.Dir):
+		// A relative folder would be read against the current directory,
+		// where anyone could have put a package file that would then be
+		// trusted as the person's own.
+		out.configErr = &pathError{msg: fmt.Sprintf("the dotfiles registration %s names the relative folder %s, which envmgr does not use (it would depend on the current directory); register the repository again with envmgr dotfiles register <absolute folder>",
+			Safe(filepath.Join(abs, "dotfiles.json")), quote(cfg.Dir))}
 	case ok:
 		out.repo = cfg.Dir
 	}
-	out.applied, out.appliedErr = st.LoadApplied()
+	out.applied, err = st.LoadApplied()
+	if err != nil {
+		out.appliedErr = stateErr("the dotfiles applied record", filepath.Join(abs, "dotfiles-applied.json"), err)
+	}
 	return out
+}
+
+// stateErr names a dotfiles state file that cannot be used, safely for a
+// terminal.
+func stateErr(what, path string, err error) error {
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		return &pathError{msg: fmt.Sprintf("%s %s cannot be read: %s", what, Safe(path), osText(err)), cause: err}
+	}
+	return &pathError{msg: fmt.Sprintf("%s %s is not valid: %s", what, Safe(path), osText(err)), cause: err}
 }
 
 // repoFile decides Plan.RepoFile for the package file at given (absolute,
@@ -64,10 +84,10 @@ func repoFile(given string, explicit bool, st dotfilesState) (bool, string) {
 		return true, unsure + st.skipped + ", so the dotfiles state was not read"
 	}
 	if st.configErr != nil {
-		return true, unsure + "the registered dotfiles repository could not be read (" + osText(st.configErr) + ")"
+		return true, unsure + st.configErr.Error()
 	}
 	if st.appliedErr != nil {
-		return true, unsure + "the dotfiles applied record could not be read (" + osText(st.appliedErr) + ")"
+		return true, unsure + st.appliedErr.Error()
 	}
 	var allow func(string) bool
 	if explicit {

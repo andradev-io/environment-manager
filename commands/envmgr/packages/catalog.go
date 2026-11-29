@@ -7,11 +7,13 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	ipkg "github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/packages/catalog"
@@ -100,9 +102,16 @@ func runBuild(cmd *cobra.Command, dir string, b buildFlags) error {
 	if b.commit != "" && !commitRe.MatchString(b.commit) {
 		return refusef("--commit %s must be 7-64 lower-case hex digits", strconv.Quote(b.commit))
 	}
+	out, err := filepath.Abs(b.out)
+	if err != nil {
+		return refusef("-o %s: %s", strconv.Quote(b.out), printable(err.Error()))
+	}
 	fsys, err := catalogDir(dir)
 	if err != nil {
 		return failed(err)
+	}
+	if err := checkOutput(out, dir, b.retired); err != nil {
+		return err
 	}
 	retired, err := readRetired(b.retired)
 	if err != nil {
@@ -111,10 +120,6 @@ func runBuild(cmd *cobra.Command, dir string, b buildFlags) error {
 	data, err := catalog.Build(fsys, catalog.Meta{ID: b.id, Revision: b.revision, Generated: gen, Commit: b.commit}, retired)
 	if err != nil {
 		return failed(err)
-	}
-	out, err := filepath.Abs(b.out)
-	if err != nil {
-		return refusef("-o %s: %s", strconv.Quote(b.out), printable(err.Error()))
 	}
 	if err := writeAtomic(out, data); err != nil {
 		return failed(err)
@@ -172,6 +177,92 @@ func readRetired(path string) ([]catalog.Retired, error) {
 		return nil, err
 	}
 	return catalog.ParseRetired(data)
+}
+
+// checkOutput refuses (exit 2) an -o that would replace or land among the
+// inputs: a folder, a path inside the catalog folder, the retired list, or
+// any file that is one of them (a link, a junction or a hard link to it),
+// judged on the given and the resolved paths, ignoring case on Windows and
+// macOS. Nothing has been written when it runs.
+func checkOutput(out, dir, retired string) error {
+	if fi, err := os.Stat(out); err == nil && fi.IsDir() {
+		return refusef("-o %s is a folder; name the index file to write", ipkg.Safe(out))
+	}
+	absDir, err := filepath.Abs(dir)
+	if err != nil {
+		return refusef("catalog folder %s: %s", strconv.Quote(dir), printable(err.Error()))
+	}
+	realOut, err := dotfiles.RealPath(out, dotfiles.AllowInside(out))
+	if err != nil {
+		return refusef("-o %s cannot be resolved: %s", ipkg.Safe(out), osErrText(err))
+	}
+	realDir, err := dotfiles.RealPath(absDir, dotfiles.AllowInside(absDir))
+	if err != nil {
+		return refusef("catalog folder %s cannot be resolved: %s", ipkg.Safe(absDir), osErrText(err))
+	}
+	for _, o := range []string{out, realOut} {
+		for _, d := range []string{absDir, realDir} {
+			if pathWithin(o, d) {
+				return refusef("-o %s is inside the catalog folder %s; write the index somewhere else", ipkg.Safe(out), ipkg.Safe(absDir))
+			}
+		}
+	}
+	var retiredFi os.FileInfo
+	if retired != "" {
+		absR, err := filepath.Abs(retired)
+		if err != nil {
+			return refusef("--retired %s: %s", strconv.Quote(retired), printable(err.Error()))
+		}
+		realR, rerr := dotfiles.RealPath(absR, dotfiles.AllowInside(absR))
+		for _, o := range []string{out, realOut} {
+			if pathWithin(o, absR) || (rerr == nil && pathWithin(o, realR)) {
+				return refusef("-o %s is the retired list; write the index somewhere else", ipkg.Safe(out))
+			}
+		}
+		retiredFi, _ = os.Stat(absR)
+	}
+	outFi, err := os.Stat(out)
+	if err != nil {
+		return nil // nothing there yet: it cannot be an input
+	}
+	if retiredFi != nil && os.SameFile(outFi, retiredFi) {
+		return refusef("-o %s is the retired list (the same file under another name); write the index somewhere else", ipkg.Safe(out))
+	}
+	entries, err := os.ReadDir(absDir)
+	if err != nil {
+		return refusef("catalog folder %s cannot be read: %s", ipkg.Safe(absDir), osErrText(err))
+	}
+	for _, e := range entries {
+		if fi, err := os.Stat(filepath.Join(absDir, e.Name())); err == nil && os.SameFile(outFi, fi) {
+			return refusef("-o %s is the catalog source file %s (the same file under another name); write the index somewhere else", ipkg.Safe(out), ipkg.Safe(e.Name()))
+		}
+	}
+	return nil
+}
+
+// pathWithin reports whether p is dir or lies inside it, element by element,
+// ignoring case on Windows and macOS.
+func pathWithin(p, dir string) bool {
+	eq := func(a, b string) bool { return a == b }
+	if runtime.GOOS == "windows" || runtime.GOOS == "darwin" {
+		eq = strings.EqualFold
+	}
+	pv, dv := filepath.VolumeName(p), filepath.VolumeName(dir)
+	if !eq(pv, dv) {
+		return false
+	}
+	sep := func(r rune) bool { return r == '/' || r == filepath.Separator }
+	pe := strings.FieldsFunc(p[len(pv):], sep)
+	de := strings.FieldsFunc(dir[len(dv):], sep)
+	if len(de) > len(pe) {
+		return false
+	}
+	for i := range de {
+		if !eq(pe[i], de[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // writeAtomic writes data to path through a temporary file in the same

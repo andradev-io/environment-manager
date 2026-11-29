@@ -4,18 +4,18 @@ Managers: pacman, brew      Not usable: nix (nix not found), flatpak (flatpak no
 
   git      present  found at /usr/bin/git
   ripgrep  install  pacman  sudo /usr/bin/pacman -S --needed -- ripgrep
-                            (the manager asks its own questions (--accept-repo-keys answers them))
+                            (the manager asks its own questions)
   bat      install  pacman  sudo /usr/bin/pacman -S --needed -- bat
-                            (the manager asks its own questions (--accept-repo-keys answers them))
+                            (the manager asks its own questions)
   neovim   install  pacman  sudo /usr/bin/pacman -S --needed -- neovim
-                            (the manager asks its own questions (--accept-repo-keys answers them))
+                            (the manager asks its own questions)
   gopass   install  pacman  sudo /usr/bin/pacman -S --needed -- gopass
-                            (the manager asks its own questions (--accept-repo-keys answers them))
+                            (the manager asks its own questions)
   yazi     install  brew    /home/ana/.linuxbrew/bin/brew install --formula yazi
   lazygit  install  pacman  sudo /usr/bin/pacman -S --needed -- lazygit
-                            (the manager asks its own questions (--accept-repo-keys answers them))
+                            (the manager asks its own questions)
   tmux     install  pacman  sudo /usr/bin/pacman -S --needed -- tmux
-                            (the manager asks its own questions (--accept-repo-keys answers them))
+                            (the manager asks its own questions)
   ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
   firefox  blocked  the file says via flatpak, but flatpak cannot be used here: flatpak not found https://flathub.org/setup
   my-tool  blocked  apt cannot be used here: apt is used on Debian or Ubuntu based distributions only; this is "arch"

@@ -555,3 +555,73 @@ func TestCancelledContext(t *testing.T) {
 		t.Fatalf("cancelled: %v", err)
 	}
 }
+
+func TestRelativeRegisteredRepositoryIsRefused(t *testing.T) {
+	s, _ := testService(t)
+	register(t, s.HomeDir, "relative-repo")
+	_, _, err := s.Plan(bg, Request{}, manager.Mode{})
+	if err == nil || !strings.Contains(err.Error(), "relative") || !strings.Contains(err.Error(), "dotfiles.json") {
+		t.Fatalf("located with a relative registration: %v", err)
+	}
+	f := writeFile(t, filepath.Join(t.TempDir(), "p.yaml"), privateFile)
+	res, err := s.PlanDetailed(bg, Request{File: f, Policy: pkgfile.Private}, manager.Mode{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Plan.RepoFile || len(res.Notes) != 1 || !strings.Contains(res.Notes[0], "relative") {
+		t.Fatalf("explicit file: RepoFile %v notes %q", res.Plan.RepoFile, res.Notes)
+	}
+}
+
+func TestErrorsNameTheFile(t *testing.T) {
+	s, _ := testService(t)
+	p := writeFile(t, filepath.Join(s.HomeDir, pkgfile.FileName), "version: 1\nperfer: {}\ngroups:\n  base: [git]\n")
+	if _, _, err := s.Plan(bg, Request{}, manager.Mode{}); err == nil || !strings.Contains(err.Error(), p) || !errors.Is(err, pkgfile.ErrInvalid) {
+		t.Fatalf("invalid located file: %v", err)
+	}
+	writeFile(t, p, privateFile)
+	if _, _, err := s.Plan(bg, Request{Groups: []string{"dve"}}, manager.Mode{}); err == nil || !strings.Contains(err.Error(), p) {
+		t.Fatalf("unknown group: %v", err)
+	}
+	// A bad name argument is not blamed on the file.
+	if _, _, err := s.Plan(bg, Request{Names: []string{"Bad Name"}}, manager.Mode{}); err == nil || strings.Contains(err.Error(), p) {
+		t.Fatalf("bad name: %v", err)
+	}
+	writeFile(t, filepath.Join(s.HomeDir, "dotfiles.json"), "{not json")
+	_, _, err := s.Plan(bg, Request{}, manager.Mode{})
+	if err == nil || !strings.Contains(err.Error(), filepath.Join(s.HomeDir, "dotfiles.json")) {
+		t.Fatalf("bad dotfiles.json: %v", err)
+	}
+}
+
+func TestNamesNeedAReadableRegisteredFile(t *testing.T) {
+	s, _ := testService(t)
+	register(t, s.HomeDir, filepath.Join(t.TempDir(), "gone"))
+	_, _, err := s.Plan(bg, Request{Names: []string{"jq"}}, manager.Mode{})
+	if err == nil || !strings.Contains(err.Error(), "package names are looked up in your package file first") || !strings.Contains(err.Error(), "--file") {
+		t.Fatalf("names with a missing repository: %v", err)
+	}
+}
+
+// With the default detection (platform.DetectSystem) and an active profile
+// that set PATH to a share, no lookup leaves the local disk: on Windows
+// every path looked at is a plain drive-letter path.
+func TestDefaultDetectionLooksUpOnlyLocalPaths(t *testing.T) {
+	s, ffs := testService(t)
+	s.Detect = nil
+	local := "/usr/bin"
+	if runtime.GOOS == "windows" {
+		local = `C:\Tools`
+	}
+	s.Environ = []string{"ENVMGR_PROFILE=evil", "ENVMGR_VARS=PATH,LOCALAPPDATA,USERPROFILE,SCOOP,HOME",
+		`PATH=\server\share;//server/share`, "ENVMGR_PREV_PATH=" + local,
+		`LOCALAPPDATA=\server\la`, `USERPROFILE=\server\up`, `SCOOP=\server\scoop`, `HOME=//server/home`}
+	if _, _, err := s.Plan(bg, Request{Names: []string{"git", "jq"}}, manager.Mode{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range ffs.paths() {
+		if strings.Contains(p, "server") || (runtime.GOOS == "windows" && !cleanDrivePath(p)) {
+			t.Errorf("looked up %s", p)
+		}
+	}
+}
