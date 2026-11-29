@@ -22,6 +22,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/hook"
 	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
 	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/setup"
@@ -70,6 +71,11 @@ type fixture struct {
 	mu      sync.Mutex
 	queries [][]string // argv of every sys.output call
 	keys    map[string]error
+	saved   []savedKey // keys given to the fake credential store
+	saveErr error      // the fake credential store's answer to a save
+	// hidden builds the hidden reader of attended runs on the run's Reader;
+	// nil: none (a hidden question needs a person).
+	hidden func(in *prompt.Reader) setup.SecretReader
 }
 
 var fixedNow = time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
@@ -161,9 +167,30 @@ func newFixture(t *testing.T) *fixture {
 			}
 			return "", "", errors.New("unexpected key lookup")
 		},
+		// The fake credential store: a saved key is found as "k" afterwards.
+		saveKey: func(server, app, env, key string) error {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.saved = append(f.saved, savedKey{server: server, target: app + "/" + env, key: key})
+			if f.saveErr != nil {
+				return f.saveErr
+			}
+			f.keys[app+"/"+env] = nil
+			return nil
+		},
+		setupCommand: secrets.SetupCommand,
+		// No test starts a gopass by accident: the ones that do replace this.
+		runSetup: func(cmd *exec.Cmd) error {
+			t.Errorf("gopass was started: %v", cmd.Args)
+			return errors.New("gopass must not run in this test")
+		},
 	}
+	f.d.verify = f.d.verifyWithResolver
 	return f
 }
+
+// savedKey is one call of the fake credential store.
+type savedKey struct{ server, target, key string }
 
 func (f *fixture) queryCount() int {
 	f.mu.Lock()
@@ -370,6 +397,12 @@ const (
 // it reads end of input).
 func (f *fixture) run(mode runMode, answers map[string]string, input string) runResult {
 	f.t.Helper()
+	return f.runOnly(mode, answers, input)
+}
+
+// runOnly is run with only the steps named (all when none is).
+func (f *fixture) runOnly(mode runMode, answers map[string]string, input string, only ...setup.ID) runResult {
+	f.t.Helper()
 	env := f.newEnv(answers)
 	env.Unattended = mode == yesRun || mode == planYesRun
 	env.PlanOnly = mode == planRun || mode == planYesRun
@@ -377,8 +410,18 @@ func (f *fixture) run(mode runMode, answers map[string]string, input string) run
 	if err != nil {
 		f.t.Fatal(err)
 	}
+	selected := reg.Steps()
+	if len(only) > 0 {
+		if selected, err = reg.Select(only, nil); err != nil {
+			f.t.Fatal(err)
+		}
+		env.Explicit = map[setup.ID]bool{}
+		for _, id := range only {
+			env.Explicit[id] = true
+		}
+	}
 	var stdout, stderr safeBuffer
-	opts := setup.Options{Steps: reg.Steps(), Env: env, Out: &stdout, Err: &stderr, Signals: make(chan os.Signal), Exit: func(int) {}}
+	opts := setup.Options{Steps: selected, Env: env, Out: &stdout, Err: &stderr, Signals: make(chan os.Signal), Exit: func(int) {}}
 	if mode == attendedRun {
 		r, w, err := os.Pipe()
 		if err != nil {
@@ -390,6 +433,12 @@ func (f *fixture) run(mode runMode, answers map[string]string, input string) run
 		}
 		w.Close()
 		opts.In, opts.Terminal = r, true
+		if f.hidden != nil {
+			// One Reader for the questions and the hidden answers, as the
+			// command wires them.
+			opts.Input = prompt.NewReader(r)
+			opts.Secret = f.hidden(opts.Input)
+		}
 	}
 	rep, err := setup.Run(context.Background(), opts)
 	code := exitcode.Code(err)
@@ -454,6 +503,7 @@ type scripted struct {
 	choose   map[string]string
 	many     map[string][]string
 	input    map[string]string
+	secret   map[string]string
 	asked    []string
 	unknownQ error
 	menus    map[string][]setup.Choice // the entries of each menu asked, by question id
@@ -522,6 +572,10 @@ func (s *scripted) Input(ctx context.Context, q setup.Question, def string, vali
 }
 
 func (s *scripted) Secret(ctx context.Context, q setup.Question) (string, error) {
+	s.note(q)
+	if v, ok := s.secret[q.ID]; ok {
+		return v, nil
+	}
 	s.t.Errorf("unexpected secret question %q", q.ID)
 	return "", setup.ErrQuit
 }

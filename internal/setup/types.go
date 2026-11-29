@@ -277,10 +277,20 @@ type Asker interface {
 }
 
 // SecretReader reads hidden input (an API key) at the terminal. The setup
-// command wires internal/prompt's hidden reader; a nil SecretReader makes
-// every Secret question need a person.
+// command wires internal/prompt's hidden reader, built on the same
+// prompt.Reader as the questions (Options.Input); a nil SecretReader makes
+// every Secret question need a person. An answer it cannot read hidden
+// (prompt.ErrCannotHide: not a terminal, mintty) needs a person too.
 type SecretReader interface {
 	ReadSecret(ctx context.Context, text string) (string, error)
+}
+
+// Noter is implemented by an asker that can show the person a line of
+// information that is not a question (the terminal asker): why an offer was
+// refused, what was already in place. Steps call it through a type assertion
+// in Prepare; askers that do not implement it (--yes, --plan) show nothing.
+type Noter interface {
+	Note(text string)
 }
 
 // Env is what every step sees.

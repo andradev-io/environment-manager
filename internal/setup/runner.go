@@ -33,6 +33,13 @@ type Options struct {
 	Terminal bool
 	// Asker replaces the asker the runner builds (tests only).
 	Asker Asker
+	// Input is the one line reader of In for the whole run: the attended
+	// asker reads its answers through it, and Secret must read through the
+	// same Reader (prompt.NewSecretReader(Input, ...)), so that no typed or
+	// buffered byte is lost or read twice between a question and a hidden
+	// answer (a byte a cancelled read returns late is kept by that Reader).
+	// It must read In; nil: the runner makes one from In.
+	Input *prompt.Reader
 	// Secret reads hidden input in attended runs; nil: Secret questions
 	// need a person.
 	Secret SecretReader
@@ -112,6 +119,10 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	if r.mode == attended && (!o.Terminal || o.In == nil) {
 		return refuse("envmgr setup asks questions and needs a terminal (stdin and stderr). Run `envmgr setup --plan` to see what it would do, or `envmgr setup --yes` with flags to run without questions.")
 	}
+	if o.Input != nil && o.Input.File() != o.In {
+		// Two readers of one input could each take bytes meant for the other.
+		return &Report{Code: exitcode.Failed}, exitcode.New(exitcode.Failed, errors.New("internal error: the setup line reader does not read stdin"))
+	}
 	r.blockedElevated = env.ElevatedWindows() && r.mode == unattendedMode && !env.AllowElevated
 	canWrite := r.mode != planMode && !r.blockedElevated
 
@@ -144,7 +155,11 @@ func Run(ctx context.Context, o Options) (*Report, error) {
 	if r.asker == nil {
 		switch r.mode {
 		case attended:
-			r.asker = NewTerminalAsker(prompt.NewReader(o.In), r.errw, o.Secret)
+			in := o.Input
+			if in == nil {
+				in = prompt.NewReader(o.In)
+			}
+			r.asker = NewTerminalAsker(in, r.errw, o.Secret)
 		default:
 			r.asker = NewFlagAsker(env.Inputs.Answers, r.mode == planMode)
 		}
@@ -269,7 +284,9 @@ func (r *runner) overview(ctx context.Context) {
 func (r *runner) classify(ctx context.Context, err error, e *Entry) {
 	var pn *PersonNeeded
 	switch {
-	case ctx.Err() != nil:
+	case ctx.Err() != nil, errors.Is(err, prompt.ErrInterrupted):
+		// The hidden reader sees Ctrl-C itself, maybe a moment before the
+		// runner cancels the run.
 		e.Outcome, e.Reason = Interrupted, "interrupted"
 	case errors.Is(err, ErrQuit):
 		e.Outcome, e.Reason = Skipped, "you chose to quit"

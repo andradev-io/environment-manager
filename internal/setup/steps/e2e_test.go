@@ -129,13 +129,14 @@ func TestAttendedPipedHappyPath(t *testing.T) {
 		"",  // folder: the default ~/dotfiles
 		"y", // clone and register it?
 		"y", // link them?
+		"d", // profiles: done (add none)
 		"1", // hook: bash (the only shell found)
 		"y", // add the hook?
 		"",
 	}, "\n")
 	if !canSymlink(t) {
 		// Symlinks are refused here: the link step asks for the mode first.
-		input = strings.Replace(input, "y\ny\n1\n", "y\n1\ny\n1\n", 1)
+		input = strings.Replace(input, "y\ny\nd\n", "y\n1\ny\nd\n", 1)
 	}
 	r := f.run(attendedRun, nil, input)
 	if r.code != 0 {
@@ -148,9 +149,10 @@ func TestAttendedPipedHappyPath(t *testing.T) {
 	if !strings.Contains(r.stderr, "Will run: envmgr dotfiles clone") {
 		t.Errorf("no equivalent command in the preview:\n%s", r.stderr)
 	}
-	// Second attended run: nothing is asked (stdin is empty), nothing changes.
+	// Second attended run: only the profiles menu is asked again (there is
+	// still no profile, and nothing is remembered); nothing changes.
 	before := snapshot(t, f.home, f.em)
-	r2 := f.run(attendedRun, nil, "")
+	r2 := f.run(attendedRun, nil, "d\n")
 	if r2.code != 0 || r2.rep.Quit {
 		t.Fatalf("second run exit %d quit %v\n%s", r2.code, r2.rep.Quit, r2.stderr)
 	}
@@ -246,14 +248,14 @@ func TestProgramUsers(t *testing.T) {
 			got[s.ID()] = pu.Programs()
 		}
 	}
-	for id, want := range map[setup.ID]string{setup.IDCheck: "git", setup.IDDotfiles: "git", setup.IDSecrets: "gopass"} {
+	for id, want := range map[setup.ID]string{setup.IDCheck: "git", setup.IDDotfiles: "git", setup.IDSecrets: "gopass", setup.IDProfiles: "gopass"} {
 		if len(got[id]) != 1 || got[id][0] != want {
 			t.Errorf("%s Programs = %v, want [%s]", id, got[id], want)
 		}
 	}
 	// The hook step reads the execution policy with powershell.exe only on
 	// Windows (systemDir set); elsewhere it declares nothing.
-	for _, id := range []setup.ID{setup.IDLink, setup.IDHook, setup.IDProfiles} {
+	for _, id := range []setup.ID{setup.IDLink, setup.IDHook} {
 		if len(got[id]) != 0 {
 			t.Errorf("%s declares programs %v but runs none here", id, got[id])
 		}
