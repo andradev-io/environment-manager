@@ -10,6 +10,10 @@ import (
 
 var secretSignals = []os.Signal{os.Interrupt}
 
+const hiddenLineLimit = 4095
+
+func discardInput(*os.File) (int, error) { return 0, nil }
+
 func canHide(*os.File) error {
 	return fmt.Errorf("%w: hidden input is not supported on this system", ErrCannotHide)
 }

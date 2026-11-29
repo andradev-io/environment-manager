@@ -284,13 +284,13 @@ func (s *Profiles) offer(ctx context.Context, env *setup.Env, st setup.Status, a
 		case "1":
 			c, err = s.askLiteral(ctx, v, ask)
 		case "2":
-			c, err = s.askConfig(ctx, env, v, ask, nil)
+			c, err = s.askConfig(ctx, env, v, ask, op, nil)
 		case "3":
 			c, err = s.askReference(ctx, env, v, ask, op)
 		default:
 			i, _ := strconv.Atoi(k)
 			r := open[i-4]
-			c, err = s.askConfig(ctx, env, v, ask, &r)
+			c, err = s.askConfig(ctx, env, v, ask, op, &r)
 		}
 		switch {
 		case err == nil:
@@ -302,7 +302,7 @@ func (s *Profiles) offer(ctx context.Context, env *setup.Env, st setup.Status, a
 			return nil, err
 		}
 		if c != nil {
-			op.changes = append(op.changes, c)
+			op.add(c)
 		}
 	}
 	if len(op.actions()) == 0 {
@@ -505,19 +505,44 @@ func (s *Profiles) listing(ctx context.Context, env *setup.Env, op *profilesOp, 
 	return ""
 }
 
+// defaultServer is the server address offered by default: $ENVMGR_CONFIG_URL
+// in its normalized form (which holds no user name, query or fragment), or
+// nothing when the address rules refuse it (it is then never shown).
+func defaultServer(env *setup.Env, ask setup.Asker) string {
+	raw := strings.TrimSpace(getenv(env)(configsrc.EnvServer))
+	if raw == "" {
+		return ""
+	}
+	norm, err := configsrc.NormalizeServer(raw)
+	if err != nil {
+		note(ask, "$%s is set but is not a usable address (https://host, plain http only for localhost, without a user name, query or fragment): type the address.", configsrc.EnvServer)
+		return ""
+	}
+	return norm
+}
+
 // askConfig plans a config-server profile, part by part: the source (asked,
 // or taken from resume), the API key when none is found (hidden input), and
-// one fetch when it was not fetched on this machine yet.
-func (s *Profiles) askConfig(ctx context.Context, env *setup.Env, v *profileView, ask setup.Asker, resume *resumeItem) (change, error) {
+// one fetch when it was not fetched on this machine yet. An answer for a
+// profile that already has a config-server change planned in this batch
+// replaces it (re-entering the offer fixes a typo), starting again from the
+// profile as it was before that change.
+func (s *Profiles) askConfig(ctx context.Context, env *setup.Env, v *profileView, ask setup.Asker, op *profilesOp, resume *resumeItem) (change, error) {
 	c := &configChange{}
 	if resume != nil {
 		c.profile, c.src = resume.name, resume.src
+		was := resume.src
+		c.before = &was
 	} else {
 		name, p, _, ok, err := s.askName(ctx, v, ask)
 		if err != nil || !ok {
 			return nil, err
 		}
-		server, err := ask.Input(ctx, setup.Question{ID: qProfilesServer, Text: "Config server address"}, getenv(env)(configsrc.EnvServer), validServer)
+		cur := p.Source
+		if prior := op.configFor(name); prior != nil {
+			cur = prior.before
+		}
+		server, err := ask.Input(ctx, setup.Question{ID: qProfilesServer, Text: "Config server address"}, defaultServer(env, ask), validServer)
 		if err != nil {
 			return nil, err
 		}
@@ -529,7 +554,11 @@ func (s *Profiles) askConfig(ctx context.Context, env *setup.Env, v *profileView
 		app, envName, _ := configsrc.ParseTarget(target)
 		c.profile = name
 		c.src = profile.Source{Type: profile.SourceConfigServer, Server: norm, App: app, Env: envName}
-		switch cur := p.Source; {
+		if cur != nil {
+			was := *cur
+			c.before = &was
+		}
+		switch {
 		case cur != nil && *cur == c.src:
 			// The source part is in place already.
 		case cur != nil:
@@ -540,10 +569,10 @@ func (s *Profiles) askConfig(ctx context.Context, env *setup.Env, v *profileView
 			}
 			if !ok {
 				note(ask, "Kept its source.")
+				op.dropConfig(name, v)
 				return nil, nil
 			}
-			was := *cur
-			c.setSource, c.replace, c.expect = true, true, &was
+			c.setSource, c.replace, c.expect = true, true, c.before
 		default:
 			c.setSource = true
 		}
@@ -576,11 +605,10 @@ func (s *Profiles) askConfig(ctx context.Context, env *setup.Env, v *profileView
 	}
 	if !c.setSource && !c.storeKey && !c.verify && len(c.left) == 0 {
 		note(ask, "Profile %s already pulls from %s %s/%s, has its API key and was fetched: nothing to do.", c.profile, redact(c.src.Server), c.src.App, c.src.Env)
+		op.dropConfig(c.profile, v)
 		return nil, nil
 	}
-	if c.setSource {
-		v.setSource(c.profile, c.src)
-	}
+	v.setSource(c.profile, c.src)
 	return c, nil
 }
 
@@ -664,12 +692,19 @@ func (v *profileView) setReference(p profile.Profile, key string, ref profile.Se
 	v.over[p.Name] = p
 }
 
-func (v *profileView) setSource(name string, src profile.Source) {
+func (v *profileView) setSource(name string, src profile.Source) { v.setSourceTo(name, &src) }
+
+// setSourceTo plans src (nil: none) as the profile's source.
+func (v *profileView) setSourceTo(name string, src *profile.Source) {
 	p, _, err := v.get(name)
 	if err != nil {
 		return
 	}
 	p = clone(p)
-	p.Name, p.Source = name, &src
+	p.Name, p.Source = name, nil
+	if src != nil {
+		s := *src
+		p.Source = &s
+	}
 	v.over[name] = p
 }

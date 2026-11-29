@@ -63,6 +63,9 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   ... use Windows Terminal or the Windows console; or set
   $ENVMGR_CONFIG_API_KEY instead`. Stdin that is not a terminal is read as
   one line, as before. The key is saved through `profileops.SaveAPIKey`.
+  Input typed or pasted before the hidden prompt is discarded (a Unix
+  terminal has already echoed it), and a hidden line long enough to have been
+  cut by the terminal is refused (`setup.md`, hidden input).
 - Lookup order: `$ENVMGR_CONFIG_API_KEY`, the app/env key, the server-wide key.
   Use the env var in CI/containers or Linux without a Secret Service.
 - The credential-store lookup has no time limit of its own (a locked Linux

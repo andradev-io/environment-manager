@@ -81,6 +81,19 @@ func (r *Reader) Pending() bool {
 	return r.inflight != nil
 }
 
+// discardHeld drops the bytes a cancelled read returned late (kept for the
+// next read) and returns how many there were.
+func (r *Reader) discardHeld() int {
+	if r == nil {
+		return 0
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	n := len(r.held)
+	r.held = nil
+	return n
+}
+
 // ReadLine reads up to and including the next newline and returns the line
 // without "\n" or "\r\n". At end of input it returns what it read and io.EOF.
 // A cancelled ctx returns ctx.Err(). Nothing after the newline is read.
