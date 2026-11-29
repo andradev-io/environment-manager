@@ -6,8 +6,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"reflect"
 	"sort"
+	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/internal/prompt"
@@ -300,6 +303,38 @@ func fromFindings(st Status) []Leftover {
 	return l
 }
 
+// isNilValue reports whether v is an interface holding a nil pointer (or
+// another nil value of a reference kind): a typed-nil Operation.
+func isNilValue(v any) bool {
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Map, reflect.Slice, reflect.Func, reflect.Chan, reflect.Interface:
+		return rv.IsNil()
+	}
+	return false
+}
+
+// checkPreview returns why a preview may not be shown and run, or "". An
+// operation always previews at least one action: "nothing to do" is a nil
+// Operation (section 3.6), and Run applies the preview and nothing else. An
+// elevated action shows what really runs (section 3.6), except when the
+// process itself is elevated and envmgr does the work (inherited rights,
+// section 7).
+func (r *runner) checkPreview(acts []Action) string {
+	if len(acts) == 0 {
+		return "the step's operation previews no action"
+	}
+	if !elevatedFirst(acts) {
+		return "the step lists an elevated action after a normal one"
+	}
+	for _, a := range acts {
+		if a.Elevated && len(a.Runs) == 0 && !r.env.ProcessElevated() {
+			return "the elevated action " + strconv.Quote(a.Summary) + " does not say what really runs"
+		}
+	}
+	return ""
+}
+
 func elevatedFirst(acts []Action) bool {
 	normal := false
 	for _, a := range acts {
@@ -334,6 +369,11 @@ func (r *runner) prepare(ctx context.Context, s Step, e *Entry) Operation {
 		e.Leftovers = append(e.Leftovers, fromFindings(e.Status)...)
 		return nil
 	}
+	if ctx.Err() != nil {
+		// The signal landed during Detect: start nothing more.
+		e.Outcome, e.Reason = Interrupted, "not started: interrupted"
+		return nil
+	}
 	op, err := s.Prepare(ctx, r.env, e.Status, r.asker)
 	if err != nil {
 		r.classify(ctx, err, e)
@@ -341,6 +381,10 @@ func (r *runner) prepare(ctx context.Context, s Step, e *Entry) Operation {
 	}
 	if ctx.Err() != nil {
 		e.Outcome, e.Reason = Interrupted, "interrupted"
+		return nil
+	}
+	if op != nil && isNilValue(op) {
+		e.Outcome, e.Reason = Failed, fmt.Sprintf("internal error: the step returned a nil %T as its operation", op)
 		return nil
 	}
 	if op == nil {
@@ -353,8 +397,8 @@ func (r *runner) prepare(ctx context.Context, s Step, e *Entry) Operation {
 		return nil
 	}
 	acts := op.Preview()
-	if !elevatedFirst(acts) {
-		e.Outcome, e.Reason = Failed, "internal error: the step lists an elevated action after a normal one"
+	if reason := r.checkPreview(acts); reason != "" {
+		e.Outcome, e.Reason = Failed, "internal error: "+reason
 		return nil
 	}
 	e.Planned = acts
@@ -368,6 +412,10 @@ func (r *runner) plan(ctx context.Context) {
 	k := 0
 	for i, s := range r.o.Steps {
 		e := &r.rep.Entries[i]
+		if r.rep.Quit {
+			e.Outcome, e.Reason = Skipped, "not reached: you chose to quit"
+			continue
+		}
 		if ctx.Err() != nil {
 			e.Outcome, e.Reason = Interrupted, "not checked: interrupted"
 			continue
@@ -472,28 +520,80 @@ func (r *runner) runStep(ctx context.Context, s Step, e *Entry) {
 		e.Outcome, e.Reason = Skipped, "you said no"
 		return
 	}
-	term := IO{Out: r.o.Err, Err: r.o.Err, Unattended: r.mode == unattendedMode, Hold: r.sig.hold}
+	res := r.runOp(ctx, op)
+	e.Ran = true
+	e.Outcome, e.Reason = r.runOutcome(res)
+	e.Changed = res.Changed
+	e.Leftovers = append(e.Leftovers, res.Leftovers...)
+	r.env.Restarts = append(r.env.Restarts, res.Restarts...)
+	r.rep.Restarts = append(r.rep.Restarts, res.Restarts...)
+}
+
+// runOp calls op.Run. Every hold the operation took and did not release is
+// released when Run returns (a panic included): a forgotten release must not
+// block the second Ctrl-C for the rest of the run.
+func (r *runner) runOp(ctx context.Context, op Operation) Result {
+	var mu sync.Mutex
+	var releases []func()
+	hold := func(reason string) func() {
+		release := r.sig.hold(reason)
+		mu.Lock()
+		releases = append(releases, release)
+		mu.Unlock()
+		return release
+	}
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, release := range releases {
+			release()
+		}
+	}()
+	term := IO{Out: r.o.Err, Err: r.o.Err, Unattended: r.mode == unattendedMode, Hold: hold}
 	if r.mode == attended {
 		term.In = r.o.In
 	}
-	res := op.Run(ctx, term)
-	e.Ran = true
-	out := res.Outcome
-	if res.Err != nil && (out == Done || out == AlreadyDone || out == NotNeeded) {
-		out = Failed
-	}
-	e.Outcome = out
-	e.Changed = res.Changed
-	e.Leftovers = append(e.Leftovers, res.Leftovers...)
-	e.Reason = ""
+	return op.Run(ctx, term)
+}
+
+// runOutcome maps a Result to the entry's outcome and reason. An outcome the
+// runner does not know is a failure. An error with Done, AlreadyDone or
+// NotNeeded is a failure. Skipped with an error is a failure too, unless the
+// error is ErrSkip (skipped by choice, exit code 0, section 2) or ErrQuit
+// (the person quit: the run stops, section 2); any other error means the step
+// did not do what it previewed, which only "failed" reports truthfully.
+func (r *runner) runOutcome(res Result) (Outcome, string) {
+	out, reason := res.Outcome, ""
 	if res.Err != nil {
-		e.Reason = res.Err.Error()
+		reason = res.Err.Error()
 	}
-	if out == Interrupted && e.Reason == "" {
-		e.Reason = "interrupted"
+	switch out {
+	case Done, AlreadyDone, NotNeeded:
+		if res.Err != nil {
+			out = Failed
+		}
+	case Skipped:
+		switch {
+		case res.Err == nil, errors.Is(res.Err, ErrSkip):
+		case errors.Is(res.Err, ErrQuit):
+			reason = "you chose to quit"
+			r.rep.Quit = true
+		default:
+			out = Failed
+		}
+	case Failed, NeedsPerson:
+	case Interrupted:
+		if reason == "" {
+			reason = "interrupted"
+		}
+	default:
+		out = Failed
+		reason = fmt.Sprintf("internal error: the step returned an unknown outcome %d", int(res.Outcome))
+		if res.Err != nil {
+			reason += ": " + res.Err.Error()
+		}
 	}
-	r.env.Restarts = append(r.env.Restarts, res.Restarts...)
-	r.rep.Restarts = append(r.rep.Restarts, res.Restarts...)
+	return out, reason
 }
 
 func (r *runner) writeOutcome(e *Entry) {

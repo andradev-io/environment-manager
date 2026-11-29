@@ -133,6 +133,9 @@ func (a *flagAsker) Choose(ctx context.Context, q Question, c []Choice) (string,
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
+	if err := prompt.CheckOptions(options(c)); err != nil {
+		return "", err // the same programming error the terminal menu reports
+	}
 	v, ok := a.answer(q)
 	if !ok {
 		return "", a.need(q)
@@ -148,12 +151,16 @@ func (a *flagAsker) ChooseMany(ctx context.Context, q Question, c []Choice) ([]s
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	if err := prompt.CheckOptions(options(c)); err != nil {
+		return nil, err
+	}
 	v, ok := a.answer(q)
 	if !ok {
 		return nil, a.need(q)
 	}
 	chosen := map[string]bool{}
-	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' }) {
+	// The separators of the terminal menu (prompt.ChooseMany).
+	for _, f := range strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' }) {
 		k, ok := choiceKey(c, f)
 		if !ok {
 			return nil, fmt.Errorf("a value given for %q is not one of the choices", q.ID)

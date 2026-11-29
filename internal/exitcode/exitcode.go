@@ -28,23 +28,36 @@ type Error struct {
 // New returns an *Error with the code and error (err may be nil).
 func New(code int, err error) *Error { return &Error{Code: code, Err: err} }
 
+// nilErrorText is the text of a nil *Error (a typed nil returned as an
+// error): a programming mistake, reported as a failure.
+const nilErrorText = "internal error: nil exit error"
+
 func (e *Error) Error() string {
+	if e == nil {
+		return nilErrorText
+	}
 	if e.Err != nil {
 		return e.Err.Error()
 	}
 	return fmt.Sprintf("exit code %d", e.Code)
 }
 
-func (e *Error) Unwrap() error { return e.Err }
+func (e *Error) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
+}
 
 // Code is the process exit code for err: 0 for nil, the code of an *Error
-// found with errors.As (codes outside 0..255 become Failed), else Failed.
+// found with errors.As (codes outside 0..255 become Failed), else Failed. A
+// nil *Error inside a non-nil error is Failed.
 func Code(err error) int {
 	if err == nil {
 		return OK
 	}
 	var xe *Error
-	if errors.As(err, &xe) {
+	if errors.As(err, &xe) && xe != nil {
 		if xe.Code < 0 || xe.Code > 255 {
 			return Failed
 		}
@@ -56,13 +69,14 @@ func Code(err error) int {
 // Report prints err for main and returns the exit code. An ordinary error is
 // printed as before this package existed: its text and a newline. An *Error
 // (found with errors.As) with a nil Err prints nothing; otherwise the full
-// text of err is printed.
+// text of err is printed. A nil *Error is printed (as an internal error) and
+// gives Failed.
 func Report(w io.Writer, err error) int {
 	if err == nil {
 		return OK
 	}
 	var xe *Error
-	if !errors.As(err, &xe) || xe.Err != nil {
+	if !errors.As(err, &xe) || xe == nil || xe.Err != nil {
 		_, _ = fmt.Fprintln(w, err)
 	}
 	return Code(err)

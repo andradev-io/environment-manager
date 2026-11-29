@@ -23,7 +23,8 @@ var (
 // gives up with ErrTooManyTries.
 const DefaultMaxTries = 3
 
-// QuitKey is the menu key that always means "quit"; options may not use it.
+// QuitKey is the menu key that always means "quit"; options may not use it,
+// nor the word "quit".
 const QuitKey = "q"
 
 // Option is one menu entry: the key typed and its label.
@@ -95,6 +96,13 @@ func (p *Prompter) Confirm(ctx context.Context, text string) (bool, error) {
 	}
 }
 
+// CheckOptions reports a menu that cannot be asked: no option, an empty or
+// duplicate key, a key holding a separator (comma, space, tab) or an
+// unprintable character, or a key that is a quit word ("q", "quit"), which
+// would always quit and so could never be chosen. Such a menu is a
+// programming error; Choose and ChooseMany return this error.
+func CheckOptions(opts []Option) error { return checkOptions(opts) }
+
 func checkOptions(opts []Option) error {
 	if len(opts) == 0 {
 		return errors.New("prompt: a menu needs at least one option")
@@ -102,7 +110,7 @@ func checkOptions(opts []Option) error {
 	seen := map[string]bool{}
 	for _, o := range opts {
 		k := strings.ToLower(strings.TrimSpace(o.Key))
-		if k == "" || k == QuitKey || strings.ContainsAny(k, ", \t") || hasUnprintable(k) {
+		if k == "" || isQuit(k) || strings.ContainsAny(k, ", \t") || hasUnprintable(k) {
 			return fmt.Errorf("prompt: invalid menu key %q", o.Key)
 		}
 		if seen[k] {

@@ -155,7 +155,9 @@ func (o Outcome) String() string {
 	}
 }
 
-// Result is what Operation.Run returns.
+// Result is what Operation.Run returns. An Outcome that is not declared above
+// is a failure. Err with Done or AlreadyDone is a failure; Err with Skipped
+// is a failure unless it is ErrSkip, or ErrQuit (which stops the run).
 type Result struct {
 	Outcome   Outcome
 	Changed   []string
@@ -215,9 +217,11 @@ type ProgramUser interface {
 
 // Operation is what Prepare returns: a previewed change.
 type Operation interface {
-	// Preview lists the actions in the order Run does them; an operation
-	// with elevated actions puts them first (the runner fails the step
-	// otherwise).
+	// Preview lists the actions in the order Run does them, at least one
+	// (nothing to do is a nil Operation); an operation with elevated actions
+	// puts them first, and each elevated action sets Runs unless the process
+	// itself is elevated (Env.ProcessElevated). The runner fails the step,
+	// asking and running nothing, otherwise. A typed-nil Operation fails too.
 	Preview() []Action
 	// Confirmation is the question the runner asks after the preview. Its
 	// Unattended field says whether --yes may answer it. In an attended run
@@ -242,7 +246,8 @@ type IO struct {
 	Out, Err   io.Writer
 	Unattended bool
 	// Hold marks a child that must not be interrupted. Until release is
-	// called, a second Ctrl-C does not end envmgr.
+	// called, a second Ctrl-C does not end envmgr. The runner releases every
+	// hold of an operation when its Run returns.
 	Hold func(reason string) (release func())
 }
 
@@ -255,7 +260,9 @@ type Question struct {
 	Unattended bool
 }
 
-// Choice is one menu entry. The key "q" is reserved for quit.
+// Choice is one menu entry. The keys "q" and "quit" are reserved for quit; a
+// menu using them (or a key with a comma, space or tab) is an error from
+// every asker.
 type Choice struct{ Key, Label string }
 
 // Asker answers questions: a person at the terminal, the flags under --yes,
@@ -297,7 +304,16 @@ type Env struct {
 	// them, in Detect and Prepare, and report those states as "unknown: not
 	// checked as administrator".
 	ProgramsNotAllowed bool
+	// Explicit holds the steps the user named with --step, so that a step can
+	// offer more on an already-done state when it was asked for by name (the
+	// dotfiles step offers pull or change, section 5). The command fills it
+	// with one true entry per --step value; nil (no --step, or --skip) means
+	// no step was named. Read it with StepExplicit.
+	Explicit map[ID]bool
 }
+
+// StepExplicit reports whether the user named step id with --step.
+func (e *Env) StepExplicit(id ID) bool { return e != nil && e.Explicit[id] }
 
 // Inputs holds the answers given on the command line.
 type Inputs struct {

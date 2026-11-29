@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
@@ -55,6 +56,9 @@ func (r *Report) exitCode() int {
 			failed = true
 		case NeedsPerson:
 			person = true
+		case Done, AlreadyDone, Skipped, NotNeeded:
+		default:
+			failed = true // an outcome nobody knows is never success
 		}
 	}
 	switch {
@@ -69,6 +73,12 @@ func (r *Report) exitCode() int {
 	}
 }
 
+// knownOutcome reports whether o is one of the declared outcomes.
+func knownOutcome(o Outcome) bool { return o >= Done && o <= NotNeeded }
+
+// failedEntry: failed, or an outcome nobody knows (counted as failed).
+func failedEntry(e Entry) bool { return e.Outcome == Failed || !knownOutcome(e.Outcome) }
+
 // syncWriter serialises the runner's own writes with the signal goroutine.
 type syncWriter struct {
 	mu sync.Mutex
@@ -81,12 +91,32 @@ func (s *syncWriter) Write(p []byte) (int, error) {
 	return s.w.Write(p)
 }
 
-var credInURL = regexp.MustCompile(`([A-Za-z][A-Za-z0-9+.-]*://)[^/@\s]*@`)
+// RedactURL hides credentials in s with the one redaction envmgr has,
+// dotfiles.RedactSource, applied to each space-separated word: URL userinfo
+// ("https://user:token@host" becomes "https://***@host"), query values and
+// fragments ("?token=abc" becomes "?token=***"), and the password of an
+// scp-style source ("user:pw@host:path" becomes "***@host:path"). A word
+// "--flag=<value>" keeps its flag name and has its value redacted. An
+// scp-style source without a password (git@host:path) and plain paths are
+// left unchanged.
+func RedactURL(s string) string {
+	words := strings.Split(s, " ")
+	for i, w := range words {
+		words[i] = redactArg(w)
+	}
+	return strings.Join(words, " ")
+}
 
-// RedactURL replaces credentials inside URLs in s ("https://user:token@host"
-// becomes "https://***@host"). scp-like git sources (git@host:path) carry no
-// secret and are left unchanged.
-func RedactURL(s string) string { return credInURL.ReplaceAllString(s, "${1}***@") }
+// redactArg redacts one argument; "--flag=value" (or "-f=value") only in
+// its value.
+func redactArg(a string) string {
+	if strings.HasPrefix(a, "-") {
+		if name, value, ok := strings.Cut(a, "="); ok {
+			return name + "=" + dotfiles.RedactSource(value)
+		}
+	}
+	return dotfiles.RedactSource(a)
+}
 
 var (
 	posixBare = regexp.MustCompile(`^[A-Za-z0-9_@%+=:,./-]+$`)
@@ -100,7 +130,7 @@ var (
 func FormatCommand(goos string, argv []string) string {
 	words := make([]string, len(argv))
 	for i, a := range argv {
-		a = RedactURL(a)
+		a = redactArg(a)
 		switch {
 		case goos == "windows" && psBare.MatchString(a), goos != "windows" && posixBare.MatchString(a):
 			words[i] = a
@@ -191,7 +221,7 @@ func writeTable(w io.Writer, entries []Entry) {
 		if e.DetectErr != nil {
 			state, detail = "failed", e.DetectErr.Error()
 		}
-		fmt.Fprintf(w, "  %-10s %-11s %s\n", string(e.ID), state, printable(detail))
+		fmt.Fprintf(w, "  %-10s %-11s %s\n", printable(string(e.ID)), state, printable(detail))
 	}
 	fmt.Fprintln(w)
 }
@@ -200,7 +230,7 @@ func names(entries []Entry, pick func(Entry) bool) []string {
 	var out []string
 	for _, e := range entries {
 		if pick(e) {
-			out = append(out, string(e.ID))
+			out = append(out, printable(string(e.ID)))
 		}
 	}
 	return out
@@ -235,16 +265,17 @@ func writeSummary(w io.Writer, env *Env, r *Report, command string) {
 	line("not needed", names(r.Entries, is(NotNeeded)), false)
 	line("needs a person", names(r.Entries, is(NeedsPerson)), false)
 	line("interrupted", names(r.Entries, is(Interrupted)), false)
-	line("failed", names(r.Entries, is(Failed)), true)
+	line("failed", names(r.Entries, failedEntry), true)
 	for _, e := range r.Entries {
-		if e.Outcome == Failed {
+		if failedEntry(e) {
 			reason := e.Reason
 			if reason == "" {
 				reason = "failed"
 			}
-			fmt.Fprintf(w, "  %-15s %s: %s\n", "", e.ID, printable(reason))
+			id := printable(string(e.ID))
+			fmt.Fprintf(w, "  %-15s %s: %s\n", "", id, printable(reason))
 			if !r.Plan {
-				fmt.Fprintf(w, "  %-15s retry: %s --step %s\n", "", printable(command), e.ID)
+				fmt.Fprintf(w, "  %-15s retry: %s --step %s\n", "", printable(command), id)
 			}
 		}
 	}
@@ -255,7 +286,7 @@ func writeSummary(w io.Writer, env *Env, r *Report, command string) {
 			if first {
 				label, first = "by hand", false
 			}
-			fmt.Fprintf(w, "  %-15s %s: %s\n", label, e.ID, printable(e.Reason))
+			fmt.Fprintf(w, "  %-15s %s: %s\n", label, printable(string(e.ID)), printable(e.Reason))
 		}
 		lefts := e.Leftovers
 		if e.ID == IDCheck && e.Outcome == AlreadyDone {
