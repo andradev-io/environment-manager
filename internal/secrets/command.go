@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os/exec"
 	"time"
+
+	"github.com/andradev-io/environment-manager/internal/proc"
 )
 
 const (
@@ -72,18 +74,21 @@ func (b *batch) run(args []string, attach bool, stdoutLimit int) (commandResult,
 	if attach {
 		b.attachTerminal(cmd)
 	}
-	tree := newProcessTree(cmd, !attach)
+	// A detached command gets its own session (Unix) or a hidden window
+	// (Windows); an attached one stays in the terminal's group. Either way a
+	// cancel or the time limit kills it through the tree (see proc.Tree).
+	tree := proc.NewTree(cmd, !attach)
 	if err := cmd.Start(); err != nil {
 		return commandResult{}, b.startFailure(ctx, err)
 	}
-	if err := tree.track(); err != nil {
-		_ = tree.kill()
+	if err := tree.Track(); err != nil {
+		_ = tree.Kill()
 		_ = cmd.Wait()
-		tree.release()
+		tree.Release()
 		return commandResult{}, &failure{cause: ErrStartFailed, detail: "could not put gopass under process control: " + err.Error()}
 	}
 	waitErr := cmd.Wait()
-	tree.release()
+	tree.Release()
 	result := commandResult{stdout: stdout.data, stdoutTooLarge: stdout.overflow}
 	if !attach {
 		result.stderr = stderr.data
