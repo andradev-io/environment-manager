@@ -124,7 +124,7 @@ func TestAttendedPipedHappyPath(t *testing.T) {
 	f := newFixture(t)
 	src := f.bareRepo()
 	input := strings.Join([]string{
-		"2", // dotfiles: clone a repository
+		"1", // dotfiles: clone a repository (the menu is numbered from 1)
 		src, // repository URL
 		"",  // folder: the default ~/dotfiles
 		"y", // clone and register it?
@@ -251,9 +251,11 @@ func TestProgramUsers(t *testing.T) {
 			t.Errorf("%s Programs = %v, want [%s]", id, got[id], want)
 		}
 	}
+	// The hook step reads the execution policy with powershell.exe only on
+	// Windows (systemDir set); elsewhere it declares nothing.
 	for _, id := range []setup.ID{setup.IDLink, setup.IDHook, setup.IDProfiles} {
-		if _, ok := got[id]; ok {
-			t.Errorf("%s declares programs %v but runs none from PATH", id, got[id])
+		if len(got[id]) != 0 {
+			t.Errorf("%s declares programs %v but runs none here", id, got[id])
 		}
 	}
 }

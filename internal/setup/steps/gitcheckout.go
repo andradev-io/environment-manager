@@ -3,6 +3,7 @@ package steps
 import (
 	"bufio"
 	"bytes"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -22,13 +23,51 @@ type checkout struct {
 
 const maxGitFile = 1 << 20
 
+// readSmall reads a regular file of at most maxGitFile bytes. Anything else (a
+// FIFO, whose open would wait for a writer; a device; a folder; a larger
+// file) is an error and is not read. The file is opened without blocking and
+// checked again once open, so a swap after the first check is caught too.
 func readSmall(p string) ([]byte, error) {
-	f, err := os.Open(p)
+	fi, err := os.Stat(p)
+	if err != nil {
+		return nil, err
+	}
+	if err := smallRegular(p, fi); err != nil {
+		return nil, err
+	}
+	f, err := openNoBlock(p)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	return io.ReadAll(io.LimitReader(f, maxGitFile))
+	open, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if err := smallRegular(p, open); err != nil {
+		return nil, err
+	}
+	if !os.SameFile(fi, open) {
+		return nil, fmt.Errorf("%s changed while it was opened", p)
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxGitFile+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxGitFile {
+		return nil, fmt.Errorf("%s is larger than %d bytes", p, maxGitFile)
+	}
+	return b, nil
+}
+
+func smallRegular(p string, fi os.FileInfo) error {
+	if !fi.Mode().IsRegular() {
+		return fmt.Errorf("%s is not a regular file", p)
+	}
+	if fi.Size() > maxGitFile {
+		return fmt.Errorf("%s is larger than %d bytes", p, maxGitFile)
+	}
+	return nil
 }
 
 var (

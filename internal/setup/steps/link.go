@@ -172,13 +172,20 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 	}
 	p := f.plan
 	var acts []dotfiles.Item
+	// Entries that need a fix in the repository are listed for a person in
+	// every run, so that the run that links the others ends as the next run
+	// does (needs a person), not as done.
+	var blocked []setup.Leftover
 	for _, it := range p.Items {
-		if actionable(it.State) {
+		switch {
+		case actionable(it.State):
 			acts = append(acts, it)
+		case !it.InPlace():
+			blocked = append(blocked, setup.Leftover{Text: homeShort(it.Dest, p.Home) + ": " + itemDetail(it, p), Command: itemFix(it)})
 		}
 	}
 	if len(acts) == 0 {
-		return nil, nil // only entries that need a fix in the repository
+		return nil, nil // only entries that need a fix in the repository (the runner lists them)
 	}
 
 	copyMode := mode == LinkModeCopy
@@ -215,8 +222,8 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 		}
 	}
 
-	sel := map[string]dotfiles.Item{}
-	var leftovers []setup.Leftover
+	sel := map[string]linkSeen{}
+	leftovers := blocked
 	for _, it := range acts {
 		if env.Unattended && (it.State != dotfiles.StateMissing || !p.Guard.InsideHome(it)) {
 			why := string(it.State)
@@ -226,7 +233,7 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 			leftovers = append(leftovers, setup.Leftover{Text: homeShort(it.Dest, p.Home) + ": " + why + "; --yes links only missing entries inside your home", Command: "envmgr dotfiles link"})
 			continue
 		}
-		sel[destKey(it.Dest)] = it
+		sel[destKey(it.Dest)] = linkSeen{item: it, srcReal: resolvedSrc(it.Src), intent: intentMode(p.Applied, it.Dest)}
 	}
 	if len(sel) == 0 {
 		return nil, &setup.PersonNeeded{Reason: "nothing may be linked without a person", Leftovers: leftovers}
@@ -234,7 +241,7 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 
 	// The dry run names the backups; it takes no lock and writes nothing.
 	svc := s.d.service(env)
-	dry, err := svc.Link(ctx, dotfiles.LinkOptions{DryRun: true, Copy: copyMode, Only: func(it dotfiles.Item) bool {
+	dry, err := svc.Link(ctx, dotfiles.LinkOptions{Dir: p.Repo, DryRun: true, Copy: copyMode, Only: func(it dotfiles.Item) bool {
 		_, ok := sel[destKey(it.Dest)]
 		return ok
 	}})
@@ -245,6 +252,10 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 	for _, a := range dry.Actions {
 		if a.Backup != "" {
 			backups = append(backups, homeShort(a.Item.Dest, p.Home)+" -> "+homeShort(a.Backup, p.Home))
+			if pv, ok := sel[destKey(a.Item.Dest)]; ok {
+				pv.backup = true
+				sel[destKey(a.Item.Dest)] = pv
+			}
 		}
 	}
 	return &linkOp{s: s, env: env, repo: p.Repo, home: p.Home, copy: copyMode, sel: sel, backups: backups,
@@ -260,15 +271,73 @@ func destKey(p string) string {
 	return p
 }
 
+// linkSeen is one previewed entry: what Run must find again, under the
+// dotfiles lock, before it writes that entry.
+type linkSeen struct {
+	item    dotfiles.Item
+	srcReal string // the source with every link resolved ("" = could not be resolved)
+	intent  string // the mode of an interrupted link's record ("" = none)
+	backup  bool   // the preview moves what is at the destination aside
+}
+
+// resolvedSrc is p with every link resolved, "" when that fails.
+func resolvedSrc(p string) string {
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		return ""
+	}
+	return r
+}
+
+// intentMode is the mode of the unfinished link recorded for dest ("" none).
+func intentMode(a dotfiles.Applied, dest string) string {
+	for _, l := range a.Links {
+		if samePath(l.Dest, dest) && l.Intent != nil {
+			return l.Intent.Mode
+		}
+	}
+	return ""
+}
+
+// movesAside: Link backs up what is at an entry in this state.
+func movesAside(st dotfiles.State) bool {
+	return st == dotfiles.StateConflict || st == dotfiles.StateWrongLink
+}
+
+// differs says how it (as Link planned it, under the lock) is not the
+// previewed entry: "" when it is the same. Source (as named and resolved),
+// state, real destination, detail, an interrupted record's mode and whether
+// something is moved aside must all be as previewed.
+func (pv linkSeen) differs(it dotfiles.Item, applied dotfiles.Applied) string {
+	was := pv.item
+	switch {
+	case it.State != was.State:
+		return fmt.Sprintf("was %s, now %s", was.State, it.State)
+	case !samePath(it.Src, was.Src):
+		return fmt.Sprintf("its source was %s, now %s", was.Src, it.Src)
+	case !samePath(resolvedSrc(it.Src), pv.srcReal):
+		return fmt.Sprintf("its source %s now leads to %s, not %s", it.Src, resolvedSrc(it.Src), pv.srcReal)
+	case !samePath(it.Real, was.Real):
+		return fmt.Sprintf("it now leads to %s, not %s", it.Real, was.Real)
+	case it.Detail != was.Detail:
+		return fmt.Sprintf("was %q, now %q", was.Detail, it.Detail)
+	case intentMode(applied, it.Dest) != pv.intent:
+		return "the record of its interrupted link changed"
+	case movesAside(it.State) != pv.backup:
+		return "what would be moved aside changed"
+	}
+	return ""
+}
+
 type linkOp struct {
 	s         *Link
 	env       *setup.Env
 	repo      string
 	home      string
 	copy      bool
-	sel       map[string]dotfiles.Item // previewed entries by destKey
+	sel       map[string]linkSeen // previewed entries by destKey
 	backups   []string
-	leftovers []setup.Leftover // entries --yes leaves to a person
+	leftovers []setup.Leftover // entries left to a person (--yes, or a fix in the repository)
 	fromFlag  bool
 }
 
@@ -287,8 +356,8 @@ func (o *linkOp) Preview() []setup.Action {
 		verb = "copy"
 	}
 	var names []string
-	for _, it := range o.sel {
-		names = append(names, homeShort(it.Dest, o.home))
+	for _, pv := range o.sel {
+		names = append(names, homeShort(pv.item.Dest, o.home))
 	}
 	sort.Strings(names)
 	summary := fmt.Sprintf("%s %s from %s: %s", verb, plural(len(o.sel), "entry", "entries"), o.repo, strings.Join(names, ", "))
@@ -313,24 +382,46 @@ func (o *linkOp) Run(ctx context.Context, term setup.IO) setup.Result {
 	if err := ctx.Err(); err != nil {
 		return setup.Result{Outcome: setup.Interrupted, Err: err}
 	}
+	svc := o.s.d.service(o.env)
 	seen := map[string]bool{}
 	var changed []string // previewed entries that are no longer as previewed
-	res, err := o.s.d.service(o.env).Link(ctx, dotfiles.LinkOptions{Copy: o.copy, Only: func(it dotfiles.Item) bool {
+	// Only runs under the dotfiles lock, after Link planned the previewed
+	// repository and before it writes anything, so nothing can change between
+	// this check and the writes (other than by a process that ignores the
+	// lock). Its first call checks that the previewed repository is still the
+	// registered one; when it is not, every entry is left alone.
+	first := true
+	var repoChanged error
+	var applied dotfiles.Applied
+	res, err := svc.Link(ctx, dotfiles.LinkOptions{Dir: o.repo, Copy: o.copy, Only: func(it dotfiles.Item) bool {
+		if first {
+			first = false
+			repoChanged = o.registeredStill(svc)
+			var aerr error
+			if applied, aerr = svc.Store.LoadApplied(); aerr != nil && repoChanged == nil {
+				repoChanged = fmt.Errorf("the link record cannot be read: %w", aerr)
+			}
+		}
+		if repoChanged != nil {
+			return false
+		}
 		k := destKey(it.Dest)
 		pv, ok := o.sel[k]
 		if !ok {
 			return false
 		}
 		seen[k] = true
-		if it.State != pv.State || !samePath(it.Real, pv.Real) {
-			changed = append(changed, fmt.Sprintf("%s: was %s, now %s", homeShort(it.Dest, o.home), pv.State, it.State))
+		if why := pv.differs(it, applied); why != "" {
+			changed = append(changed, homeShort(it.Dest, o.home)+": "+why)
 			return false
 		}
 		return true
 	}})
-	for k, it := range o.sel {
-		if !seen[k] && err == nil {
-			changed = append(changed, homeShort(it.Dest, o.home)+": no longer in the manifest")
+	if repoChanged == nil && err == nil {
+		for k, pv := range o.sel {
+			if !seen[k] {
+				changed = append(changed, homeShort(pv.item.Dest, o.home)+": no longer in the manifest")
+			}
 		}
 	}
 	failed := dotfiles.WriteActions(term.Err, res.Actions)
@@ -348,6 +439,8 @@ func (o *linkOp) Run(ctx context.Context, term setup.IO) setup.Result {
 		out.Outcome, out.Err = setup.Interrupted, err
 	case err != nil:
 		out.Outcome, out.Err = setup.Failed, err
+	case repoChanged != nil:
+		out.Outcome, out.Err = setup.Failed, fmt.Errorf("%w after the preview (it showed %s); nothing was linked", repoChanged, o.repo)
 	case failed > 0 || len(changed) > 0:
 		out.Outcome = setup.Failed
 		var parts []string
@@ -364,4 +457,19 @@ func (o *linkOp) Run(ctx context.Context, term setup.IO) setup.Result {
 		out.Outcome = setup.Done
 	}
 	return out
+}
+
+// registeredStill reports (as an error) that the previewed repository is no
+// longer the registered one.
+func (o *linkOp) registeredStill(svc dotfiles.Service) error {
+	cfg, ok, err := svc.Store.LoadConfig()
+	switch {
+	case err != nil:
+		return fmt.Errorf("dotfiles.json cannot be read (%v)", err)
+	case !ok:
+		return errors.New("no dotfiles repository is registered any more")
+	case !samePath(cfg.Dir, o.repo):
+		return fmt.Errorf("another dotfiles repository is registered now (%s)", cfg.Dir)
+	}
+	return nil
 }

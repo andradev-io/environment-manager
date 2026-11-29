@@ -25,6 +25,15 @@ func (s *Hook) ID() setup.ID      { return setup.IDHook }
 func (s *Hook) Title() string     { return "Shell hook" }
 func (s *Hook) After() []setup.ID { return []setup.ID{setup.IDProfiles} }
 
+// Programs: on Windows the system's powershell.exe reads the execution
+// policy (in Detect and Prepare), also when the check step is not selected.
+func (s *Hook) Programs() []string {
+	if ps := s.d.sys.powerShell(); ps != "" {
+		return []string{ps}
+	}
+	return nil
+}
+
 // hookKinds are the shells with a hook, in menu order.
 var hookKinds = []shell.Kind{shell.PowerShell, shell.Bash, shell.Zsh, shell.Fish}
 
@@ -92,7 +101,7 @@ func (s *Hook) read(ctx context.Context, env *setup.Env) hookCtx {
 		h.repo = cfg.Dir
 	}
 	if env.Machine.OS == "windows" && env.HookEnv.GOOS == "windows" {
-		if p, err := s.d.sys.executionPolicy(ctx, env.Environ); err == nil {
+		if p, err := s.d.executionPolicy(ctx, env); err == nil {
 			h.policy, h.policyBlocks = p, policyBlocksProfiles(p)
 		}
 	}
@@ -113,19 +122,104 @@ func (h hookCtx) required(fs hook.FileState) bool {
 // inRepo reports whether a write to fs would land inside the dotfiles
 // repository (the profile file is linked from it).
 func (h hookCtx) inRepo(fs hook.FileState) bool {
-	if h.repo == "" {
+	return inRepoAt(h.repo, fs.Path, realWrite(fs.Path))
+}
+
+// inRepoAt reports whether path, or real (where a write to it lands), lies
+// inside the repository repo ("" = none registered).
+func inRepoAt(repo, path, real string) bool {
+	if repo == "" {
 		return false
 	}
-	repos := []string{h.repo}
-	if real, err := filepath.EvalSymlinks(h.repo); err == nil {
-		repos = append(repos, real)
+	repos := []string{repo}
+	if r, err := filepath.EvalSymlinks(repo); err == nil {
+		repos = append(repos, r)
 	}
 	for _, r := range repos {
-		if within(absPath(fs.Path), r) || (fs.Real != "" && within(fs.Real, r)) {
+		if within(absPath(path), r) || (real != "" && within(real, r)) {
 			return true
 		}
 	}
 	return false
+}
+
+// realWrite is where a write to path lands (hook.Apply writes through a
+// symlinked profile file): the file with every link resolved; for a file
+// that does not exist (or a dangling link, which the write replaces), its
+// nearest existing folder resolved with the rest of the name joined.
+func realWrite(path string) string {
+	p := absPath(path)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	rest := []string{}
+	for cur := p; ; {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return p
+		}
+		rest = append([]string{filepath.Base(cur)}, rest...)
+		if r, err := filepath.EvalSymlinks(parent); err == nil {
+			return filepath.Join(append([]string{r}, rest...)...)
+		}
+		cur = parent
+	}
+}
+
+// redirected: path is itself a link, so the write lands in another file.
+func redirected(path, real string) bool {
+	p := absPath(path)
+	return !samePath(real, filepath.Join(realWrite(filepath.Dir(p)), filepath.Base(p)))
+}
+
+// hookRoots are the folders a profile file may really be in without a
+// person: the home folder and the Documents folder (PowerShell), resolved.
+func hookRoots(env *setup.Env) []string {
+	var roots []string
+	for _, d := range []string{env.HookEnv.Home, env.HookEnv.Documents} {
+		if d != "" {
+			roots = append(roots, realWrite(d))
+		}
+	}
+	return roots
+}
+
+// outsideHome reports whether a write to path lands outside the home folder
+// (real is where it lands). A profile file that the shell's own settings
+// place outside home (ZDOTDIR, XDG_CONFIG_HOME) may be in that folder, but
+// not lead elsewhere.
+func outsideHome(env *setup.Env, path, real string) bool {
+	roots := hookRoots(env)
+	named := absPath(path)
+	inside := false
+	for _, d := range []string{env.HookEnv.Home, env.HookEnv.Documents} {
+		if d != "" && within(named, absPath(d)) {
+			inside = true
+		}
+	}
+	if !inside {
+		roots = append(roots, realWrite(filepath.Dir(named)))
+	}
+	for _, r := range roots {
+		if within(real, r) && !samePath(real, r) {
+			return false
+		}
+	}
+	return true
+}
+
+// writesNote names the file a write to path really changes, when it is not
+// path itself or lies outside home ("" otherwise).
+func writesNote(env *setup.Env, path, real string) string {
+	out := outsideHome(env, path, real)
+	if !out && !redirected(path, real) {
+		return ""
+	}
+	n := "writes " + real
+	if out {
+		n += ", outside your home"
+	}
+	return n
 }
 
 type kindState int
@@ -328,6 +422,9 @@ func (s *Hook) findings(env *setup.Env, h hookCtx, k shell.Kind, installed bool)
 			f.Detail += fmt.Sprintf(" (left out by default: the execution policy %s blocks profile scripts in Windows PowerShell)", h.policy)
 			f.Fix = ""
 		}
+		if n := writesNote(env, fs.Path, realWrite(fs.Path)); n != "" {
+			f.Detail += " (" + n + ")"
+		}
 		if h.inRepo(fs) {
 			f.Detail += " (inside the dotfiles repository " + h.repo + ": a block with this machine's path would change the repository)"
 		}
@@ -347,6 +444,13 @@ type hookChange struct {
 	kind   shell.Kind
 	fs     hook.FileState
 	change hook.Change
+	// real is where the write lands, as previewed; Run writes nothing when it
+	// lands elsewhere then.
+	real    string
+	outside bool // real is outside home (never under --yes)
+	// repoOK: a person chose to write this file although it lies inside the
+	// dotfiles repository. Otherwise Run leaves it alone when it does.
+	repoOK bool
 }
 
 func (s *Hook) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask setup.Asker) (setup.Operation, error) {
@@ -410,7 +514,9 @@ func (s *Hook) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 					continue
 				}
 			}
-			if h.inRepo(fs) {
+			real := realWrite(fs.Path)
+			repoOK := false
+			if inRepoAt(h.repo, fs.Path, real) {
 				left := setup.Leftover{Text: fs.Path + " lies inside the dotfiles repository " + h.repo + ": add a portable line to the repository yourself", Command: hook.ManualLine(k)}
 				if noAsk {
 					leftovers = append(leftovers, left)
@@ -425,8 +531,17 @@ func (s *Hook) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 					leftovers = append(leftovers, left)
 					continue
 				}
+				repoOK = true
 			}
-			changes = append(changes, hookChange{kind: k, fs: fs, change: c})
+			// A profile file that leads outside home (a link to a file
+			// elsewhere) is written only after a person saw the real file in
+			// the preview.
+			outside := outsideHome(env, fs.Path, real)
+			if outside && noAsk {
+				leftovers = append(leftovers, setup.Leftover{Text: fs.Path + " leads to " + real + ", outside your home: --yes does not write there; run envmgr setup --step hook in a terminal, or add this line yourself:", Command: hook.ManualLine(k)})
+				continue
+			}
+			changes = append(changes, hookChange{kind: k, fs: fs, change: c, real: real, outside: outside, repoOK: repoOK})
 		}
 	}
 	if len(changes) == 0 {
@@ -499,9 +614,19 @@ func (o *hookOp) Preview() []setup.Action {
 				continue
 			}
 			n++
-			parts = append(parts, c.fs.Path+" ("+variantNote(c.fs)+changeWord(c.fs)+")")
+			word := variantNote(c.fs) + changeWord(c.fs)
+			if note := writesNote(o.env, c.fs.Path, c.real); note != "" {
+				word += "; " + note
+			}
+			parts = append(parts, c.fs.Path+" ("+word+")")
 			if need, err := hook.NeedsBackup(c.change); err == nil && need {
-				backups = append(backups, c.fs.Path+" -> "+hook.BackupName(c.fs.Path, now))
+				// The backup is a copy of the file really written, kept next
+				// to the name the shell reads.
+				from := c.fs.Path
+				if redirected(c.fs.Path, c.real) {
+					from = c.real + " (through " + c.fs.Path + ")"
+				}
+				backups = append(backups, from+" -> "+hook.BackupName(c.fs.Path, now))
 			}
 		}
 		if n == 0 {
@@ -531,7 +656,30 @@ func (o *hookOp) filesOf(k shell.Kind) []string {
 }
 
 func (o *hookOp) Confirmation() setup.Question {
-	return setup.Question{ID: qHookConfirm, Text: "Add the hook to these files?", Unattended: o.fromFlag}
+	unattended := o.fromFlag
+	for _, c := range o.changes {
+		if c.outside || c.repoOK {
+			unattended = false // only a person may allow these
+		}
+	}
+	return setup.Question{ID: qHookConfirm, Text: "Add the hook to these files?", Unattended: unattended}
+}
+
+// moved says why c may no longer be written ("" = it may): the file a write
+// lands in is not the previewed one (a link was pointed elsewhere), it now
+// lies inside the dotfiles repository without a person's choice, or it now
+// leads outside home. hook.ApplyChange then still checks the content.
+func (o *hookOp) moved(c hookChange, repo string, unattended bool) string {
+	cur := realWrite(c.fs.Path)
+	switch {
+	case !samePath(cur, c.real):
+		return "it now leads to " + cur + ", not " + c.real + " as previewed"
+	case inRepoAt(repo, c.fs.Path, cur) && !c.repoOK:
+		return "it now lies inside the dotfiles repository " + repo
+	case outsideHome(o.env, c.fs.Path, cur) != c.outside, unattended && c.outside:
+		return "it leads outside your home (" + cur + ")"
+	}
+	return ""
 }
 
 var reloadHint = map[shell.Kind]string{
@@ -545,10 +693,21 @@ func (o *hookOp) Run(ctx context.Context, term setup.IO) setup.Result {
 	res := setup.Result{Leftovers: o.leftovers}
 	written := map[shell.Kind]bool{}
 	failed := 0
+	// The registered repository now (an earlier step, or someone else, may
+	// have changed it since the preview).
+	repo := ""
+	if cfg, ok, err := o.s.d.service(o.env).Store.LoadConfig(); err == nil && ok {
+		repo = cfg.Dir
+	}
 	for _, c := range o.changes {
 		if ctx.Err() != nil {
 			res.Outcome, res.Err = setup.Interrupted, ctx.Err()
 			break
+		}
+		if why := o.moved(c, repo, term.Unattended); why != "" {
+			failed++
+			fmt.Fprintf(term.Err, "  changed: %s: %s; nothing was written\n", printable(c.fs.Path), printable(why))
+			continue
 		}
 		backup, err := hook.ApplyChange(c.change, hook.ApplyOptions{Now: o.s.d.o.Now})
 		if backup != "" {

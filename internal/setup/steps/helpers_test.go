@@ -456,6 +456,7 @@ type scripted struct {
 	input    map[string]string
 	asked    []string
 	unknownQ error
+	menus    map[string][]setup.Choice // the entries of each menu asked, by question id
 }
 
 func (s *scripted) note(q setup.Question) { s.asked = append(s.asked, q.ID) }
@@ -471,7 +472,22 @@ func (s *scripted) Confirm(ctx context.Context, q setup.Question) (bool, error) 
 
 func (s *scripted) Choose(ctx context.Context, q setup.Question, c []setup.Choice) (string, error) {
 	s.note(q)
+	if s.menus == nil {
+		s.menus = map[string][]setup.Choice{}
+	}
+	s.menus[q.ID] = c
 	if v, ok := s.choose[q.ID]; ok {
+		// "label:<text>" picks the entry whose label contains text, whatever
+		// its key (menu keys are numbered by what is offered).
+		if want, isLabel := strings.CutPrefix(v, "label:"); isLabel {
+			for _, ch := range c {
+				if strings.Contains(ch.Label, want) {
+					return ch.Key, nil
+				}
+			}
+			s.t.Errorf("menu %q has no entry %q: %+v", q.ID, want, c)
+			return "", setup.ErrQuit
+		}
 		return v, nil
 	}
 	s.t.Errorf("unexpected menu %q (%s)", q.ID, q.Text)

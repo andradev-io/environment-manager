@@ -2,7 +2,15 @@
 
 package steps
 
-import "golang.org/x/sys/windows"
+import (
+	"os"
+
+	"golang.org/x/sys/windows"
+)
+
+// openNoBlock opens p for reading. A path inside a folder cannot name a named
+// pipe on Windows; readSmall checks the mode before and after opening.
+func openNoBlock(p string) (*os.File, error) { return os.Open(p) }
 
 // systemDirectory is System32, asked of Windows itself (not %SystemRoot%,
 // which the user's environment could change).
