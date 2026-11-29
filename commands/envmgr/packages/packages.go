@@ -1,14 +1,19 @@
 // Package packages implements `envmgr packages`: plan, search, check and
 // adopt, and the hidden catalog build and validate (phase 4 plan, sections
-// 2 and 7). Nothing here runs a package manager or installs anything: the
-// commands read files and report. The one write is `adopt`, after a person
-// confirmed, and `catalog build -o`.
+// 2 and 7), and attaches `install` (phase 5), which lives in installcmd.
+//
+// The commands of this package run no package manager and install nothing:
+// they read files and report. The one write is `adopt`, after a person
+// confirmed, and `catalog build -o`. Only installcmd reaches the install
+// engine; no file here but packages.go (which attaches it) refers to it, and
+// a test checks that.
 //
 // Reports go to stdout; warnings, the adopt review and its question to
-// stderr. No command prints shell code. Exit codes: 0 done, 1 an invalid
-// file or catalog, an unknown group or package name, 2 refused before doing
-// anything (bad flags or arguments, adopt without a terminal). Ctrl-C ends
-// the process the usual way; adopt writes only in its final rename, so an
+// stderr. No command prints code for a shell to evaluate. Exit codes: 0
+// done, 1 an invalid file or catalog, an unknown group or package name, 2
+// refused before doing anything (bad flags or arguments, adopt without a
+// terminal); install adds 3 and 130 (installcmd). Ctrl-C ends these
+// commands the usual way; adopt writes only in its final rename, so an
 // interrupted adopt changes nothing.
 package packages
 
@@ -21,6 +26,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/packages/installcmd"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	ipkg "github.com/andradev-io/environment-manager/internal/packages"
@@ -44,6 +50,9 @@ type deps struct {
 	discard func(w io.Writer) error
 	// confirm asks a yes/no question on w (default no).
 	confirm func(ctx gocontext.Context, w io.Writer, question string) (bool, error)
+	// install is what `packages install` takes from the machine (zero: the
+	// real one); tests give it a fake service and engine host.
+	install installcmd.Seams
 }
 
 // discardedNote is printed when typed-ahead input was thrown away.
@@ -97,11 +106,13 @@ func newCommand(context *context.EnvContext, parentCommand *cobra.Command, d dep
 	return c.createCommandDefinition()
 }
 
-const long = `Plan which packages this machine would install with its own package
-managers, from your package file (.envmgr.packages.yaml in your dotfiles
-repository or in the envmgr home) and envmgr's catalog. Nothing is ever
-installed and no package manager is run: plan only reads files and reports.
+const long = `Plan and install packages with this machine's own package managers,
+from your package file (.envmgr.packages.yaml in your dotfiles repository
+or in the envmgr home) and envmgr's catalog. Only install runs package
+managers (it shows every command and asks first, unless --yes); plan, search,
+check and adopt only read files and report.
 
+  envmgr packages install --group base     # install (shows the plan, asks)
   envmgr packages plan                     # every group of your package file
   envmgr packages plan --group base        # one group
   envmgr packages plan git ripgrep         # catalog names, no file needed
@@ -110,16 +121,17 @@ installed and no package manager is run: plan only reads files and reports.
   envmgr packages check [--public]         # validate the package file
   envmgr packages adopt                    # make a copied setup your own (asks)
 
-"present" means only that one of the package's programs was found on PATH;
-envmgr does not ask the package managers.
+In plan, "present" means only that one of the package's programs was found
+on PATH; plan does not ask the package managers (install does).
 
 Exit codes: 0 done, 1 invalid file or catalog, unknown group or package
-name, 2 bad flags or arguments (or adopt without a terminal).`
+name, 2 bad flags or arguments (or adopt without a terminal); install also
+uses 3 (something needs you) and 130 (interrupted): see its help.`
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:           "packages",
-		Short:         "Plan packages from your package file and envmgr's catalog (reads only; installs nothing)",
+		Short:         "Plan and install packages from your package file and envmgr's catalog",
 		Long:          long,
 		Args:          refusedArgs(cobra.NoArgs),
 		SilenceUsage:  true,
@@ -144,6 +156,8 @@ func (c *commandDefinition) defineSubCommands() {
 	c.checkCommand()
 	c.adoptCommand()
 	c.catalogCommand()
+	// The one subcommand that installs; it lives in its own package.
+	installcmd.Attach(c.cmd, c.deps.install)
 }
 
 // leaf builds a subcommand with the package conventions: errors are
