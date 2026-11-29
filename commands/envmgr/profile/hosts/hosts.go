@@ -73,26 +73,15 @@ are refused. A name already mapped to another IP in the profile moves.`,
 			if err != nil {
 				return err
 			}
-			p, err := store.Get(args[0])
+			err = store.WithLock(func(l profile.Locked) error { return removeHost(l, args[0], args[1]) })
 			if errors.Is(err, profile.ErrNotFound) {
 				return fmt.Errorf("profile %q not found", args[0])
-			}
-			if err != nil {
-				return err
-			}
-			if _, ipErr := hostspec.ParseIP(args[1]); ipErr == nil {
-				err = p.RemoveHostIP(args[1])
-			} else {
-				err = p.RemoveHostname(args[1])
 			}
 			if errors.Is(err, profile.ErrHostNotFound) {
 				fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: %v in profile %q\n", err, args[0])
 				return nil
 			}
 			if err != nil {
-				return err
-			}
-			if err := store.Save(p); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: removed %s from profile %q\n", args[1], args[0])
@@ -102,6 +91,24 @@ are refused. A name already mapped to another IP in the profile moves.`,
 	}
 	helpers.CobraHelper.AddCommandToParent(remove, command)
 	return command
+}
+
+// removeHost removes target (the whole entry of an IP, or one hostname) from
+// the profile, as one read-modify-write under the store lock.
+func removeHost(l profile.Locked, name, target string) error {
+	p, err := l.Get(name)
+	if err != nil {
+		return err
+	}
+	if _, ipErr := hostspec.ParseIP(target); ipErr == nil {
+		err = p.RemoveHostIP(target)
+	} else {
+		err = p.RemoveHostname(target)
+	}
+	if err != nil {
+		return err
+	}
+	return l.Save(p)
 }
 
 // appliedNote reminds the user that the hosts file keeps the old entries of

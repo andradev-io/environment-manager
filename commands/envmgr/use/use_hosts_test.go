@@ -9,6 +9,8 @@ import (
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/resolve/resolvetest"
+	"github.com/andradev-io/environment-manager/internal/secrets"
 )
 
 // Never touch the real hosts file from these tests.
@@ -18,7 +20,9 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	os.Setenv(hosts.EnvFile, filepath.Join(dir, "no-such-hosts"))
-	code := m.Run()
+	// Tests never prompt (a terminal stdin would let gopass wait for input).
+	stdinMode = func(*os.File) secrets.Mode { return secrets.NeverPrompt }
+	code := resolvetest.Main(m, &fakeGopass)
 	os.RemoveAll(dir)
 	os.Exit(code)
 }

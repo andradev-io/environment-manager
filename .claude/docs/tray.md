@@ -37,6 +37,8 @@ A shell session is **pinned** when `ENVMGR_PINNED=1` is in its environment, othe
 
 stdout carries code only (empty when nothing changes); a one-line notice goes to stderr when something changes. On error (unreadable selection, value the shell cannot represent) stdout is empty and the exit code is 1. `follow` = sync ignoring the pin, always clearing it (only `unset ENVMGR_PINNED` when the shell already has the selection).
 
+A selected profile with secret references is read by `sync` without ever prompting. If that fails, the shell keeps what it had (maybe the previous profile), stderr says so and names the `envmgr follow` command, and the hook does not retry until the selection changes (`secrets.md`). The tray only writes the selection and reads no secret.
+
 ## Shell hook (`envmgr hook <powershell|bash|zsh|fish>`)
 
 Prints init code; `--install` puts it in the profile file (see `.claude/instructions/install-shell-hook.md`). On every prompt the hook:

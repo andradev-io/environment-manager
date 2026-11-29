@@ -30,6 +30,31 @@ jobs:
         shell: powershell
         run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install.test.ps1
 
+  gopass:
+    # envmgr against a real gopass (age backend, generated key, fake secrets,
+    # sandboxed home): proves a profile resolves a secret on each OS. The test
+    # fails, not skips, when ENVMGR_TEST_GOPASS=1 and gopass is missing.
+    name: real gopass (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: install pinned gopass (SHA-256 verified)
+        shell: bash
+        run: |
+          bash scripts/ci/install-gopass.sh "$RUNNER_TEMP/gopass-bin"
+          echo "$RUNNER_TEMP/gopass-bin" >> "$GITHUB_PATH"
+      - name: test against real gopass
+        env:
+          ENVMGR_TEST_GOPASS: "1"
+        run: go test -count=1 -v ./internal/secrets/realgopass
+
   site:
     # the landing page in site/: lint, typecheck, tests and a production build
     runs-on: ubuntu-latest

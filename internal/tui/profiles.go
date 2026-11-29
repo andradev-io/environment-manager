@@ -13,6 +13,7 @@ import (
 
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/resolve"
+	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
@@ -55,8 +56,8 @@ type profilesScreen struct {
 	cursor  int      // index in visible
 	focus   pane
 
-	current   profile.Profile // selected profile, loaded from the store
-	keys      []string        // current.Vars keys, sorted
+	current   profile.Profile // selected profile, loaded from the store (never resolved)
+	keys      []string        // current.Vars and current.Secrets keys, sorted
 	varCursor int
 	loadErr   error
 
@@ -204,6 +205,9 @@ func (s *profilesScreen) loadSelected() {
 	}
 	s.current = p
 	for k := range p.Vars {
+		s.keys = append(s.keys, k)
+	}
+	for k := range p.Secrets {
 		s.keys = append(s.keys, k)
 	}
 	sort.Strings(s.keys)
@@ -402,12 +406,17 @@ func (s *profilesScreen) createProfile(name string) error {
 	if !profile.ValidName(name) {
 		return fmt.Errorf("invalid profile name %q (letters, digits, '_', '.', '-'; must start with a letter or digit)", name)
 	}
-	if _, err := s.env.store.Get(name); err == nil {
-		return fmt.Errorf("profile %q already exists", name)
-	} else if !errors.Is(err, profile.ErrNotFound) {
-		return err
-	}
-	if err := s.env.store.Save(profile.Profile{Name: name, Vars: map[string]string{}}); err != nil {
+	// Checked and created under one lock, so a profile created meanwhile
+	// (with references, say) is never overwritten.
+	err := s.env.store.WithLock(func(l profile.Locked) error {
+		if _, err := l.Get(name); err == nil {
+			return fmt.Errorf("profile %q already exists", name)
+		} else if !errors.Is(err, profile.ErrNotFound) {
+			return err
+		}
+		return l.Save(profile.Profile{Name: name, Vars: map[string]string{}})
+	})
+	if err != nil {
 		return err
 	}
 	// Make sure the new profile is visible.
@@ -426,6 +435,10 @@ func (s *profilesScreen) startEdit() tea.Cmd {
 	}
 	if s.loadErr != nil {
 		s.setStatus(fmt.Sprintf("profile %q cannot be read: %v", s.selected(), s.loadErr), true)
+		return nil
+	}
+	if k := s.selectedVar(); s.focus == paneVars && s.isReference(k) {
+		s.setStatus(s.referencePointer(k), true)
 		return nil
 	}
 	s.keyInput.Reset()
@@ -508,6 +521,22 @@ func checkVarName(key string) error {
 	return nil
 }
 
+// isReference reports whether key is a secret reference of the shown profile.
+func (s *profilesScreen) isReference(key string) bool {
+	_, ok := s.current.Secrets[key]
+	return ok
+}
+
+// referencePointer says how to change a reference from the CLI (phase 1: the
+// TUI only shows and deletes references). Short, as the status line is one
+// line.
+func (s *profilesScreen) referencePointer(key string) string {
+	return fmt.Sprintf("%s is a reference; use: %s secrets ref %s %s <path>", key, s.env.command, s.current.Name, key)
+}
+
+// saveVar sets a literal. A reference of the same name (in any case) is
+// refused rather than silently replaced: the check and the write happen under
+// one lock.
 func (s *profilesScreen) saveVar(key, value string) error {
 	if err := checkVarName(key); err != nil {
 		return err
@@ -516,7 +545,17 @@ func (s *profilesScreen) saveVar(key, value string) error {
 	if name == "" {
 		return errors.New("no profile selected")
 	}
-	if err := s.env.store.SetVar(name, key, value); err != nil {
+	err := s.env.store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get(name)
+		if err != nil && !errors.Is(err, profile.ErrNotFound) {
+			return err
+		}
+		if ref := referenceNamed(p, key); ref != "" {
+			return errors.New(s.referencePointer(ref))
+		}
+		return l.SetVar(name, key, value)
+	})
+	if err != nil {
 		return err
 	}
 	s.loadSelected()
@@ -527,6 +566,17 @@ func (s *profilesScreen) saveVar(key, value string) error {
 	}
 	s.focus = paneVars
 	return nil
+}
+
+// referenceNamed returns the reference of p whose name equals key in any case,
+// or "".
+func referenceNamed(p profile.Profile, key string) string {
+	for k := range p.Secrets {
+		if strings.EqualFold(k, key) {
+			return k
+		}
+	}
+	return ""
 }
 
 func (s *profilesScreen) deleteVar() {
@@ -543,12 +593,15 @@ func (s *profilesScreen) deleteVar() {
 		s.setStatus(err.Error(), true)
 		return
 	}
-	name := s.current.Name
+	name, what := s.current.Name, key
+	if s.isReference(key) {
+		what = "the reference " + key
+	}
 	s.loadSelected()
 	if len(s.keys) == 0 {
 		s.focus = paneList
 	}
-	s.setStatus(fmt.Sprintf("removed %s from profile %q", key, name), false)
+	s.setStatus(fmt.Sprintf("removed %s from profile %q", what, name), false)
 }
 
 func (s *profilesScreen) updateConfirmDelete(km tea.KeyMsg) tea.Cmd {
@@ -593,31 +646,91 @@ func (s *profilesScreen) activateEnv() tea.Cmd {
 		s.setStatus("no profile selected; press n to create one", true)
 		return nil
 	}
-	p, err := s.env.store.Get(name)
-	if err != nil {
-		s.setStatus(fmt.Sprintf("profile %q: %v", name, err), true)
+	p, ok := s.loadForActivation(name)
+	if !ok {
 		return nil
 	}
-	p, err = resolve.ForStore(s.env.store, nil).Resolve(context.Background(), p)
-	if err != nil {
-		s.setStatus(err.Error(), true)
-		return nil
-	}
-	code, err := shell.Use(s.env.kind, s.env.lookup, p)
-	if err != nil {
-		s.setStatus(fmt.Sprintf("profile %q: %v", name, err), true)
-		return nil
-	}
+	// Nothing would evaluate the code: read no secret, show the command.
 	if s.env.stdoutTTY {
-		s.showNotice("Activate "+name, s.env.command+" use "+name+" --shell "+string(s.env.kind))
+		s.showNotice("Activate "+name, s.useCommand(name))
+		return nil
+	}
+	resolved, code, ok := s.resolvedCode(p)
+	if !ok {
 		return nil
 	}
 	return exitCmd(Result{
 		Action:  ActionActivate,
 		Profile: name,
 		Code:    code,
-		Message: fmt.Sprintf("envmgr: activated profile %q (%d variables)", name, len(p.Vars)),
+		Message: fmt.Sprintf("envmgr: activated profile %q (%d variables)", name, len(resolved.Vars)),
 	})
+}
+
+func (s *profilesScreen) useCommand(name string) string {
+	return s.env.command + " use " + name + " --shell " + string(s.env.kind)
+}
+
+// loadForActivation reads the profile to activate. cmd refuses a profile with
+// secret references before anything is read (see shell.RefuseCmdSecrets).
+func (s *profilesScreen) loadForActivation(name string) (profile.Profile, bool) {
+	p, err := s.env.store.Get(name)
+	if err != nil {
+		s.setStatus(fmt.Sprintf("profile %q: %v", name, err), true)
+		return profile.Profile{}, false
+	}
+	if err := shell.RefuseCmdSecrets(s.env.kind, p); err != nil {
+		s.showActivationError(name, err, "Run a command with the profile instead:", s.env.command+" run "+name+" -- <command>")
+		return profile.Profile{}, false
+	}
+	return p, true
+}
+
+// resolvedCode resolves p and renders its activation code. Secrets are read
+// without prompting: the TUI owns the terminal, and a pinentry-curses prompt
+// would fight it. The resolved profile is never kept on the screen: only its
+// variable count is shown. On failure it shows why and returns false.
+func (s *profilesScreen) resolvedCode(p profile.Profile) (profile.Profile, string, bool) {
+	r := resolve.ForStore(s.env.store, nil)
+	r.Secrets = s.env.secrets
+	resolved, err := r.Resolve(context.Background(), p)
+	var secretsErr *resolve.SecretsError
+	switch {
+	case errors.As(err, &secretsErr):
+		s.showSecretsError(p.Name, secretsErr)
+		return profile.Profile{}, "", false
+	case err != nil:
+		s.setStatus(err.Error(), true)
+		return profile.Profile{}, "", false
+	}
+	code, err := shell.Use(s.env.kind, s.env.lookup, resolved)
+	if err != nil {
+		s.setStatus(fmt.Sprintf("profile %q: %v", p.Name, err), true)
+		return profile.Profile{}, "", false
+	}
+	return resolved, code, true
+}
+
+// showSecretsError offers the use command only when a read where gopass may
+// prompt could succeed; otherwise the reference or the secret needs fixing.
+func (s *profilesScreen) showSecretsError(name string, err *resolve.SecretsError) {
+	if secrets.PromptMayHelp(err.Err) {
+		s.showActivationError(name, err, "To let gopass ask for a passphrase, run this in your shell:", WrapCommand(s.env.kind, s.useCommand(name)))
+		return
+	}
+	s.showActivationError(name, err, "Fix the cause above, then activate again. To list the references:", s.env.command+" profile show "+name)
+}
+
+// showActivationError explains in a box (the error may be long) why name was
+// not activated, and offers cmdline for copying.
+func (s *profilesScreen) showActivationError(name string, err error, advice, cmdline string) {
+	s.notice = notice{
+		title:   "Cannot activate " + name,
+		lines:   []string{printable(err.Error()), "", "Nothing was changed. " + advice, "  " + cmdline},
+		oneLine: cmdline,
+	}
+	s.mode = modeNotice
+	s.setStatus("", false)
 }
 
 func (s *profilesScreen) deactivate() tea.Cmd {
@@ -735,7 +848,7 @@ func (s *profilesScreen) FullHelp() []Hint {
 		{"d", "deactivate the active profile (exits, prints shell code)"},
 		{"n", "new profile"},
 		{"e", "edit the selected variable or hosts entry, or add one (Hosts: ip, hostnames, comment)"},
-		{"x", "delete the selected variable or hosts entry"},
+		{"x", "delete the selected variable, secret reference or hosts entry"},
 		{"D", "delete the selected profile (asks y/n)"},
 		{"r", "reveal / mask values"},
 		{"/", "filter profiles (enter keeps, esc clears)"},
@@ -907,10 +1020,7 @@ func (s *profilesScreen) detailPane(w, h int, focused bool) string {
 	start, end := window(len(s.keys), s.varCursor, rows)
 	for i := start; i < end; i++ {
 		k := s.keys[i]
-		v := maskedValue
-		if s.reveal {
-			v = printable(s.current.Vars[k])
-		}
+		v := s.shownValue(k)
 		mark := "  "
 		sel := focused && i == s.varCursor
 		if sel {
@@ -927,6 +1037,20 @@ func (s *profilesScreen) detailPane(w, h int, focused bool) string {
 		lines = append(lines, line)
 	}
 	return s.framed(lines, w, h, focused)
+}
+
+// shownValue is the value column of variable k: a reference is shown as
+// "-> gopass path" whether values are revealed or not (it names the secret,
+// it is not its value, which the TUI never has); a literal is masked unless
+// revealed.
+func (s *profilesScreen) shownValue(k string) string {
+	if ref, ok := s.current.Secrets[k]; ok {
+		return printable("-> " + ref.Describe())
+	}
+	if s.reveal {
+		return printable(s.current.Vars[k])
+	}
+	return maskedValue
 }
 
 func (s *profilesScreen) noticeView(w, h int) string {

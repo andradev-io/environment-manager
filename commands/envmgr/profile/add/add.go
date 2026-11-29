@@ -43,23 +43,15 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return err
 	}
-	p, err := store.Get(name)
-	switch {
-	case errors.Is(err, profile.ErrNotFound):
-		p = profile.Profile{Name: name, Vars: map[string]string{}}
-	case err != nil:
-		return err
-	case p.Source != nil && !c.force:
-		return fmt.Errorf("profile %q already pulls from %s %s/%s; pass --force to change its source", name, p.Source.Server, p.Source.App, p.Source.Env)
-	}
-	p.Source = &profile.Source{Type: profile.SourceConfigServer, Server: server, App: app, Env: env}
-	if err := store.Save(p); err != nil {
+	src := profile.Source{Type: profile.SourceConfigServer, Server: server, App: app, Env: env}
+	p, err := c.setSource(store, name, src)
+	if err != nil {
 		return err
 	}
 	stderr := cmd.ErrOrStderr()
 	fmt.Fprintf(stderr, "envmgr: profile %q now pulls its variables from %s (%s/%s); the API key is not stored in the profile\n", name, server, app, env)
-	if len(p.Vars) > 0 {
-		fmt.Fprintf(stderr, "envmgr: %d local variable(s) in the profile override the remote ones\n", len(p.Vars))
+	if local := len(p.Vars) + len(p.Secrets); local > 0 {
+		fmt.Fprintf(stderr, "envmgr: %d local variable(s) in the profile override the remote ones\n", local)
 	}
 	if _, _, kerr := configsrc.FindKey(server, app, env); errors.Is(kerr, configsrc.ErrNoKey) {
 		fmt.Fprintf(stderr, "envmgr: no API key yet: run \"envmgr config login %s/%s --server %s\" (a read-only key is enough)\n", app, env, server)
@@ -68,12 +60,47 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if c.noVerify {
 		return nil
 	}
-	got, err := resolve.ForStore(store, stderr).Resolve(cmd.Context(), p)
+	// Only the remote part is checked: secret references are not read here.
+	remote, err := resolve.ForStore(store, stderr).Remote(cmd.Context(), p)
 	if err != nil {
 		return fmt.Errorf("profile saved, but fetching it failed: %w", err)
 	}
-	fmt.Fprintf(stderr, "envmgr: fetched %d variable(s) (cached for offline use)\n", len(got.Vars))
+	fmt.Fprintf(stderr, "envmgr: fetched %d variable(s) (cached for offline use)\n", mergedCount(remote, p.Vars))
 	return nil
+}
+
+// setSource points the profile (created when missing) at src as one
+// read-modify-write under the store lock, so literals and secret references
+// written meanwhile are kept. It returns the saved profile.
+func (c *commandDefinition) setSource(store *profile.Store, name string, src profile.Source) (profile.Profile, error) {
+	var saved profile.Profile
+	err := store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get(name)
+		switch {
+		case errors.Is(err, profile.ErrNotFound):
+			p = profile.Profile{Name: name, Vars: map[string]string{}}
+		case err != nil:
+			return err
+		case p.Source != nil && !c.force:
+			return fmt.Errorf("profile %q already pulls from %s %s/%s; pass --force to change its source", name, p.Source.Server, p.Source.App, p.Source.Env)
+		}
+		p.Source = &src
+		saved = p
+		return l.Save(p)
+	})
+	return saved, err
+}
+
+// mergedCount is how many variables the remote ones and the local literals
+// make together (the count the fetch reported before secrets existed).
+func mergedCount(remote, local map[string]string) int {
+	n := len(local)
+	for k := range remote {
+		if _, overridden := local[k]; !overridden {
+			n++
+		}
+	}
+	return n
 }
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {

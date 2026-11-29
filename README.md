@@ -94,6 +94,15 @@ eval "$(envmgr use dev)"      # exports the server's values (local `envmgr set` 
 
 The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
 
+A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17.0 or newer, installed and set up by you). envmgr stores only the reference and reads the secret when you activate:
+
+```bash
+envmgr secrets ref dev API_KEY work/api/dev          # --field name reads one field
+envmgr run dev -- some-command                       # the value reaches only this command
+```
+
+This keeps secrets off disk; after `use` the value is in your shell's environment. cmd cannot activate such a profile (use `run`). See [`.claude/docs/secrets.md`](.claude/docs/secrets.md).
+
 `envmgr current` shows the active profile. Details, quoting rules and limits: [`.claude/docs/profiles.md`](.claude/docs/profiles.md).
 
 ### Pick a profile for every open shell (tray and hook)
@@ -179,7 +188,8 @@ envmgr update              # download it and replace this binary
 - The hosts file is only changed inside the envmgr block, with a backup; envmgr never elevates itself.
 - Config-server profiles: the API key lives only in the OS credential store (or `ENVMGR_CONFIG_API_KEY`), the server must be `https` (plain `http` only for localhost), redirects are not followed, and a rejected key or a missing env never falls back to the cache.
 - Dotfiles never delete a file envmgr did not create; what is in the way is backed up first.
-- Profile files are stored with mode `0600` in `$ENVMGR_HOME` (default: your user config directory, `envmgr/`). They hold values in plain text: do not put secrets you would not keep in a file readable by your account.
+- Secret references store a gopass path, never the value; a parent machine has no access to a profile that has them.
+- Profile files are stored with mode `0600` in `$ENVMGR_HOME` (default: your user config directory, `envmgr/`). Literal values are plain text: use a gopass reference for secrets you would not keep in a file readable by your account.
 
 ## Development
 

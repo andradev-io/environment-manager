@@ -38,9 +38,13 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if p.Source != nil {
 		fmt.Fprintf(stderr, "envmgr: profile %q pulls variables from %s (%s/%s); showing only its local overrides (the remote values are fetched by \"use\" / \"run\")\n", p.Name, p.Source.Server, p.Source.App, p.Source.Env)
 	}
+	if p.RemoteWritten {
+		fmt.Fprintf(stderr, "envmgr: profile %q was written from another machine (by a parent, or pulled from a child); review its values before adding a secret reference (\"envmgr secrets ref\" needs --accept-parent-values)\n", p.Name)
+	}
+	hasVars := len(p.Vars)+len(p.Secrets) > 0
 	switch c.section {
 	case profile.SectionVars:
-		if len(p.Vars) == 0 {
+		if !hasVars {
 			fmt.Fprintf(stderr, "envmgr: profile %q has no variables\n", p.Name)
 		}
 	case profile.SectionHosts:
@@ -48,9 +52,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 			fmt.Fprintf(stderr, "envmgr: profile %q has no hosts entries\n", p.Name)
 		}
 	default:
-		if len(p.Vars) == 0 && len(p.Hosts) == 0 {
+		if !hasVars && len(p.Hosts) == 0 {
 			fmt.Fprintf(stderr, "envmgr: profile %q has no variables and no hosts entries\n", p.Name)
-		} else if len(p.Vars) == 0 {
+		} else if !hasVars {
 			fmt.Fprintf(stderr, "envmgr: profile %q has no variables\n", p.Name)
 		}
 	}
@@ -65,6 +69,14 @@ func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 hosts entries as "IP NAME... [# comment]" lines. Values are masked because
 profiles often hold secrets; pass --reveal to print them. Hosts entries are not
 secret and are always shown.
+
+Secret references are listed among the variables as "NAME -> gopass <path>"
+(plus "field <name>"). show never reads them, also with --reveal: to see a
+secret, use "gopass show <path>".
+
+A profile written from another machine (by a parent, or pulled from a child
+with "envmgr parent pull") gets a note on stderr: its values were chosen
+there, and "envmgr secrets ref" refuses it until --accept-parent-values.
 
 When the profile has hosts entries, "# variables" and "# hosts" headers
 separate the parts; --section vars|hosts prints only one part, without header.`,
@@ -83,7 +95,7 @@ func (c *commandDefinition) defineSubCommands() {
 }
 
 func (c *commandDefinition) defineFlags() {
-	c.cmd.Flags().BoolVar(&c.reveal, "reveal", false, "print the values instead of masking them")
+	c.cmd.Flags().BoolVar(&c.reveal, "reveal", false, "print the literal values instead of masking them (secret references are never read)")
 	c.cmd.Flags().StringVar(&c.section, "section", "", "print only one part: vars or hosts")
 	_ = c.cmd.RegisterFlagCompletionFunc("section", func(*cobra.Command, []string, string) ([]string, cobra.ShellCompDirective) {
 		return []string{profile.SectionVars, profile.SectionHosts}, cobra.ShellCompDirectiveNoFileComp

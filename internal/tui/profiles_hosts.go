@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,8 +12,6 @@ import (
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
 	"github.com/andradev-io/environment-manager/internal/hostspec"
 	"github.com/andradev-io/environment-manager/internal/profile"
-	"github.com/andradev-io/environment-manager/internal/resolve"
-	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 // section is the part of the selected profile shown in the right pane.
@@ -168,20 +165,22 @@ func (s *profilesScreen) saveHost(ip string, names []string, comment string) err
 	if name == "" {
 		return errors.New("no profile selected")
 	}
-	p, err := s.env.store.Get(name)
-	if err != nil {
-		return err
-	}
-	if s.hostOrig != "" {
-		// The edited entry is replaced as a whole (names and comment).
-		if err := p.RemoveHostIP(s.hostOrig); err != nil && !errors.Is(err, profile.ErrHostNotFound) {
+	orig := s.hostOrig
+	err := s.env.store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get(name)
+		if err != nil {
 			return err
 		}
-	}
-	if _, err := p.AddHost(ip, names, comment); err != nil {
-		return err
-	}
-	if err := s.env.store.Save(p); err != nil {
+		// The edited entry is replaced as a whole (names and comment).
+		if err := removeHostIP(&p, orig); err != nil {
+			return err
+		}
+		if _, err := p.AddHost(ip, names, comment); err != nil {
+			return err
+		}
+		return l.Save(p)
+	})
+	if err != nil {
 		return err
 	}
 	s.loadSelected()
@@ -197,6 +196,18 @@ func (s *profilesScreen) saveHost(ip string, names []string, comment string) err
 	return nil
 }
 
+// removeHostIP removes the entry of ip from p ("" or an entry already gone:
+// nothing to do).
+func removeHostIP(p *profile.Profile, ip string) error {
+	if ip == "" {
+		return nil
+	}
+	if err := p.RemoveHostIP(ip); err != nil && !errors.Is(err, profile.ErrHostNotFound) {
+		return err
+	}
+	return nil
+}
+
 func (s *profilesScreen) deleteHost() {
 	if s.focus != paneVars {
 		s.setStatus("select a hosts entry first (right or l)", true)
@@ -208,13 +219,16 @@ func (s *profilesScreen) deleteHost() {
 		return
 	}
 	ip, name := e.IP, s.current.Name
-	p, err := s.env.store.Get(name)
-	if err == nil {
-		err = p.RemoveHostIP(ip)
-	}
-	if err == nil {
-		err = s.env.store.Save(p)
-	}
+	err := s.env.store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get(name)
+		if err != nil {
+			return err
+		}
+		if err := p.RemoveHostIP(ip); err != nil {
+			return err
+		}
+		return l.Save(p)
+	})
 	if err != nil {
 		s.setStatus(err.Error(), true)
 		return
@@ -264,31 +278,27 @@ func (s *profilesScreen) applyHosts() bool {
 }
 
 // activateBoth applies the hosts, then ends with the environment code. The
-// code is rendered first and nothing is printed when the hosts part fails,
-// so the shell is never left half applied.
+// code is resolved and rendered first and nothing is printed when the hosts
+// part fails, so the shell is never left half applied. When stdout is a
+// terminal no secret is read: the environment needs the command anyway.
 func (s *profilesScreen) activateBoth() tea.Cmd {
 	name := s.selected()
-	p, err := s.env.store.Get(name)
-	if err != nil {
-		s.setStatus(fmt.Sprintf("profile %q: %v", name, err), true)
+	p, ok := s.loadForActivation(name)
+	if !ok {
 		return nil
 	}
-	p, err = resolve.ForStore(s.env.store, nil).Resolve(context.Background(), p)
-	if err != nil {
-		s.setStatus(err.Error(), true)
-		return nil
-	}
-	code, err := shell.Use(s.env.kind, s.env.lookup, p)
-	if err != nil {
-		s.setStatus(fmt.Sprintf("profile %q: %v", name, err), true)
-		return nil
+	resolved, code := profile.Profile{}, ""
+	if !s.env.stdoutTTY {
+		if resolved, code, ok = s.resolvedCode(p); !ok {
+			return nil
+		}
 	}
 	if !s.applyHosts() {
 		return nil
 	}
 	hostsMsg := s.status
 	if s.env.stdoutTTY {
-		s.showNotice("Activate "+name, s.env.command+" use "+name+" --shell "+string(s.env.kind))
+		s.showNotice("Activate "+name, s.useCommand(name))
 		s.setStatus(hostsMsg+"; the environment still needs the command below", false)
 		return nil
 	}
@@ -296,7 +306,7 @@ func (s *profilesScreen) activateBoth() tea.Cmd {
 		Action:  ActionActivate,
 		Profile: name,
 		Code:    code,
-		Message: fmt.Sprintf("envmgr: activated profile %q (%d variables); %s", name, len(p.Vars), hostsMsg),
+		Message: fmt.Sprintf("envmgr: activated profile %q (%d variables); %s", name, len(resolved.Vars), hostsMsg),
 	})
 }
 

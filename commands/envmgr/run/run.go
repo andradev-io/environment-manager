@@ -19,6 +19,9 @@ import (
 // exit terminates envmgr with the child's exit code (replaced in tests).
 var exit = os.Exit
 
+// stdinMode decides whether gopass may prompt (tests replace it).
+var stdinMode = resolve.TerminalMode
+
 type commandDefinition struct {
 	cmd           *cobra.Command
 	context       *context.EnvContext
@@ -46,8 +49,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return err
 	}
-	if p, err = resolve.ForStore(store, cmd.ErrOrStderr()).Resolve(cmd.Context(), p); err != nil {
-		return err
+	resolver := resolve.ForStore(store, cmd.ErrOrStderr()).Prompting(stdinMode, cmd.InOrStdin(), cmd.ErrOrStderr())
+	if p, err = resolver.Resolve(cmd.Context(), p); err != nil {
+		return resolve.WithTerminalHint(err, "envmgr run "+name+" -- <command>")
 	}
 	keys := make([]string, 0, len(p.Vars))
 	for k := range p.Vars {
@@ -100,7 +104,13 @@ without changing the current shell. The command's stdin, stdout and stderr are
 passed through and envmgr exits with the command's exit code.
 
   envmgr run dev -- gcloud config list
-  envmgr run dev -- sh -c 'echo $MY_API_URL'`,
+  envmgr run dev -- sh -c 'echo $MY_API_URL'
+
+Secret references ("envmgr secrets ref") are read from gopass first (it may
+ask for a passphrase when stdin is a terminal); their values reach only the
+command, never the current shell. If any secret cannot be read, the command
+is not started. This also works from cmd, which cannot activate such a
+profile.`,
 		Args:          cobra.MinimumNArgs(2),
 		SilenceErrors: true,
 		RunE:          c.runCommand,

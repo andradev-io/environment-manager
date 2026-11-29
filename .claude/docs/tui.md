@@ -23,6 +23,7 @@ A child process cannot change its parent shell, so the TUI follows the same cont
 - Quitting (`q`, `esc`, `ctrl+c`) writes nothing to stdout.
 - Render errors (for example a newline value with `--shell cmd`, a reserved variable in a hand-edited profile) are shown in the status line; the UI stays open and nothing is written.
 - **stdout is a terminal** (started without `eval`/pipe): nothing would evaluate the code, so activate/deactivate open a notice instead of exiting. It shows the exact one-liner (`eval "$(envmgr use dev --shell bash)"`, `envmgr use dev --shell powershell | Invoke-Expression`, ...) and how to start the TUI wrapped; `c` copies the one-liner (system clipboard via `atotto/clipboard`, falling back to the OSC 52 terminal escape). The status line also shows the wrapped start command in this case.
+- Secret references (`secrets.md`) show as `-> gopass path`, revealed or not, and are never resolved for display. They cannot be edited here (use `envmgr secrets ref`); `x` deletes one. Activation reads them without prompting; on failure a notice shows the error and the `envmgr use` command. When stdout is a terminal, activation reads nothing. A read can block the UI for up to 15 s.
 - Values are never written to stdout except inside activation code. On screen they are masked (`********`) unless revealed with `r`; revealed values have control characters escaped (`\n`, `\x1b`, ...), so a value cannot drive the terminal.
 
 ## Screen: Profiles

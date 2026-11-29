@@ -86,7 +86,7 @@ func TestParentCommandsEndToEnd(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- a.Run(cctx) }()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(onlineDeadline)
 	for !strings.Contains(mustRun(t, "parent", "agents"), "yes") {
 		if time.Now().After(deadline) {
 			t.Fatal("child never came online")

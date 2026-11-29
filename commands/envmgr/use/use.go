@@ -15,6 +15,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// stdinMode decides whether gopass may prompt (tests replace it).
+var stdinMode = resolve.TerminalMode
+
 type commandDefinition struct {
 	cmd           *cobra.Command
 	context       *context.EnvContext
@@ -52,10 +55,15 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return err
 	}
 	stderr := cmd.ErrOrStderr()
-	// Remote (config server) variables are fetched before anything is written.
+	// Remote (config server) variables and secrets are read before anything is
+	// written; --only hosts reads neither.
 	if scope.Env {
-		if p, err = resolve.ForStore(store, stderr).Resolve(cmd.Context(), p); err != nil {
+		if err := shell.RefuseCmdSecrets(kind, p); err != nil {
 			return err
+		}
+		resolver := resolve.ForStore(store, stderr).Prompting(stdinMode, cmd.InOrStdin(), stderr)
+		if p, err = resolver.Resolve(cmd.Context(), p); err != nil {
+			return resolve.WithTerminalHint(err, shell.EvalCommand(kind, "envmgr use "+args[0]+" --shell "+string(kind)))
 		}
 	}
 	// Render everything before writing so a failure leaves stdout empty.
@@ -122,6 +130,14 @@ evaluate the output (only the code goes to stdout; messages go to stderr):
 Variables changed by a previously active profile are restored first. The
 original values are kept in ENVMGR_PREV_<VAR> so "envmgr deactivate" can
 restore them.
+
+Secret references ("envmgr secrets ref") are read from gopass at activation,
+after the config-server variables, and override them. When stdin is a
+terminal gopass may ask for a passphrase; otherwise it must succeed without
+prompting. If any secret cannot be read, nothing is printed on stdout. cmd
+refuses a profile with secret references, because its activation goes through
+a temporary .cmd file that would hold the values on disk: use
+"envmgr run <profile> -- <command>" or PowerShell instead.
 
 By default only the environment is activated. A profile can also hold hosts
 entries; they are machine-wide and written by envmgr itself into the managed

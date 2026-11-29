@@ -74,7 +74,7 @@ func TestParentHostsEndToEnd(t *testing.T) {
 	_ = os.WriteFile(plainHosts, []byte(original), 0o644)
 	startChild(t, kidCode, hf)
 	startChild(t, plainCode, plainHosts)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(onlineDeadline)
 	for strings.Count(mustRun(t, "parent", "agents"), "yes") < 2 {
 		if time.Now().After(deadline) {
 			t.Fatal("children never came online")

@@ -135,6 +135,8 @@ This part can ship with a small built-in catalog plus local mappings, before the
 
 **[verify]** Windows in a real terminal and with the real pinentry window, macOS (nothing run; blocks phase 1's "all three OSes"). Also other gopass versions, a real GUI pinentry, macOS Keychain, OS keyring and hardware identities for age.
 
+Detailed phase 1 plan (for review): `phase-1-gopass-references.md`. It replaces the `set ... --gopass` syntax above, which the current `set` command cannot parse.
+
 ## 6. Installing gopass (menu and wizard step)
 
 **[idea]** Since the license allows it: a menu to install gopass, and a wizard step that does it.

@@ -3,11 +3,14 @@
 package synccmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/resolve"
+	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/selected"
 	"github.com/andradev-io/environment-manager/internal/shell"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -21,10 +24,14 @@ type commandDefinition struct {
 	shellName     string
 }
 
+// stdinMode decides whether follow may prompt for a secret (tests replace it).
+var stdinMode = resolve.TerminalMode
+
 // Run prints on stdout the code that makes the calling shell match the
 // machine-wide selection (only when something must change) and a one-line
 // message on stderr when it changes something. With follow, the session's pin
-// is ignored and cleared. On error stdout stays empty.
+// is ignored and cleared, and secrets may be prompted for when stdin is a
+// terminal; sync (the prompt hook) never prompts. On error stdout stays empty.
 func Run(cmd *cobra.Command, shellName string, follow bool) error {
 	cmd.SilenceUsage = true
 	kind, err := shell.Resolve(shellName)
@@ -36,9 +43,16 @@ func Run(cmd *cobra.Command, shellName string, follow bool) error {
 		return err
 	}
 	s.Warn = cmd.ErrOrStderr()
+	s.Resolver = resolve.ForStore(s.Profiles, s.Warn)
+	if follow {
+		s.Resolver.Prompting(stdinMode, cmd.InOrStdin(), cmd.ErrOrStderr())
+	}
 	res, err := s.Sync(kind, shell.OSLookup, follow)
+	if err != nil && !follow {
+		return notApplied(kind, res.Decision, err)
+	}
 	if err != nil {
-		return err
+		return resolve.WithTerminalHint(err, followCommand(kind))
 	}
 	if _, err := io.WriteString(cmd.OutOrStdout(), res.Code); err != nil {
 		return err
@@ -67,6 +81,32 @@ func Run(cmd *cobra.Command, shellName string, follow bool) error {
 	return nil
 }
 
+// notApplied explains a selected profile whose secrets could not be read
+// without prompting: this shell keeps what it had (the hook does not retry
+// until the selection changes). Only follow is suggested: use would pin the
+// shell. When a prompt cannot help (missing field, ...), the reference must
+// be fixed first.
+func notApplied(k shell.Kind, d selected.Decision, err error) error {
+	var secretsErr *resolve.SecretsError
+	if d.Action != selected.Activate || !errors.As(err, &secretsErr) {
+		return err
+	}
+	still := "this shell has no envmgr profile active"
+	if cur := shell.ReadState(shell.OSLookup).Profile; cur != "" {
+		still = fmt.Sprintf("this shell still has %q", cur)
+	}
+	next := "Run: "
+	if !secrets.PromptMayHelp(secretsErr.Err) {
+		next = "Fix it, then run: "
+	}
+	return fmt.Errorf("envmgr: profile %q NOT applied (%v); %s. %s%s",
+		d.Profile, secretsErr.Err, still, next, followCommand(k))
+}
+
+func followCommand(k shell.Kind) string {
+	return shell.EvalCommand(k, "envmgr follow --shell "+string(k))
+}
+
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "sync",
@@ -80,6 +120,12 @@ Prints nothing when nothing must change: the shell is pinned (it ran
 profile. Otherwise it prints the same code as "use" without pinning, or the
 deactivate code when the selection was cleared or the selected profile no
 longer exists. Only code goes to stdout; messages go to stderr.
+
+Secret references are read without ever prompting (a prompt hook must not
+wait for a passphrase). When they cannot be read, nothing is printed on
+stdout, the shell keeps the profile it had, and stderr says which command
+reads them interactively (envmgr follow). cmd never activates a profile with
+secret references (see "envmgr use --help").
 
 Only the environment scope of the selection is followed. When the selection
 also asks for the profile's hosts (envmgr select --hosts) and they are not

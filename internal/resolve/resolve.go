@@ -1,6 +1,7 @@
 // Package resolve turns a stored profile into the profile that is applied: a
 // profile with a config-server source gets its remote variables fetched (or
-// read from the offline cache) and merged under its local overrides.
+// read from the offline cache) and merged under its local variables, and a
+// profile with secret references gets their values read from the provider.
 package resolve
 
 import (
@@ -8,14 +9,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"os"
+	"os/signal"
+	"runtime"
+	"strings"
 	"time"
+
+	"github.com/mattn/go-isatty"
 
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/secrets"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
-// Resolver fetches remote variables. The zero value uses the real client,
-// credential store and the default store directory for the cache.
+// Resolver fetches remote variables and reads secret references. The zero
+// value uses the real client, credential store, the default store directory
+// for the cache, and gopass in never-prompt mode.
 type Resolver struct {
 	Client *configsrc.Client
 	Cache  configsrc.Cache
@@ -24,11 +35,76 @@ type Resolver struct {
 	// Warn receives non-fatal notices (stale cache, skipped keys); may be nil.
 	Warn io.Writer
 	Now  func() time.Time
+
+	// Secrets reads the secret references; nil means gopass. It runs only for
+	// a profile that has references.
+	Secrets secrets.Provider
+	// Mode says whether the provider may prompt; the zero value is
+	// secrets.NeverPrompt.
+	Mode secrets.Mode
+	// Environ is the environment the provider starts from ("NAME=value"); nil
+	// means the current process environment. The active envmgr profile is
+	// always undone first (shell.CleanEnviron).
+	Environ []string
+	// Stdin and Stderr are the terminal the provider prompts on (Interactive
+	// mode only).
+	Stdin  *os.File
+	Stderr io.Writer
+}
+
+// SecretsError is a failure to read a profile's secret references. Err never
+// holds a secret value. Hint, when set, is the caller's next step (see
+// WithTerminalHint).
+type SecretsError struct {
+	Profile string
+	Err     error
+	Hint    string
+}
+
+func (e *SecretsError) Error() string {
+	if e.Hint == "" {
+		return fmt.Sprintf("profile %q: %v", e.Profile, e.Err)
+	}
+	return fmt.Sprintf("profile %q: %v; %s", e.Profile, e.Err, e.Hint)
+}
+
+func (e *SecretsError) Unwrap() error { return e.Err }
+
+// WithTerminalHint adds "run <cmdline> in a terminal" to err when it is a
+// SecretsError that a read where gopass may prompt could fix
+// (secrets.PromptMayHelp); any other err is returned unchanged. cmdline is
+// the command of the caller (use, run, follow).
+func WithTerminalHint(err error, cmdline string) error {
+	var se *SecretsError
+	if !errors.As(err, &se) || !secrets.PromptMayHelp(se.Err) {
+		return err
+	}
+	hinted := *se
+	hinted.Hint = "run `" + cmdline + "` in a terminal so gopass can ask"
+	return &hinted
 }
 
 // ForStore builds a Resolver that caches under the store's directory.
 func ForStore(s *profile.Store, warn io.Writer) *Resolver {
 	return &Resolver{Cache: configsrc.Cache{Dir: s.Dir}, Warn: warn}
+}
+
+// TerminalMode is secrets.Interactive when f is a terminal (a console, or the
+// Cygwin/MSYS pty of Git Bash and mintty), else secrets.NeverPrompt.
+func TerminalMode(f *os.File) secrets.Mode {
+	if f != nil && (isatty.IsTerminal(f.Fd()) || isatty.IsCygwinTerminal(f.Fd())) {
+		return secrets.Interactive
+	}
+	return secrets.NeverPrompt
+}
+
+// Prompting sets r up so the provider may prompt on the command's terminal:
+// the mode is mode(in) (use TerminalMode), with in and errOut as the
+// terminal. in is an *os.File in production; any other reader counts as nil.
+func (r *Resolver) Prompting(mode func(*os.File) secrets.Mode, in io.Reader, errOut io.Writer) *Resolver {
+	f, _ := in.(*os.File)
+	r.Mode, r.Stdin, r.Stderr = mode(f), f, errOut
+	return r
 }
 
 func (r *Resolver) warnf(format string, a ...any) {
@@ -37,13 +113,35 @@ func (r *Resolver) warnf(format string, a ...any) {
 	}
 }
 
-// Resolve returns p with the remote variables merged in: remote values are
-// the base and the profile's own Vars override them. A profile without a
-// source is returned unchanged. On error nothing is returned, so callers
-// print nothing on stdout.
+// Resolve returns the profile to apply: remote variables are the base, the
+// profile's literals and secret references override them, and references
+// are read only after the remote fetch succeeded. The result is made with
+// Profile.Resolved (Save refuses it). A profile without source and without
+// references is returned unchanged. All or nothing: on error the profile is
+// empty, so callers print nothing on stdout.
 func (r *Resolver) Resolve(ctx context.Context, p profile.Profile) (profile.Profile, error) {
-	if p.Source == nil {
+	if p.Source == nil && !p.HasSecrets() {
 		return p, nil
+	}
+	remote, err := r.Remote(ctx, p)
+	if err != nil {
+		return profile.Profile{}, err
+	}
+	values, err := r.readSecrets(ctx, p)
+	if err != nil {
+		return profile.Profile{}, err
+	}
+	base := p
+	base.Vars = mergeRemote(remote, p)
+	return base.Resolved(values), nil
+}
+
+// Remote returns the profile's config-server variables (nil without a
+// source). A fresh fetch updates the offline cache; when the server is
+// unavailable the cached copy is used. It never reads secrets.
+func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]string, error) {
+	if p.Source == nil {
+		return nil, nil
 	}
 	src := *p.Source
 	find := r.Key
@@ -53,43 +151,103 @@ func (r *Resolver) Resolve(ctx context.Context, p profile.Profile) (profile.Prof
 	key, _, err := find(src.Server, src.App, src.Env)
 	if err != nil {
 		if errors.Is(err, configsrc.ErrNoKey) {
-			return profile.Profile{}, fmt.Errorf("profile %q: no API key for %s/%s on %s; run \"envmgr config login %s/%s --server %s\" (or set $%s)",
+			return nil, fmt.Errorf("profile %q: no API key for %s/%s on %s; run \"envmgr config login %s/%s --server %s\" (or set $%s)",
 				p.Name, src.App, src.Env, src.Server, src.App, src.Env, src.Server, configsrc.EnvAPIKey)
 		}
-		return profile.Profile{}, fmt.Errorf("profile %q: %w", p.Name, err)
+		return nil, fmt.Errorf("profile %q: %w", p.Name, err)
 	}
 	res, ferr := r.Client.Fetch(ctx, src.Server, src.App, src.Env, key)
-	var remote map[string]string
-	switch {
-	case ferr == nil:
-		remote = res.Vars
+	if ferr == nil {
 		for _, k := range res.Skipped {
 			r.warnf("config server key %q is not a valid variable name (or uses the ENVMGR_ prefix): skipped", k)
 		}
-		if err := r.Cache.Put(src.Server, src.App, src.Env, remote, r.now()); err != nil {
+		if err := r.Cache.Put(src.Server, src.App, src.Env, res.Vars, r.now()); err != nil {
 			r.warnf("could not update the offline cache: %v", err)
 		}
-	default:
-		var un *configsrc.Unavailable
-		if !errors.As(ferr, &un) {
-			return profile.Profile{}, fmt.Errorf("profile %q: %w", p.Name, ferr)
-		}
-		cached, at, ok := r.Cache.Get(src.Server, src.App, src.Env)
-		if !ok {
-			return profile.Profile{}, fmt.Errorf("profile %q: %w (and there is no cached copy to fall back on)", p.Name, ferr)
-		}
-		r.warnf("%v; using the cached copy of %s/%s from %s", ferr, src.App, src.Env, at.Local().Format("2006-01-02 15:04"))
-		remote = cached
+		return res.Vars, nil
 	}
-	out := p
-	out.Vars = make(map[string]string, len(remote)+len(p.Vars))
+	var un *configsrc.Unavailable
+	if !errors.As(ferr, &un) {
+		return nil, fmt.Errorf("profile %q: %w", p.Name, ferr)
+	}
+	cached, at, ok := r.Cache.Get(src.Server, src.App, src.Env)
+	if !ok {
+		return nil, fmt.Errorf("profile %q: %w (and there is no cached copy to fall back on)", p.Name, ferr)
+	}
+	r.warnf("%v; using the cached copy of %s/%s from %s", ferr, src.App, src.Env, at.Local().Format("2006-01-02 15:04"))
+	return cached, nil
+}
+
+// readSecrets reads every reference of p (nil when it has none).
+func (r *Resolver) readSecrets(ctx context.Context, p profile.Profile) (map[string]string, error) {
+	if !p.HasSecrets() {
+		return nil, nil
+	}
+	// A never-prompt gopass runs in its own process group (its own session on
+	// Unix), so Ctrl-C, a closed terminal (SIGHUP) or a SIGTERM to envmgr does
+	// not reach it and it would outlive envmgr: catch them while reading and
+	// let the provider stop what it started. stop restores the previous
+	// handling (default, or ignored as under nohup) before Resolve returns.
+	ctx, stop := signal.NotifyContext(ctx, cancelSignals...)
+	defer stop()
+	values, err := r.provider().Read(ctx, maps.Clone(p.Secrets), r.options())
+	if err != nil {
+		return nil, &SecretsError{Profile: p.Name, Err: err}
+	}
+	for name := range p.Secrets {
+		if _, ok := values[name]; !ok {
+			return nil, &SecretsError{Profile: p.Name, Err: fmt.Errorf("%s: the secret provider returned no value", name)}
+		}
+	}
+	return values, nil
+}
+
+func (r *Resolver) provider() secrets.Provider {
+	if r.Secrets != nil {
+		return r.Secrets
+	}
+	return secrets.NewGopass()
+}
+
+func (r *Resolver) options() secrets.Options {
+	environ := r.Environ
+	if environ == nil {
+		environ = os.Environ()
+	}
+	return secrets.Options{Mode: r.Mode, Env: shell.CleanEnviron(environ), Stdin: r.Stdin, Stderr: r.Stderr}
+}
+
+// mergeRemote returns the remote variables with the profile's literals over
+// them. A remote variable is dropped when a reference has the same name in
+// any case (it must never replace a secret), and on Windows also when a
+// literal does, since there both names are one variable.
+func mergeRemote(remote map[string]string, p profile.Profile) map[string]string {
+	out := make(map[string]string, len(remote)+len(p.Vars))
 	for k, v := range remote {
-		out.Vars[k] = v
+		if !overriddenLocally(k, p) {
+			out[k] = v
+		}
 	}
 	for k, v := range p.Vars {
-		out.Vars[k] = v
+		out[k] = v
 	}
-	return out, nil
+	return out
+}
+
+func overriddenLocally(remoteName string, p profile.Profile) bool {
+	if containsFold(p.Secrets, remoteName) {
+		return true
+	}
+	return runtime.GOOS == "windows" && containsFold(p.Vars, remoteName)
+}
+
+func containsFold[V any](m map[string]V, name string) bool {
+	for k := range m {
+		if strings.EqualFold(k, name) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Resolver) now() time.Time {
