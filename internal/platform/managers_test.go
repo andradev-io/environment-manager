@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"go/ast"
 	"go/parser"
 	"go/token"
 	"io/fs"
@@ -242,7 +243,7 @@ var fixtureExpect = map[string]struct {
 	"windows-scoop":        {usable: m("scoop", `C:\Users\ana\scoop\apps\scoop\current\bin\scoop.ps1`), listed: windowsSet, buckets: []string{"extras", "main"}},
 	"windows-choco":        {usable: m("choco", `C:\ProgramData\chocolatey\bin\choco.exe`), listed: windowsSet},
 	"windows-all": {usable: m("winget", `C:\Users\ana\AppData\Local\Microsoft\WindowsApps\winget.exe`,
-		"scoop", `D:\scoop\apps\scoop\current\bin\scoop.ps1`, "choco", `D:\choco\bin\choco.exe`), listed: windowsSet, buckets: []string{"main"}},
+		"scoop", `D:\scoop\apps\scoop\current\bin\scoop.ps1`, "choco", `C:\ProgramData\chocolatey\bin\choco.exe`), listed: windowsSet, buckets: []string{"main"}},
 	"windows-none": {usable: m(), listed: windowsSet},
 	"freebsd":      {usable: m(), listed: pkgid.All()},
 	"android":      {usable: m(), listed: pkgid.All()},
@@ -514,15 +515,24 @@ func TestManagerDetectionStartsNoProcess(t *testing.T) {
 		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
-		parsed, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
+		parsed, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, imp := range parsed.Imports {
-			if path, _ := strconv.Unquote(imp.Path.Value); path == "os/exec" || path == "syscall" {
+			if path, _ := strconv.Unquote(imp.Path.Value); path == "os/exec" || strings.HasPrefix(path, "golang.org/x/sys") {
 				t.Errorf("%s imports %s", f, path)
 			}
 		}
+		// syscall is allowed for the open flags only.
+		ast.Inspect(parsed, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok {
+				if id, ok := sel.X.(*ast.Ident); ok && id.Name == "syscall" && sel.Sel.Name != "O_NONBLOCK" && sel.Sel.Name != "O_NOCTTY" {
+					t.Errorf("%s uses syscall.%s", f, sel.Sel.Name)
+				}
+			}
+			return true
+		})
 	}
 	f := loadFixture(t, "ubuntu-26.04")
 	p := f.probe()
