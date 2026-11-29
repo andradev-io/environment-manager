@@ -33,7 +33,7 @@ func TestChocoOnlyFromItsFixedPath(t *testing.T) {
 		howTo bool   // a not-usable result offers the install page
 	}{
 		{"ChocolateyInstall points at a user folder",
-			[]string{`C:\Users\ana\evil\bin\choco.exe`, fixedChoco},
+			[]string{`C:\Users\ana\evil\bin\choco.exe`, fixedChoco, chocoProgram},
 			[]string{`ChocolateyInstall=C:\Users\ana\evil`, `ProgramData=C:\ProgramData`}, fixedChoco, false},
 		{"only on PATH, in a user folder",
 			[]string{`C:\Users\ana\AppData\Local\Microsoft\WindowsApps\choco.exe`},
@@ -45,7 +45,7 @@ func TestChocoOnlyFromItsFixedPath(t *testing.T) {
 			[]string{`D:\choco\bin\choco.exe`},
 			[]string{`ChocolateyInstall=D:\choco`}, "", false},
 		{"fixed path, whatever the variables say",
-			[]string{fixedChoco},
+			[]string{fixedChoco, chocoProgram},
 			[]string{`ProgramData=D:\elsewhere`, `ChocolateyInstall=D:\elsewhere`, `Path=D:\elsewhere`}, fixedChoco, false},
 		{"not installed", nil, []string{`ProgramData=C:\ProgramData`}, "", true},
 	}

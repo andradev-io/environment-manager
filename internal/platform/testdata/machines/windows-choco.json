@@ -6,5 +6,5 @@
     "LOCALAPPDATA": "C:\\Users\\ana\\AppData\\Local", "USERPROFILE": "C:\\Users\\ana",
     "ProgramData": "C:\\ProgramData", "SystemRoot": "C:\\WINDOWS"
   },
-  "exec": ["C:\\ProgramData\\chocolatey\\bin\\choco.exe"]
+  "exec": ["C:\\ProgramData\\chocolatey\\bin\\choco.exe", "C:\\ProgramData\\chocolatey\\choco.exe"]
 }

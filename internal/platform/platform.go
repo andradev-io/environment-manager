@@ -81,12 +81,19 @@ func realInputs() inputs {
 	}
 }
 
+// readLimited reads a fixed system file (os-release, the kernel release) the
+// way OSProbe reads files: opened without blocking (a FIFO with no writer
+// cannot make detection wait) and read only if the opened file is a regular
+// file (procfs files are), at most maxReadSize bytes.
 func readLimited(path string) ([]byte, error) {
-	f, err := os.Open(path)
+	f, fi, err := openProbed(path)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	if !fi.Mode().IsRegular() {
+		return nil, &fs.PathError{Op: "read", Path: path, Err: errNotRegular}
+	}
 	return io.ReadAll(io.LimitReader(f, maxReadSize))
 }
 

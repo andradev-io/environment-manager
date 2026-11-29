@@ -8,7 +8,7 @@
     "ProgramData": "C:\\ProgramData", "SystemRoot": "C:\\WINDOWS"
   },
   "irregular": ["C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe"],
-  "exec": ["D:\\choco\\bin\\choco.exe", "C:\\ProgramData\\chocolatey\\bin\\choco.exe"],
+  "exec": ["D:\\choco\\bin\\choco.exe", "C:\\ProgramData\\chocolatey\\bin\\choco.exe", "C:\\ProgramData\\chocolatey\\choco.exe"],
   "files": {
     "D:\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1": "# scoop",
     "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1": "# not this one"
