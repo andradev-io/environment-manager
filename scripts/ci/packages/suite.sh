@@ -7,9 +7,10 @@
 #   I5 --print and --plan change nothing
 #   I6 apt: an id holding '.' that apt-get would read as a regex installs nothing
 #   I7 dnf, pacman: a group name and a provides-only name install nothing
-# I6 and I7 run the REAL preflight: the job uses the probe build, where the
-# apt, dnf and pacman preflights count as proven, so envmgr asks
-# apt-cache / dnf repoquery / pacman -Si before any install.
+# I6 and I7 run the REAL preflight: envmgr asks apt-cache / dnf repoquery /
+# pacman -Si before any install. The job uses the probe build, where every
+# preflight counts as proven; since apt, dnf and pacman were proven with these
+# jobs (2026-11-29) the normal build runs the same preflight.
 # Sourced by run-job.sh after ci_guard, ci_results_init and mgr_init.
 
 FIXTURE_NAMES="jq ripgrep fd bat"
@@ -105,7 +106,13 @@ suite_bin_runs() {
   local b v
   # shellcheck disable=SC2046
   b=$(ci_first_bin $(mgr_bins "$1")) || return 1
-  v=$(ci_version "$b") || return 1
+  # Info-ZIP unzip has no --version (it exits 10); -v prints the version.
+  if [ "$b" = unzip ]; then
+    v=$(unzip -v 2>&1 </dev/null) || return 1
+    v=${v%%$'\n'*}
+  else
+    v=$(ci_version "$b") || return 1
+  fi
   echo "  $1: $b: $v" >&2
 }
 

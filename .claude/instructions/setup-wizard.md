@@ -17,7 +17,7 @@ envmgr setup --yes --step packages --groups base --accept-agreements   # unatten
 
 - Packages: `--groups` names the groups; `--from <file>` picks a package file on this machine; `--accept-agreements` (winget, choco) and `--accept-repo-keys` (dnf, pacman) are never implied by `--yes`. Under `--yes` the step installs only `--groups`, never from someone else's file (`--yes --from` such a file is exit 2), from a dotfiles repository file only what you approved by confirming a run of the same file on this machine, and nothing from a repository registered in the same run. Without `--groups`, `--yes` skips the step. Details: `.claude/docs/setup.md` ("packages states", "packages under `--yes`"), `.claude/docs/packages.md`.
 - gopass: when gopass is not installed, an attended run offers to install it (`secrets.install`, the same install as `envmgr secrets install`); `--yes` and `--plan` never install it.
-- A release build shows apt, dnf and pacman entries as manual (their preflights are unproven), and nothing of the Packages step has run against a real package manager yet.
+- A release build installs with apt, dnf and pacman (their preflights were proven in local containers on 2026-11-29), but the wizard's Packages step itself has not run against a real package manager yet. On a fresh apt system run `sudo apt-get update` first: the step has no `--refresh`.
 
 - Attended runs need stdin and stderr to be terminals; in CI use `--plan` or `--yes` with flags.
 - `--yes` does only what a flag asked for. Without `--link`/`--copy` nothing is linked; without `--hook` no profile file is written. `--link` links only missing entries inside home and never backs anything up: run attended for conflicts.
@@ -52,7 +52,7 @@ Go tests (no real home, no real gopass, temp everything):
 
 ```bash
 go test -buildvcs=false ./internal/setup/... ./commands/envmgr/setup ./internal/prompt ./internal/exitcode ./internal/profileops
-go test -buildvcs=false -tags envmgr_preflightprobe ./internal/setup/steps   # Packages step cases with preflights treated as proven
+go test -buildvcs=false -tags envmgr_preflightprobe ./internal/setup/steps   # the probe build (no extra cases since apt is proven)
 ```
 
 - Step tests use `newFixture` (`internal/setup/steps/helpers_test.go`): a temp home and `ENVMGR_HOME`, `HOME`/`USERPROFILE`/`XDG_*`/`GIT_*`/`ENVMGR_*`/`GOPASS*` cleaned from the environment, a fake gopass, faked probes (`system`: `lookPath`, `output`, `symlinks`, `tempDir`) and a local bare git repository. No test may use `hook.CurrentEnv()`.

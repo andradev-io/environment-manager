@@ -278,7 +278,7 @@ func (h *Host) Prepare(ctx context.Context, s *packages.Service, req packages.Re
 		p.warnings = append(p.warnings, packages.Safe(w))
 	}
 	if manager.PreflightProbeBuild() {
-		p.warnings = append(p.warnings, "this envmgr was built with envmgr_preflightprobe: unproven apt, dnf and pacman preflights are treated as proven (a test build, never a release)")
+		p.warnings = append(p.warnings, "this envmgr was built with envmgr_preflightprobe: every apt, dnf and pacman preflight is treated as proven (a test build, never a release)")
 	}
 	if !o.PlanOnly {
 		if p.lock, err = takeLock(home); err != nil {

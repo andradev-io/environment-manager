@@ -58,10 +58,12 @@ type Host struct {
 	// it (no flag, file or environment variable reaches it).
 	WinDirs func() (WinDirs, error)
 
-	// testProven treats every preflight as proven. Unexported: only this
-	// package's own tests can set it (to exercise the apt, dnf and pacman
-	// paths with fakes); release code never does.
-	testProven bool
+	// testProven treats every preflight as proven; testUnproven treats every
+	// required preflight as not proven (and wins over testProven). Unexported
+	// and honoured only in a test binary (testing.Testing): only this
+	// package's own tests can set them, to exercise the proven and unproven
+	// paths with fakes; release code never does.
+	testProven, testUnproven bool
 }
 
 // Sudo is how sudo is run. Path "" means there is no usable sudo; Why says
@@ -88,16 +90,23 @@ type host struct {
 	sudo       func() Sudo
 	workDir    func(elevated bool) (string, func(), error)
 	winDirs    func() (winDirs, error)
-	testProven bool
+
+	testProven, testUnproven bool
 }
 
 // driver is manager.For (wrapped only in this package's tests).
 func (h host) driver(m pkgid.Manager, cfg manager.Config) (manager.Driver, error) {
 	d, err := manager.For(m, cfg)
-	if err != nil || !h.testProven || !testing.Testing() {
+	if err != nil || !testing.Testing() {
 		return d, err
 	}
-	return provenDriver{d}, nil
+	switch {
+	case h.testUnproven:
+		return unprovenDriver{d}, nil
+	case h.testProven:
+		return provenDriver{d}, nil
+	}
+	return d, nil
 }
 
 // provenDriver reports its preflight as proven (tests only).
@@ -105,9 +114,14 @@ type provenDriver struct{ manager.Driver }
 
 func (provenDriver) PreflightProven() bool { return true }
 
+// unprovenDriver reports a required preflight as not proven (tests only).
+type unprovenDriver struct{ manager.Driver }
+
+func (d unprovenDriver) PreflightProven() bool { return !d.PreflightRequired() }
+
 func (h *Host) resolve(s *packages.Service) host {
 	out := host{runner: h.Runner, now: h.Now, files: h.Files, checkChoco: h.CheckChoco, sudo: h.Sudo, workDir: h.WorkDir,
-		winDirs: h.WinDirs, testProven: h.testProven}
+		winDirs: h.WinDirs, testProven: h.testProven, testUnproven: h.testUnproven}
 	if out.winDirs == nil {
 		out.winDirs = systemWinDirs
 	}

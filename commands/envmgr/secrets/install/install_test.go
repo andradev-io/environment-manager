@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,8 @@ import (
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/internal/packages"
 	gt "github.com/andradev-io/environment-manager/internal/packages/gopassinstall/gopasstest"
+	pinstall "github.com/andradev-io/environment-manager/internal/packages/install"
+	"github.com/andradev-io/environment-manager/internal/packages/manager"
 	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
 	"github.com/andradev-io/environment-manager/internal/proc"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
@@ -211,13 +214,64 @@ func TestDebianYesIsManual(t *testing.T) {
 	if len(h.w.Runner.Attached()) != 0 {
 		t.Errorf("ran %v on Debian", h.w.Runner.Attached())
 	}
-	// gopass is never asked of apt; git's apt queries run only where apt's
-	// exact-name check counts as proven (the envmgr_preflightprobe build).
+	// gopass is never asked of apt. git is apt's (its exact-name check is
+	// proven): without sudo only its presence is asked, and it needs a person.
 	if q := h.w.Runner.QueriesAbout("gopass"); len(q) != 0 {
 		t.Errorf("queried %v", q)
 	}
-	if q := h.w.Runner.Queries(); !gt.ProbeBuild() && len(q) != 0 {
-		t.Errorf("queried %v on Debian", q)
+	for _, q := range h.w.Runner.Queries() {
+		if !strings.HasPrefix(q, manager.DpkgQueryPath+" ") || !strings.HasSuffix(q, " -- git") {
+			t.Errorf("queried %s on Debian", q)
+		}
+	}
+	if !regexp.MustCompile(`needs you\s+git\s`).MatchString(stderr) {
+		t.Errorf("git is not reported as needing a person:\n%s", stderr)
+	}
+}
+
+// Debian with sudo, attended: the question covers only git's apt command;
+// "yes" installs git with apt, gopass stays manual with its setup text, exit
+// 3; "no" installs nothing and is 0 (as for every "no"). Without package
+// lists nothing is asked or installed and git fails: exit 1.
+func TestDebianAttendedInstallsOnlyGit(t *testing.T) {
+	sudo := func() pinstall.Sudo { return pinstall.Sudo{Path: "/usr/bin/sudo", RootDir: "/"} }
+	aptGit := "/usr/bin/sudo -- " + manager.AptPath + " install --no-remove -y -- git"
+
+	h := newHarness(t, gt.Machine(t, "debian-13"))
+	h.w.Host.Sudo = sudo
+	h.answers = []bool{true}
+	code, _, stderr := h.run()
+	if code != 3 || len(h.asked) != 1 || h.asked[0] != "Run these commands?" {
+		t.Errorf("yes: code %d asked %q\n%s", code, h.asked, stderr)
+	}
+	if !slices.Equal(h.w.Runner.Attached(), []string{"/usr/bin/sudo -v", aptGit, "/usr/bin/sudo -k"}) {
+		t.Errorf("yes: ran %q", h.w.Runner.Attached())
+	}
+	if !strings.Contains(stderr, "envmgr never installs gopass with apt") || !strings.Contains(stderr, "packages.gopass.pw") ||
+		strings.Contains(stderr, manager.AptPath+" install --no-remove -y -- gopass") {
+		t.Errorf("yes: plan text:\n%s", stderr)
+	}
+	if !regexp.MustCompile(`needs you\s+gopass\s`).MatchString(stderr) || !strings.Contains(stderr, "installed 1") {
+		t.Errorf("yes: summary:\n%s", stderr)
+	}
+	if q := h.w.Runner.QueriesAbout("gopass"); len(q) != 0 {
+		t.Errorf("queried %v", q)
+	}
+
+	hn := newHarness(t, gt.Machine(t, "debian-13"))
+	hn.w.Host.Sudo = sudo
+	code, _, stderr = hn.run()
+	if code != 0 || len(hn.asked) != 1 || len(hn.w.Runner.Attached()) != 0 || !strings.Contains(stderr, "Nothing was installed") {
+		t.Errorf("no: code %d asked %q ran %v\n%s", code, hn.asked, hn.w.Runner.Attached(), stderr)
+	}
+
+	hl := newHarness(t, gt.Machine(t, "debian-13"))
+	hl.w.Host.Sudo = sudo
+	hl.w.Runner.NotInRepos[gt.Key(pkgid.Apt, "git")] = true
+	hl.answers = []bool{true}
+	code, _, stderr = hl.run()
+	if code != 1 || len(hl.asked) != 0 || len(hl.w.Runner.Attached()) != 0 || !strings.Contains(stderr, "packages.gopass.pw") {
+		t.Errorf("no lists: code %d asked %q ran %v\n%s", code, hl.asked, hl.w.Runner.Attached(), stderr)
 	}
 }
 

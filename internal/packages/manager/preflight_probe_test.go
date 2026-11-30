@@ -8,8 +8,9 @@ import (
 	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
 )
 
-// TestProbeBuildProvesPreflights: only the probe build treats the apt, dnf
-// and pacman preflights as proven.
+// TestProbeBuildProvesPreflights: the probe build reports its tag and treats
+// the apt, dnf and pacman preflights as proven (as every build does since
+// they were proven; see TestPreflightsProvenInNormalBuilds).
 func TestProbeBuildProvesPreflights(t *testing.T) {
 	if !PreflightProbeBuild() {
 		t.Fatal("the probe build does not report the tag")

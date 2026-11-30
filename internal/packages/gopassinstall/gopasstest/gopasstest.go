@@ -1,7 +1,7 @@
 // Package gopasstest is the pretend machine of the gopass install tests
 // (gopassinstall and `envmgr secrets install`): the machine fixtures of
-// internal/platform, a proc.Runner that plays brew, nix, winget, scoop and
-// choco, and a gopass check. It never starts a process, runs no package
+// internal/platform, a proc.Runner that plays brew, nix, winget, scoop,
+// choco, apt, dnf, pacman and sudo, and a gopass check. It never starts a process, runs no package
 // manager, sudo or gopass, and is imported by tests only.
 package gopasstest
 
@@ -132,13 +132,17 @@ type Runner struct {
 	OnAttach func(s proc.Spec)
 	// ScoopRoot is the user root of scoop (installs create its app folders).
 	ScoopRoot string
+	// NotInRepos holds "manager:id" of names the apt, dnf or pacman
+	// repositories do not have: their exact-name check does not find them.
+	NotInRepos map[string]bool
 
 	queries, attached []proc.Spec
 	files             map[string]bool // Windows: paths that exist (true: folder)
 }
 
-// ProbeBuild reports the envmgr_preflightprobe build, where the apt, dnf and
-// pacman exact-name checks count as proven, so their queries run.
+// ProbeBuild reports the envmgr_preflightprobe build. The apt, dnf and pacman
+// exact-name checks are proven in every build since 2026-11-29, so it no
+// longer changes what these tests see; it is kept for tests that say so.
 func ProbeBuild() bool { return manager.PreflightProbeBuild() }
 
 // QueriesAbout are the queries whose last argument is one of ids.
@@ -262,20 +266,26 @@ func (r *Runner) Query(ctx context.Context, s proc.Spec, limit time.Duration) (p
 			return res(0, last+"\n"), nil
 		}
 		return res(1, "package "+last+" is not installed\n"), nil
-	// The apt, dnf and pacman queries below run only where their exact-name
-	// check counts as proven (the envmgr_preflightprobe build): every id is
-	// known to the repositories, nothing is installed unless Installed says.
+	// The apt, dnf and pacman queries: every id is known to the repositories
+	// unless NotInRepos says otherwise; nothing is installed unless Installed
+	// says.
 	case s.Path == manager.DpkgQueryPath:
 		if r.has(pkgid.Apt, last) {
-			return res(0, "installed"), nil
+			return res(0, last+" installed\n"), nil
 		}
 		if s.Stderr != nil {
 			fmt.Fprintf(s.Stderr, "dpkg-query: no packages found matching %s\n", last)
 		}
 		return res(1, ""), nil
 	case s.Path == manager.AptCachePath:
+		if r.NotInRepos[Key(pkgid.Apt, last)] {
+			return res(0, last+"-doc\n"), nil
+		}
 		return res(0, last+"\n"), nil
 	case s.Path == manager.DnfPath && len(args) > 0 && args[0] == "repoquery":
+		if r.NotInRepos[Key(pkgid.Dnf, last)] {
+			return res(0, ""), nil
+		}
 		return res(0, last+"\n"), nil
 	case s.Path == manager.PacmanPath && len(args) == 1 && args[0] == "-Qq":
 		// Every installed name; a real system always has some, so an empty
@@ -285,6 +295,12 @@ func (r *Runner) Query(ctx context.Context, s proc.Spec, limit time.Duration) (p
 		// Unattended: sudo would need a password (no NOPASSWD rule).
 		return res(1, ""), nil
 	case s.Path == manager.PacmanPath && len(args) > 0 && args[0] == "-Si":
+		if r.NotInRepos[Key(pkgid.Pacman, last)] {
+			if s.Stderr != nil {
+				fmt.Fprintf(s.Stderr, "error: package '%s' was not found\n", last)
+			}
+			return res(1, ""), nil
+		}
 		return res(0, "Repository : extra\nName : "+last+"\n"), nil
 	case strings.HasSuffix(p, `\choco.exe`) && len(args) == 1 && args[0] == "--version":
 		return res(0, "2.2.2\n"), nil
@@ -306,7 +322,17 @@ func (r *Runner) Attach(s proc.Spec) (int, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.attached = append(r.attached, s)
-	m, id, ok := installTarget(s.Path, s.Args)
+	path, args := s.Path, s.Args
+	if path == "/usr/bin/sudo" {
+		// sudo -v and sudo -k succeed; sudo -- <program> plays the program.
+		if len(args) == 1 && (args[0] == "-v" || args[0] == "-k") {
+			return 0, nil
+		}
+		if len(args) > 1 && args[0] == "--" {
+			path, args = args[1], args[2:]
+		}
+	}
+	m, id, ok := installTarget(path, args)
 	if !ok {
 		r.t.Errorf("unexpected program %s %q", s.Path, s.Args)
 		return 127, nil
@@ -346,6 +372,12 @@ func installTarget(path string, args []string) (pkgid.Manager, string, bool) {
 		return pkgid.Scoop, id, true
 	case strings.HasSuffix(p, `\choco.exe`) && len(args) > 1 && args[0] == "install":
 		return pkgid.Choco, args[1], true
+	case path == manager.AptPath && len(args) > 0 && args[0] == "install":
+		return pkgid.Apt, last, true
+	case path == manager.DnfPath && len(args) > 0 && args[0] == "install":
+		return pkgid.Dnf, last, true
+	case path == manager.PacmanPath && len(args) > 0 && args[0] == "-S":
+		return pkgid.Pacman, last, true
 	}
 	return "", "", false
 }
@@ -420,7 +452,7 @@ type World struct {
 func NewWorld(t testing.TB, fx Fixture) *World {
 	t.Helper()
 	w := &World{T: t, Fixture: fx, Bins: map[string]bool{}, Before: secretcheck.StoreStatus{State: secretcheck.NotInstalled}}
-	w.Runner = &Runner{t: t, Installed: map[string]bool{}, InstallExit: map[string]int{}, files: map[string]bool{}, ScoopRoot: scoopRoot(fx)}
+	w.Runner = &Runner{t: t, Installed: map[string]bool{}, InstallExit: map[string]int{}, NotInRepos: map[string]bool{}, files: map[string]bool{}, ScoopRoot: scoopRoot(fx)}
 	env := UnixEnv
 	if fx.Machine.OS == "windows" {
 		env = WindowsEnv

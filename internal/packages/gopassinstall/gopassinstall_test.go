@@ -10,6 +10,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/packages/gopassinstall"
 	gt "github.com/andradev-io/environment-manager/internal/packages/gopassinstall/gopasstest"
 	"github.com/andradev-io/environment-manager/internal/packages/install"
+	"github.com/andradev-io/environment-manager/internal/packages/manager"
 	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
 	"github.com/andradev-io/environment-manager/internal/packages/plan"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
@@ -61,9 +62,10 @@ func stepFor(r *gopassinstall.Result, name string) (install.Step, bool) {
 
 func joined(lines []string) string { return strings.Join(lines, "\n") }
 
-// Debian family without nix or brew: no install command, gopass's own
-// setup text shown, git left to a person (apt is not proven), exit 3, and
-// no program at all is started.
+// Debian family without nix or brew and without sudo: no install command,
+// gopass's own setup text shown, git left to a person (apt needs root), exit
+// 3, no installer started, and the only query is apt's presence query for
+// git: gopass and gnupg are never asked of any manager.
 func TestDebianFamilyIsManual(t *testing.T) {
 	for _, name := range []string{"debian-13", "ubuntu-26.04", "mint-22", "pop-24.04", "wsl2-ubuntu"} {
 		t.Run(name, func(t *testing.T) {
@@ -100,16 +102,17 @@ func TestDebianFamilyIsManual(t *testing.T) {
 				t.Errorf("ran %v", a)
 			}
 			// gopass and gnupg are never asked of any manager here. git is
-			// apt's; apt is queried only where its exact-name check counts as
-			// proven (the envmgr_preflightprobe build), and still not run
-			// without sudo.
+			// apt's (its exact-name check is proven): only its presence is
+			// asked; without sudo neither the preflight nor an install runs.
 			if q := w.Runner.QueriesAbout("gopass", "gnupg"); len(q) != 0 {
 				t.Errorf("queried %v", q)
 			}
-			if q := w.Runner.Queries(); !gt.ProbeBuild() && len(q) != 0 {
-				t.Errorf("queried %v", q)
+			for _, q := range w.Runner.Queries() {
+				if !strings.HasPrefix(q, manager.DpkgQueryPath+" ") || !strings.HasSuffix(q, " -- git") {
+					t.Errorf("queried %s", q)
+				}
 			}
-			if git := item(t, rep.Items, "git"); git.Manager != pkgid.Apt || git.Outcome != install.NeedsPerson {
+			if git := item(t, rep.Items, "git"); git.Manager != pkgid.Apt || git.Outcome != install.NeedsPerson || !strings.Contains(git.Reason, "root") {
 				t.Errorf("git %+v", git)
 			}
 			if after := r.After(context.Background(), rep); after.Checked {
@@ -119,9 +122,9 @@ func TestDebianFamilyIsManual(t *testing.T) {
 	}
 }
 
-// With sudo available (and, in the envmgr_preflightprobe build, apt's check
-// counting as proven), gopass is still never asked of apt or planned with it
-// on the Debian family; only git may be an apt step.
+// With sudo available (apt's exact-name check is proven), gopass is still
+// never asked of apt or planned with it on the Debian family; only git may be
+// an apt step.
 func TestDebianFamilyNeverAptWithSudo(t *testing.T) {
 	for _, name := range []string{"debian-13", "ubuntu-26.04", "mint-22", "pop-24.04", "wsl2-ubuntu"} {
 		t.Run(name, func(t *testing.T) {
@@ -146,6 +149,75 @@ func TestDebianFamilyNeverAptWithSudo(t *testing.T) {
 				_ = r.Close()
 			}
 			if q := w.Runner.QueriesAbout("gopass"); len(q) != 0 {
+				t.Errorf("queried %v", q)
+			}
+		})
+	}
+}
+
+// Debian family with sudo, run: git is installed with apt through sudo,
+// gopass stays manual with its setup text, exit 3. Without package lists (a
+// fresh container: apt's exact-name check does not find git) nothing at all
+// is installed, git fails and gopass is still manual: exit 1. gopass is never
+// asked of apt in either case.
+func TestDebianFamilyRunInstallsOnlyGit(t *testing.T) {
+	for _, name := range []string{"debian-13", "ubuntu-26.04"} {
+		t.Run(name, func(t *testing.T) {
+			w := gt.NewWorld(t, gt.Machine(t, name).Without(pkgid.Brew, pkgid.Nix))
+			w.Host.Sudo = func() install.Sudo { return install.Sudo{Path: "/usr/bin/sudo", RootDir: "/"} }
+			r := prepare(t, w, gopassinstall.Options{})
+			if !strings.Contains(joined(r.Lines()), "packages.gopass.pw") {
+				t.Error("Lines lack the setup text")
+			}
+			rep := r.Run(context.Background(), install.Terminal{})
+			want := []string{
+				"/usr/bin/sudo -v",
+				"/usr/bin/sudo -- " + manager.AptPath + " install --no-remove -y -- git",
+				"/usr/bin/sudo -k",
+			}
+			if got := w.Runner.Attached(); !slices.Equal(got, want) {
+				t.Errorf("ran %q, want %q", got, want)
+			}
+			if git := item(t, rep.Items, "git"); git.Outcome != install.Installed || git.Manager != pkgid.Apt {
+				t.Errorf("git %+v", git)
+			}
+			if gp := item(t, rep.Items, "gopass"); gp.Outcome != install.NeedsPerson || gp.Manager == pkgid.Apt {
+				t.Errorf("gopass %+v", gp)
+			}
+			if rep.ExitCode() != 3 {
+				t.Errorf("exit %d", rep.ExitCode())
+			}
+			if q := w.Runner.QueriesAbout("gopass"); len(q) != 0 {
+				t.Errorf("queried %v", q)
+			}
+			// git was installed, so gopass is checked again; nothing says
+			// gopass was installed.
+			if after := r.After(context.Background(), rep); after.NewTerminal || strings.Contains(joined(after.Lines), "gopass was installed") {
+				t.Errorf("after %+v", after)
+			}
+
+			// No package lists: apt-cache does not list git exactly.
+			w2 := gt.NewWorld(t, gt.Machine(t, name).Without(pkgid.Brew, pkgid.Nix))
+			w2.Host.Sudo = w.Host.Sudo
+			w2.Runner.NotInRepos[gt.Key(pkgid.Apt, "git")] = true
+			r2 := prepare(t, w2, gopassinstall.Options{})
+			if r2.Prepared.Runnable() {
+				t.Errorf("runnable without package lists: %+v", r2.Prepared.Steps())
+			}
+			rep2 := r2.Run(context.Background(), install.Terminal{})
+			if a := w2.Runner.Attached(); len(a) != 0 {
+				t.Errorf("ran %v without package lists", a)
+			}
+			if git := item(t, rep2.Items, "git"); git.Outcome != install.Failed || !strings.Contains(git.Reason, "no such package") {
+				t.Errorf("git %+v", git)
+			}
+			if gp := item(t, rep2.Items, "gopass"); gp.Outcome != install.NeedsPerson {
+				t.Errorf("gopass %+v", gp)
+			}
+			if rep2.ExitCode() != 1 {
+				t.Errorf("exit %d without package lists", rep2.ExitCode())
+			}
+			if q := w2.Runner.QueriesAbout("gopass"); len(q) != 0 {
 				t.Errorf("queried %v", q)
 			}
 		})
@@ -223,32 +295,50 @@ func TestUnrelatedGopassIsNotCounted(t *testing.T) {
 	}
 }
 
-// Fedora: dnf; Arch: pacman. In a release their exact-name check is not
-// proven yet, so the engine starts nothing and says so. Where it counts as
-// proven (the envmgr_preflightprobe build) gopass becomes a sudo step of
-// that manager's fixed path.
+// Fedora: dnf; Arch: pacman. Their exact-name check is proven: gopass is a
+// sudo step of that manager's fixed path, checked by the preflight first, and
+// the run installs it. A name the preflight does not find gets no step and
+// starts no install of it.
 func TestFedoraAndArch(t *testing.T) {
 	for name, mgr := range map[string]pkgid.Manager{"fedora-43": pkgid.Dnf, "arch": pkgid.Pacman} {
 		t.Run(name, func(t *testing.T) {
+			sudo := func() install.Sudo { return install.Sudo{Path: "/usr/bin/sudo", RootDir: "/"} }
 			w := gt.NewWorld(t, gt.Machine(t, name))
-			w.Host.Sudo = func() install.Sudo { return install.Sudo{Path: "/usr/bin/sudo", RootDir: "/"} }
+			w.Host.Sudo = sudo
 			r := prepare(t, w, gopassinstall.Options{})
-			if gt.ProbeBuild() {
-				s, ok := stepFor(r, "gopass")
-				if !ok || s.Entry.Manager != mgr || !s.Sudo || s.Argv[0] != "/usr/bin/sudo" || s.Argv[len(s.Argv)-1] != "gopass" {
-					t.Errorf("gopass step %+v; items %+v", s, r.Prepared.Items())
-				}
-				return
+			s, ok := stepFor(r, "gopass")
+			if !ok || s.Entry.Manager != mgr || !s.Sudo || s.Argv[0] != "/usr/bin/sudo" || s.Argv[len(s.Argv)-1] != "gopass" {
+				t.Fatalf("gopass step %+v; items %+v", s, r.Prepared.Items())
 			}
-			gp := item(t, r.Prepared.Items(), "gopass")
-			if gp.Outcome != install.NeedsPerson || gp.Manager != mgr || !strings.Contains(gp.Reason, string(mgr)) {
+			if !slices.ContainsFunc(w.Runner.QueriesAbout("gopass"), func(q string) bool {
+				return strings.Contains(q, " -Si ") || strings.Contains(q, " repoquery ")
+			}) {
+				t.Errorf("gopass's exact name was not checked: %v", w.Runner.Queries())
+			}
+			rep := r.Run(context.Background(), install.Terminal{})
+			if gp := item(t, rep.Items, "gopass"); gp.Outcome != install.Installed || gp.Manager != mgr {
 				t.Errorf("gopass %+v", gp)
 			}
-			if !strings.Contains(gp.Command, "gopass") {
-				t.Errorf("no command shown: %+v", gp)
+
+			// The preflight does not find gopass: no step, no install of it.
+			w2 := gt.NewWorld(t, gt.Machine(t, name))
+			w2.Host.Sudo = sudo
+			w2.Runner.NotInRepos[gt.Key(mgr, "gopass")] = true
+			r2 := prepare(t, w2, gopassinstall.Options{})
+			if s, ok := stepFor(r2, "gopass"); ok {
+				t.Errorf("gopass has a step although %s does not know it: %+v", mgr, s)
 			}
-			if len(w.Runner.Queries()) != 0 {
-				t.Errorf("queries %v", w.Runner.Queries())
+			if gp := item(t, r2.Prepared.Items(), "gopass"); gp.Outcome != install.Failed || !strings.Contains(gp.Reason, "no such package") {
+				t.Errorf("gopass %+v", gp)
+			}
+			rep2 := r2.Run(context.Background(), install.Terminal{})
+			for _, a := range w2.Runner.Attached() {
+				if strings.HasSuffix(a, " gopass") {
+					t.Errorf("ran %s", a)
+				}
+			}
+			if rep2.ExitCode() != 1 {
+				t.Errorf("exit %d", rep2.ExitCode())
 			}
 		})
 	}

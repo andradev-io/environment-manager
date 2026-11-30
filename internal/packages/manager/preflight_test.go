@@ -32,7 +32,7 @@ var scriptRef = regexp.MustCompile(`scripts/[A-Za-z0-9_./-]+`)
 
 // TestReleaseNeverHasTheProbeTag: no workflow that publishes releases, no
 // script it runs, and neither the Makefile nor the package script mentions
-// the tag that treats unproven preflights as proven.
+// the tag that treats every preflight as proven.
 func TestReleaseNeverHasTheProbeTag(t *testing.T) {
 	root := moduleRoot(t)
 	var flows []string
@@ -80,8 +80,6 @@ func TestReleaseNeverHasTheProbeTag(t *testing.T) {
 	check(filepath.Join(root, "scripts", "package.sh"))
 }
 
-// TestProbeTagFiles: the tag is set in exactly one file, which only a build
-// with the tag compiles; the default file says false.
 // readLF reads a source file with CRLF line ends turned into LF (a Windows
 // checkout).
 func readLF(t *testing.T, name string) string {
@@ -93,8 +91,14 @@ func readLF(t *testing.T, name string) string {
 	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
 
+// provenConst matches a line that sets one of the *PreflightProven constants.
+var provenConst = regexp.MustCompile(`(?m)^\s*(\w*PreflightProven)\s*=\s*(\w+)\s*$`)
+
 // TestProbeTagFiles: the tag is set in exactly one file, which only a build
-// with the tag compiles; the default file says false.
+// with the tag compiles; the default file says false. The proven state of
+// the preflights lives in preflight.go only, which every build compiles: apt,
+// dnf and pacman are set true there (proven by the container jobs on
+// 2026-11-29), and no other file, the tag files included, sets them.
 func TestProbeTagFiles(t *testing.T) {
 	off := readLF(t, "preflight_release.go")
 	on := readLF(t, "preflight_probe.go")
@@ -104,6 +108,36 @@ func TestProbeTagFiles(t *testing.T) {
 	if !strings.HasPrefix(on, "//go:build "+probeTag+"\n") || !strings.Contains(on, "const preflightProbeBuild = true") {
 		t.Errorf("preflight_probe.go must start with //go:build %s and set true", probeTag)
 	}
+	for _, src := range []string{off, on} {
+		if regexp.MustCompile(`PreflightProven\s*=`).MatchString(src) {
+			t.Error("a probe tag file sets a *PreflightProven constant; only preflight.go may")
+		}
+	}
+
+	// preflight.go has no build tag and sets exactly these, each to true.
+	pf := readLF(t, "preflight.go")
+	if strings.HasPrefix(pf, "//go:build") {
+		t.Error("preflight.go has a build constraint; every build must compile it")
+	}
+	want := map[string]bool{"aptPreflightProven": true, "dnfPreflightProven": true, "pacmanPreflightProven": true}
+	got := map[string]string{}
+	for _, m := range provenConst.FindAllStringSubmatch(pf, -1) {
+		got[m[1]] = m[2]
+	}
+	for name := range want {
+		if got[name] != "true" {
+			t.Errorf("preflight.go sets %s = %q, want true", name, got[name])
+		}
+	}
+	for name := range got {
+		if !want[name] {
+			t.Errorf("preflight.go sets %s, which this test does not know", name)
+		}
+	}
+	if !aptPreflightProven || !dnfPreflightProven || !pacmanPreflightProven {
+		t.Error("a *PreflightProven constant is false")
+	}
+
 	files, _ := filepath.Glob("*.go")
 	for _, f := range files {
 		if strings.HasSuffix(f, "_test.go") || f == "preflight_release.go" || f == "preflight_probe.go" {
@@ -113,8 +147,8 @@ func TestProbeTagFiles(t *testing.T) {
 		if regexp.MustCompile(`(?m)^const preflightProbeBuild|preflightProbeBuild\s*=`).MatchString(src) {
 			t.Errorf("%s sets preflightProbeBuild", f)
 		}
-		if regexp.MustCompile(`PreflightProven\s*=\s*true`).MatchString(src) {
-			t.Errorf("%s proves a preflight; that belongs in the change whose container test shows it working", f)
+		if f != "preflight.go" && regexp.MustCompile(`PreflightProven\s*=`).MatchString(src) {
+			t.Errorf("%s sets a *PreflightProven constant; only preflight.go may", f)
 		}
 	}
 }

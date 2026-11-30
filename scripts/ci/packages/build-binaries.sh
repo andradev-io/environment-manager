@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Builds the envmgr binaries the install checks run, into <out>:
 #   envmgr            the normal build (what a release is)
-#   envmgr-probe      -tags envmgr_preflightprobe: the apt, dnf and pacman
-#                     preflights count as proven, so their REAL preflight
-#                     runs before installs (a test build, never published)
+#   envmgr-probe      -tags envmgr_preflightprobe: every preflight counts as
+#                     proven (a test build, never published; it proved the
+#                     apt, dnf and pacman preflights, which the normal build
+#                     now treats as proven too, so it differs only by its
+#                     warning)
 #   envmgr-catalogci  -tags envmgr_catalogci,envmgr_preflightprobe: also
 #                     allows --yes --catalog under CI=true (catalog sweep)
 # and a copy of the built-in catalog in <out>/catalog.

@@ -18,7 +18,7 @@ const (
 
 // HintAptRefresh is the hint when apt does not know a name or an install
 // fails: the package lists may be missing (a fresh container) or stale.
-const HintAptRefresh = "the package lists may be missing or stale: run again with --refresh"
+const HintAptRefresh = "the package lists may be missing or stale: run sudo apt-get update yourself, then run again (envmgr packages install can do it with --refresh)"
 
 // aptQueryCheck is what every apt query checks first.
 func (d apt) queryCheck(q Query, info platform.ManagerInfo, s catalog.Source) *QueryError {

@@ -19,9 +19,11 @@ mgr_init() {
   case "$MGR" in
     apt)
       MGR_OS=linux
-      # apt, dnf and pacman install nothing until their preflight is proven;
-      # the probe build treats it as proven and so runs the REAL preflight
-      # (apt-cache pkgnames, dnf repoquery, pacman -Si) before any install.
+      # apt, dnf and pacman run the REAL preflight (apt-cache pkgnames, dnf
+      # repoquery, pacman -Si) before any install. These jobs proved it with
+      # the probe build, which treats every preflight as proven; since they
+      # are proven (2026-11-29) the normal build runs the same preflight and
+      # the probe build differs from it only by its warning.
       MGR_BUILD=envmgr-probe
       ;;
     dnf | pacman)

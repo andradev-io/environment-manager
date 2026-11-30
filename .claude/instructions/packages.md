@@ -2,7 +2,7 @@
 
 What exists and why: `.claude/docs/packages.md` (section "Install"). Plan: `.claude/plans/phase-5-package-install.md`.
 
-**Before you start.** No real package manager has ever been run by this code, and the container and CI checks have never run. A release build installs nothing with apt, dnf or pacman (their preflights are unproven; those entries are shown as manual). Try real installs only on a throwaway machine or container.
+**Before you start.** Real installs have run only in local podman containers: on 2026-11-29 the jobs `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed there (linux/amd64, images pinned in `images.sh`), which proved the apt, dnf and pacman preflights: a release build now installs with them. The GitHub workflow has never run, and Windows and macOS installs are untested. Try real installs only on a throwaway machine or container.
 
 ## Install packages (as a user)
 
@@ -32,7 +32,7 @@ What exists and why: `.claude/docs/packages.md` (section "Install"). Plan: `.cla
    - sudo asks for your password itself; envmgr never sees it and runs `sudo -k` after the last elevated command.
    - Run envmgr as yourself, never as `sudo envmgr ...` (refused, exit 2).
    - On Windows use a normal terminal for winget and scoop, an elevated one for choco. In an elevated terminal envmgr asks again before running winget or scoop as administrator (or takes `--allow-elevated`). Every choco plan warns that Windows PowerShell may load modules from your Documents folder as administrator.
-   - Fresh apt system: add `--refresh` (a listed `sudo apt-get update` first). Once apt's preflight is proven, an unknown name fails with that hint.
+   - Fresh apt system: add `--refresh` (a listed `sudo apt-get update` first). Without it, a name apt's package lists do not hold fails with that hint and nothing is installed.
 
 4. Read the summary. Exit codes: 0 done, 1 something failed (the rest still ran), 2 refused before anything ran, 3 something needs you (the lines say what), 130 interrupted. Re-running is safe: what is installed is `present`.
 
@@ -55,7 +55,7 @@ envmgr secrets install --plan      # plan and id, on stderr; runs nothing
 envmgr secrets install             # shows, asks, installs gopass, git, and GnuPG when no gpg is found
 ```
 
-On Debian and Ubuntu envmgr never uses apt for gopass (the distro package of that name is another tool): it offers nix or Homebrew when one is installed, else prints the gopass setup instructions. GnuPG is always shown as something to install yourself. In the TUI's Secrets tab, `i` does the same. Details: `.claude/docs/secrets.md`.
+On Debian and Ubuntu envmgr never uses apt for gopass (the distro package of that name is another tool): it offers nix or Homebrew when one is installed, else prints the gopass setup instructions. git may still be installed with apt there (apt's preflight is proven); with missing package lists git fails and nothing is installed (exit 1). `secrets install` has no `--refresh`, although that failure's hint mentions it: run `sudo apt-get update` yourself first. GnuPG is always shown as something to install yourself. In the TUI's Secrets tab, `i` does the same. Details: `.claude/docs/secrets.md`.
 
 ## Test the install code (developers)
 
@@ -71,7 +71,7 @@ go test -buildvcs=false -tags envmgr_preflightprobe ./internal/packages/manager 
 
 - The tagged runs build the test-only switches (catalog CI build; preflights treated as proven). Tests fail if a release workflow, the `Makefile` or a release script mentions either tag: never add them there.
 - Keep test environments controlled: give fakes an explicit `PATH`, and never let a test find a real `apt-get`, `brew`, `choco`, `winget`, `sudo` or `gopass`.
-- Never set `aptPreflightProven`, `dnfPreflightProven` or `pacmanPreflightProven` (`internal/packages/manager/preflight.go`) to `true` except in the change in which the container job shows that preflight working, refusals included (I6, I7).
+- `aptPreflightProven`, `dnfPreflightProven` and `pacmanPreflightProven` (`internal/packages/manager/preflight.go`) are `true` since the container jobs of 2026-11-29 (I6, I7); `TestProbeTagFiles` pins that and that no other file sets them. A preflight for a new root manager stays unproven until its container job shows it working, refusals included. The engine's unproven path is tested with the test-only switch `Host.testUnproven`; never add a seam a release build could use to change proven state.
 - The real-gopass test stays sandboxed: `ENVMGR_TEST_GOPASS=1 go test -count=1 ./internal/secrets/realgopass` (`gopass-references.md`).
 
 ### Real installs: throwaway machines only
@@ -82,7 +82,7 @@ The scripts in `scripts/ci/packages/` install real packages. Every one that can 
 bash scripts/ci/packages/guard-test.sh      # with ENVMGR_TEST_PACKAGES unset
 ```
 
-GitHub: `.github/workflows/packages.yml` (dispatch it by hand; tick `sweep` for the catalog sweep). Results per assertion (PASS, FAIL, GAP, NOTE) and the raw query outputs are uploaded as an artifact per job. None of these jobs has run yet.
+GitHub: `.github/workflows/packages.yml` (dispatch it by hand; tick `sweep` for the catalog sweep). Results per assertion (PASS, FAIL, GAP, NOTE) and the raw query outputs are uploaded as an artifact per job. The workflow has never run; only the local container jobs below have.
 
 ### Local containers (podman in WSL)
 
@@ -118,7 +118,9 @@ The Linux jobs can run in local podman containers. Images are pinned by digest (
 
    Nothing runs on the WSL machine itself except podman: no package manager, no sudo. The real-gopass jobs (`gopass-dnf`, `gopass-pacman`, `gopass-nix`) need Go in the container and run in GitHub CI only. Windows and macOS jobs cannot run locally.
 
-5. Read `<results>/<job>/assertions.txt` (without `--results`, `<results>` is `./envmgr-ci-results-<time>`). A GAP means the assertion could not be checked; record it. When a job proves a preflight (I6 or I7 PASS with the probe build), that is the change that may set the matching `*PreflightProven` constant.
+5. Read `<results>/<job>/assertions.txt` (without `--results`, `<results>` is `./envmgr-ci-results-<time>`). A GAP means the assertion could not be checked; record it. A summary line `PASS` needs exit 0 and a non-empty `assertions.txt` copied out of the container. The apt, dnf and pacman preflights were proven this way (I6, I7 PASS with the probe build) on 2026-11-29; a new root manager's preflight may be set proven only in the change whose job shows the same.
+
+   Last local run, 2026-11-29: `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed (`gopass-debian` before the preflights were set proven; its checks were changed for that, and the changed job has not run).
 
 ### Manual checks still outstanding
 

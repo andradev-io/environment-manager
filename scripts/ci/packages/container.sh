@@ -124,15 +124,28 @@ for job in "${jobs[@]}"; do
   code=$?
   set -e
   mkdir -p "$results/$job"
-  "$engine" cp "$name:/results/." "$results/$job/" >/dev/null 2>&1 ||
-    echo "container.sh: no results could be copied from $job" >&2
+  # podman can still be cleaning up the exited container, and then the first
+  # copy says /results does not exist: try a few times before giving up.
+  copy_error=
+  for attempt in 1 2 3 4 5; do
+    if copy_error=$("$engine" cp "$name:/results/." "$results/$job/" 2>&1); then
+      copy_error=
+      break
+    fi
+    [ "$attempt" = 5 ] || sleep 1
+  done
+  [ -z "$copy_error" ] || echo "container.sh: no results could be copied from $job: $copy_error" >&2
   "$engine" rm -f "$name" >/dev/null 2>&1 || true
   current=
   echo "$code" >"$results/$job/container-exit"
-  case "$code" in
-    0) summary+=("PASS  $job") ;;
-    *) summary+=("FAIL  $job (exit $code)"); failed=1 ;;
-  esac
+  # Exit 0 without a recorded assertion proves nothing: that is a failure.
+  if [ "$code" != 0 ]; then
+    summary+=("FAIL  $job (exit $code)"); failed=1
+  elif [ ! -s "$results/$job/assertions.txt" ]; then
+    summary+=("FAIL  $job (exit 0, but no assertions were copied out)"); failed=1
+  else
+    summary+=("PASS  $job")
+  fi
 done
 
 echo

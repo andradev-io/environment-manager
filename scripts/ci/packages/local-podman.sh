@@ -62,7 +62,7 @@ e = estimate):
   dnf            dnf makecache 20-42 (m) + wget2-wget jq ripgrep fd-find bat unzip ~9 (e)  ~30-51 MB
   pacman         pacman -Syu: dbs 9.2 (m) + upgrade 0-100 (e, ~30) + the set 7.9 (m)         ~47 MB
   nix            flake registry + nixpkgs tarball ~48 (e) + closures 8-24 (m/e)           ~55-75 MB
-  gopass-debian  nothing (no package manager runs)                                           0 MB
+  gopass-debian  nothing (read-only apt queries only; no update, no install)                 0 MB
                                                          jobs  ~245-285 MB
 Total for one run of all 8 jobs: about 0.75 GB (range 0.65-0.85 GB).
 EOF

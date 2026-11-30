@@ -13,7 +13,7 @@
 #   brew choco scoop winget                       (macOS / Windows runners: I1-I5)
 #   brew-linux flatpak                            (Ubuntu runner: I1, I2)
 #   sudo-allowed sudo-password                    (Ubuntu container)
-#   gopass-debian gopass-ubuntu                   (no install command, exit 3)
+#   gopass-debian gopass-ubuntu                   (no install command; exit 1, or 3 when git is present)
 #   gopass-dnf gopass-pacman gopass-nix gopass-brew gopass-choco gopass-scoop
 #                                                 (secrets install, then the real-gopass test)
 #   sweep-apt sweep-dnf sweep-pacman sweep-nix sweep-brew   (weekly catalog sweep)
@@ -81,7 +81,8 @@ job_sudo() {
     printf '%s:%s\n' "$SUDO_USER_NAME" "$(ci_random)" | chpasswd
     rule="$SUDO_USER_NAME ALL=(ALL:ALL) ALL"
   fi
-  printf 'Defaults:%s logfile=/var/log/sudo-envmgrci.log\nDefaults:%s !lecture\n%s\n' \
+  # loglinelen=0: sudo otherwise wraps long log lines and the greps miss them.
+  printf 'Defaults:%s logfile=/var/log/sudo-envmgrci.log, loglinelen=0\nDefaults:%s !lecture\n%s\n' \
     "$SUDO_USER_NAME" "$SUDO_USER_NAME" "$rule" >/etc/sudoers.d/envmgrci
   chmod 0440 /etc/sudoers.d/envmgrci
   visudo -cf /etc/sudoers.d/envmgrci
@@ -135,18 +136,31 @@ job_sudo() {
 
 # job_gopass_debian: on Debian and Ubuntu envmgr never installs gopass with
 # apt (the apt package of that name is another tool). The normal build is
-# used: apt is unproven there, so git is manual too and nothing can run.
+# used. Its apt preflight is proven, so git is apt's; but the CI script never
+# refreshes apt here, and in a fresh container without package lists the
+# exact-name check cannot find git, so nothing installs: git fails (exit 1),
+# or is present already if the image has it (exit 3, gopass still manual).
 job_gopass_debian() {
   MGR_BUILD=envmgr
   MGR=apt MGR_OS=linux
   suite_setup
+  local git_before=absent want=1 git_want=failed
+  if ! suite_no_dpkg git; then git_before=installed want=3 git_want=present; fi
   suite_state before
   ci_run gopass-secrets-install env "ENVMGR_HOME=$EHOME" "$BIN" secrets install --yes
   suite_state after
-  ci_check G1 "secrets install --yes exits 3 (got $RUN_EXIT)" [ "$RUN_EXIT" = 3 ]
+  ci_check G1 "secrets install --yes exits $want with git $git_before beforehand (got $RUN_EXIT)" [ "$RUN_EXIT" = "$want" ]
   ci_check G2 "no install command ran (dpkg list and dpkg.log unchanged)" suite_unchanged before after
   ci_check G3 "the manual instructions are shown (gopass.pw)" grep -q 'gopass\.pw' "$RUN_OUT" "$RUN_ERR"
   ci_check G4 "no gopass package installed" suite_no_dpkg gopass
+  ci_check G5 "gopass is reported as needing you" grep -Eq '^[[:space:]]+needs you[[:space:]]+gopass[[:space:]]' "$RUN_ERR"
+  ci_check G5 "git is reported as $git_want" grep -Eq "^[[:space:]]+$git_want[[:space:]]+git[[:space:]]" "$RUN_ERR"
+  ci_check G6 "no apt install of gopass was planned" suite_no_apt_gopass
+}
+
+# suite_no_apt_gopass: no apt-get install command for gopass in the output.
+suite_no_apt_gopass() {
+  ! grep -Eq 'apt-get install .*-- gopass([[:space:]]|$)' "$RUN_OUT" "$RUN_ERR"
 }
 
 suite_no_dpkg() {

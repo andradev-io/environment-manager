@@ -165,26 +165,73 @@ func TestPreflightRefusesAnUnknownName(t *testing.T) {
 	}
 }
 
-// Without the test switch apt's preflight is unproven in a normal build: its
-// entries need a person and no process starts at all.
+// rootManagers are the managers whose installs need an exact-name preflight.
+var rootManagers = []struct {
+	m    platform.Machine
+	info platform.ManagerInfo
+}{{debian, aptInfo}, {fedora, dnfInfo}, {arch, pacmanInfo}}
+
+// A required preflight that is not proven: the entry needs a person, its
+// planned command is shown as text and no process starts at all, not even a
+// query, although the name is known and sudo is there. The drivers are
+// proven in every build now (manager.TestPreflightsProvenInNormalBuilds), so
+// the test switch testUnproven stands in for a driver that is not.
 func TestUnprovenPreflightStartsNoProcess(t *testing.T) {
-	if manager.PreflightProbeBuild() {
-		t.Skip("the probe build treats preflights as proven")
-	}
-	for _, mc := range []struct {
-		m    platform.Machine
-		info platform.ManagerInfo
-	}{{debian, aptInfo}, {fedora, dnfInfo}, {arch, pacmanInfo}} {
+	for _, mc := range rootManagers {
 		w := newWorld(t, mc.m, []platform.ManagerInfo{mc.info})
-		w.host.testProven = false
+		w.m.known[key(mc.info.Manager, "jq")] = true
+		w.host.testUnproven = true
 		p := w.prepare(names("jq"), Options{})
+		if len(p.Steps()) != 0 || p.Runnable() {
+			t.Errorf("%s: steps %q", mc.info.Manager, argvs(p))
+		}
 		rep := w.run(p)
 		if len(w.m.queries)+len(w.m.attachs) != 0 {
 			t.Errorf("%s: started %d queries and %d programs", mc.info.Manager, len(w.m.queries), len(w.m.attachs))
 		}
 		it := itemOf(t, rep.Items, "jq")
-		if it.Outcome != NeedsPerson || !strings.Contains(it.Reason, "not proven") || it.Command == "" {
+		if it.Outcome != NeedsPerson || !strings.Contains(it.Reason, "not proven") || !strings.Contains(it.Command, "jq") {
 			t.Errorf("%s: %+v", mc.info.Manager, it)
+		}
+		if rep.ExitCode() != exitcode.NeedsPerson {
+			t.Errorf("%s: exit %d", mc.info.Manager, rep.ExitCode())
+		}
+	}
+}
+
+// The drivers themselves (no test switch): apt, dnf and pacman are proven in
+// every build, so a known name is checked by its exact-name preflight and
+// installed through sudo; a name the preflight does not find starts no
+// install, and only the presence query and the preflight ran.
+func TestProvenPreflightGatesTheInstall(t *testing.T) {
+	for _, mc := range rootManagers {
+		mg := mc.info.Manager
+		w := newWorld(t, mc.m, []platform.ManagerInfo{mc.info})
+		w.host.testProven = false
+		w.m.known[key(mg, "jq")] = true
+		rep := w.run(w.prepare(names("jq"), Options{}))
+		if it := itemOf(t, rep.Items, "jq"); it.Outcome != Installed || !it.Elevated {
+			t.Errorf("%s known: %+v", mg, it)
+		}
+		if n := strings.Count(w.m.eventLog(), fmt.Sprintf("preflight %s jq", mg)); n != 2 {
+			t.Errorf("%s: jq preflight ran %d times:\n%s", mg, n, w.m.eventLog())
+		}
+
+		w2 := newWorld(t, mc.m, []platform.ManagerInfo{mc.info})
+		w2.host.testProven = false
+		p := w2.prepare(names("jq"), Options{})
+		if len(p.Steps()) != 0 {
+			t.Errorf("%s unknown: steps %q", mg, argvs(p))
+		}
+		rep = w2.run(p)
+		if len(w2.m.attachs) != 0 {
+			t.Errorf("%s unknown: ran %v", mg, attached(w2.m))
+		}
+		if it := itemOf(t, rep.Items, "jq"); it.Outcome != Failed || !strings.Contains(it.Reason, "no such package") {
+			t.Errorf("%s unknown: %+v", mg, it)
+		}
+		if !strings.Contains(w2.m.eventLog(), fmt.Sprintf("preflight %s jq", mg)) {
+			t.Errorf("%s unknown: the preflight did not run:\n%s", mg, w2.m.eventLog())
 		}
 	}
 }

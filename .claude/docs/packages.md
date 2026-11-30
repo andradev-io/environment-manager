@@ -2,7 +2,7 @@
 
 Installing packages with the machine's own package managers. Phase 4 (`.claude/plans/phase-4-package-plan.md`) built the formats, the catalog, detection, the planner and the report-only commands (`plan`, `search`, `check`, `adopt`, hidden `catalog validate|build`). Phase 5 (`.claude/plans/phase-5-package-install.md`) added `envmgr packages install`, the install engine, read-only manager queries, the process runner `internal/proc`, the setup wizard's Packages step (`setup.md`), `envmgr secrets install` and the Secrets tab's `i` key (`secrets.md`, `tui.md`). Built on the branch `feature/phases-2-5`, not released: the first release, `v1.0.0-beta.1`, predates all of it. How to install step by step and how to run the safety-sensitive tests: `.claude/instructions/packages.md`.
 
-**Read "Known limits (phase 5)" before relying on any of it.** In short: no real package manager has ever been run by this code (every test uses fakes), the container and CI install checks are written but have never run, and a release build installs nothing with apt, dnf or pacman (their exact-name preflights are unproven, so those entries are shown as manual).
+**Read "Known limits (phase 5)" before relying on any of it.** In short: the Go tests use fakes only; real installs have run only in local podman containers (linux/amd64, images pinned in `scripts/ci/packages/images.sh`) on 2026-11-29, where the jobs `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed. Those runs proved the apt, dnf and pacman exact-name preflights, which are now proven in every build. The GitHub packages workflow has never run, and Windows and macOS installs are untested.
 
 YAML is read with `go.yaml.in/yaml/v3` v3.0.6 (the owner approved the dependency), and only through `internal/packages/catalog/strictyaml`: no other package imports the library (import tests enforce it for `strictyaml` and `catalog`).
 
@@ -143,7 +143,7 @@ Version 1; every list is present (empty, never null); fields are only added with
 | 0 | Everything installed or present; also "no" at the question |
 | 1 | At least one entry failed (the others still ran); an invalid file or catalog, an unknown `--group`; other errors. An unknown package name inside a valid selection is a failed entry |
 | 2 | Refused before anything ran: bad flags, no terminal, `sudo envmgr`, another install holds the lock, nothing selected, a changed `--expect-plan`, `--yes`/`--expect-plan`/remembered groups refused for someone else's file or `--catalog`, an envmgr home that is missing or not absolute. Never from a report |
-| 3 | No failure, but something needs a person: manual entries, unproven preflights, agreements or repository keys not accepted, an elevated or a normal terminal needed, not approved, sudo needing a password under `--yes`, entries not run for a reason other than an interrupt |
+| 3 | No failure, but something needs a person: manual entries, a preflight that is not proven (none at present), agreements or repository keys not accepted, an elevated or a normal terminal needed, not approved, sudo needing a password under `--yes`, entries not run for a reason other than an interrupt |
 | 130 | Interrupted, during the queries, at the question or during an install |
 
 A finished run picks 130, then 1, then 3, then 0 (`Report.ExitCode`). Prepare's errors: `install.ErrorCode` (a refusal 2, a cancel 130, a caller's deadline 1, else 1).
@@ -152,7 +152,7 @@ A finished run picks 130, then 1, then 3, then 0 (`Report.ExitCode`). Prepare's 
 
 `Host.Prepare` (the zero `Host` is the real machine; tests replace its parts) runs read-only queries only and takes `<ENVMGR_HOME>/packages.lock` unless `PlanOnly`. Per entry the plan marked `install`, in order:
 
-1. Gates that allow no process: an action kind other than `command` fails (nothing runs); a manager whose preflight is required but not proven (apt, dnf, pacman in a release build) is needs you with the planned command as text; an elevated Windows terminal without `--allow-elevated` stops every manager but choco (below); choco must pass `CheckChoco` and its environment must be buildable; a manager whose queries failed twice in a row is not asked again in that run.
+1. Gates that allow no process: an action kind other than `command` fails (nothing runs); a manager whose preflight is required but not proven is needs you with the planned command as text (none at present: apt, dnf and pacman are proven); an elevated Windows terminal without `--allow-elevated` stops every manager but choco (below); choco must pass `CheckChoco` and its environment must be buildable; a manager whose queries failed twice in a row is not asked again in that run.
 2. Presence: the chosen manager's query. **Unknown means nothing runs**: an error or an answer that is not exact fails the entry ("could not tell whether it is installed, so nothing was run"), since an install of an installed package may upgrade it. A query that only a person can unblock (winget's agreements) is needs you.
 3. Another usable manager with a catalog source or a file mapping for the name says installed: `present (installed with <manager>)`. A failing query there is a warning. (A binary found on `PATH` was already `present` in the plan.)
 4. Can it run here: choco from a non-elevated terminal is needs you ("envmgr never elevates on Windows"); a root manager without sudo is needs you; under `--yes`, dnf and pacman without `--accept-repo-keys` and choco without `--accept-agreements` are needs you.
@@ -185,12 +185,12 @@ Every answer that is not exact is **unknown**, and unknown means nothing runs fo
 | winget | `winget list --id <id> --exact --disable-interactivity` (no `--source`): exit 0 with the id as a word; `0x8A150014` no; agreements codes needs you | none |
 | scoop | files only: `<root>\apps\<id>\current` holding a regular `manifest.json`, user root and global root; no process | none |
 | choco | three answers: `choco --version` 2.0 or newer (older: unusable, nothing else runs), `choco list <id> --exact --limit-output` (one `<id>\|<version>` line; or none, with exit 0 or 2), and the folder `C:\ProgramData\chocolatey\lib\<id>`; they must agree | none |
-| nix | `nix profile list --json` (two known layouts); a matching active element yes; an element without an attribute path unknown | none |
+| nix | `nix profile list --json` (two known layouts); a matching active element yes; an element without an attribute path unknown only when it may be the package (`nixMayBe`: its element name or a store path's package name looks like the id, or it has no store path envmgr can read); other such elements do not count, since the official `nixos/nix` image installs its whole base profile from store paths | none |
 | flatpak | `flatpak list --columns=application` (all ids, no target); flatpak's notices on stderr accepted without an error marker; only the column title is unknown | none |
 
 Verdicts (`Classify`): apt-get 100 failed (hint `--refresh`); dnf 200 stops dnf; choco 1641/3010 installed with a restart, 350/1604 needs you; winget HRESULTs compared as `uint32` (already installed, reboot, agreements, needs admin, wrong elevation, policy codes mapped; others failed with the code in hex); scoop's codes are not trusted (the verification decides); brew, nix, flatpak and pacman: 0 or failed. Every verdict still needs the verification query.
 
-**Unproven preflights.** `aptPreflightProven`, `dnfPreflightProven` and `pacmanPreflightProven` (`manager/preflight.go`) are `false`. While false the engine installs nothing with that manager: its entries are needs you with the planned command as text ("envmgr does not run apt yet: its exact-name check is not proven"). Set one to `true` only in the change in which its container test shows the preflight working, refusals included (assertions I6, I7 of the plan). There is no fallback to installing without the preflight.
+**Proven preflights.** `aptPreflightProven`, `dnfPreflightProven` and `pacmanPreflightProven` (`manager/preflight.go`, the only file that may set them; `TestProbeTagFiles`) are `true` since the container jobs of 2026-11-29 showed each preflight working, refusals included (I6 on Debian trixie and Ubuntu 26.04, I7 on Fedora 45 and Arch). A preflight that is not proven still makes the engine install nothing with that manager: its entries are needs you with the planned command as text ("envmgr does not run apt yet: its exact-name check is not proven"); the engine tests keep that path covered with a test-only switch. There is no fallback to installing without the preflight.
 
 ### The process runner (`internal/proc`)
 
@@ -224,23 +224,25 @@ Everything envmgr starts there runs as administrator, and envmgr never elevates 
 Two build tags, never used by a release (tests fail if a release workflow, the `Makefile` or a release script mentions them):
 
 - `envmgr_catalogci` (`install/catalogci.go`): with `CI=true` in the cleaned environment, `packages install --yes --catalog <index>` is allowed (not with someone else's file, never with `--expect-plan`), with a warning. Nothing at run time can turn it on.
-- `envmgr_preflightprobe` (`manager/preflight_probe.go`): every preflight counts as proven, so the real apt, dnf and pacman preflights and installs run in the container tests. Every plan warns that it is a test build.
+- `envmgr_preflightprobe` (`manager/preflight_probe.go`): every preflight counts as proven. The container jobs that proved apt, dnf and pacman ran this build; now that those are proven in every build it differs from the normal build only by its warning (every plan warns that it is a test build).
 
 `scripts/ci/packages/build-binaries.sh <out> [goos goarch]` builds `envmgr` (normal), `envmgr-probe` (`envmgr_preflightprobe`) and `envmgr-catalogci` (both tags), CGO off, default linux/amd64.
 
-### CI and container checks (written, never run)
+### CI and container checks (some run locally, the workflow never)
 
 `.github/workflows/packages.yml` (separate from `ci.yml`; on `workflow_dispatch`, a weekly schedule, and pushes or pull requests that touch the packages, proc, platform or secrets code, the scripts or the workflow) runs the scripts in `scripts/ci/packages/`:
 
 | Job | Where | Checks |
 |---|---|---|
 | `guard` | ubuntu, windows, macos | shell syntax; `guard-test.sh`: the scripts refuse outside a throwaway machine and write nothing |
-| `containers` | new docker containers (images pinned by digest in `images.sh`) | `apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`: I1-I5, I6 (apt), I7 (dnf, pacman); `sudo-allowed`, `sudo-password`; `gopass-debian`, `gopass-ubuntu` (no install command, exit 3) |
+| `containers` | new docker containers (images pinned by digest in `images.sh`) | `apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`: I1-I5, I6 (apt), I7 (dnf, pacman); `sudo-allowed`, `sudo-password`; `gopass-debian`, `gopass-ubuntu` (gopass never installed and no install command in a container without package lists: exit 1 with git failed, or 3 when the image has git) |
 | `gopass-containers` | containers with Go mounted | `gopass-dnf`, `gopass-pacman`, `gopass-nix`: `secrets install --yes --via <m> --no-gpg`, `gopass --version` 1.17.0 or newer, then the sandboxed real-gopass test against that binary |
 | `runners` | GitHub-hosted runners | `brew`, `gopass-brew` (macOS); `brew-linux`, `flatpak` (user scope, I1-I2; Ubuntu); `choco`, `scoop`, `winget` (allowed to fail: a GAP when winget is missing), `gopass-choco`, `gopass-scoop` (Windows) |
 | `sweep` | containers and macOS | weekly (or on dispatch with `sweep`): every built-in entry per manager with `envmgr-catalogci` |
 
-Assertions (plan section 1.1): I1 `install --yes` exits 0 and each binary runs with `--version`; I2 a second run starts no install; I3 one good and one bad id: exit 1; I4 something installed beforehand is `present` at its version; I5 `--plan` and `--print` change nothing; I6 apt: an id with `.` that would match many packages installs nothing; I7 dnf, pacman: a group and a provides-only name install nothing. I6 and I7 use the probe build. Results per assertion (PASS, FAIL, GAP, NOTE) and the raw query outputs (`verify/`) are uploaded per job; they are meant to settle the [verify] items of the manager package. **None of these jobs has ever run.**
+Assertions (plan section 1.1): I1 `install --yes` exits 0 and each binary runs with `--version`; I2 a second run starts no install; I3 one good and one bad id: exit 1; I4 something installed beforehand is `present` at its version; I5 `--plan` and `--print` change nothing; I6 apt: an id with `.` that would match many packages installs nothing; I7 dnf, pacman: a group and a provides-only name install nothing. I6 and I7 use the probe build. Results per assertion (PASS, FAIL, GAP, NOTE) and the raw query outputs (`verify/`) are uploaded per job; they are meant to settle the [verify] items of the manager package.
+
+**What has run.** On 2026-11-29, in local podman containers (linux/amd64, images pinned in `images.sh`; `.claude/instructions/packages.md`), the jobs `apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed (`gopass-debian` before the preflights were set proven; its checks were changed for that and the changed job has not run). The dnf result covers Fedora only. Never run: the GitHub workflow itself, `gopass-ubuntu`, the real-gopass jobs (`gopass-dnf`, `gopass-pacman`, `gopass-nix`, `gopass-brew`, `gopass-choco`, `gopass-scoop`), the catalog sweep jobs, and `brew`, `brew-linux`, `flatpak`, `choco`, `scoop` and `winget`.
 
 Every script that can install anything calls `ci_guard` first (`lib.sh`): it refuses (exit 2, nothing written) unless `ENVMGR_TEST_PACKAGES=1` **and** the machine is a GitHub-hosted runner or a container started by `container.sh`. CI scripts may install sudo, scoop (pinned commit) or flatpak and Flathub; envmgr itself never installs a manager, bucket or repository. Local podman runs: `.claude/instructions/packages.md`.
 
@@ -254,12 +256,12 @@ Every script that can install anything calls `ci_guard` first (`lib.sh`): it ref
 
 ### Known limits (phase 5)
 
-- **No real package manager has ever been run by this code.** Every test uses fakes (fake runners, fake manager programs, faked probes). The container and CI install checks (`scripts/ci/packages`, `.github/workflows/packages.yml`) are written but have never run.
-- **apt, dnf and pacman preflights are unproven**, so a release build installs nothing with them: their entries are shown as manual. On Debian and Ubuntu that includes git in `secrets install`.
-- The "not found" texts (`dpkg-query`, `rpm`, `pacman -Si`) and the listing formats (brew, nix JSON layouts, flatpak's column title, winget's table, choco's output) that the queries rely on are unconfirmed against real tools; a mismatch makes the answer unknown (nothing runs), not wrong.
+- **Real installs ran only in local containers.** Every Go test uses fakes (fake runners, fake manager programs, faked probes). On 2026-11-29 the container jobs `apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed in local podman containers (linux/amd64, images pinned in `images.sh`); the dnf result covers Fedora only. The GitHub workflow (`.github/workflows/packages.yml`) has never run, nor have the real-gopass jobs, the catalog sweep jobs, `gopass-ubuntu`, or the `brew`, `brew-linux`, `flatpak`, `choco`, `scoop` and `winget` jobs ("What has run", above).
+- **apt, dnf and pacman install now.** Their preflights are proven, so a release build installs with them. On Debian and Ubuntu `secrets install` (and the wizard's and the Secrets tab's gopass install) can therefore install git with apt; gopass itself is still never installed with apt. On a machine whose apt package lists are missing, the exact-name check does not find git: git fails (exit 1), nothing is installed. The hint in that message says "run again with --refresh", a flag only `envmgr packages install` has (`secrets install` and `envmgr setup` do not).
+- The "not found" texts (`dpkg-query`, `rpm`, `pacman -Si`) and the listing formats (brew, nix JSON layouts, flatpak's column title, winget's table, choco's output) that the queries rely on are unconfirmed outside the container jobs that passed (their images only); for brew, flatpak, winget and choco they are unconfirmed against real tools. A mismatch makes the answer unknown (nothing runs), not wrong.
 - choco: in an elevated terminal Windows PowerShell 5.1 can load a module from the person's `Documents\WindowsPowerShell\Modules` as administrator (above). envmgr only warns, in every choco plan.
 - gopass is never installed with apt on Debian-family systems; gnupg is not installed by envmgr (no confirmed catalog id; shown as manual).
-- Windows and macOS installs are not covered by the local containers; the workflow's runner jobs for them never ran. macOS is untested.
+- Windows and macOS installs are untested: the local containers do not cover them and the workflow's runner jobs for them never ran.
 - Links: reparse points `os.Readlink` cannot read, custom WSL mounts and a `subst` of a local folder still pass; rooted `\x` link targets are refused.
 - Unattended sudo: `sudo -n -l` runs detached and cannot see a ticket cached for the terminal, so such entries need a person even when sudo would not ask.
 - Windows: the temporary folder above an elevated working folder is the person's (they could rename it away before the program starts); state file owners are not checked.
@@ -269,7 +271,7 @@ Every script that can install anything calls `ci_guard` first (`lib.sh`): it ref
 
 ### Tests (phase 5)
 
-All with fakes, in `go test -buildvcs=false ./...`: `internal/proc` (runner contract with a helper process standing in for a program; limits, tree kill, kept-open pipes, `Attach` never killed); `internal/packages/manager` (every query row and exit code, preflight refusals, HRESULTs on 32 and 64 bit, an argv property test, `stderr_real_test.go` with the real runner against the test binary); `internal/packages/install` (a fake host and runner: review rules, approvals, the lock, state files, sudo argv and `sudo -k` on every way out, elevated Windows, choco's environment and warning, quoting, plan id, the catalog CI constant, `realproc_test.go` through the real runner with a stand-in program); `internal/packages/gopassinstall`; `commands/envmgr/packages/installcmd` (flags, exit codes, JSON, signals); `commands/envmgr/secrets/install`; `internal/setup/steps` (`packages*_test.go`, `secrets_install_test.go`); `internal/tui/secrets_screen_install_test.go`; `internal/platform` (`trust_test.go`, `wsl_test.go`, `winlinks*_test.go`, `security_windows_test.go`). Some tests only build with a tag: `-tags envmgr_catalogci` (`install/catalogci_on_test.go`) and `-tags envmgr_preflightprobe` (`manager/preflight_probe_test.go`, `setup/steps/packages_probe_test.go`, parts of the gopass install tests). How to run them: `.claude/instructions/packages.md`.
+All with fakes, in `go test -buildvcs=false ./...`: `internal/proc` (runner contract with a helper process standing in for a program; limits, tree kill, kept-open pipes, `Attach` never killed); `internal/packages/manager` (every query row and exit code, preflight refusals, HRESULTs on 32 and 64 bit, an argv property test, `stderr_real_test.go` with the real runner against the test binary); `internal/packages/install` (a fake host and runner: review rules, approvals, the lock, state files, sudo argv and `sudo -k` on every way out, elevated Windows, choco's environment and warning, quoting, plan id, the catalog CI constant, `realproc_test.go` through the real runner with a stand-in program); `internal/packages/gopassinstall`; `commands/envmgr/packages/installcmd` (flags, exit codes, JSON, signals); `commands/envmgr/secrets/install`; `internal/setup/steps` (`packages*_test.go`, `secrets_install_test.go`); `internal/tui/secrets_screen_install_test.go`; `internal/platform` (`trust_test.go`, `wsl_test.go`, `winlinks*_test.go`, `security_windows_test.go`). Some tests only build with a tag: `-tags envmgr_catalogci` (`install/catalogci_on_test.go`) and `-tags envmgr_preflightprobe` (`manager/preflight_probe_test.go`); `setup/steps/packages_probe_test.go` (the wizard's sudo preview and run) builds in every build now that apt is proven. The engine's "not proven starts no process" test uses the test-only switch `Host.testUnproven` (unexported, honoured only in a test binary). How to run them: `.claude/instructions/packages.md`.
 
 ### Service (`internal/packages`)
 
@@ -477,12 +479,12 @@ The list "to settle before phase 5 runs anything" was settled by the owner (phas
 | S2 | WSL links into a drive mount, `/proc/<pid>/root` | resolved link by link and refused (`WSLLinkCheck`) |
 | S3 | Windows mapped and `subst` drives | a drive the system reports as remote (or a UNC `subst`) is refused in detection and presence; a `subst` of a local folder passes (limit) |
 | S4 | winget and scoop also run elevated | the elevated-terminal rule and `--allow-elevated` |
-| S5 | apt reads some ids as patterns or actions | the exact-name preflight (unproven, so apt installs nothing yet); ids ending in `-` or `+` refused |
+| S5 | apt reads some ids as patterns or actions | the exact-name preflight (proven by the container jobs on 2026-11-29, I6); ids ending in `-` or `+` refused |
 | S6 | `Plan.ID` is not an approval | `Prepared.ID` covers every step; approvals record the resolved entries |
 | S7 | `plan.Build` does not check managers against the OS | it refuses (`ErrInvalidInput`) a manager the OS cannot have |
 | S8 | `platform.Detect` could block on a FIFO | its os-release read is non-blocking and type checked (`readLimited`) |
 | S9 | gnupg has no catalog source | `secrets install` shows it as manual |
-| S10 | apt ids measured on newer bases only | the preflight (when proven) fails an unknown id with the `--refresh` hint |
+| S10 | apt ids measured on newer bases only | the preflight fails an unknown id with the `--refresh` hint |
 
 ## Still open
 

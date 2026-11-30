@@ -1,11 +1,9 @@
-//go:build envmgr_preflightprobe
-
 package steps
 
-// This file runs only in the test build with -tags envmgr_preflightprobe, in
-// which apt's exact-name check counts as proven (a release build never runs
-// apt, so no wizard preview there has a sudo step). It checks the real
-// preview and run of a plan with sudo -v and sudo -k, on fake programs only.
+// apt's exact-name check is proven in every build (it ran only in the
+// envmgr_preflightprobe build until the container jobs proved it), so a
+// wizard preview on Debian can have sudo steps. This checks the real preview
+// and run of a plan with sudo -v and sudo -k, on fake programs only.
 
 import (
 	"context"
