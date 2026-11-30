@@ -77,18 +77,18 @@ func TestValidate(t *testing.T) {
 func TestExpandDest(t *testing.T) {
 	home := t.TempDir()
 	env := func(k string) string {
-		if k == "XDG" {
+		if k == "XDG_CONFIG_HOME" {
 			return filepath.Join(home, "xdg")
 		}
 		return ""
 	}
 	for in, want := range map[string]string{
-		"~":                   home,
-		"~/.zshrc":            filepath.Join(home, ".zshrc"),
-		"$XDG/nvim":           filepath.Join(home, "xdg", "nvim"),
-		"${HOME}/.config/x":   filepath.Join(home, ".config", "x"),
-		"$USERPROFILE/.tmux":  filepath.Join(home, ".tmux"),
-		`~\Documents\profile`: filepath.Join(home, "Documents", "profile"),
+		"~":                     home,
+		"~/.zshrc":              filepath.Join(home, ".zshrc"),
+		"$XDG_CONFIG_HOME/nvim": filepath.Join(home, "xdg", "nvim"),
+		"${HOME}/.config/x":     filepath.Join(home, ".config", "x"),
+		"$USERPROFILE/.tmux":    filepath.Join(home, ".tmux"),
+		`~\Documents\profile`:   filepath.Join(home, "Documents", "profile"),
 	} {
 		got, err := ExpandDest(in, home, env)
 		if err != nil {
@@ -101,7 +101,7 @@ func TestExpandDest(t *testing.T) {
 			t.Errorf("%s = %s, want %s", in, got, want)
 		}
 	}
-	if _, err := ExpandDest("$NOPE/x", home, env); err == nil {
+	if _, err := ExpandDest("$XDG_DATA_HOME/x", home, env); err == nil {
 		t.Error("undefined variable accepted")
 	}
 	if _, err := ExpandDest("relative/x", home, env); err == nil {
@@ -122,9 +122,17 @@ func fixture(t *testing.T) (string, string, Manifest) {
 	return repo, home, m
 }
 
+func noEnv(string) string { return "" }
+
+// withGuard adds the guard for a repository and home (no ENVMGR_HOME).
+func withGuard(repo, home string, o Options) Options {
+	o.Guard = NewGuard(repo, home, "", "", runtime.GOOS, noEnv)
+	return o
+}
+
 func plan(t *testing.T, repo, home string, m Manifest, a Applied) []Item {
 	t.Helper()
-	items, err := BuildPlan(repo, m, runtime.GOOS, home, func(string) string { return "" }, a)
+	items, err := BuildPlan(m, runtime.GOOS, NewGuard(repo, home, "", "", runtime.GOOS, noEnv), noEnv, a)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,12 +155,12 @@ func TestLinkBackupIdempotentUnlinkRestore(t *testing.T) {
 	}
 
 	// dry run changes nothing
-	Apply(items, &applied, Options{DryRun: true, Now: fixed})
+	Apply(items, &applied, withGuard(repo, home, Options{DryRun: true, Now: fixed}))
 	if _, err := os.Lstat(filepath.Join(home, ".config")); err == nil {
 		t.Fatal("dry run created files")
 	}
 
-	for _, a := range Apply(items, &applied, Options{Now: fixed}) {
+	for _, a := range Apply(items, &applied, withGuard(repo, home, Options{Now: fixed})) {
 		if a.Err != nil {
 			t.Fatalf("%s: %v", a.Item.Link.Src, a.Err)
 		}
@@ -173,14 +181,14 @@ func TestLinkBackupIdempotentUnlinkRestore(t *testing.T) {
 	if items[0].State != StateOK || items[1].State != StateOK {
 		t.Fatalf("not idempotent: %+v", items)
 	}
-	for _, a := range Apply(items, &applied, Options{Now: fixed}) {
+	for _, a := range Apply(items, &applied, withGuard(repo, home, Options{Now: fixed})) {
 		if a.Op != "ok" && a.Op != "skipped" {
 			t.Fatalf("op %s on second run", a.Op)
 		}
 	}
 
 	// unlink restores the user's file and removes only the links
-	for _, a := range Unlink(&applied, true, false, Options{}) {
+	for _, a := range Unlink(&applied, true, false, withGuard(repo, home, Options{})) {
 		if a.Err != nil {
 			t.Fatalf("unlink: %v", a.Err)
 		}
@@ -213,7 +221,7 @@ func TestWrongLinkIsReplacedWithBackup(t *testing.T) {
 	if items[0].State != StateWrongLink {
 		t.Fatalf("state %s", items[0].State)
 	}
-	acts := Apply(items, &applied, Options{})
+	acts := Apply(items, &applied, withGuard(repo, home, Options{}))
 	if acts[0].Err != nil || acts[0].Backup == "" {
 		t.Fatalf("%+v", acts[0])
 	}
@@ -226,11 +234,11 @@ func TestUnlinkLeavesAlteredDestination(t *testing.T) {
 	canSymlink(t)
 	repo, home, m := fixture(t)
 	var applied Applied
-	Apply(plan(t, repo, home, m, applied), &applied, Options{})
+	Apply(plan(t, repo, home, m, applied), &applied, withGuard(repo, home, Options{}))
 	dest := filepath.Join(home, ".zshrc")
 	os.Remove(dest)
 	write(t, dest, "replaced by the user")
-	acts := Unlink(&applied, true, false, Options{})
+	acts := Unlink(&applied, true, false, withGuard(repo, home, Options{}))
 	kept := false
 	for _, a := range acts {
 		if a.Item.Dest == dest {
@@ -245,7 +253,7 @@ func TestUnlinkLeavesAlteredDestination(t *testing.T) {
 func TestCopyMode(t *testing.T) {
 	repo, home, m := fixture(t)
 	var applied Applied
-	acts := Apply(plan(t, repo, home, m, applied), &applied, Options{Copy: true})
+	acts := Apply(plan(t, repo, home, m, applied), &applied, withGuard(repo, home, Options{Copy: true}))
 	for _, a := range acts {
 		if a.Err != nil {
 			t.Fatal(a.Err)
@@ -261,7 +269,7 @@ func TestCopyMode(t *testing.T) {
 		t.Fatalf("state %s", s)
 	}
 	// copies survive unlink without --force
-	for _, a := range Unlink(&applied, true, false, Options{}) {
+	for _, a := range Unlink(&applied, true, false, withGuard(repo, home, Options{})) {
 		if a.Op != "kept" {
 			t.Fatalf("op %s", a.Op)
 		}
@@ -269,7 +277,7 @@ func TestCopyMode(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(home, ".zshrc")); err != nil {
 		t.Fatal("copy removed without --force")
 	}
-	for _, a := range Unlink(&applied, true, true, Options{}) {
+	for _, a := range Unlink(&applied, true, true, withGuard(repo, home, Options{})) {
 		if a.Err != nil {
 			t.Fatal(a.Err)
 		}
@@ -287,7 +295,7 @@ func TestMissingSource(t *testing.T) {
 	if items[0].State != StateSrcGone {
 		t.Fatalf("state %s", items[0].State)
 	}
-	if a := Apply(items, &applied, Options{}); a[0].Err == nil {
+	if a := Apply(items, &applied, withGuard(repo, home, Options{})); a[0].Err == nil {
 		t.Fatal("missing source not reported")
 	}
 }

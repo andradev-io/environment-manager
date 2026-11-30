@@ -1,0 +1,75 @@
+{
+  "OS": "linux",
+  "Arch": "arm64",
+  "Distro": {
+    "ID": "alpine",
+    "IDLike": null,
+    "VersionID": "3.22.2"
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "apt",
+      "Path": "",
+      "Usable": false,
+      "Why": "apt is used on Debian or Ubuntu based distributions only; this is \"alpine\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "dnf",
+      "Path": "",
+      "Usable": false,
+      "Why": "dnf is used on Fedora, RHEL or CentOS based distributions only; this is \"alpine\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "pacman",
+      "Path": "",
+      "Usable": false,
+      "Why": "pacman is used on Arch based distributions only; this is \"alpine\"",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew",
+      "Path": "",
+      "Usable": false,
+      "Why": "brew not found",
+      "HowTo": "https://brew.sh",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "",
+      "Usable": false,
+      "Why": "nix not found",
+      "HowTo": "https://nixos.org/download/",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "flatpak",
+      "Path": "",
+      "Usable": false,
+      "Why": "flatpak not found",
+      "HowTo": "https://flathub.org/setup",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "apk",
+      "Path": "",
+      "Usable": false,
+      "Why": "apk was found at /sbin/apk, but envmgr cannot use apk yet",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

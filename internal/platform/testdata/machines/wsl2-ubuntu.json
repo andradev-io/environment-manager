@@ -1,0 +1,13 @@
+{
+  "description": "WSL2 Ubuntu with the Windows PATH appended: entries under /mnt/<letter>/ and *.exe files are never used",
+  "goos": "linux", "goarch": "amd64", "osRelease": "ubuntu-26.04",
+  "kernelRelease": "5.15.167.4-microsoft-standard-WSL2",
+  "env": {"HOME": "/home/ana", "PATH": "/usr/local/bin:/usr/bin:/bin:/mnt/c/WINDOWS/system32:/mnt/c/Users/ana/AppData/Local/Microsoft/WindowsApps:/mnt/c/ProgramData/chocolatey/bin:/mnt/d/tools:/usr/local/winbin"},
+  "exec": [
+    "/usr/bin/apt-get",
+    "/mnt/c/Users/ana/AppData/Local/Microsoft/WindowsApps/winget.exe",
+    "/mnt/c/ProgramData/chocolatey/bin/choco.exe",
+    "/mnt/d/tools/brew", "/mnt/d/tools/nix", "/mnt/d/tools/flatpak",
+    "/usr/local/winbin/brew.exe", "/usr/local/winbin/nix.exe"
+  ]
+}

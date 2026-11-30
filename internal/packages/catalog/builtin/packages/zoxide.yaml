@@ -1,0 +1,17 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: zoxide
+description: Smarter cd command that remembers the folders you use
+homepage: https://github.com/ajeetdsouza/zoxide
+repository: https://github.com/ajeetdsouza/zoxide
+binaries: [zoxide]
+sources:
+  apt: {id: zoxide}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: zoxide, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: zoxide}
+  brew: {id: zoxide}
+  winget: {id: ajeetdsouza.zoxide}
+  scoop: {id: zoxide, bucket: main}
+  choco: {id: zoxide}
+  nix: {id: zoxide}

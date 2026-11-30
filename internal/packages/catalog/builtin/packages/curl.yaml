@@ -1,0 +1,17 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: curl
+description: Command-line tool for transferring data with URLs
+homepage: https://curl.se
+repository: https://github.com/curl/curl
+binaries: [curl]
+sources:
+  apt: {id: curl}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: curl, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: curl}
+  brew: {id: curl}
+  winget: {id: cURL.cURL}
+  scoop: {id: curl, bucket: main}
+  choco: {id: curl}
+  nix: {id: curl}

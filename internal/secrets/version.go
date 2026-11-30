@@ -12,6 +12,10 @@ type version [3]int
 // exit codes.
 var minimumVersion = version{1, 17, 0}
 
+// MinimumVersion is the oldest gopass envmgr supports, such as "1.17.0", for
+// messages.
+func MinimumVersion() string { return minimumVersion.String() }
+
 func (v version) String() string { return fmt.Sprintf("%d.%d.%d", v[0], v[1], v[2]) }
 
 func (v version) atLeast(other version) bool {

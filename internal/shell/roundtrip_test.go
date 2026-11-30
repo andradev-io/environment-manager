@@ -282,7 +282,7 @@ func TestRoundTripPowerShell(t *testing.T) {
 					t.Fatal(err)
 				}
 				// Same as envmgr use x | Invoke-Expression: one line at a time.
-				s.WriteString("Get-Content -LiteralPath '" + strings.ReplaceAll(f, "'", "''") + "' | Invoke-Expression\n")
+				s.WriteString("Get-Content -LiteralPath " + PowerShellArg(f) + " | Invoke-Expression\n")
 			}
 			s.WriteString("foreach ($n in @('" + strings.Join(names, "','") + "')) {\n" +
 				"  $v = [Environment]::GetEnvironmentVariable($n)\n" +

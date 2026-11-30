@@ -51,11 +51,23 @@ type Model struct {
 	Tooltip      string // icon tooltip
 	HasSelection bool   // icon look: true = a profile is selected
 	LightTaskbar bool   // icon look: light taskbar theme
+	Retry        Retry  // "Retry in open shells"
+}
+
+// Retry is the state of "Retry in open shells": enabled only while an
+// existing profile is selected for at least one scope, and then it carries
+// that selection, which the click writes again unchanged.
+type Retry struct {
+	Enabled bool
+	Profile string
+	Env     bool
+	Hosts   bool
 }
 
 // Fixed menu item titles.
 const (
 	TitleNone       = "None (deactivate)"
+	TitleRetry      = "Retry in open shells"
 	TitleEmpty      = "No profiles (create one with: envmgr set)"
 	TitleEnv        = "Environment"
 	TitleHosts      = "Hosts"
@@ -113,6 +125,9 @@ func Build(st State) Model {
 		m.Tooltip = "envmgr: " + st.Selected + " (missing)"
 	default:
 		m.HasSelection = true
+		if st.SelectedEnv || st.SelectedHosts {
+			m.Retry = Retry{Enabled: true, Profile: st.Selected, Env: st.SelectedEnv, Hosts: st.SelectedHosts}
+		}
 		m.Tooltip = "envmgr: " + st.Selected
 		switch {
 		case st.SelectedEnv && st.SelectedHosts:
@@ -130,7 +145,7 @@ func Build(st State) Model {
 // Change names one element of the menu that differs between two models.
 type Change struct {
 	Slot int    // slot index, or -1 for a non-slot element
-	What string // "slot", "more", "empty", "none", "autostart", "tooltip", "icon"
+	What string // "slot", "more", "empty", "none", "retry", "autostart", "tooltip", "icon"
 }
 
 // Diff lists what must be updated to go from prev to next (nothing when the
@@ -150,6 +165,7 @@ func Diff(prev, next Model) []Change {
 	add(prev.More != next.More, "more")
 	add(prev.Empty != next.Empty, "empty")
 	add(prev.NoneChecked != next.NoneChecked, "none")
+	add(prev.Retry.Enabled != next.Retry.Enabled, "retry")
 	add(prev.Autostart != next.Autostart, "autostart")
 	add(prev.Tooltip != next.Tooltip, "tooltip")
 	add(prev.HasSelection != next.HasSelection || prev.LightTaskbar != next.LightTaskbar, "icon")
@@ -158,11 +174,11 @@ func Diff(prev, next Model) []Change {
 
 // AllChanges lists every element (used to push the first model in full).
 func AllChanges() []Change {
-	out := make([]Change, 0, MaxProfiles+6)
+	out := make([]Change, 0, MaxProfiles+7)
 	for i := 0; i < MaxProfiles; i++ {
 		out = append(out, Change{Slot: i, What: "slot"})
 	}
-	for _, w := range []string{"more", "empty", "none", "autostart", "tooltip", "icon"} {
+	for _, w := range []string{"more", "empty", "none", "retry", "autostart", "tooltip", "icon"} {
 		out = append(out, Change{Slot: -1, What: w})
 	}
 	return out
@@ -176,6 +192,7 @@ const (
 	TargetHosts                        // "Hosts" in a profile's submenu
 	TargetApplyHosts                   // "Apply hosts (asks for administrator)..."
 	TargetNone
+	TargetRetry // "Retry in open shells"
 	TargetOpenTUI
 	TargetOpenFolder
 	TargetAutostart
@@ -200,6 +217,7 @@ const (
 	ActOpenFolder
 	ActSetAutostart // enable when Enable, else disable
 	ActQuit
+	ActRetry // selected.SetScoped(Profile, {Env, Hosts}) again: a new updatedAt, so following shells sync once more
 )
 
 // Action is the reaction to a click.
@@ -207,8 +225,8 @@ type Action struct {
 	Kind    ActionKind
 	Profile string
 	Enable  bool // ActSetAutostart
-	Env     bool // ActSelect: environment scope
-	Hosts   bool // ActSelect: hosts scope
+	Env     bool // ActSelect, ActRetry: environment scope
+	Hosts   bool // ActSelect, ActRetry: hosts scope
 }
 
 // React maps a click on the menu shown for m to an action. "Environment" and
@@ -216,7 +234,9 @@ type Action struct {
 // scope); turning the last scope off clears the selection. "Hosts" only
 // records the choice: writing the hosts file needs administrator rights, so
 // it happens only through "Apply hosts (asks for administrator)...". "None"
-// when nothing is selected does nothing.
+// when nothing is selected does nothing. "Retry in open shells" rewrites the
+// selection the menu shows, with the same scopes, and does nothing while it is
+// disabled. React only reads m.
 func React(m Model, t Target) Action {
 	switch t.Kind {
 	case TargetEnv, TargetHosts, TargetApplyHosts:
@@ -242,6 +262,12 @@ func React(m Model, t Target) Action {
 			return Action{}
 		}
 		return Action{Kind: ActClear}
+	case TargetRetry:
+		r := m.Retry
+		if !r.Enabled {
+			return Action{}
+		}
+		return Action{Kind: ActRetry, Profile: r.Profile, Env: r.Env, Hosts: r.Hosts}
 	case TargetOpenTUI:
 		return Action{Kind: ActOpenTUI}
 	case TargetOpenFolder:
@@ -265,6 +291,6 @@ func (m Model) Summary() string {
 			}
 		}
 	}
-	return fmt.Sprintf("tooltip=%q profiles=%d checked=%q env=%v hosts=%v none=%v more=%q empty=%v autostart=%v icon_selected=%v icon_light=%v",
-		m.Tooltip, visible, checked, env, hosts, m.NoneChecked, m.More, m.Empty, m.Autostart, m.HasSelection, m.LightTaskbar)
+	return fmt.Sprintf("tooltip=%q profiles=%d checked=%q env=%v hosts=%v none=%v retry=%v more=%q empty=%v autostart=%v icon_selected=%v icon_light=%v",
+		m.Tooltip, visible, checked, env, hosts, m.NoneChecked, m.Retry.Enabled, m.More, m.Empty, m.Autostart, m.HasSelection, m.LightTaskbar)
 }

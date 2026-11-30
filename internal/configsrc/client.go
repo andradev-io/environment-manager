@@ -8,8 +8,11 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // EnvTimeout overrides the request timeout (a Go duration, e.g. "10s").
@@ -82,8 +85,10 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 	req.Header.Set("User-Agent", "envmgr")
 	resp, err := c.http().Do(req)
 	if err != nil {
-		// The key travels in a header, so it can never appear in err.
-		return Result{}, &Unavailable{Err: fmt.Errorf("config server %s unreachable: %w", server, err)}
+		// The key travels in a header, but a client that follows redirects
+		// names the redirect URL (server-controlled) in err: redact it.
+		withheld := fmt.Sprintf("config server %s unreachable (details withheld: they contained the API key)", server)
+		return Result{}, &Unavailable{Err: redactErr(transportError(server, err), key, u, withheld)}
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
@@ -101,7 +106,9 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
 		return Result{}, fmt.Errorf("config server answered a redirect (HTTP %d) which envmgr does not follow; use the final https URL as the server", resp.StatusCode)
 	default:
-		return Result{}, fmt.Errorf("config server answered HTTP %d: %s", resp.StatusCode, snippet(body))
+		// The server may echo the key (`invalid key <key>`): safeBody
+		// redacts it before sanitising and capping.
+		return Result{}, fmt.Errorf("config server answered HTTP %d: %s", resp.StatusCode, safeBody(body, key))
 	}
 	if len(body) > maxBody {
 		return Result{}, fmt.Errorf("config server response is larger than %d bytes", maxBody)
@@ -110,13 +117,77 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 	if err != nil {
 		return Result{}, err
 	}
+	// Skipped names come from the server and reach a warning.
+	for i, name := range skipped {
+		skipped[i] = redactText(name, key, Redacted)
+	}
 	return Result{Vars: vars, Skipped: skipped}, nil
 }
 
+// worded is an error with a fixed text that still unwraps to its cause
+// (errors.Is keeps working with context and syscall errors).
+type worded struct {
+	msg string
+	err error
+}
+
+func (e *worded) Error() string { return e.msg }
+func (e *worded) Unwrap() error { return e.err }
+
+// transportError words a failed request the same way on every OS: a refused
+// connection and a timeout read alike on Windows and Unix, whose own texts
+// differ. Other failures keep Go's text, which names only the configured
+// URL and the network error.
+func transportError(server string, err error) error {
+	var ue *url.Error
+	switch {
+	case connectionRefused(err):
+		return &worded{msg: fmt.Sprintf("config server %s refused the connection (is it running?)", server), err: err}
+	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ue) && ue.Timeout()):
+		return &worded{msg: fmt.Sprintf("config server %s did not answer in time", server), err: err}
+	case errors.Is(err, context.Canceled):
+		return &worded{msg: fmt.Sprintf("request to config server %s was cancelled", server), err: err}
+	}
+	return fmt.Errorf("config server %s unreachable: %w", server, err)
+}
+
+// maxSnippetRunes caps the part of a response body shown in an error.
+const maxSnippetRunes = 200
+
+// ansiSequence matches CSI (ESC [ ... final) and OSC (ESC ] ... BEL or ST)
+// terminal sequences, removed whole so no fragment of them is left.
+var ansiSequence = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)`)
+
+// snippet is a response body made safe to print: terminal sequences, control
+// and format characters (bidi overrides, zero-width) and invalid UTF-8 are
+// removed, line breaks and runs of white space become one space, and the
+// text is capped at maxSnippetRunes. The server is not trusted: this text
+// reaches stderr in the prompt hook, which must not let it forge lines or
+// drive the terminal.
 func snippet(b []byte) string {
-	s := strings.TrimSpace(string(b))
-	if len(s) > 200 {
-		s = s[:200] + "..."
+	return capRunes(sanitize(string(b)))
+}
+
+// capRunes caps s at maxSnippetRunes on rune boundaries.
+func capRunes(s string) string {
+	if utf8.RuneCountInString(s) > maxSnippetRunes {
+		s = string([]rune(s)[:maxSnippetRunes]) + "..."
 	}
 	return s
+}
+
+// sanitize is snippet without the length cap.
+func sanitize(in string) string {
+	s := strings.ToValidUTF8(in, "")
+	s = ansiSequence.ReplaceAllString(s, "")
+	s = strings.Map(func(r rune) rune {
+		switch {
+		case unicode.IsSpace(r):
+			return ' '
+		case unicode.IsControl(r), unicode.Is(unicode.Cf, r), r == utf8.RuneError:
+			return -1
+		}
+		return r
+	}, s)
+	return strings.Join(strings.Fields(s), " ")
 }

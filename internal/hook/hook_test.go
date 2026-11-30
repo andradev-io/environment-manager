@@ -65,6 +65,19 @@ func TestScriptQuoting(t *testing.T) {
 	if !strings.Contains(ps, `'C:\Users\Jos' + [char]0x00E9 + ' O''Neil\bin\envmgr.exe'`) {
 		t.Errorf("exe not quoted as expected:\n%s", ps)
 	}
+	inj := Params{Exe: "C:\\x\u2018;Write-Output INJECTED;#\\envmgr.exe", DefaultSelection: "C:\\s\u201b;Write-Output INJECTED;#\\selected.json", GOOS: "windows"}
+	pi, err := Script(shell.PowerShell, inj)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`$global:__envmgr_exe = 'C:\x' + [char]0x2018 + ';Write-Output INJECTED;#\envmgr.exe'` + "\n",
+		`$global:__envmgr_default_sel = 'C:\s' + [char]0x201B + ';Write-Output INJECTED;#\selected.json'` + "\n",
+	} {
+		if !strings.Contains(pi, want) {
+			t.Errorf("PowerShell hook lacks %q:\n%s", want, pi)
+		}
+	}
 	b, _ := Script(shell.Bash, winParams)
 	if !strings.Contains(b, `__envmgr_exe='C:/Users/José O'\''Neil/bin/envmgr.exe'`) {
 		t.Errorf("bash exe not quoted as expected:\n%s", b)
@@ -89,6 +102,11 @@ func TestBlocks(t *testing.T) {
 		{shell.Fish, "/opt/envmgr", "linux", "if test -x '/opt/envmgr'\n    '/opt/envmgr' hook fish | source\nend"},
 		{shell.PowerShell, `C:\bin\envmgr.exe`, "windows", `if (Test-Path -LiteralPath ('C:\bin\envmgr.exe')) { & ('C:\bin\envmgr.exe') hook powershell | Out-String | Invoke-Expression }`},
 		{shell.Bash, `C:\bin\envmgr.exe`, "windows", `if [ -x 'C:/bin/envmgr.exe' ]; then eval "$('C:/bin/envmgr.exe' hook bash)"; fi`},
+		// PowerShell ends a single-quoted string at U+2018-U+201B too.
+		{shell.PowerShell, "C:\\x\u2019;Write-Output INJECTED;#\\envmgr.exe", "windows",
+			`if (Test-Path -LiteralPath ('C:\x' + [char]0x2019 + ';Write-Output INJECTED;#\envmgr.exe')) { & ('C:\x' + [char]0x2019 + ';Write-Output INJECTED;#\envmgr.exe') hook powershell | Out-String | Invoke-Expression }`},
+		{shell.Bash, "/opt/x';echo INJECTED;#/envmgr", "linux", `if [ -x '/opt/x'\'';echo INJECTED;#/envmgr' ]; then eval "$('/opt/x'\'';echo INJECTED;#/envmgr' hook bash)"; fi`},
+		{shell.Fish, `/opt/x\';echo INJECTED;#/envmgr`, "linux", "if test -x '/opt/x\\\\\\';echo INJECTED;#/envmgr'\n    '/opt/x\\\\\\';echo INJECTED;#/envmgr' hook fish | source\nend"},
 	} {
 		got, err := Block(c.k, c.exe, c.goos)
 		if err != nil {
@@ -180,8 +198,8 @@ func TestPlanInstallUninstall(t *testing.T) {
 	if u := PlanUninstall("/h/p.ps1", c.After, true); u.After != "Set-Alias g git\r\n" {
 		t.Fatalf("crlf uninstall: %q", u.After)
 	}
-	// An unterminated block is left alone.
-	if u := PlanUninstall("/h/.bashrc", "a\n"+BeginMarker+"\nb\n", true); u.Changed {
+	// An unterminated block is left alone and reported as damaged.
+	if u := PlanUninstall("/h/.bashrc", "a\n"+BeginMarker+"\nb\n", true); u.Changed || !errors.Is(u.Refused, ErrDamaged) {
 		t.Fatalf("unterminated block removed: %q", u.After)
 	}
 }

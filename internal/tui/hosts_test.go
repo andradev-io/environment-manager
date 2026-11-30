@@ -46,6 +46,7 @@ func newHostsHarness(t *testing.T, stdoutTTY bool) (*harness, string) {
 	must(os.WriteFile(hf, []byte(tuiHosts), 0o644))
 	h := &harness{t: t, store: store}
 	h.app = New(Options{
+		Checker:          missingChecker(),
 		Store:            store,
 		Shell:            shell.Bash,
 		Lookup:           shell.MapLookup(map[string]string{}),
@@ -75,10 +76,15 @@ func TestSectionsAndTab(t *testing.T) {
 	if !strings.Contains(v, "[Variables (1)]") || !strings.Contains(v, "Hosts (1)") {
 		t.Fatalf("section line missing:\n%s", v)
 	}
-	// tab with the list focused keeps the old meaning (screens): no section change.
+	// tab with the list focused keeps the old meaning (screens): no section
+	// change; a second tab comes back from the Secrets tab.
 	h.keys("tab")
-	if s.section != sectionVars || h.quit {
-		t.Fatal("tab on the list changed the section")
+	if s.section != sectionVars || h.quit || h.app.active != 1 {
+		t.Fatalf("tab on the list changed the section or did not switch screens (active %d)", h.app.active)
+	}
+	h.keys("tab")
+	if h.app.active != 0 {
+		t.Fatalf("second tab: active %d", h.app.active)
 	}
 	h.keys("l", "tab")
 	if s.section != sectionHosts {

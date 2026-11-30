@@ -1,0 +1,66 @@
+{
+  "OS": "linux",
+  "Arch": "amd64",
+  "Distro": {
+    "ID": "nixos",
+    "IDLike": null,
+    "VersionID": "25.05"
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "apt",
+      "Path": "",
+      "Usable": false,
+      "Why": "NixOS has no imperative native package manager; use nix",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "dnf",
+      "Path": "",
+      "Usable": false,
+      "Why": "NixOS has no imperative native package manager; use nix",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "pacman",
+      "Path": "",
+      "Usable": false,
+      "Why": "NixOS has no imperative native package manager; use nix",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew",
+      "Path": "",
+      "Usable": false,
+      "Why": "brew not found",
+      "HowTo": "https://brew.sh",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "/run/current-system/sw/bin/nix",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "flatpak",
+      "Path": "",
+      "Usable": false,
+      "Why": "flatpak not found",
+      "HowTo": "https://flathub.org/setup",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

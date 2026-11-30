@@ -1,0 +1,6 @@
+{
+  "description": "macOS amd64: brew in /usr/local; no nix",
+  "goos": "darwin", "goarch": "amd64",
+  "env": {"HOME": "/Users/ana", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"},
+  "exec": ["/usr/local/bin/brew"]
+}

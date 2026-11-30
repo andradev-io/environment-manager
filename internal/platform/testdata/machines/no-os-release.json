@@ -1,0 +1,6 @@
+{
+  "description": "Linux without os-release: the distribution is unknown, so no native manager; multi-user nix",
+  "goos": "linux", "goarch": "amd64",
+  "env": {"HOME": "/home/ana", "PATH": "/usr/bin:/bin"},
+  "exec": ["/usr/bin/apt-get", "/nix/var/nix/profiles/default/bin/nix"]
+}

@@ -1,0 +1,20 @@
+Package file: /home/ana/dotfiles/.envmgr.packages.yaml (dotfiles repository)
+Machine: windows/amd64
+Managers: none      Not usable: winget (winget not found), scoop (scoop not found (C:\Users\ana\scoop\apps\scoop\current\bin\scoop.ps1)), choco (choco not found)
+
+  git      present  found at C:\Program Files\Git\cmd\git.exe
+  ripgrep  blocked  needs winget, scoop or choco; none is installed https://learn.microsoft.com/windows/package-manager/winget/, https://scoop.sh, https://chocolatey.org/install
+  bat      blocked  needs winget, scoop or choco; none is installed https://learn.microsoft.com/windows/package-manager/winget/, https://scoop.sh, https://chocolatey.org/install
+  neovim   blocked  needs winget, which is not installed https://learn.microsoft.com/windows/package-manager/winget/
+  gopass   blocked  needs winget or scoop; neither is installed https://learn.microsoft.com/windows/package-manager/winget/, https://scoop.sh
+  yazi     manual   no source known for this machine
+  lazygit  blocked  needs scoop, which is not installed https://scoop.sh
+  tmux     skipped  limited to linux or darwin in the file
+  ripgrp   unknown  not in the catalog or your file; did you mean "ripgrep"?
+  firefox  blocked  the file says via flatpak, but flatpak cannot be used on windows; limit the item with os: if it is for another system
+  my-tool  manual   no source known for this machine
+  other    blocked  needs scoop, which is not installed https://scoop.sh
+  newtool  manual   needs a newer envmgr: source "release" is not a manager this envmgr knows
+
+0 to run, 1 present, 3 manual, 7 blocked, 1 skipped, 1 unknown. Nothing was run.
+Present means a binary was found; envmgr did not ask the package managers.

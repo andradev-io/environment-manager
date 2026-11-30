@@ -45,9 +45,17 @@ func exitCmd(r Result) tea.Cmd {
 	return func() tea.Msg { return ExitMsg{Result: r} }
 }
 
+// Shower is optionally implemented by a screen that wants to know when it
+// becomes the active tab (tab, shift+tab), e.g. to start its first check or
+// to reload what another screen changed. The returned command runs as usual.
+type Shower interface {
+	OnShow() tea.Cmd
+}
+
 // KeyClaimer is optionally implemented by a screen that wants one of the
-// App's global keys (tab, shift+tab) in its current state, e.g. to switch
-// sections of a detail pane. The App then forwards the key to the screen.
+// App's global keys (tab, shift+tab, esc, ...) in its current state, e.g. to
+// switch sections of a detail pane or to cancel a running check with esc.
+// The App then forwards the key to the screen.
 type KeyClaimer interface {
 	ClaimsKey(key string) bool
 }

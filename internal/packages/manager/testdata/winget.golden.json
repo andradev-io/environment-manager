@@ -1,0 +1,156 @@
+{
+  "agreements": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade",
+      "--accept-package-agreements",
+      "--accept-source-agreements"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  },
+  "ask": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade",
+      "--accept-package-agreements",
+      "--accept-source-agreements"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  },
+  "default": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  },
+  "repo-keys": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  },
+  "unattended": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade",
+      "--silent",
+      "--disable-interactivity"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade",
+      "--silent",
+      "--disable-interactivity",
+      "--accept-package-agreements",
+      "--accept-source-agreements"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade",
+      "--silent",
+      "--disable-interactivity",
+      "--accept-package-agreements",
+      "--accept-source-agreements"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe",
+    "args": [
+      "install",
+      "--id",
+      "BurntSushi.ripgrep.MSVC",
+      "--exact",
+      "--source",
+      "winget",
+      "--no-upgrade",
+      "--silent",
+      "--disable-interactivity"
+    ],
+    "notes": [
+      "Windows may ask for administrator permission"
+    ]
+  }
+}

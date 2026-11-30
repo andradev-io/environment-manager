@@ -1,6 +1,6 @@
 # Plan: machine setup (packages, shared setups, wizard) and gopass secrets
 
-Status: **phases 0 and 1 done** (2026-11-28; spikes in `.claude/docs/spike-gopass.md` and `.claude/docs/spike-package-mapping.md`; gopass references in `.claude/docs/secrets.md`, merged and not released yet). Phase 2 is next; nothing from it onward is planned in detail. From the design discussion of 2026-11-28.
+Status: **phases 0 and 1 done** (2026-11-28; spikes in `.claude/docs/spike-gopass.md` and `.claude/docs/spike-package-mapping.md`; gopass references in `.claude/docs/secrets.md`, merged and not released yet). Phases 2 to 8 have **proposed plans** (one file each, linked below), each reviewed once for security and once for consistency, then fixed; the fixes were not given a second independent review. Update 2026-11-29: **phase 2 is built** (merged, not released); its manual checklist (`phase-2-gopass-tui.md` section 6) has not been run, so nothing that needs a real machine is verified. The FX fixes are merged. Of phase 3 the smallest useful version is built (second update, 2026-11-29: `envmgr setup` with check, dotfiles, link and hook; `.claude/docs/setup.md`); third update, 2026-11-29: the secrets and profiles steps are full steps now (gopass store setup hand-off, opt-in read test, profile creation), still no end-to-end CI job or manual checks. Of phase 4 the libraries are built (`internal/packages/{pkgid,catalog,catalog/strictyaml,pkgfile,manager,plan}`, `platform.DetectManagers`, `internal/execpath`; `.claude/docs/packages.md`), including the YAML half (second update, 2026-11-29: strict YAML on `go.yaml.in/yaml/v3`, approved by the owner; catalog source files and `Build`; a built-in catalog of 31 packages; package file parsing, `origin`, adopt and location), with no command, no service and no catalog CI jobs. Third update, 2026-11-29: the phase 4 service and commands are built locally (not pushed, not released): `envmgr packages plan|search|check|adopt` and hidden `catalog validate|build`, which only report; the catalog CI jobs (`catalog-verify`, `plan-real`) are still not built. Fourth update, 2026-11-29: **phase 5 is built** on `feature/phases-2-5` (not released): `packages install`, the install engine, manager queries, `internal/proc`, the wizard Packages step, `secrets install` and the Secrets tab's `i` key (`.claude/docs/packages.md`). Its "done when" (installs verified in CI/containers) is **not met**: the Go tests use fakes; fifth update, 2026-11-29: in local podman containers (linux/amd64, images pinned in `scripts/ci/packages/images.sh`) the jobs apt-debian, apt-ubuntu, dnf (Fedora only), pacman, nix, sudo-allowed, sudo-password and gopass-debian passed, which proved the apt, dnf and pacman preflights (a release build now installs with them); the GitHub packages workflow, the real-gopass jobs, the catalog sweep jobs and the brew, flatpak, choco, scoop and winget jobs never ran, Windows and macOS installs are untested, and the manual checklist is not run. Phases 6 to 8 are not built. Sixth update, 2026-11-30 (replaces what the fifth says never ran): the GitHub packages workflow passed on pull request 7, including the real-gopass, brew, flatpak, choco, scoop and winget jobs; it found and led to the fix of a scoop presence defect. The catalog sweep and the manual checklist have still not run (`.claude/docs/packages.md`, "What has run"). From the design discussion of 2026-11-28.
 
 Marks used below: **[idea]** asked for by the owner · **[decided]** confirmed by the owner · **[proposed]** recommended in discussion, not yet confirmed · **[verify]** a fact or behavior that has not been checked and must be before the design depends on it.
 
@@ -156,21 +156,79 @@ Phase 1 plan: `phase-1-gopass-references.md` (done). It replaced the `set ... --
 
 ## Phases (proposed order)
 
-| # | Phase | Needs | Done when |
-|---|---|---|---|
-| 0 | **Done.** Spikes: gopass behavior (Linux only); auto-mapping of 54 packages | — | results written down, hit rate measured |
-| 1 | **Done.** gopass references (`secrets ref`, `use`, `run`, `profile show`) plus parent restrictions | 0 | a profile resolves a secret on all three OSes; a parent is refused |
-| 2 | gopass in TUI; safe hook and tray behavior. Already in from phase 1: the hook and the TUI never prompt and give up after a time limit, and the tray reads no secrets. Left: managing references in the TUI, TUI activation without a freeze of up to 15 s | 1 | hook and tray never block |
-| 3 | Wizard with existing features (check, dotfiles, profiles, hook, secrets without install) | 1 | re-runnable on a fresh machine |
-| 4 | Catalog format, package file, `packages plan` with a built-in catalog | 0 | correct commands on each target OS |
-| 5 | `packages install`; wizard Packages step; gopass install menu and step | 4 | installs verified in CI/containers |
-| 6 | Catalog repo, CI checks, site submissions | 4 | a community PR reaches users |
-| 7 | Setups repo, `--from hub:`, publish and copy | 5, 6 | ownership check tested adversarially before auto-merge |
-| 8 | Pinned release downloads | 6 | checksum enforced |
+| # | Phase | Needs | Done when | Plan |
+|---|---|---|---|---|
+| 0 | **Done.** Spikes: gopass behavior (Linux only); auto-mapping of 54 packages | — | results written down, hit rate measured | — |
+| 1 | **Done.** gopass references (`secrets ref`, `use`, `run`, `profile show`) plus parent restrictions | 0 | a profile resolves a secret on all three OSes; a parent is refused | `phase-1-gopass-references.md` |
+| FX | **Merged** (not released). Fix PR for today's `hook` and `dotfiles` commands (data loss, containment) | — | the failing tests pass | `phase-3-setup-wizard.md`, 3.4 |
+| 2 | **Built** (merged, not released; manual checklist outstanding). gopass in TUI; safe hook and tray behavior: hook budget and off switch, `current` hint, tray retry, `secrets status|check|setup`, TUI reference editing, Secrets tab, activation without a freeze | 1 | hook and tray never block | `phase-2-gopass-tui.md` |
+| 3 | Wizard with existing features (check, dotfiles, profiles, hook, secrets without install). **Built** (merged, not released): `envmgr setup` with check, dotfiles, secrets (store setup hand-off, read test), link, profiles (variable, config-server source and key, gopass reference) and hook steps. Not done: the `setup-e2e` CI job, the manual checks | 1, 2 | re-runnable on a fresh machine | `phase-3-setup-wizard.md` |
+| 4 | Catalog format, package file, `packages plan` with a built-in catalog. **Partly built** (merged, not released): id rules, catalog types and JSON index reader, strict YAML reader, catalog source files and index builder, the built-in catalog (31 packages; gnupg has no source yet), package file parsing, adopt and location, manager detection, install command builders and the pure planner; the `internal/packages` service and the commands `packages plan|search|check|adopt` and hidden `catalog validate|build` (built locally, not pushed). Not built: the CI jobs `catalog-verify` and `plan-real`, manager presence queries | 0; parts need 2 and 3 | correct commands on each target OS | `phase-4-package-plan.md` |
+| 5 | `packages install`; wizard Packages step; gopass install menu and step. **Built** (merged on `feature/phases-2-5`, not released), Go tests use fakes; the local container jobs apt-debian, apt-ubuntu, dnf (Fedora only), pacman, nix, sudo-allowed, sudo-password and gopass-debian passed on 2026-11-29 and proved the apt, dnf and pacman preflights. Not done: the GitHub workflow, the real-gopass, catalog sweep, brew, flatpak, choco, scoop and winget jobs, Windows and macOS installs, the manual checklist | 2, 3, 4 | installs verified in CI/containers (not met) | `phase-5-package-install.md` |
+| 6 | Catalog repo, CI checks, site submissions. Publishing to users also needs offline-signed envmgr releases first | 4, 5 (CI installs with envmgr) | a community PR reaches users | `phase-6-catalog-repo.md` |
+| 7 | Setups repo, `--from hub:`, publish and copy | 5, 6 | ownership check tested adversarially before auto-merge | `phase-7-setups-repo.md` |
+| 8 | Pinned release downloads (reviewers recommend deciding after phase 6) | 6 | checksum enforced | `phase-8-pinned-releases.md` |
 
-The gopass references come first because they are small, depend on no new repo, and improve an existing weakness (profile values are stored as plain text).
+The gopass references come first because they are small, depend on no new repo, and improve an existing weakness (profile values are stored as plain text). Each plan names a smallest useful version.
 
-## Open decisions (recommendation in brackets)
+## Known defects in current commands
+
+Found while planning, confirmed by reading the code, not reproduced. They are in the FX row above, which fixed them (merged; see `CHANGELOG.md`, Unreleased).
+
+- `hook --install` / `--uninstall`: a shell profile with a begin marker and no end marker can lose the user's own lines.
+- `dotfiles link`: linking a deleted link again drops the record of the first backup, so `unlink` no longer restores it (the backup file stays on disk). A failed restore also leaves its backup unreported.
+
+## Decisions waiting for the owner
+
+**Items 1 to 22: [decided]** on 2026-11-29, the owner accepted the recommendation in brackets for each (item 3: all of phase 2 is built, its smallest useful part first). Where a phase plan still marks one of these [proposed] or lists it as an open question, this list wins. **Items 23 to 30 are still open.** Recommendations are in brackets; "P4 Q2" means question 2 in the phase 4 plan, which holds the detail.
+
+**Building now (2026-11-29):** FX and phases 2 to 5, in waves. Phases 6 to 8 are not being built.
+
+**Before phase 2 starts**
+1. "Never blocks" means: never waits for input, gives up after a time limit, says it is waiting, tries once per selection change, can be switched off? [yes] (P2 Q1)
+2. When the hook fails, keep the previous profile active? [keep] (P2 Q4)
+3. Ship phase 2 whole, or its smallest useful version first? [smallest first] (P2 Q11)
+4. Ship the FX fixes as their own pull request and in the next release? It needs no other phase. [yes] (P3 Q8)
+
+**During phase 2**
+5. Hook time limit 5 s (1 to 15 adjustable), with `ENVMGR_HOOK_RESOLVE=off`? [yes to both] (P2 Q2, Q3)
+6. Tray item "Retry in open shells"; the TUI refuses references on parent-written profiles; asks before saving an unlisted path? [yes to all] (P2 Q5-Q7)
+7. `secrets status` and `check` print to stderr; `setup` refuses when a store exists; declare the install interface with the Secrets tab or leave it to phase 5? [yes; yes; declare it] (P2 Q8-Q10)
+
+**Before phase 3**
+8. Wizard with plain prompts first; it installs no package manager, git or gopass? [yes] (decisions 7, 8; P3 Q1, Q2; P5 Q7)
+9. Exit code 3 for "needs a person"; refuse under `sudo` but allow plain root; offer the wizard once on bare `envmgr`? [yes to all] (P3 Q3, Q6, Q7)
+10. Shell profile safety: skip one tracked by the dotfiles repository; leave the PowerShell 5.1 profile alone when policy blocks scripts; back it up once before editing; limit `--yes --link` to missing entries inside home? [yes to all] (P3 Q4, Q5, Q9, Q10)
+11. In an elevated Windows terminal, `--yes` needs `--allow-elevated`? [yes; stricter: no flag at all] (P3 Q11; P5 Q12)
+
+**Before phases 4 and 5**
+12. Package file in the dotfiles repository, else `ENVMGR_HOME`; remember each machine's groups? [yes] (decisions 1, 2; P4 Q1; P5 Q6)
+13. Add a YAML library; no `add`/`remove`/`status`, no zypper/apk, no versioned tools (python, dotnet, kubectl, docker) at first? [yes] (P4 Q2-Q4, Q6)
+14. No version pins; manual entries never run; no comments in published setups; `release` in `prefer` stays inert? [yes] (decisions 4, 5; P4 Q5, Q7, Q10)
+15. Leave `packages import` out of phases 4 and 5? [yes] (decision 3; P4 Q9)
+16. Keep choco and scoop although their packages run their authors' scripts? [yes, choco last] (P4 Q8)
+17. Elevation: show `sudo` per command, with `--print` as the alternative? [yes] (decision 6; P5 Q1)
+18. After envmgr's confirmation, pass the managers' yes flags, one command per package; licences and dnf/pacman keys only with their own flags? [yes] (P5 Q2-Q4, Q11)
+19. A repository file installs unattended only what a person approved on that machine, so a fresh machine needs one reviewed run? [yes] (P5 Q10)
+20. A separate CI-only build is the only way to install unattended from a local catalog? [yes] (P5 Q13)
+21. `secrets install` adds `gnupg` when no `gpg` exists; on Debian and Ubuntu offer nix or brew before manual instructions (changes section 6)? [yes to both] (P5 Q5, Q9)
+22. If CI cannot run winget, accept a recorded manual run? [yes] (P5 Q8)
+
+**Before phase 6**
+23. Second maintainer, or a bypass of the review rule? With a bypass, manual publish approval does not stop a stolen owner session; only offline signing does. [second maintainer; else bypass plus approval at least] (P6 Q1)
+24. Catalog signing option B, data CC0 and scripts MIT, explicit updates only, 30-day expiry? [yes] (P6 Q2-Q4, Q6)
+25. Smallest version first, site forms later, automatic mapping deferred (it is part of the original idea)? [yes] (P6 Q5, Q7, Q8)
+26. Still wanted: config-server API key read from gopass? No phase plan covers it. [no recommendation] (section 5)
+
+**Before phase 7**
+27. Build hub setups now or when someone asks? Reviewers advise maintainer merges only, with auto-merge cut for now; phase 7 then stays open against its "done when". [if built, smallest version] (P7 Q0, Q3; decision 10)
+28. Separate repository `environment-manager-setups`; a maintainer merges each account's first publication; no signing yet; keep a 200-character description; role address for abuse reports, 7 days? [yes to all] (decision 9; P7 Q1, Q2, Q4-Q6)
+
+**Before phase 8**
+29. Postpone phase 8 and decide after phase 6 data? [yes] (P8 Q0)
+30. If built: offline-signed pins (90 days), GitHub releases only, `--allow-releases` for unreviewed runs, 72 h cool-down, static Linux builds, no gopass pin yet? [yes] (P8 Q1-Q8)
+
+## Open decisions from the first discussion (recommendation in brackets)
 
 1. Package file location? [dotfiles repo, fallback `$ENVMGR_HOME`]
 2. Remember each machine's groups so plain `packages install` works? [yes, stored locally]

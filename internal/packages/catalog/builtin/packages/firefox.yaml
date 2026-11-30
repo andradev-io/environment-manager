@@ -1,0 +1,21 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: firefox
+description: Mozilla Firefox web browser
+homepage: https://www.mozilla.org/firefox
+binaries: [firefox]
+sources:
+  # Ubuntu and its derivatives first (they also match debian). Ubuntu's apt firefox is a transitional
+  # package that installs the snap (the spike accepted it). Debian ships firefox-esr; its binary names
+  # (firefox-esr, firefox) are not confirmed by the spike.
+  apt:
+    - {id: firefox, when: {distro: [ubuntu]}}
+    - {id: firefox-esr, binaries: [firefox-esr, firefox], when: {distro: [debian]}}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: firefox, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: firefox}
+  brew-cask: {id: firefox}
+  winget: {id: Mozilla.Firefox}
+  scoop: {id: firefox, bucket: extras}
+  choco: {id: firefox}
+  nix: {id: firefox}

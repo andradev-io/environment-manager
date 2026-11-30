@@ -1,0 +1,7 @@
+{
+  "description": "SteamOS (ID_LIKE arch): read-only system image, pacman not usable; system flathub",
+  "goos": "linux", "goarch": "amd64", "osRelease": "steamos",
+  "env": {"HOME": "/home/deck", "PATH": "/usr/local/bin:/usr/bin"},
+  "exec": ["/usr/bin/pacman", "/usr/bin/flatpak"],
+  "files": {"/var/lib/flatpak/repo/config": "[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\n"}
+}

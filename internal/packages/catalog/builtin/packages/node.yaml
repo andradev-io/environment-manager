@@ -1,0 +1,18 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: node
+description: Node.js JavaScript runtime
+homepage: https://nodejs.org
+repository: https://github.com/nodejs/node
+binaries: [node]
+sources:
+  apt: {id: nodejs}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: nodejs, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: nodejs}
+  brew: {id: node}
+  # Windows managers: the LTS line (phase 4 plan, section 5).
+  winget: {id: OpenJS.NodeJS.LTS}
+  scoop: {id: nodejs-lts, bucket: main}
+  choco: {id: nodejs-lts}
+  nix: {id: nodejs}

@@ -5,13 +5,17 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-isatty"
 	"github.com/spf13/cobra"
 
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/packages"
+	"github.com/andradev-io/environment-manager/internal/packages/gopassinstall"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/secretcheck"
 	"github.com/andradev-io/environment-manager/internal/shell"
 	tuiapp "github.com/andradev-io/environment-manager/internal/tui"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -38,6 +42,35 @@ func isTerminal(v any) bool {
 func ShouldLaunch() bool {
 	return isTerminal(os.Stdin) && isTerminal(os.Stderr)
 }
+
+// gopassInstaller is the Secrets tab's gopass install (phase 5 plan,
+// section 5): envmgr's own executable run as `secrets install
+// --expect-plan <id>`, planned on the package service the other commands
+// use (this process's environment, cleaned by the service; the envmgr home).
+// Building it starts nothing: Plan runs only when the person asks. nil when
+// envmgr cannot tell its own path (the tab then offers no install). Tests
+// replace it.
+var gopassInstaller = func() secretcheck.Installer {
+	self, err := os.Executable()
+	if err != nil || self == "" {
+		return nil
+	}
+	return gopassinstall.NewInstaller(self, &packages.Service{Environ: os.Environ()}, gopassinstall.Options{})
+}
+
+// secretsInstaller is the tab's installer for terminal: the tab's gopass
+// install runs `envmgr secrets install` on that same terminal, so it is
+// offered only when there is one (nil otherwise).
+func secretsInstaller(terminal *os.File) secretcheck.Installer {
+	if terminal == nil {
+		return nil
+	}
+	return gopassInstaller()
+}
+
+// shutdownTimeout caps how long envmgr waits, after the UI ended, for
+// cancelled secret reads to stop (gopass and what it started are killed).
+const shutdownTimeout = 3 * time.Second
 
 // Run starts the TUI with the --shell value shellName ("" = auto-detect) on
 // cmd's streams: the UI on stderr, keys from stdin (or the controlling
@@ -77,6 +110,7 @@ func Run(cmd *cobra.Command, shellName string) error {
 		Shell:            kind,
 		Lookup:           shell.OSLookup,
 		StdoutIsTerminal: isTerminal(out),
+		Tick:             tea.Tick,
 	}
 	if interactive {
 		r := tuiapp.NewRenderer(errOut)
@@ -87,11 +121,30 @@ func Run(cmd *cobra.Command, shellName string) error {
 		st := tuiapp.NewStyles(r)
 		o.Styles = &st
 		o.Copy = tuiapp.SystemCopy(errOut)
+		// "gopass setup" from the Secrets tab writes to this terminal (the
+		// stderr file), never to stdout, which the shell evaluates.
+		o.Terminal, _ = errOut.(*os.File)
+		o.Installer = secretsInstaller(o.Terminal)
 	}
 
 	app := tuiapp.New(o)
-	if _, err := tea.NewProgram(app, opts...).Run(); err != nil {
-		return err
+	// Every exit path (quit, error, cancelled context, signal, panic) stops
+	// the work still running, so no gopass outlives envmgr.
+	shutdown := func() {
+		if err := app.Shutdown(shutdownTimeout); err != nil {
+			fmt.Fprintln(errOut, "envmgr: warning:", err)
+		}
+	}
+	defer func() {
+		if shutdown != nil {
+			shutdown()
+		}
+	}()
+	_, runErr := tea.NewProgram(app, opts...).Run()
+	shutdown()
+	shutdown = nil
+	if runErr != nil {
+		return runErr
 	}
 	res := app.Result()
 	if res.Code == "" {
@@ -128,6 +181,12 @@ like "envmgr use" / "envmgr deactivate". Start it so the shell evaluates it:
 
 When stdout is a terminal the UI shows the command to run (and can copy it)
 instead of printing code. Quitting (q, esc, ctrl+c) prints nothing.
+
+In the Profiles tab, s points a variable at a gopass secret (envmgr only
+reads secrets). The Secrets tab (tab) checks gopass, its store and every
+secret reference, tests reads without prompting (the value is thrown away),
+and can hand the terminal to "gopass setup" or "gopass clone" when gopass has
+no store yet.
 Running "envmgr" with no arguments in a terminal opens the same UI.`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,

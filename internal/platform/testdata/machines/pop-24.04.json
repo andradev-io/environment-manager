@@ -1,0 +1,7 @@
+{
+  "description": "Pop!_OS 24.04: apt, system flathub, single-user nix in the user profile",
+  "goos": "linux", "goarch": "amd64", "osRelease": "pop-24.04",
+  "env": {"HOME": "/home/ana", "PATH": "/usr/local/bin:/usr/bin:/bin"},
+  "exec": ["/usr/bin/apt-get", "/usr/bin/flatpak", "/home/ana/.nix-profile/bin/nix"],
+  "files": {"/var/lib/flatpak/repo/config": "[remote \"flathub\"]\nurl=https://dl.flathub.org/repo/\n"}
+}

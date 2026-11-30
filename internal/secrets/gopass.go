@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/execpath"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
@@ -125,25 +126,37 @@ func checkRef(name string, ref profile.SecretRef) error {
 }
 
 func (g *Gopass) startBatch(ctx context.Context, opts Options) (*batch, error) {
+	b, _, err := g.openBatch(ctx, opts)
+	return b, err
+}
+
+// openBatch finds gopass and checks its version. The StoreInfo holds what was
+// learned (executable, parsed version), also when err is not nil.
+func (g *Gopass) openBatch(ctx context.Context, opts Options) (*batch, StoreInfo, error) {
 	sentinel, err := newAgeSentinel()
 	if err != nil {
-		return nil, newError(ErrStartFailed, "no random source: "+err.Error(), "")
+		return nil, StoreInfo{}, newError(ErrStartFailed, "no random source: "+err.Error(), "")
 	}
 	env := childEnv(opts.Env, opts.Mode, opts.Stdin, sentinel)
-	exe, found := findExecutable(env, "gopass")
+	exe, found := execpath.Find(env, "gopass")
 	if !found {
-		return nil, newError(ErrNotInstalled, "", "install gopass "+minimumVersion.String()+" or newer and put it on PATH")
+		return nil, StoreInfo{}, newError(ErrNotInstalled, "", "install gopass "+minimumVersion.String()+" or newer and put it on PATH")
 	}
+	info := StoreInfo{Executable: exe}
 	b := g.newBatch(ctx, opts, exe, env)
-	if err := b.checkVersion(); err != nil {
+	info.Version, err = b.checkVersion()
+	if err != nil {
 		b.finish()
-		return nil, err
+		return nil, info, err
 	}
-	return b, nil
+	return b, info, nil
 }
 
 func (g *Gopass) newBatch(ctx context.Context, opts Options, exe string, env []string) *batch {
 	b := &batch{exe: exe, env: env, opts: opts, waitDelay: g.waitDelay}
+	if opts.WaitDelay > 0 {
+		b.waitDelay = opts.WaitDelay
+	}
 	if opts.Mode == Interactive {
 		b.commandLimit = g.interactiveCommandLimit
 		b.ctx, b.cancel = context.WithCancel(ctx)
@@ -151,32 +164,68 @@ func (g *Gopass) newBatch(ctx context.Context, opts Options, exe string, env []s
 	}
 	b.commandLimit = g.neverPromptCommandLimit
 	b.batchLimit = g.neverPromptBatchLimit
-	b.ctx, b.cancel = context.WithTimeoutCause(ctx, g.neverPromptBatchLimit, errBatchLimit)
+	if opts.BatchLimit > 0 {
+		b.lowerBudget(ctx, opts.BatchLimit)
+	}
+	b.ctx, b.cancel = context.WithTimeoutCause(ctx, b.batchLimit, errBatchLimit)
 	return b
 }
 
-func (b *batch) checkVersion() error {
+// lowerBudget applies Options.BatchLimit: it can only lower the budget, and a
+// caller deadline that comes first becomes the budget.
+func (b *batch) lowerBudget(ctx context.Context, limit time.Duration) {
+	if limit < b.batchLimit {
+		b.batchLimit = limit
+	}
+	deadline, ok := ctx.Deadline()
+	if !ok {
+		return
+	}
+	if left := time.Until(deadline); left <= b.batchLimit {
+		// Rounded for the message; the caller's deadline still ends it.
+		b.batchLimit = max(left, 0).Round(100 * time.Millisecond)
+		b.callerDeadlineIsBudget = true
+	}
+}
+
+// checkVersion returns the version gopass reported ("" when none could be
+// read) and an error unless it is supported.
+func (b *batch) checkVersion() (string, error) {
 	const hint = "update gopass to 1.17.0 or newer"
 	result, f := b.run([]string{"--version"}, false, maxListingBytes)
 	if f != nil {
-		return b.batchError(f)
+		return "", b.batchError(f)
 	}
 	if result.exitCode != 0 {
-		return newError(ErrVersion, b.exitDetail(result), hint)
+		return "", newError(ErrVersion, b.exitDetail(result), hint)
 	}
 	found, ok := parseVersion(string(result.stdout))
 	if !ok {
-		return newError(ErrVersion, "`gopass --version` printed no version envmgr understands", hint)
+		return "", newError(ErrVersion, "`gopass --version` printed no version envmgr understands", hint)
 	}
 	if !found.atLeast(minimumVersion) {
-		return newError(ErrVersion, "found "+found.String()+", need "+minimumVersion.String()+" or newer", hint)
+		return found.String(), newError(ErrVersion, "found "+found.String()+", need "+minimumVersion.String()+" or newer", hint)
 	}
-	return nil
+	return found.String(), nil
 }
 
 // listing returns the secrets of `gopass ls --flat`, one per line; folders are
 // not lines.
 func (b *batch) listing() (map[string]bool, error) {
+	names, err := b.listingNames()
+	if err != nil {
+		return nil, err
+	}
+	stored := make(map[string]bool, len(names))
+	for _, name := range names {
+		stored[name] = true
+	}
+	return stored, nil
+}
+
+// listingNames returns the lines of `gopass ls --flat` in its order, without
+// empty lines or repeats; never nil on success.
+func (b *batch) listingNames() ([]string, error) {
 	result, f := b.run([]string{"ls", "--flat"}, false, maxListingBytes)
 	if f != nil {
 		return nil, b.batchError(f)
@@ -188,12 +237,16 @@ func (b *batch) listing() (map[string]bool, error) {
 		detail := b.exitDetail(result)
 		return nil, &Error{Cause: ErrReadFailed, Detail: detail, msg: compose("gopass could not list the store", detail, "run `gopass ls` to see why")}
 	}
-	stored := map[string]bool{}
+	names := []string{}
+	seen := map[string]bool{}
 	for _, line := range strings.Split(string(result.stdout), "\n") {
-		stored[strings.TrimSuffix(line, "\r")] = true
+		name := strings.TrimSuffix(line, "\r")
+		if name != "" && !seen[name] {
+			seen[name] = true
+			names = append(names, name)
+		}
 	}
-	delete(stored, "")
-	return stored, nil
+	return names, nil
 }
 
 const (
@@ -236,6 +289,7 @@ func (b *batch) readAll(names []string, refs map[string]profile.SecretRef) (map[
 			}
 			value = read
 			byKey[key] = read
+			b.readValues = append(b.readValues, read)
 		}
 		values[name] = value
 	}
@@ -256,9 +310,7 @@ func (b *batch) show(name string, ref profile.SecretRef) (string, error) {
 	if reason := unusableReason(result, ref); reason != "" {
 		return "", newRefError(name, ref, ErrUnusableValue, reason, "")
 	}
-	value := string(result.stdout)
-	b.readValues = append(b.readValues, value)
-	return value, nil
+	return string(result.stdout), nil
 }
 
 func showArgs(ref profile.SecretRef) []string {

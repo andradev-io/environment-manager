@@ -1,0 +1,16 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: unzip
+description: Extracts files from ZIP archives
+homepage: https://infozip.sourceforge.net
+binaries: [unzip]
+sources:
+  apt: {id: unzip}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: unzip, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: unzip}
+  brew: {id: unzip}
+  winget: {id: GnuWin32.UnZip}
+  scoop: {id: unzip, bucket: main}
+  choco: {id: unzip}
+  nix: {id: unzip}

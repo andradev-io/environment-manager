@@ -408,3 +408,13 @@ FodyWeavers.xsd
 site/node_modules/
 site/dist/
 site/public/media/
+
+# envmgr has Go packages named "packages"; the NuGet rule above must not hide them
+!internal/packages/
+!internal/packages/**
+!commands/envmgr/packages/
+!commands/envmgr/packages/**
+
+# The NuGet rule above must not hide the package install checks either
+!scripts/ci/packages/
+!scripts/ci/packages/**

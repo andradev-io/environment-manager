@@ -1,0 +1,17 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: gh
+description: GitHub's command-line tool
+homepage: https://cli.github.com
+repository: https://github.com/cli/cli
+binaries: [gh]
+sources:
+  apt: {id: gh}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: gh, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: github-cli}
+  brew: {id: gh}
+  winget: {id: GitHub.cli}
+  scoop: {id: gh, bucket: main}
+  choco: {id: gh}
+  nix: {id: gh}

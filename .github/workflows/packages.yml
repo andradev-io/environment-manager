@@ -1,0 +1,238 @@
+name: packages
+
+# Real package installs on throwaway machines (phase 5 plan, sections 1.1 and
+# 7): GitHub-hosted runners and new containers only, never a developer
+# machine. Every script refuses unless ENVMGR_TEST_PACKAGES=1 and it runs on
+# a GitHub-hosted runner or inside a container made by container.sh
+# (scripts/ci/packages/lib.sh). These jobs hold no secrets: the token is
+# read-only and nothing is published. Separate from ci.yml.
+#
+# Results per assertion (PASS, FAIL, GAP, NOTE) are printed in the log and
+# uploaded as an artifact per job, with the raw manager query outputs that
+# settle the manager package's [verify] items (verify/ in each artifact).
+# Images are pinned by digest in scripts/ci/packages/images.sh; actions by
+# commit SHA.
+on:
+  workflow_dispatch:
+    inputs:
+      sweep:
+        description: also run the catalog sweep (every built-in entry)
+        type: boolean
+        default: false
+  schedule:
+    # weekly: every job plus the catalog sweep
+    - cron: "23 4 * * 1"
+  push:
+    branches: [main]
+    paths:
+      - "internal/packages/**"
+      - "internal/proc/**"
+      - "internal/platform/**"
+      - "commands/envmgr/packages/**"
+      - "commands/envmgr/secrets/**"
+      - "scripts/ci/packages/**"
+      - ".github/workflows/packages.yml"
+  pull_request:
+    paths:
+      - "internal/packages/**"
+      - "internal/proc/**"
+      - "internal/platform/**"
+      - "commands/envmgr/packages/**"
+      - "commands/envmgr/secrets/**"
+      - "scripts/ci/packages/**"
+      - ".github/workflows/packages.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  guard:
+    # The refusal paths only: ENVMGR_TEST_PACKAGES is not set here.
+    name: guard (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: shell syntax
+        shell: bash
+        run: for f in scripts/ci/packages/*.sh; do bash -n "$f" && echo "ok $f"; done
+      - name: scripts refuse outside a throwaway environment
+        shell: bash
+        run: env -u ENVMGR_TEST_PACKAGES bash scripts/ci/packages/guard-test.sh
+
+  containers:
+    # I1-I7, the sudo jobs and gopass on the Debian family, each in a new
+    # container (docker, image pinned by digest) with only the envmgr builds
+    # and the scripts mounted read-only.
+    name: ${{ matrix.job }}
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [apt-debian, apt-ubuntu, dnf, pacman, nix, sudo-allowed, sudo-password, gopass-debian, gopass-ubuntu]
+    env:
+      ENVMGR_TEST_PACKAGES: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: build envmgr (normal and probe builds, linux/amd64)
+        run: bash scripts/ci/packages/build-binaries.sh "$RUNNER_TEMP/envmgr-bin"
+      - name: run ${{ matrix.job }} in a container
+        run: >
+          bash scripts/ci/packages/container.sh run --engine docker --pull missing
+          --bin-dir "$RUNNER_TEMP/envmgr-bin" --results "$RUNNER_TEMP/envmgr-ci-results"
+          ${{ matrix.job }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: packages-${{ matrix.job }}
+          path: ${{ runner.temp }}/envmgr-ci-results
+          if-no-files-found: warn
+
+  gopass-containers:
+    # secrets install --via <manager>, gopass --version >= 1.17.0, then the
+    # sandboxed real-gopass test (ci.yml) against that gopass, in the same
+    # container. Go, the module cache and the source are mounted read-only.
+    name: ${{ matrix.job }}
+    needs: guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [gopass-dnf, gopass-pacman, gopass-nix]
+    env:
+      ENVMGR_TEST_PACKAGES: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: build envmgr and fill the module cache
+        run: |
+          bash scripts/ci/packages/build-binaries.sh "$RUNNER_TEMP/envmgr-bin"
+          go mod download
+      - name: run ${{ matrix.job }} in a container
+        run: >
+          bash scripts/ci/packages/container.sh run --engine docker --pull missing
+          --bin-dir "$RUNNER_TEMP/envmgr-bin" --results "$RUNNER_TEMP/envmgr-ci-results"
+          --with-go "$(go env GOROOT)" "$(go env GOMODCACHE)" "$GITHUB_WORKSPACE"
+          ${{ matrix.job }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: packages-${{ matrix.job }}
+          path: ${{ runner.temp }}/envmgr-ci-results
+          if-no-files-found: warn
+
+  runners:
+    # Managers that run on the runner itself (the runner is the throwaway
+    # machine). winget is not listed in the Windows image readme: its job
+    # reports a GAP when winget is missing and does not block the others;
+    # the manual winget script of plan 1.2 then stands in.
+    name: ${{ matrix.job }}
+    needs: guard
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    continue-on-error: ${{ matrix.job == 'winget' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: brew, os: macos-latest }
+          - { job: gopass-brew, os: macos-latest }
+          - { job: brew-linux, os: ubuntu-latest }
+          - { job: flatpak, os: ubuntu-latest }
+          - { job: choco, os: windows-latest }
+          - { job: scoop, os: windows-latest }
+          - { job: winget, os: windows-latest }
+          - { job: gopass-choco, os: windows-latest }
+          - { job: gopass-scoop, os: windows-latest }
+    env:
+      ENVMGR_TEST_PACKAGES: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: build envmgr for this runner
+        run: bash scripts/ci/packages/build-binaries.sh "$RUNNER_TEMP/envmgr-bin" "$(go env GOOS)" "$(go env GOARCH)"
+      - name: run ${{ matrix.job }}
+        env:
+          ENVMGR_CI_BIN_DIR: ${{ runner.temp }}/envmgr-bin
+          ENVMGR_CI_SRC: ${{ github.workspace }}
+        run: bash scripts/ci/packages/run-job.sh "${{ matrix.job }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: packages-${{ matrix.job }}
+          path: ${{ runner.temp }}/envmgr-ci-results
+          if-no-files-found: warn
+
+  sweep:
+    # Weekly catalog sweep: every built-in entry with a source for the
+    # manager, one install each with the catalog CI build
+    # (envmgr_catalogci; --yes --catalog only under CI=true), then one of its
+    # binaries must exist. "present" entries are listed as not install-tested.
+    name: ${{ matrix.job }}
+    needs: guard
+    if: github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.sweep)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { job: sweep-apt, os: ubuntu-latest, container: true }
+          - { job: sweep-dnf, os: ubuntu-latest, container: true }
+          - { job: sweep-pacman, os: ubuntu-latest, container: true }
+          - { job: sweep-nix, os: ubuntu-latest, container: true }
+          - { job: sweep-brew, os: macos-latest, container: false }
+    env:
+      ENVMGR_TEST_PACKAGES: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: build envmgr (catalog CI build included)
+        run: |
+          if [ "${{ matrix.container }}" = true ]; then
+            bash scripts/ci/packages/build-binaries.sh "$RUNNER_TEMP/envmgr-bin"
+          else
+            bash scripts/ci/packages/build-binaries.sh "$RUNNER_TEMP/envmgr-bin" "$(go env GOOS)" "$(go env GOARCH)"
+          fi
+      - name: run ${{ matrix.job }} in a container
+        if: matrix.container
+        run: >
+          bash scripts/ci/packages/container.sh run --engine docker --pull missing
+          --bin-dir "$RUNNER_TEMP/envmgr-bin" --results "$RUNNER_TEMP/envmgr-ci-results"
+          ${{ matrix.job }}
+      - name: run ${{ matrix.job }} on the runner
+        if: ${{ !matrix.container }}
+        env:
+          ENVMGR_CI_BIN_DIR: ${{ runner.temp }}/envmgr-bin
+        run: bash scripts/ci/packages/run-job.sh "${{ matrix.job }}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: packages-${{ matrix.job }}
+          path: ${{ runner.temp }}/envmgr-ci-results
+          if-no-files-found: warn

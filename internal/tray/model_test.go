@@ -106,7 +106,7 @@ func TestDiff(t *testing.T) {
 	if d := Diff(m4, Build(st)); !reflect.DeepEqual(d, []Change{{-1, "autostart"}}) {
 		t.Fatalf("autostart: %v", d)
 	}
-	if n := len(AllChanges()); n != MaxProfiles+6 {
+	if n := len(AllChanges()); n != MaxProfiles+7 {
 		t.Fatalf("AllChanges = %d", n)
 	}
 }
@@ -126,6 +126,7 @@ func TestReact(t *testing.T) {
 		{Target{Kind: TargetHosts, Slot: -1}, Action{}},
 		{Target{Kind: TargetApplyHosts, Slot: MaxProfiles}, Action{}},
 		{Target{Kind: TargetNone}, Action{Kind: ActClear}},
+		{Target{Kind: TargetRetry}, Action{Kind: ActRetry, Profile: "a", Env: true}},
 		{Target{Kind: TargetOpenTUI}, Action{Kind: ActOpenTUI}},
 		{Target{Kind: TargetOpenFolder}, Action{Kind: ActOpenFolder}},
 		{Target{Kind: TargetAutostart}, Action{Kind: ActSetAutostart, Enable: true}},
@@ -317,6 +318,22 @@ func TestHelpers(t *testing.T) {
 	}
 	if got := PowerShellTUICommand(`C:\O'Neil\envmgr.exe`); got != `& 'C:\O''Neil\envmgr.exe' tui` {
 		t.Fatalf("ps: %q", got)
+	}
+	// PowerShell also ends a single-quoted string at U+2018-U+201B: those
+	// must never reach the literal, or the rest of the path runs as code.
+	for in, want := range map[string]string{
+		"C:\\Users\\x\u2019;Write-Output INJECTED;#\\envmgr.exe": `& ('C:\Users\x' + [char]0x2019 + ';Write-Output INJECTED;#\envmgr.exe') tui`,
+		"C:\\a\u2018b\u201ac\u201bd\\envmgr.exe":                 `& ('C:\a' + [char]0x2018 + 'b' + [char]0x201A + 'c' + [char]0x201B + 'd\envmgr.exe') tui`,
+	} {
+		got := PowerShellTUICommand(in)
+		if got != want {
+			t.Fatalf("ps(%q):\n got %s\nwant %s", in, got, want)
+		}
+		for _, r := range got {
+			if r > 0x7e {
+				t.Fatalf("ps(%q) is not ASCII: %q", in, got)
+			}
+		}
 	}
 	if got := WTArgs(`C:\a;b\envmgr.exe`); !reflect.DeepEqual(got, []string{"new-tab", "--title", "envmgr", `C:\a\;b\envmgr.exe`, "tui"}) {
 		t.Fatalf("wt: %q", got)

@@ -1,0 +1,17 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: ripgrep
+description: Fast recursive search of files with regular expressions (rg)
+homepage: https://github.com/BurntSushi/ripgrep
+repository: https://github.com/BurntSushi/ripgrep
+binaries: [rg]
+sources:
+  apt: {id: ripgrep}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: ripgrep, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: ripgrep}
+  brew: {id: ripgrep}
+  winget: {id: BurntSushi.ripgrep.MSVC}
+  scoop: {id: ripgrep, bucket: main}
+  choco: {id: ripgrep}
+  nix: {id: ripgrep}

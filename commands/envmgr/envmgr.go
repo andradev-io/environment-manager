@@ -14,6 +14,7 @@ import (
 	"github.com/andradev-io/environment-manager/commands/envmgr/hosts"
 	"github.com/andradev-io/environment-manager/commands/envmgr/join"
 	"github.com/andradev-io/environment-manager/commands/envmgr/list"
+	packagescmd "github.com/andradev-io/environment-manager/commands/envmgr/packages"
 	"github.com/andradev-io/environment-manager/commands/envmgr/parent"
 	"github.com/andradev-io/environment-manager/commands/envmgr/profile"
 	"github.com/andradev-io/environment-manager/commands/envmgr/run"
@@ -21,6 +22,7 @@ import (
 	selectcmd "github.com/andradev-io/environment-manager/commands/envmgr/selectcmd"
 	"github.com/andradev-io/environment-manager/commands/envmgr/selected"
 	"github.com/andradev-io/environment-manager/commands/envmgr/set"
+	setupcmd "github.com/andradev-io/environment-manager/commands/envmgr/setup"
 	synccmd "github.com/andradev-io/environment-manager/commands/envmgr/synccmd"
 	"github.com/andradev-io/environment-manager/commands/envmgr/tray"
 	"github.com/andradev-io/environment-manager/commands/envmgr/tui"
@@ -29,6 +31,7 @@ import (
 	"github.com/andradev-io/environment-manager/commands/envmgr/use"
 	"github.com/andradev-io/environment-manager/commands/envmgr/version"
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/types"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -106,6 +109,8 @@ func (c *commandDefinition) defineSubCommands() {
 	follow.CreateCommand(c.context, c.cmd)
 	hook.CreateCommand(c.context, c.cmd)
 	tray.CreateCommand(c.context, c.cmd)
+	setupcmd.CreateCommand(c.context, c.cmd)
+	packagescmd.CreateCommand(c.context, c.cmd)
 }
 
 func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) {
@@ -113,6 +118,14 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) {
 		// In a terminal, a bare "envmgr" opens the TUI (stdout may be captured
 		// by eval to activate a profile); otherwise print help.
 		if tui.ShouldLaunch() {
+			// On a fresh machine, with stdout a terminal too, the setup wizard
+			// is offered once (never forced); otherwise nothing changes.
+			if ran, err := setupcmd.OfferOnBareRun(cmd); ran {
+				if err != nil {
+					os.Exit(exitcode.Report(cmd.ErrOrStderr(), err))
+				}
+				return
+			}
 			if err := tui.Run(cmd, ""); err != nil {
 				fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
 				os.Exit(1)

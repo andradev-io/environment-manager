@@ -107,30 +107,29 @@ type Change struct {
 	Exists  bool   // the file exists
 	Changed bool   // After differs from Before
 	Had     bool   // the file already had an envmgr block
+	// Refused is set when the file must not be edited: a damaged block
+	// (*DamagedError, ErrDamaged) or an unsupported encoding (*EncodingError,
+	// ErrUnsupportedEncoding), or, set by CheckWrite, a file that cannot be
+	// written (*TargetError, ErrNotWritable). After then equals Before and
+	// Apply returns it.
+	Refused error
 }
 
-// removeBlock strips every marked block (markers included) from content.
+// refuse is the Change for a file that is left alone because of err.
+func refuse(path, current string, exists bool, err error) Change {
+	return Change{Path: path, Before: current, After: current, Exists: exists, Refused: err}
+}
+
+// removeBlock strips every marked block (marker lines included) from content.
+// Callers check the markers first (checkMarkers); an unbalanced marker is
+// never guessed at.
 func removeBlock(content string) (string, bool) {
 	had := false
 	for {
-		i := strings.Index(content, BeginMarker)
-		if i < 0 {
+		start, end, ok := firstBlock(content)
+		if !ok {
 			return content, had
 		}
-		rest := content[i:]
-		j := strings.Index(rest, EndMarker)
-		if j < 0 {
-			// Unterminated block: leave the file alone rather than guess.
-			return content, had
-		}
-		end := i + j + len(EndMarker)
-		// Swallow the line break after the end marker.
-		if strings.HasPrefix(content[end:], "\r\n") {
-			end += 2
-		} else if strings.HasPrefix(content[end:], "\n") {
-			end++
-		}
-		start := i
 		// Also drop the blank line PlanInstall put before the block.
 		if strings.HasSuffix(content[:start], "\r\n\r\n") {
 			start -= 2
@@ -143,22 +142,20 @@ func removeBlock(content string) (string, bool) {
 }
 
 // PlanInstall computes the new content of a profile file with block installed
-// (replacing an existing envmgr block in place, so it is idempotent).
+// (replacing an existing envmgr block in place, so it is idempotent). A file
+// with a damaged block or an unsupported encoding is left alone (c.Refused).
 func PlanInstall(path, current string, exists bool, block string) Change {
+	if err := checkContent(current); err != nil {
+		return refuse(path, current, exists, err)
+	}
 	c := Change{Path: path, Before: current, Exists: exists}
 	nl := "\n"
 	if strings.Contains(current, "\r\n") || (!exists && strings.HasSuffix(strings.ToLower(path), ".ps1") && runtime.GOOS == "windows") {
 		nl = "\r\n"
 	}
 	blk := strings.ReplaceAll(block, "\n", nl)
-	if i := strings.Index(current, BeginMarker); i >= 0 && strings.Contains(current[i:], EndMarker) {
+	if i, j, ok := firstBlock(current); ok {
 		c.Had = true
-		j := i + strings.Index(current[i:], EndMarker) + len(EndMarker)
-		if strings.HasPrefix(current[j:], "\r\n") {
-			j += 2
-		} else if strings.HasPrefix(current[j:], "\n") {
-			j++
-		}
 		rest, _ := removeBlock(current[j:])
 		c.After = current[:i] + blk + rest
 	} else {
@@ -176,7 +173,11 @@ func PlanInstall(path, current string, exists bool, block string) Change {
 }
 
 // PlanUninstall computes the content of a profile file without the envmgr block.
+// A file with a damaged block or an unsupported encoding is left alone (c.Refused).
 func PlanUninstall(path, current string, exists bool) Change {
+	if err := checkContent(current); err != nil {
+		return refuse(path, current, exists, err)
+	}
 	after, had := removeBlock(current)
 	return Change{Path: path, Before: current, After: after, Exists: exists, Had: had, Changed: after != current}
 }
@@ -194,10 +195,18 @@ func ReadFile(path string) (string, bool, error) {
 }
 
 // Apply writes c.After to c.Path (creating parent directories), keeping the
-// file mode of an existing file. It does nothing when nothing changed.
+// file mode of an existing file. It does nothing when nothing changed, and
+// returns c.Refused for a file that must be left alone, or the CheckTarget
+// error for a file it must not write.
 func Apply(c Change) error {
+	if c.Refused != nil {
+		return c.Refused
+	}
 	if !c.Changed {
 		return nil
+	}
+	if err := CheckTarget(c.Path); err != nil {
+		return err
 	}
 	target := c.Path
 	mode := os.FileMode(0o644)
@@ -212,8 +221,22 @@ func Apply(c Change) error {
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}
-	tmp := target + ".envmgr-tmp"
-	if err := os.WriteFile(tmp, []byte(c.After), mode); err != nil {
+	// A new, uniquely named temp file (created exclusively, never a file or
+	// link of the user's), then an atomic rename over the target. A hard-linked
+	// profile is replaced, so its other names keep the old content.
+	f, err := os.CreateTemp(filepath.Dir(target), "."+filepath.Base(target)+".envmgr-tmp-*")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	_, werr := f.Write([]byte(c.After))
+	cerr := f.Close()
+	if err := errors.Join(werr, cerr); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if err := os.Chmod(tmp, mode); err != nil {
+		os.Remove(tmp)
 		return err
 	}
 	if err := os.Rename(tmp, target); err != nil {

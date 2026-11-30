@@ -1,0 +1,33 @@
+{"schema": 1, "catalog": "envmgr-builtin", "revision": 3,
+ "generated": "2026-11-28T00:00:00Z", "commit": "",
+ "packages": {
+  "bat": {"description": "cat with syntax highlighting", "homepage": "https://github.com/sharkdp/bat",
+   "repository": "https://github.com/sharkdp/bat",
+   "binaries": ["bat"],
+   "sources": {
+    "apt": [{"id": "bat", "binaries": ["batcat"]}],
+    "dnf": [{"id": "bat"}],
+    "pacman": [{"id": "bat"}],
+    "brew": [{"id": "bat"}],
+    "winget": [{"id": "sharkdp.bat"}],
+    "scoop": [{"id": "bat", "bucket": "main"}],
+    "choco": [{"id": "bat"}],
+    "nix": [{"id": "bat"}]},
+   "manual": [{"when": {"distro": ["example"]}, "note": "See the project's installation page.",
+    "url": "https://github.com/sharkdp/bat#installation"}]},
+  "gopass": {"description": "the slightly more awesome standard unix password manager for teams",
+   "homepage": "https://www.gopass.pw",
+   "binaries": ["gopass"],
+   "sources": {
+    "dnf": [{"id": "gopass", "when": {"minVersion": {"fedora": "1"}}}],
+    "brew": [{"id": "gopass"}]},
+   "manual": [{"when": {"os": ["linux"], "distro": ["debian", "ubuntu"]},
+    "note": "The Debian and Ubuntu package named gopass is another program; see the gopass setup docs.",
+    "url": "https://www.gopass.pw/docs/setup"}]},
+  "fd": {"description": "a simple, fast and user-friendly alternative to find", "homepage": "https://github.com/sharkdp/fd",
+   "binaries": ["fd"],
+   "sources": {
+    "apt": [{"id": "fd-find", "binaries": ["fdfind"], "when": {"os": ["linux"], "arch": ["amd64", "arm64"]}},
+            {"id": "fd-find", "binaries": ["fdfind"]}],
+    "flatpak": [{"id": "org.example.Fd"}]}}
+ }}

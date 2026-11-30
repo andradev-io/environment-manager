@@ -1,0 +1,216 @@
+{
+  "planVersion": 1,
+  "id": "250a9544109db33f673a449bd192c7c64a6ac123ea4156d7e8405c5bc8cf893a",
+  "simulated": false,
+  "machine": {
+    "os": "linux",
+    "arch": "amd64",
+    "distro": {
+      "id": "rhel",
+      "idLike": [
+        "fedora"
+      ],
+      "versionId": "9.6"
+    },
+    "wsl": false,
+    "root": false,
+    "elevated": false
+  },
+  "managers": [
+    {
+      "manager": "apt",
+      "usable": false,
+      "why": "apt is used on Debian or Ubuntu based distributions only; this is \"rhel\""
+    },
+    {
+      "manager": "dnf",
+      "usable": true,
+      "path": "/usr/bin/dnf"
+    },
+    {
+      "manager": "pacman",
+      "usable": false,
+      "why": "pacman is used on Arch based distributions only; this is \"rhel\""
+    },
+    {
+      "manager": "brew",
+      "usable": false,
+      "why": "brew not found",
+      "howTo": "https://brew.sh"
+    },
+    {
+      "manager": "nix",
+      "usable": false,
+      "why": "nix not found",
+      "howTo": "https://nixos.org/download/"
+    },
+    {
+      "manager": "flatpak",
+      "usable": false,
+      "why": "flatpak not found",
+      "howTo": "https://flathub.org/setup"
+    }
+  ],
+  "thirdParty": false,
+  "localCatalog": false,
+  "needsReview": false,
+  "repoFile": true,
+  "file": {
+    "path": "/home/ana/dotfiles/.envmgr.packages.yaml",
+    "hash": "09bfcc6a14b83e2192b8673677725c84883ee9cd0c70e45c9ec09daa8f2b2847",
+    "origin": {
+      "kind": "dotfiles",
+      "ref": "",
+      "ownerId": 0
+    }
+  },
+  "catalog": {
+    "id": "plan-test",
+    "revision": 7
+  },
+  "entries": [
+    {
+      "name": "git",
+      "status": "present",
+      "reason": "found at /usr/bin/git",
+      "foundAt": "/usr/bin/git"
+    },
+    {
+      "name": "ripgrep",
+      "status": "install",
+      "manager": "dnf",
+      "id": "ripgrep",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/dnf",
+          "args": [
+            "install",
+            "--",
+            "ripgrep"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bat",
+      "status": "install",
+      "manager": "dnf",
+      "id": "bat",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/dnf",
+          "args": [
+            "install",
+            "--",
+            "bat"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "neovim",
+      "status": "install",
+      "manager": "dnf",
+      "id": "neovim",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/dnf",
+          "args": [
+            "install",
+            "--",
+            "neovim"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "gopass",
+      "status": "blocked",
+      "reason": "the catalog has no dnf entry for this machine (its dnf entries are limited by distro version); needs nix or brew; neither is installed",
+      "howTo": "https://nixos.org/download/, https://brew.sh"
+    },
+    {
+      "name": "yazi",
+      "status": "blocked",
+      "reason": "needs nix or brew; neither is installed",
+      "howTo": "https://nixos.org/download/, https://brew.sh"
+    },
+    {
+      "name": "lazygit",
+      "status": "blocked",
+      "reason": "needs brew, which is not installed",
+      "howTo": "https://brew.sh"
+    },
+    {
+      "name": "tmux",
+      "status": "install",
+      "manager": "dnf",
+      "id": "tmux",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "/usr/bin/dnf",
+          "args": [
+            "install",
+            "--",
+            "tmux"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "the manager asks its own questions"
+          ]
+        }
+      }
+    },
+    {
+      "name": "ripgrp",
+      "status": "unknown",
+      "reason": "not in the catalog or your file; did you mean \"ripgrep\"?"
+    },
+    {
+      "name": "firefox",
+      "status": "blocked",
+      "manager": "flatpak",
+      "reason": "the file says via flatpak, but flatpak cannot be used here: flatpak not found",
+      "howTo": "https://flathub.org/setup"
+    },
+    {
+      "name": "my-tool",
+      "status": "blocked",
+      "reason": "apt cannot be used here: apt is used on Debian or Ubuntu based distributions only; this is \"rhel\""
+    },
+    {
+      "name": "other",
+      "status": "manual",
+      "reason": "no source known for this machine"
+    },
+    {
+      "name": "newtool",
+      "status": "manual",
+      "reason": "needs a newer envmgr: source \"release\" is not a manager this envmgr knows"
+    }
+  ]
+}

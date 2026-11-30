@@ -1,0 +1,11 @@
+{
+  "description": "Windows with no package manager: batch shims and Store stubs never count",
+  "goos": "windows", "goarch": "amd64",
+  "env": {
+    "Path": "C:\\WINDOWS\\system32;C:\\tools;C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps",
+    "LOCALAPPDATA": "C:\\Users\\ana\\AppData\\Local", "USERPROFILE": "C:\\Users\\ana",
+    "ProgramData": "C:\\ProgramData", "SystemRoot": "C:\\WINDOWS"
+  },
+  "files": {"C:\\tools\\choco.cmd": "@echo off", "C:\\tools\\winget.bat": "@echo off"},
+  "irregular": ["C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\python.exe"]
+}

@@ -65,6 +65,7 @@ func Launch(exe string, args []string) (int, error) {
 type app struct {
 	opts Options
 	sel  *selected.Selector
+	fx   Effects
 	log  *log.Logger
 
 	mu    sync.Mutex
@@ -78,6 +79,7 @@ type app struct {
 	more      *systray.MenuItem
 	empty     *systray.MenuItem
 	none      *systray.MenuItem
+	retry     *systray.MenuItem
 	openTUI   *systray.MenuItem
 	folder    *systray.MenuItem
 	autostart *systray.MenuItem
@@ -134,6 +136,7 @@ func Run(o Options) error {
 		w = io.Discard
 	}
 	a := &app{opts: o, sel: selected.For(o.Store), log: log.New(w, "", log.LstdFlags|log.Lmicroseconds), stop: make(chan struct{})}
+	a.fx = a.effects()
 	a.log.Printf("start pid=%d home=%s exe=%s", os.Getpid(), o.Store.Dir, o.Exe)
 	systray.Run(a.onReady, a.onExit)
 	a.log.Printf("exit")
@@ -161,6 +164,8 @@ func (a *app) onReady() {
 	a.shown[a.empty] = true
 	a.hide(a.empty)
 	a.none = systray.AddMenuItemCheckbox(TitleNone, "Following shells deactivate their profile", false)
+	a.retry = systray.AddMenuItem(TitleRetry, "Write the selection again so following shells try to apply it at their next prompt")
+	a.retry.Disable()
 	systray.AddSeparator()
 	a.openTUI = systray.AddMenuItem(TitleOpenTUI, "Open envmgr's terminal UI")
 	a.folder = systray.AddMenuItem(TitleOpenFolder, "Open the folder that holds the profiles")
@@ -178,6 +183,7 @@ func (a *app) onReady() {
 		go a.listen(a.slotApply[i], Target{Kind: TargetApplyHosts, Slot: i})
 	}
 	go a.listen(a.none, Target{Kind: TargetNone})
+	go a.listen(a.retry, Target{Kind: TargetRetry})
 	go a.listen(a.openTUI, Target{Kind: TargetOpenTUI})
 	go a.listen(a.folder, Target{Kind: TargetOpenFolder})
 	go a.listen(a.autostart, Target{Kind: TargetAutostart})
@@ -299,6 +305,12 @@ func (a *app) apply(m Model, changes []Change) {
 			}
 		case "none":
 			setChecked(a.none, m.NoneChecked)
+		case "retry":
+			if m.Retry.Enabled {
+				a.retry.Enable()
+			} else {
+				a.retry.Disable()
+			}
 		case "autostart":
 			setChecked(a.autostart, m.Autostart)
 		case "tooltip":
@@ -317,36 +329,39 @@ func setChecked(it *systray.MenuItem, on bool) {
 	}
 }
 
+// click only reads the model, hands the action to Perform and refreshes.
+// Perform runs on this item's own listener goroutine without the model lock,
+// so the menu and polling continue while, for example, the UAC prompt of
+// "Apply hosts" is open.
 func (a *app) click(t Target) {
 	a.mu.Lock()
 	act := React(a.model, t)
 	a.mu.Unlock()
 	a.log.Printf("click %+v -> %+v", t, act)
-	var err error
-	switch act.Kind {
-	case ActSelect:
-		err = a.sel.SetScoped(act.Profile, selected.Scopes{Env: act.Env, Hosts: act.Hosts})
-	case ActApplyHosts:
+	if err := Perform(act, a.fx); err != nil {
+		a.log.Printf("action failed: %v", err)
+	}
+	if act.Kind == ActQuit {
+		return
+	}
+	a.refresh(false)
+}
+
+// effects are the Windows implementations of what Perform may do.
+func (a *app) effects() Effects {
+	return Effects{
+		Selector: a.sel,
 		// Never written by the tray itself: an explicit UAC prompt starts an
 		// elevated `envmgr hosts apply` window (nothing happens if the user
 		// declines it).
-		err = runElevated(a.opts.Exe, ElevatedApplyArgs(a.opts.Store.Dir, a.opts.HostsFile, act.Profile))
-	case ActClear:
-		err = a.sel.Clear()
-	case ActOpenTUI:
-		err = openTUI(a.opts.Exe)
-	case ActOpenFolder:
-		err = openFolder(filepath.Join(a.opts.Store.Dir, "profiles"))
-	case ActSetAutostart:
-		err = setAutostart(act.Enable, a.opts.Exe)
-	case ActQuit:
-		systray.Quit()
-		return
+		ApplyHosts: func(p string) error {
+			return runElevated(a.opts.Exe, ElevatedApplyArgs(a.opts.Store.Dir, a.opts.HostsFile, p))
+		},
+		OpenTUI:      func() error { return openTUI(a.opts.Exe) },
+		OpenFolder:   func() error { return openFolder(filepath.Join(a.opts.Store.Dir, "profiles")) },
+		SetAutostart: func(enable bool) error { return setAutostart(enable, a.opts.Exe) },
+		Quit:         systray.Quit,
 	}
-	if err != nil {
-		a.log.Printf("action failed: %v", err)
-	}
-	a.refresh(false)
 }
 
 // lightTaskbar reports whether the Windows taskbar (and its tray) uses the

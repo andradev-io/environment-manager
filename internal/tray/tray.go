@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 // ErrUnsupported is returned on every platform but Windows.
@@ -47,9 +48,11 @@ func MutexName(home string) string {
 func AutostartCommand(exe string) string { return `"` + exe + `" tray` }
 
 // PowerShellTUICommand is the -Command argument that runs the TUI in a new
-// PowerShell window (exe quoted as a PowerShell literal).
+// PowerShell window. exe goes through shell.PowerShellArg: doubling ' alone
+// would let a path holding a typographic quote (U+2018-U+201B, which
+// PowerShell also reads as a quote) end the literal and run the rest.
 func PowerShellTUICommand(exe string) string {
-	return "& '" + strings.ReplaceAll(exe, "'", "''") + "' tui"
+	return "& " + shell.PowerShellArg(exe) + " tui"
 }
 
 // WTArgs are the Windows Terminal arguments that open a tab running the TUI

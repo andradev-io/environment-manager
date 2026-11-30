@@ -1,0 +1,6 @@
+{
+  "description": "An android binary: not supported",
+  "goos": "android", "goarch": "arm64",
+  "env": {"PATH": "/system/bin"},
+  "exec": ["/system/bin/sh"]
+}

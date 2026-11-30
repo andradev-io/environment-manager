@@ -51,8 +51,33 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   `<server>|<app>/<env>`). The key is read from a hidden prompt or one stdin
   line; there is no flag for it (shell history). `--server-wide` stores one
   key for every app/env on that server. `config logout` removes it.
+- Hidden input (`prompt.SecretReader`, used by `config login`, the only
+  secret prompt today): when stdin is a terminal, echo is turned off and
+  nothing else changes (line editing and Ctrl-C keep working). Echo is turned
+  on again on every way out: an answer, an error, end of input, Ctrl-C or a
+  termination signal. Ctrl-C prints `interrupted; nothing was saved` and exits
+  130 (before, the process could end with echo still off). Ctrl-D (end of
+  input) ends the prompt with `end of input` and exit 1 (before, it hung).
+  In mintty and Git Bash (a Cygwin pty) echo cannot be turned off, so the
+  prompt is refused before anything is read: `cannot read the API key here:
+  ... use Windows Terminal or the Windows console; or set
+  $ENVMGR_CONFIG_API_KEY instead`. Stdin that is not a terminal is read as
+  one line, as before. The key is saved through `profileops.SaveAPIKey`.
+  Input typed or pasted before the hidden prompt is discarded (a Unix
+  terminal has already echoed it), and a hidden line long enough to have been
+  cut by the terminal is refused (`setup.md`, hidden input).
 - Lookup order: `$ENVMGR_CONFIG_API_KEY`, the app/env key, the server-wide key.
   Use the env var in CI/containers or Linux without a Secret Service.
+- The credential-store lookup has no time limit of its own (a locked Linux
+  Secret Service waits for its unlock dialog; macOS runs `security`).
+  Resolving uses `configsrc.FindKeyContext`: the env var answers at once, the
+  store is read in a goroutine, and when the context ends first the lookup is
+  abandoned with `the OS credential store did not answer in time (it may be
+  locked or showing an unlock dialog); set $ENVMGR_CONFIG_API_KEY to skip it`
+  (or `looking up the API key was cancelled`). The abandoned goroutine ends
+  with the store call or the process. A failed or timed-out lookup is an
+  error: the offline cache is not served. The prompt hook's budget and how it
+  is split between the server and secrets: `secrets.md`, "Prompt hook budget".
 
 ## Network rules
 
@@ -61,6 +86,37 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
 - Timeout 5s (`$ENVMGR_CONFIG_TIMEOUT`, a Go duration). Redirects are never
   followed (the key must only reach the configured host). Body capped at 1 MiB.
 - Server default: `--server` or `$ENVMGR_CONFIG_URL`.
+- Transport errors read the same on every OS: `config server <url> refused
+  the connection (is it running?)`, `config server <url> did not answer in
+  time`, `request to config server <url> was cancelled`; others keep Go's
+  text (`config server <url> unreachable: ...`). They still unwrap to the
+  cause (`errors.Is` with context and syscall errors works).
+- The server is not trusted with the terminal: the part of an error
+  response body shown in a message is sanitised (`snippet`): terminal escape
+  sequences (CSI, OSC) are removed whole, control and format characters
+  (bidi overrides, zero-width) and invalid UTF-8 are dropped, line breaks and
+  runs of white space become one space, and it is capped at 200 characters
+  (on rune boundaries, then `...`). This text can reach stderr in the prompt
+  hook, so it must not forge lines or drive the terminal.
+- The API key never reaches a message (`internal/configsrc/redact.go`). A
+  server may echo it (`400 {"error":"invalid key <key>"}`), so `Fetch`
+  redacts it, as `[redacted]`, from the error body, from skipped variable
+  names (they reach a warning) and from transport errors (a client that
+  follows redirects names the redirect URL). Forms caught: as is,
+  URL-encoded (`%XX` in any case), JSON-escaped (`\/`, `\u00XX`), split by
+  control characters or white space, any letter case, and any run of 8 or
+  more characters of the key (a prefix, a name cut at `=`). The body is
+  redacted before sanitising, again after it, and before the 200-character
+  cap, so the cap cannot leave a prefix. Text that still shows the key after
+  percent and JSON decoding is withheld whole (`(response body withheld: it
+  contained the API key)`). A key shorter than 8 characters is never
+  replaced inside text (it would mangle words): a body showing it is
+  withheld; an empty key changes nothing. Every command path (sync, follow,
+  use, run, the TUI, `profile add`) goes through `Fetch`. The offline cache
+  stores only the variables of a successful answer, never an error body.
+  Limits: a key the server encodes another way (base64, hex) or splits into
+  pieces under 8 characters is not recognised; the unwrapped cause of a
+  transport error (`errors.Unwrap`) keeps Go's own text (nothing prints it).
 
 ## Offline cache
 
@@ -80,7 +136,17 @@ silently serve stale values. The cache holds plain-text values like profiles do.
 
 `go test ./internal/configsrc ./internal/resolve` (httptest fake server, mock
 keyring): URL rules, parser, status codes, cache rules, merge precedence, no
-key. Manual walkthrough: `.claude/instructions/config-server.md`.
+key; `keys_context_test.go` (a hung key store is given up, the env var
+answers at once, cancel), `sanitize_test.go` (body sanitising, worded
+refused connection and deadline), `redact_test.go` (an echoed key in every
+form, short and empty keys, skipped names, a redirect URL in a transport
+error; end to end: `synccmd` `TestSyncEchoedAPIKeyIsRedacted`); `internal/resolve/budget_test.go` (half the
+time for the server, cache fallback leaves time for secrets);
+`commands/envmgr/config/config_linux_test.go` (a real pty: echo off while
+the key is read, restored after an answer, Ctrl-C (exit 130), SIGTERM and
+Ctrl-D) and `config_windows_test.go` (a fake mintty pty is refused). Manual
+walkthrough: `.claude/instructions/config-server.md`. A locked Secret Service
+or Keychain was not tried on a real machine.
 
 ## Not done / limits
 

@@ -1,0 +1,17 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: direnv
+description: Loads and unloads environment variables depending on the current folder
+homepage: https://direnv.net
+repository: https://github.com/direnv/direnv
+binaries: [direnv]
+sources:
+  apt: {id: direnv}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: direnv, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: direnv}
+  brew: {id: direnv}
+  winget: {id: direnv.direnv}
+  scoop: {id: direnv, bucket: main}
+  choco: {id: direnv}
+  nix: {id: direnv}

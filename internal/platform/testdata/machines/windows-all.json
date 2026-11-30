@@ -1,0 +1,17 @@
+{
+  "description": "Windows arm64 with winget, scoop (SCOOP set: its root wins over USERPROFILE) and choco (only its fixed path counts: ChocolateyInstall is ignored)",
+  "goos": "windows", "goarch": "arm64",
+  "env": {
+    "Path": "C:\\WINDOWS\\system32;D:\\scoop\\shims;C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps;D:\\choco\\bin",
+    "LOCALAPPDATA": "C:\\Users\\ana\\AppData\\Local", "USERPROFILE": "C:\\Users\\ana",
+    "SCOOP": "D:\\scoop", "ChocolateyInstall": "D:\\choco",
+    "ProgramData": "C:\\ProgramData", "SystemRoot": "C:\\WINDOWS"
+  },
+  "irregular": ["C:\\Users\\ana\\AppData\\Local\\Microsoft\\WindowsApps\\winget.exe"],
+  "exec": ["D:\\choco\\bin\\choco.exe", "C:\\ProgramData\\chocolatey\\bin\\choco.exe", "C:\\ProgramData\\chocolatey\\choco.exe"],
+  "files": {
+    "D:\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1": "# scoop",
+    "C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1": "# not this one"
+  },
+  "dirs": ["D:\\scoop\\buckets\\main"]
+}

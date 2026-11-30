@@ -1,0 +1,6 @@
+{
+  "description": "FreeBSD: not supported, whatever is installed",
+  "goos": "freebsd", "goarch": "amd64",
+  "env": {"HOME": "/home/ana", "PATH": "/usr/local/bin:/usr/bin"},
+  "exec": ["/usr/local/bin/brew"]
+}

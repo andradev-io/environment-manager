@@ -1,0 +1,39 @@
+{
+  "OS": "darwin",
+  "Arch": "amd64",
+  "Distro": {
+    "ID": "",
+    "IDLike": null,
+    "VersionID": ""
+  },
+  "WSL": false,
+  "Managers": [
+    {
+      "Manager": "brew",
+      "Path": "/usr/local/bin/brew",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "brew-cask",
+      "Path": "/usr/local/bin/brew",
+      "Usable": true,
+      "Why": "",
+      "HowTo": "",
+      "Buckets": null,
+      "FlatpakScope": ""
+    },
+    {
+      "Manager": "nix",
+      "Path": "",
+      "Usable": false,
+      "Why": "nix not found",
+      "HowTo": "https://nixos.org/download/",
+      "Buckets": null,
+      "FlatpakScope": ""
+    }
+  ]
+}

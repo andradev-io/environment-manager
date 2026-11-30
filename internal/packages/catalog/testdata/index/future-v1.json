@@ -1,0 +1,30 @@
+{"schema": 1, "catalog": "envmgr-builtin", "revision": 99,
+ "generated": "2031-01-01T00:00:00Z", "commit": "0123456789abcdef0123456789abcdef01234567",
+ "signature": {"alg": "future", "value": "AAAA"},
+ "mirrors": ["https://example.org/v1/index.json"],
+ "packages": {
+  "ripgrep": {"description": "recursively search directories for a regex pattern",
+   "homepage": "https://github.com/BurntSushi/ripgrep",
+   "binaries": ["rg"],
+   "license": "MIT OR Unlicense",
+   "aliases": ["rg"],
+   "sources": {
+    "apt": [{"id": "ripgrep", "checksum": "future", "when": {"os": ["linux"], "libc": ["glibc"]}}],
+    "zypper": [{"id": "ripgrep"}],
+    "apk": {"anything": [1, 2, {"deep": [[[[]]]]}]},
+    "release": {"version": "14.1.1", "assets": [{"os": "linux", "arch": "amd64", "libc": "musl",
+      "url": "https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/x.tar.gz",
+      "sha256": "00", "size": 1e999, "count": 123456789012345678901234567890}]},
+    "brew": [{"id": "ripgrep", "requires": ["sandbox-v2"]}],
+    "winget": [{"id": "BurntSushi.ripgrep.MSVC"}]},
+   "manual": [
+    {"note": "Prebuilt binaries are on the release page.", "url": "https://github.com/BurntSushi/ripgrep/releases"},
+    {"note": "Needs a newer envmgr.", "requires": ["manual-v2"]}]},
+  "newtool": {"description": "a tool whose entry needs a newer envmgr",
+   "homepage": "https://example.org/newtool",
+   "requires": ["package-v2"],
+   "sources": {"apt": [{"id": "newtool"}]}},
+  "onlyfuture": {"description": "a tool only a newer envmgr can install",
+   "homepage": "https://example.org/onlyfuture",
+   "sources": {"release": {"version": "1"}, "zypper": [{"id": "onlyfuture"}]}}
+ }}

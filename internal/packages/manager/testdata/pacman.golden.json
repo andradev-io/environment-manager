@@ -1,0 +1,116 @@
+{
+  "agreements": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "the manager asks its own questions"
+    ]
+  },
+  "ask": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "the manager asks its own questions"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "the manager asks its own questions"
+    ]
+  },
+  "default": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "the manager asks its own questions"
+    ]
+  },
+  "repo-keys": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--noconfirm",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "unattended": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "not run unattended: the manager would ask its own questions"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true,
+    "notes": [
+      "not run unattended: the manager would ask its own questions"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--noconfirm",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "/usr/bin/pacman",
+    "args": [
+      "-S",
+      "--needed",
+      "--noconfirm",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  }
+}

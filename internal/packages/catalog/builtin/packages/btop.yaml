@@ -1,0 +1,17 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: btop
+description: Resource monitor for the terminal
+homepage: https://github.com/aristocratos/btop
+repository: https://github.com/aristocratos/btop
+binaries: [btop]
+sources:
+  apt: {id: btop}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: btop, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: btop}
+  brew: {id: btop}
+  # The Windows packages are btop4win, the author's Windows port.
+  winget: {id: aristocratos.btop4win}
+  scoop: {id: btop, bucket: main}
+  nix: {id: btop}

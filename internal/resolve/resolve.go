@@ -30,7 +30,12 @@ import (
 type Resolver struct {
 	Client *configsrc.Client
 	Cache  configsrc.Cache
-	// Key looks up the API key; nil means configsrc.FindKey.
+	// KeyContext looks up the API key and should give up when ctx ends; it
+	// wins over Key. When both are nil, configsrc.FindKeyContext is used.
+	KeyContext func(ctx context.Context, server, app, env string) (key, from string, err error)
+	// Key looks up the API key without a context (a stub, or an adapter that
+	// captured one). Resolve and Remote still stop waiting when their ctx
+	// ends: the lookup then runs on in a goroutine that is abandoned.
 	Key func(server, app, env string) (key, from string, err error)
 	// Warn receives non-fatal notices (stale cache, skipped keys); may be nil.
 	Warn io.Writer
@@ -50,6 +55,9 @@ type Resolver struct {
 	// mode only).
 	Stdin  *os.File
 	Stderr io.Writer
+	// WaitDelay is passed to the provider (secrets.Options.WaitDelay): how
+	// long a killed gopass's pipes are still read. 0 keeps its default.
+	WaitDelay time.Duration
 }
 
 // SecretsError is a failure to read a profile's secret references. Err never
@@ -119,13 +127,24 @@ func (r *Resolver) warnf(format string, a ...any) {
 // Profile.Resolved (Save refuses it). A profile without source and without
 // references is returned unchanged. All or nothing: on error the profile is
 // empty, so callers print nothing on stdout.
+//
+// ctx bounds everything, the API key lookup included (also a Key that
+// ignores contexts). With a deadline on ctx, the config-server part (key
+// lookup and fetch) gets at most half of the time left, so that falling back
+// to the offline cache still leaves time for the secrets, and the secrets
+// read gets the rest as its budget: running out fails with
+// secrets.ErrBatchBudget in never-prompt mode.
 func (r *Resolver) Resolve(ctx context.Context, p profile.Profile) (profile.Profile, error) {
 	if p.Source == nil && !p.HasSecrets() {
 		return p, nil
 	}
-	remote, err := r.Remote(ctx, p)
+	remote, err := r.remoteWithin(ctx, p)
 	if err != nil {
 		return profile.Profile{}, err
+	}
+	if err := ctx.Err(); err != nil {
+		// Ended during the fetch: a cache fallback must not hide that.
+		return profile.Profile{}, fmt.Errorf("profile %q: %w", p.Name, err)
 	}
 	values, err := r.readSecrets(ctx, p)
 	if err != nil {
@@ -136,19 +155,30 @@ func (r *Resolver) Resolve(ctx context.Context, p profile.Profile) (profile.Prof
 	return base.Resolved(values), nil
 }
 
+// remoteWithin is Remote with at most half of ctx's remaining time.
+func (r *Resolver) remoteWithin(ctx context.Context, p profile.Profile) (map[string]string, error) {
+	if p.Source == nil {
+		return nil, nil
+	}
+	if deadline, ok := ctx.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(ctx, time.Now().Add(time.Until(deadline)/2))
+		defer cancel()
+	}
+	return r.Remote(ctx, p)
+}
+
 // Remote returns the profile's config-server variables (nil without a
 // source). A fresh fetch updates the offline cache; when the server is
-// unavailable the cached copy is used. It never reads secrets.
+// unavailable the cached copy is used. It never reads secrets. A key lookup
+// that fails, or does not answer before ctx ends, is an error: the cache is
+// not served then.
 func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]string, error) {
 	if p.Source == nil {
 		return nil, nil
 	}
 	src := *p.Source
-	find := r.Key
-	if find == nil {
-		find = configsrc.FindKey
-	}
-	key, _, err := find(src.Server, src.App, src.Env)
+	key, _, err := r.findKey(ctx, src)
 	if err != nil {
 		if errors.Is(err, configsrc.ErrNoKey) {
 			return nil, fmt.Errorf("profile %q: no API key for %s/%s on %s; run \"envmgr config login %s/%s --server %s\" (or set $%s)",
@@ -178,6 +208,19 @@ func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]st
 	return cached, nil
 }
 
+// findKey looks up the API key of src and stops waiting when ctx ends,
+// whichever lookup is configured.
+func (r *Resolver) findKey(ctx context.Context, src profile.Source) (key, from string, err error) {
+	switch {
+	case r.KeyContext != nil:
+		return configsrc.AwaitKey(ctx, func() (string, string, error) { return r.KeyContext(ctx, src.Server, src.App, src.Env) })
+	case r.Key != nil:
+		return configsrc.AwaitKey(ctx, func() (string, string, error) { return r.Key(src.Server, src.App, src.Env) })
+	default:
+		return configsrc.FindKeyContext(ctx, src.Server, src.App, src.Env)
+	}
+}
+
 // readSecrets reads every reference of p (nil when it has none).
 func (r *Resolver) readSecrets(ctx context.Context, p profile.Profile) (map[string]string, error) {
 	if !p.HasSecrets() {
@@ -190,7 +233,7 @@ func (r *Resolver) readSecrets(ctx context.Context, p profile.Profile) (map[stri
 	// handling (default, or ignored as under nohup) before Resolve returns.
 	ctx, stop := signal.NotifyContext(ctx, cancelSignals...)
 	defer stop()
-	values, err := r.provider().Read(ctx, maps.Clone(p.Secrets), r.options())
+	values, err := r.provider().Read(ctx, maps.Clone(p.Secrets), r.options(ctx))
 	if err != nil {
 		return nil, &SecretsError{Profile: p.Name, Err: err}
 	}
@@ -209,12 +252,21 @@ func (r *Resolver) provider() secrets.Provider {
 	return secrets.NewGopass()
 }
 
-func (r *Resolver) options() secrets.Options {
+// options are the provider options of one read. With a deadline on ctx the
+// time left is the batch budget (never-prompt only; secrets ignores it in
+// Interactive mode), so running out is secrets.ErrBatchBudget, which
+// secrets.PromptMayHelp reports as fixable in a terminal.
+func (r *Resolver) options(ctx context.Context) secrets.Options {
 	environ := r.Environ
 	if environ == nil {
 		environ = os.Environ()
 	}
-	return secrets.Options{Mode: r.Mode, Env: shell.CleanEnviron(environ), Stdin: r.Stdin, Stderr: r.Stderr}
+	opts := secrets.Options{Mode: r.Mode, Env: shell.CleanEnviron(environ), Stdin: r.Stdin, Stderr: r.Stderr, WaitDelay: r.WaitDelay}
+	if deadline, ok := ctx.Deadline(); ok {
+		// At least 1ns: 0 means "no limit given" to the provider.
+		opts.BatchLimit = max(time.Until(deadline), time.Nanosecond)
+	}
+	return opts
 }
 
 // mergeRemote returns the remote variables with the profile's literals over

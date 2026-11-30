@@ -1,0 +1,17 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: neovim
+description: Vim-based text editor (nvim)
+homepage: https://neovim.io
+repository: https://github.com/neovim/neovim
+binaries: [nvim]
+sources:
+  apt: {id: neovim}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: neovim, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: neovim}
+  brew: {id: neovim}
+  winget: {id: Neovim.Neovim}
+  scoop: {id: neovim, bucket: main}
+  choco: {id: neovim}
+  nix: {id: neovim}

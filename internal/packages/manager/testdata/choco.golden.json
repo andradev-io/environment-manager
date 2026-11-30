@@ -1,0 +1,118 @@
+{
+  "agreements": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress",
+      "-y"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal"
+    ]
+  },
+  "ask": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal"
+    ]
+  },
+  "ask+agreements+repo-keys": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal"
+    ]
+  },
+  "default": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal"
+    ]
+  },
+  "repo-keys": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal"
+    ]
+  },
+  "unattended": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal",
+      "not run unattended: choco would ask to accept the licence"
+    ]
+  },
+  "unattended+agreements": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress",
+      "-y"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal"
+    ]
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress",
+      "-y"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal"
+    ]
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+    "args": [
+      "install",
+      "ripgrep",
+      "--no-progress"
+    ],
+    "elevate": true,
+    "notes": [
+      "needs an elevated (administrator) terminal",
+      "not run unattended: choco would ask to accept the licence"
+    ]
+  }
+}

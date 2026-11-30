@@ -1,0 +1,157 @@
+{
+  "planVersion": 1,
+  "id": "5cf4d99b5c32d1df91dc75a76f51d750331e124250c75517cb145d3704804a3d",
+  "simulated": false,
+  "machine": {
+    "os": "windows",
+    "arch": "amd64",
+    "wsl": false,
+    "root": false,
+    "elevated": false
+  },
+  "managers": [
+    {
+      "manager": "winget",
+      "usable": false,
+      "why": "winget not found",
+      "howTo": "https://learn.microsoft.com/windows/package-manager/winget/"
+    },
+    {
+      "manager": "scoop",
+      "usable": false,
+      "why": "scoop not found (C:\\Users\\ana\\scoop\\apps\\scoop\\current\\bin\\scoop.ps1)",
+      "howTo": "https://scoop.sh"
+    },
+    {
+      "manager": "choco",
+      "usable": true,
+      "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe"
+    }
+  ],
+  "thirdParty": false,
+  "localCatalog": false,
+  "needsReview": false,
+  "repoFile": true,
+  "file": {
+    "path": "/home/ana/dotfiles/.envmgr.packages.yaml",
+    "hash": "09bfcc6a14b83e2192b8673677725c84883ee9cd0c70e45c9ec09daa8f2b2847",
+    "origin": {
+      "kind": "dotfiles",
+      "ref": "",
+      "ownerId": 0
+    }
+  },
+  "catalog": {
+    "id": "plan-test",
+    "revision": 7
+  },
+  "entries": [
+    {
+      "name": "git",
+      "status": "present",
+      "reason": "found at C:\\Program Files\\Git\\cmd\\git.exe",
+      "foundAt": "C:\\Program Files\\Git\\cmd\\git.exe"
+    },
+    {
+      "name": "ripgrep",
+      "status": "install",
+      "manager": "choco",
+      "id": "ripgrep",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+          "args": [
+            "install",
+            "ripgrep",
+            "--no-progress"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "needs an elevated (administrator) terminal"
+          ]
+        }
+      }
+    },
+    {
+      "name": "bat",
+      "status": "install",
+      "manager": "choco",
+      "id": "bat",
+      "source": "catalog",
+      "action": {
+        "kind": "command",
+        "command": {
+          "path": "C:\\ProgramData\\chocolatey\\bin\\choco.exe",
+          "args": [
+            "install",
+            "bat",
+            "--no-progress"
+          ],
+          "env": [],
+          "elevate": true,
+          "notes": [
+            "needs an elevated (administrator) terminal"
+          ]
+        }
+      }
+    },
+    {
+      "name": "neovim",
+      "status": "blocked",
+      "reason": "needs winget, which is not installed",
+      "howTo": "https://learn.microsoft.com/windows/package-manager/winget/"
+    },
+    {
+      "name": "gopass",
+      "status": "blocked",
+      "reason": "needs winget or scoop; neither is installed",
+      "howTo": "https://learn.microsoft.com/windows/package-manager/winget/, https://scoop.sh"
+    },
+    {
+      "name": "yazi",
+      "status": "manual",
+      "reason": "no source known for this machine"
+    },
+    {
+      "name": "lazygit",
+      "status": "blocked",
+      "reason": "needs scoop, which is not installed",
+      "howTo": "https://scoop.sh"
+    },
+    {
+      "name": "tmux",
+      "status": "skipped",
+      "reason": "limited to linux or darwin in the file"
+    },
+    {
+      "name": "ripgrp",
+      "status": "unknown",
+      "reason": "not in the catalog or your file; did you mean \"ripgrep\"?"
+    },
+    {
+      "name": "firefox",
+      "status": "blocked",
+      "manager": "flatpak",
+      "reason": "the file says via flatpak, but flatpak cannot be used on windows; limit the item with os: if it is for another system"
+    },
+    {
+      "name": "my-tool",
+      "status": "manual",
+      "reason": "no source known for this machine"
+    },
+    {
+      "name": "other",
+      "status": "blocked",
+      "reason": "needs scoop, which is not installed",
+      "howTo": "https://scoop.sh"
+    },
+    {
+      "name": "newtool",
+      "status": "manual",
+      "reason": "needs a newer envmgr: source \"release\" is not a manager this envmgr knows"
+    }
+  ]
+}

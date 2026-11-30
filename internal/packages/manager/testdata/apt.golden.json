@@ -1,0 +1,102 @@
+{
+  "agreements": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "ask": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "ask+agreements+repo-keys": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "default": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "repo-keys": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "unattended": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "unattended+agreements": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "unattended+agreements+repo-keys": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  },
+  "unattended+ask": {
+    "error": "refused: an unattended run cannot leave the questions to a person (--yes with --ask)"
+  },
+  "unattended+repo-keys": {
+    "path": "/usr/bin/apt-get",
+    "args": [
+      "install",
+      "--no-remove",
+      "-y",
+      "--",
+      "ripgrep"
+    ],
+    "elevate": true
+  }
+}

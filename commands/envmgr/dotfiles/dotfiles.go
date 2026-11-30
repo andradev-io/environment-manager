@@ -3,12 +3,8 @@
 package dotfiles
 
 import (
-	"errors"
+	gocontext "context"
 	"fmt"
-	"os"
-	"path/filepath"
-	"runtime"
-	"strings"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	idot "github.com/andradev-io/environment-manager/internal/dotfiles"
@@ -52,7 +48,16 @@ section of the repository's .dotfiles.config.json (other keys are ignored):
   envmgr dotfiles pull                    git pull --ff-only, then link
 
 A file already at a destination is never deleted: it is moved to
-<dest>.envmgr-bak-<timestamp>, and unlink puts it back. On Windows, symlinks
+<dest>.envmgr-bak-<timestamp>, and unlink puts it back. A destination that is
+a filesystem root, your home or a folder above it, or at, above or inside the
+repository, ENVMGR_HOME or the envmgr tools folder is refused, and so is a
+source that leads outside the repository, a network (UNC) or device path,
+and a destination using a variable other than $HOME, $USERPROFILE,
+$XDG_CONFIG_HOME, $XDG_DATA_HOME, $XDG_STATE_HOME, $XDG_CACHE_HOME, $APPDATA
+and $LOCALAPPDATA. clone and register refuse a folder that is, is inside or
+contains ENVMGR_HOME or the tools folder, a filesystem root, or your home or
+a folder above it, and clone refuses git remote helpers ("<name>::"). What
+git prints is shown with the source's credentials hidden. On Windows, symlinks
 need Developer Mode or an elevated shell (envmgr never elevates itself);
 without them use --copy.`,
 		Run: c.runCommand,
@@ -75,76 +80,36 @@ func leaf(parent *cobra.Command, use, short string, args cobra.PositionalArgs, r
 	return command
 }
 
-func (c *commandDefinition) store() (idot.Store, error) {
+// service is the dotfiles service for ENVMGR_HOME and --home.
+func (c *commandDefinition) service() (idot.Service, error) {
 	d, err := profile.DefaultDir()
-	return idot.Store{Dir: d}, err
+	return idot.Service{Store: idot.Store{Dir: d}, Home: c.home}, err
 }
 
-func (c *commandDefinition) homeDir() (string, error) {
-	if c.home != "" {
-		return filepath.Abs(c.home)
+// ctx is the command's context (Background when it has none).
+func ctx(cmd *cobra.Command) gocontext.Context {
+	if x := cmd.Context(); x != nil {
+		return x
 	}
-	return os.UserHomeDir()
-}
-
-// repoDir returns the repository to work on: --dir, else the registered one.
-func (c *commandDefinition) repoDir(s idot.Store) (string, error) {
-	if c.dir != "" {
-		return filepath.Abs(c.dir)
-	}
-	cfg, ok, err := s.LoadConfig()
-	if err != nil {
-		return "", err
-	}
-	if !ok {
-		return "", errors.New("no dotfiles repository registered: run `envmgr dotfiles clone <source>` or `envmgr dotfiles register <dir>` (or pass --dir)")
-	}
-	return cfg.Dir, nil
-}
-
-// plan loads the manifest of the working repository and resolves it.
-func (c *commandDefinition) plan(s idot.Store) (dir, home string, items []idot.Item, applied idot.Applied, err error) {
-	if dir, err = c.repoDir(s); err != nil {
-		return
-	}
-	if home, err = c.homeDir(); err != nil {
-		return
-	}
-	m, err := idot.LoadManifest(dir)
-	if err != nil {
-		return
-	}
-	if applied, err = s.LoadApplied(); err != nil {
-		return
-	}
-	items, err = idot.BuildPlan(dir, m, runtime.GOOS, home, nil, applied)
-	return
+	return gocontext.Background()
 }
 
 func (c *commandDefinition) defineSubCommands() {
 	var cloneLink bool
 	clone := leaf(c.cmd, "clone <source> [dest]", "git clone a dotfiles repository and register it", cobra.RangeArgs(1, 2), func(cmd *cobra.Command, args []string) error {
-		home, err := c.homeDir()
+		svc, err := c.service()
 		if err != nil {
 			return err
 		}
-		dest := filepath.Join(home, "dotfiles")
+		dest := ""
 		if len(args) == 2 {
-			if dest, err = filepath.Abs(args[1]); err != nil {
-				return err
-			}
+			dest = args[1]
 		}
-		s, err := c.store()
+		cfg, err := svc.Clone(ctx(cmd), args[0], dest, cmd.ErrOrStderr(), idot.GitOptions{})
 		if err != nil {
 			return err
 		}
-		if err := idot.Clone(args[0], dest, cmd.ErrOrStderr()); err != nil {
-			return err
-		}
-		if err := s.SaveConfig(idot.Config{Dir: dest, Source: args[0]}); err != nil {
-			return err
-		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: cloned into %s and registered\n", dest)
+		fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: cloned into %s and registered\n", cfg.Dir)
 		if cloneLink {
 			c.dir = ""
 			return c.link(cmd, false, false)
@@ -155,43 +120,31 @@ func (c *commandDefinition) defineSubCommands() {
 	clone.Flags().BoolVar(&cloneLink, "link", false, "link right after cloning")
 
 	leaf(c.cmd, "register <dir>", "use an existing dotfiles repository", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
-		abs, err := filepath.Abs(args[0])
+		svc, err := c.service()
 		if err != nil {
 			return err
 		}
-		if _, err := idot.LoadManifest(abs); err != nil {
-			return err
-		}
-		s, err := c.store()
+		cfg, err := svc.Register(args[0])
 		if err != nil {
 			return err
 		}
-		if err := s.SaveConfig(idot.Config{Dir: abs}); err != nil {
-			return err
-		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: using %s\n", abs)
+		fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: using %s\n", cfg.Dir)
 		return nil
 	})
 
 	var check bool
 	status := leaf(c.cmd, "status", "show what is linked, missing or in the way", cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
-		s, err := c.store()
+		svc, err := c.service()
 		if err != nil {
 			return err
 		}
-		dir, _, items, _, err := c.plan(s)
+		p, err := svc.Plan(c.dir)
 		if err != nil {
 			return err
 		}
 		out := cmd.OutOrStdout()
-		fmt.Fprintf(out, "repository: %s\n", dir)
-		bad := 0
-		for _, it := range items {
-			fmt.Fprintf(out, "%-12s %s -> %s%s\n", it.State, it.Link.Src, it.Dest, detail(it.Detail))
-			if it.State != idot.StateOK && it.State != idot.StateCopied && it.State != idot.StateSkipped {
-				bad++
-			}
-		}
+		fmt.Fprintf(out, "repository: %s\n", idot.Printable(p.Repo))
+		bad := idot.WriteItems(out, p.Items)
 		if check && bad > 0 {
 			cmd.SilenceErrors = true
 			return fmt.Errorf("%d entries are not in place", bad)
@@ -209,88 +162,51 @@ func (c *commandDefinition) defineSubCommands() {
 
 	var uDry, noRestore, force bool
 	unlink := leaf(c.cmd, "unlink", "remove what envmgr linked and restore the backups", cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
-		s, err := c.store()
+		svc, err := c.service()
 		if err != nil {
 			return err
 		}
-		applied, err := s.LoadApplied()
-		if err != nil {
-			return err
-		}
-		if len(applied.Links) == 0 {
+		res, err := svc.Unlink(ctx(cmd), idot.UnlinkOptions{Dir: c.dir, DryRun: uDry, NoRestore: noRestore, Force: force})
+		if err == nil && res.Recorded == 0 {
 			fmt.Fprintln(cmd.ErrOrStderr(), "envmgr: nothing to unlink")
 			return nil
 		}
-		acts := idot.Unlink(&applied, !noRestore, force, idot.Options{DryRun: uDry})
-		if !uDry {
-			if err := s.SaveApplied(applied); err != nil {
-				return err
-			}
-		}
-		return report(cmd, acts)
+		return report(cmd, res.Actions, err)
 	})
 	unlink.Flags().BoolVar(&uDry, "dry-run", false, "print what would happen, change nothing")
 	unlink.Flags().BoolVar(&noRestore, "no-restore", false, "do not put the backups back")
 	unlink.Flags().BoolVar(&force, "force", false, "also remove copies made with --copy")
 
 	leaf(c.cmd, "pull", "git pull --ff-only the repository, then link", cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
-		s, err := c.store()
+		svc, err := c.service()
 		if err != nil {
 			return err
 		}
-		dir, err := c.repoDir(s)
-		if err != nil {
-			return err
-		}
-		if err := idot.Pull(dir, cmd.ErrOrStderr()); err != nil {
+		if _, err := svc.Pull(ctx(cmd), c.dir, cmd.ErrOrStderr(), idot.GitOptions{}); err != nil {
 			return err
 		}
 		return c.link(cmd, false, false)
 	})
 }
 
+// link links the repository; the service saves the record before and after
+// each entry, so an interrupted run can be completed by the next link or
+// undone by unlink, and holds the dotfiles lock while it writes.
 func (c *commandDefinition) link(cmd *cobra.Command, dryRun, copyMode bool) error {
-	s, err := c.store()
+	svc, err := c.service()
 	if err != nil {
 		return err
 	}
-	_, _, items, applied, err := c.plan(s)
-	if err != nil {
-		return err
-	}
-	acts := idot.Apply(items, &applied, idot.Options{DryRun: dryRun, Copy: copyMode})
-	if !dryRun {
-		if err := s.SaveApplied(applied); err != nil {
-			return err
-		}
-	}
-	return report(cmd, acts)
+	res, err := svc.Link(ctx(cmd), idot.LinkOptions{Dir: c.dir, DryRun: dryRun, Copy: copyMode})
+	return report(cmd, res.Actions, err)
 }
 
-func detail(d string) string {
-	if d == "" {
-		return ""
-	}
-	return "  (" + d + ")"
-}
-
-// report prints one line per action and fails when any entry failed.
-func report(cmd *cobra.Command, acts []idot.Action) error {
-	out := cmd.OutOrStdout()
-	failed := 0
-	for _, a := range acts {
-		line := fmt.Sprintf("%-22s %s", a.Op, a.Item.Dest)
-		if a.Backup != "" && !strings.Contains(a.Op, "restored") {
-			line += "  (backup: " + a.Backup + ")"
-		}
-		if a.Note != "" {
-			line += "  (" + a.Note + ")"
-		}
-		if a.Err != nil {
-			failed++
-			line += "  ERROR: " + a.Err.Error()
-		}
-		fmt.Fprintln(out, line)
+// report prints one line per action and fails when any entry failed; runErr
+// (what stopped the whole run) wins over the count of failed entries.
+func report(cmd *cobra.Command, acts []idot.Action, runErr error) error {
+	failed := idot.WriteActions(cmd.OutOrStdout(), acts)
+	if runErr != nil {
+		return runErr
 	}
 	if failed > 0 {
 		cmd.SilenceErrors = true

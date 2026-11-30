@@ -1,0 +1,18 @@
+# ids: package-mapping spike truth (.claude/tools/spikes/package-mapping), each found in the manager's own index
+schema: 1
+name: bat
+description: cat clone with syntax highlighting and git integration
+homepage: https://github.com/sharkdp/bat
+repository: https://github.com/sharkdp/bat
+binaries: [bat]
+sources:
+  # Debian and Ubuntu name the binary batcat (spike).
+  apt: {id: bat, binaries: [batcat]}
+  # dnf ids were measured on Fedora only: minVersion fedora matches ID=fedora, not RHEL-family systems.
+  dnf: {id: bat, when: {minVersion: {fedora: "1"}}}
+  pacman: {id: bat}
+  brew: {id: bat}
+  winget: {id: sharkdp.bat}
+  scoop: {id: bat, bucket: main}
+  choco: {id: bat}
+  nix: {id: bat}

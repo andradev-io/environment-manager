@@ -18,6 +18,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 var (
@@ -208,7 +209,9 @@ func findPowerShell(t *testing.T) string {
 	return ""
 }
 
-func psQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", "''") + "'" }
+// psQuote quotes a path as one PowerShell argument or expression (see
+// shell.PowerShellArg: typographic quotes never reach a literal).
+func psQuote(s string) string { return shell.PowerShellArg(s) }
 
 func TestRoundTripPowerShellHook(t *testing.T) {
 	ps := findPowerShell(t)
