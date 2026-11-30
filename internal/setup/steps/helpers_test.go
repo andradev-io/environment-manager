@@ -105,7 +105,12 @@ func baseEnviron() []string {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
-	root := t.TempDir()
+	// Resolved, so paths envmgr resolves compare equal to the fixture's (a
+	// runner's temp folder may be an 8.3 name, or behind a link on macOS).
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{t: t, root: root, home: filepath.Join(root, "home"), em: filepath.Join(root, "envmgr-home"), keys: map[string]error{}}
 	for _, d := range []string{f.home, filepath.Join(root, "tmp")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {

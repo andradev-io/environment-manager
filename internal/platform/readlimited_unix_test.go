@@ -75,6 +75,9 @@ func (r *recordingProbe) Readlink(p string) (string, error) {
 // The WSL resolution on the real file system: links are read, never
 // followed into a drive mount or /proc (the link targets need not exist).
 func TestWSLResolverOnTheRealFileSystem(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("WSL is Linux; the link targets walk through /mnt")
+	}
 	dir, err := filepath.EvalSymlinks(t.TempDir())
 	if err != nil {
 		t.Fatal(err)

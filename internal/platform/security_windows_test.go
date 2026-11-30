@@ -95,6 +95,12 @@ func TestReadFileSecurityOfTempFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	setDACL(t, dir, file, grant{users, windows.FILE_GENERIC_READ | windows.FILE_GENERIC_EXECUTE, windows.NO_INHERITANCE})
+	// An elevated process creates files owned by Administrators (as on CI);
+	// this test needs one owned by the user.
+	if err := windows.SetNamedSecurityInfo(file, windows.SE_FILE_OBJECT,
+		windows.OWNER_SECURITY_INFORMATION, currentUserSID(t), nil, nil, nil); err != nil {
+		t.Fatal(err)
+	}
 	s, err := readFileSecurity(file)
 	if err != nil {
 		t.Fatal(err)

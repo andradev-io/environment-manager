@@ -122,7 +122,8 @@ func TestCheckNamedProfilesAllFine(t *testing.T) {
 	s := fakeGopass.Use(t, resolvetest.Version(), resolvetest.List("work/api/dev", "work/db"))
 	out, errOut, err := execute("secrets", "check", "dev", "plain")
 	assertClean(t, out, errOut, err)
-	if err != nil || strings.Contains(errOut, "prod") || strings.Contains(errOut, "old") ||
+	// Match line prefixes: a temp path may hold "old" (macOS: .../folders/).
+	if err != nil || strings.Contains(errOut, "envmgr: prod ") || strings.Contains(errOut, "envmgr: old:") ||
 		!strings.Contains(errOut, "2 references: 2 listed, 0 missing\n") {
 		t.Fatalf("err %v stderr %q", err, errOut)
 	}

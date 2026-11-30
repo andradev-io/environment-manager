@@ -240,9 +240,15 @@ func TestRealInstallerProcess(t *testing.T) {
 	}
 }
 
+// sameDir compares two folders that may already be removed, so only their
+// parents are resolved (macOS: /var is a link to /private/var).
 func sameDir(a, b string) bool {
-	ra, err1 := filepath.EvalSymlinks(a)
-	rb, err2 := filepath.EvalSymlinks(b)
+	resolve := func(p string) (string, error) {
+		dir, err := filepath.EvalSymlinks(filepath.Dir(p))
+		return filepath.Join(dir, filepath.Base(p)), err
+	}
+	ra, err1 := resolve(a)
+	rb, err2 := resolve(b)
 	if err1 != nil || err2 != nil {
 		return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
 	}
