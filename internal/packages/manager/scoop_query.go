@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"strconv"
 	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog"
@@ -66,25 +67,41 @@ const (
 // scoopApp reads one root: absent when <root>\apps\<id> does not exist;
 // present when <root>\apps\<id>\current is a folder holding a regular
 // manifest.json; anything else (a failed or half-removed install, an error
-// other than "does not exist") is unclear.
-func scoopApp(files platform.Probe, root, id string) scoopState {
+// other than "does not exist") is unclear, and the second result says which
+// check failed and how.
+func scoopApp(files platform.Probe, root, id string) (scoopState, string) {
 	app := root + `\apps\` + id
 	fi, err := files.Stat(app)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
-		return scoopAbsent
+		return scoopAbsent, ""
 	case err != nil || !fi.IsDir():
-		return scoopUnclear
+		return scoopUnclear, scoopProblem(app, "a folder", fi, err)
 	}
-	cur, err := files.Stat(app + `\current`)
+	current := app + `\current`
+	cur, err := files.Stat(current)
 	if err != nil || !cur.IsDir() {
-		return scoopUnclear
+		return scoopUnclear, scoopProblem(current, "a folder", cur, err)
 	}
-	man, err := files.Stat(app + `\current\manifest.json`)
+	manifest := current + `\manifest.json`
+	man, err := files.Stat(manifest)
 	if err != nil || !man.Mode().IsRegular() {
-		return scoopUnclear
+		return scoopUnclear, scoopProblem(manifest, "a regular file", man, err)
 	}
-	return scoopPresent
+	return scoopPresent, ""
+}
+
+// scoopProblem says why path did not pass: the system's error, or the type
+// the file system reports instead of the wanted one.
+func scoopProblem(path, want string, fi fs.FileInfo, err error) string {
+	if err != nil {
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
+		return strconv.Quote(path) + ": " + quote(err.Error())
+	}
+	return strconv.Quote(path) + " is not " + want + " (mode " + fi.Mode().String() + ")"
 }
 
 // Installed reads files only (no process): Installed when either root has
@@ -105,19 +122,23 @@ func (d scoop) Installed(ctx context.Context, q Query, info platform.ManagerInfo
 		return PresenceUnknown, e
 	}
 	absent := 0
+	var problems []string
 	for _, r := range roots {
-		switch scoopApp(q.Files, r, s.ID) {
+		state, problem := scoopApp(q.Files, r, s.ID)
+		switch state {
 		case scoopPresent:
 			return Installed, nil
 		case scoopAbsent:
 			absent++
+		default:
+			problems = append(problems, problem)
 		}
 	}
 	if absent == len(roots) {
 		return NotInstalled, nil
 	}
 	return PresenceUnknown, &QueryError{Manager: pkgid.Scoop,
-		Reason: "scoop has a folder for " + quote(s.ID) + " without a complete current install",
+		Reason: "scoop has a folder for " + quote(s.ID) + " without a complete current install: " + strings.Join(problems, "; "),
 		Hint:   "check it with scoop status, or reinstall it yourself"}
 }
 

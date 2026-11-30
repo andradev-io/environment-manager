@@ -287,6 +287,9 @@ mgr_record() {
       ;;
     scoop)
       ci_record "$p-scoop-apps-layout" find "$(cygpath -u "$USERPROFILE")/scoop/apps" -maxdepth 2
+      # How Windows describes each app's "current" link and its manifest.
+      ci_record "$p-scoop-current-links" powershell.exe -NoProfile -NonInteractive -Command \
+        'Get-ChildItem "$env:USERPROFILE\scoop\apps" -Directory | ForEach-Object { $c = Join-Path $_.FullName "current"; Get-Item -Force -LiteralPath $c -ErrorAction SilentlyContinue | Format-List FullName,Attributes,LinkType,Target | Out-String; "manifest.json: " + (Test-Path -LiteralPath (Join-Path $c "manifest.json")); Get-ChildItem -Force -LiteralPath $c -ErrorAction SilentlyContinue | Select-Object Name,Attributes | Format-Table -AutoSize | Out-String }'
       ;;
     winget)
       ci_record "$p-winget-version" winget --version
