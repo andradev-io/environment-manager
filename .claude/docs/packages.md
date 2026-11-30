@@ -1,6 +1,6 @@
 # Packages (plan, search, check, adopt, install)
 
-Installing packages with the machine's own package managers. Phase 4 (`.claude/plans/phase-4-package-plan.md`) built the formats, the catalog, detection, the planner and the report-only commands (`plan`, `search`, `check`, `adopt`, hidden `catalog validate|build`). Phase 5 (`.claude/plans/phase-5-package-install.md`) added `envmgr packages install`, the install engine, read-only manager queries, the process runner `internal/proc`, the setup wizard's Packages step (`setup.md`), `envmgr secrets install` and the Secrets tab's `i` key (`secrets.md`, `tui.md`). Merged into `main` (pull request 7, 2026-11-30), not released: the first release, `v1.0.0-beta.1`, predates all of it. How to install step by step and how to run the safety-sensitive tests: `.claude/instructions/packages.md`.
+Installing packages with the machine's own package managers. Phase 4 (`.claude/plans/phase-4-package-plan.md`) built the formats, the catalog, detection, the planner and the report-only commands (`plan`, `search`, `check`, `adopt`, hidden `catalog validate|build`). Phase 5 (`.claude/plans/phase-5-package-install.md`) added `envmgr packages install`, the install engine, read-only manager queries, the process runner `internal/proc`, the setup wizard's Packages step (`setup.md`), `envmgr secrets install` and the Secrets tab's `i` key (`secrets.md`, `tui.md`). Released in `v1.0.0-beta.2`; `v1.0.0-beta.1` predates all of it. How to install step by step and how to run the safety-sensitive tests: `.claude/instructions/packages.md`.
 
 **Read "Known limits (phase 5)" before relying on any of it.** In short:the Go tests use fakes only; real installs have run only on throwaway machines: GitHub-hosted runners and CI containers (the packages workflow passed on 2026-11-30, "What has run") and local podman containers (linux/amd64, images pinned in `scripts/ci/packages/images.sh`) on 2026-11-29, where the jobs `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed. The local runs proved the apt, dnf and pacman exact-name preflights, which are now proven in every build. The catalog sweep has never run, and no real install has been tried by a person on their own kind of machine.
 
@@ -284,7 +284,7 @@ Every script that can install anything calls `ci_guard` first (`lib.sh`): it ref
 - Windows: the temporary folder above an elevated working folder is the person's (they could rename it away before the program starts); state file owners are not checked.
 - A "child process could not be put under process control: Access is denied" failure (`proc` assigning a query to its job object) was seen once in a test on a heavily loaded Windows machine and was not reproduced in 30 repeats.
 - The phase 5 manual checklist (plan section 1.2: a real sudo prompt, UAC, winget agreements, scoop as a normal user, the TUI install, Ctrl-C during a real install, WSL, arm64, Intel macOS, flatpak polkit, Gpg4win after a new terminal) has not been run.
-- The first release `v1.0.0-beta.1` predates all of this.
+- The first release `v1.0.0-beta.1` predates all of this; `v1.0.0-beta.2` is the first with it.
 
 ### Tests (phase 5)
 

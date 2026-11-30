@@ -2,7 +2,31 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.2
+
+**Update if you use `1.0.0-beta.1`.** This release fixes bugs that could lose your data (`hook --install` / `--uninstall` and `dotfiles link`) and closes security holes in `dotfiles` and in how the config-server API key is printed. It also adds gopass secret references, the `envmgr setup` wizard and package installs.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet. Please [report what breaks](https://github.com/andradev-io/environment-manager/issues).
+
+Update with `envmgr update`, or install with the scripts:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts/install.sh | sh
+```
+
+```powershell
+irm https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts/install.ps1 | iex
+```
+
+After updating, restart any running `envmgr agent`.
+
+### Not verified in this release
+
+- Package installs ran only on throwaway machines (CI and containers). The check of every catalog entry has never run. Windows installs ran only in an administrator terminal, macOS only on arm64.
+- The setup wizard's Packages step has not run against a real package manager.
+- The manual checks (real pinentry and Windows console, gopass setup hand-off, tray clicks, UAC and sudo prompts, the wizard on a fresh machine) are outstanding.
+
+### Changes
 
 - **New `envmgr packages install`** (tried against real package managers only on throwaway machines: on 2026-11-30 the GitHub install workflow passed for apt (Debian, Ubuntu), dnf (Fedora only), pacman, nix, sudo, Homebrew (macOS arm64 and Linux), flatpak, choco, scoop, winget and the gopass installs; the catalog sweep has never run). It installs the groups or names of your `.envmgr.packages.yaml`, or catalog names, with this machine's own package managers: it first asks the managers read-only questions (is it installed, does that exact name exist), shows every command (those that run with `sudo` first), asks, then runs exactly those commands one at a time. sudo asks for your password itself, envmgr never reads it and runs `sudo -k` after the last elevated command; `sudo envmgr` is refused. Nothing is removed or upgraded, and what is already installed (by any manager, or found on `PATH`) is left alone; when envmgr cannot tell whether something is installed it runs nothing for it. `--plan` shows the plan and its id, `--print` the bare commands; `--yes` runs unattended, `--ask` leaves the managers' questions to you, `--via` picks a manager for names, `--refresh` runs `apt-get update` first, `--accept-agreements` (winget, choco) and `--accept-repo-keys` (dnf, pacman) are never implied, `--expect-plan <id>` runs only the plan you saw (it still needs a terminal without `--yes`), `--json` prints the plan or report. Someone else's package file (one with an `origin` line) and `--catalog` always need you: no `--yes`, no `--expect-plan`, no remembered groups. The file in your dotfiles repository installs under `--yes` only entries you confirmed once on this machine for the same file. `--group` selections are remembered for a bare `envmgr packages install` (not with `--file` or `--catalog`; `--no-save`). Exit codes: 0, 1 (something failed; the others still ran), 2 (refused before anything ran), 3 (something needs you), 130 (interrupted). **Known limits:** in an administrator terminal envmgr runs only choco unless you agree or pass `--allow-elevated`, and with choco Windows PowerShell may load modules from your Documents folder as administrator (envmgr warns); Windows installs ran only in an administrator terminal on a CI runner and macOS installs only on arm64.
 - **New `envmgr secrets install`**: installs gopass, git and, when no `gpg` is found, lists GnuPG for you to install (`--no-gpg` skips it). It uses only the built-in catalog and no package file. On Debian and Ubuntu it never uses apt (the distro package named `gopass` is a different tool): it offers nix or Homebrew when one is installed, else shows gopass's setup instructions. Everything goes to stderr. The setup wizard offers it when gopass is missing (attended runs only), and the TUI's Secrets tab installs gopass with `i`, showing every command first.
