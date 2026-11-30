@@ -69,9 +69,8 @@ func (c *commandDefinition) createCompletitionCommand() *cobra.Command {
 	return command
 }
 
-// unknownCommand refuses any argument to envmgr itself: it is a mistyped
-// command. Without it cobra (with TraverseChildren) runs the root command,
-// which does nothing and exits 0.
+// unknownCommand refuses arguments to a command that only groups others
+// (envmgr itself included): they are a mistyped command.
 func unknownCommand(cmd *cobra.Command, args []string) error {
 	if len(args) == 0 {
 		return nil
@@ -88,6 +87,22 @@ func unknownCommand(cmd *cobra.Command, args []string) error {
 	return fmt.Errorf("%s\nRun '%s --help' for usage.", msg, cmd.CommandPath())
 }
 
+// refuseUnknownSubcommands gives unknownCommand to every group that has no
+// argument check of its own. Without one a typo runs the group, which does
+// nothing (envmgr itself, because of TraverseChildren) or prints its help, and
+// exits 0.
+func refuseUnknownSubcommands(cmd *cobra.Command) {
+	if !cmd.HasSubCommands() {
+		return
+	}
+	if cmd.Args == nil {
+		cmd.Args = unknownCommand
+	}
+	for _, sub := range cmd.Commands() {
+		refuseUnknownSubcommands(sub)
+	}
+}
+
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 
 	command := &cobra.Command{
@@ -95,7 +110,6 @@ func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 		Short:            "envmgr manages environment variable profiles per shell session.",
 		Long:             `Activate named profiles of environment variables for the current shell session.`,
 		TraverseChildren: true,
-		Args:             unknownCommand,
 		Run:              c.runCommand,
 	}
 
@@ -103,6 +117,7 @@ func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	c.cmd = command
 	c.defineFlags()
 	c.defineSubCommands()
+	refuseUnknownSubcommands(command)
 	return command
 }
 

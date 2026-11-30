@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/spf13/cobra"
 )
 
 func execRoot(t *testing.T, args ...string) (stdout, stderr string, err error) {
@@ -84,6 +86,41 @@ func TestHiddenCompleteAndHelpStillWork(t *testing.T) {
 	for _, args := range [][]string{{"help"}, {"help", "version"}, {"--help"}} {
 		if out, errOut, err := execRoot(t, args...); err != nil || !strings.Contains(out+errOut, "version") {
 			t.Errorf("%q: %v, %q %q", args, err, out, errOut)
+		}
+	}
+}
+
+// groups lists every command below the root that has subcommands.
+func groups(c *cobra.Command) (paths [][]string) {
+	for _, sub := range c.Commands() {
+		if sub.HasSubCommands() {
+			paths = append(paths, strings.Fields(sub.CommandPath())[1:])
+			paths = append(paths, groups(sub)...)
+		}
+	}
+	return paths
+}
+
+// A typo under any command group must fail too, not print the help and exit 0.
+// Stdout is not checked here: groups with their own argument check let cobra
+// print the usage, which goes to stderr unless a test calls SetOut.
+func TestUnknownSubcommandFailsInEveryGroup(t *testing.T) {
+	all := groups(CreateCommand())
+	if len(all) < 7 {
+		t.Fatalf("only found the groups %q", all)
+	}
+	for _, g := range all {
+		name := strings.Join(g, " ")
+		_, _, err := execRoot(t, append(append([]string{}, g...), "zzz")...)
+		if err == nil {
+			t.Errorf("%s zzz: no error", name)
+			continue
+		}
+		if want := `unknown command "zzz" for "envmgr ` + name + `"`; !strings.Contains(err.Error(), want) {
+			t.Errorf("%s zzz: error %q, want %q in it", name, err, want)
+		}
+		if _, _, err := execRoot(t, g...); err != nil {
+			t.Errorf("bare %s: %v", name, err)
 		}
 	}
 }

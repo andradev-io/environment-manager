@@ -6,6 +6,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 - `envmgr completion bash|zsh|fish|powershell` prints the script again instead of crashing (it crashed in `1.0.0-beta.1` and `1.0.0-beta.2`).
 - A mistyped command (`envmgr usee dev`) now fails with exit code 1 and an `unknown command` message, with a suggestion when one is close. Before, `envmgr` printed nothing and exited 0.
+- The same typo under `envmgr agent`, `dotfiles`, `hosts` or `parent` (`envmgr dotfiles lnk`) now fails too. Before, it printed the group's help and exited 0, so a script took it for success. The group name alone still prints the help.
 
 ## 1.0.0-beta.2
 
