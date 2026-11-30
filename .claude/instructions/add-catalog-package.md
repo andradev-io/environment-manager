@@ -45,7 +45,7 @@ Then run `go test -buildvcs=false ./internal/packages/...`. `TestBuiltinPlansOnE
 
 ## 5. Revision
 
-`builtinMeta` in `internal/packages/catalog/builtin.go` holds the catalog id, the revision and a fixed generated time. The revision only grows. Raise it when data changes after the current revision was released (revision 1 is not released yet), then regenerate and update the revision checked in `TestBuiltin`. (The comment in `builtin.go` asks to raise it with any data change; raising it more often than needed does no harm, since it only has to grow.)
+`builtinMeta` in `internal/packages/catalog/builtin.go` holds the catalog id, the revision and a fixed generated time. The revision only grows. Raise it when data changes after the current revision was released (revision 1 was released in `v1.0.0-beta.2`), then regenerate and update the revision checked in `TestBuiltin`. (The comment in `builtin.go` asks to raise it with any data change; raising it more often than needed does no harm, since it only has to grow.)
 
 ## 6. Docs
 

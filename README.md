@@ -2,7 +2,7 @@
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-> **Beta.** The current release is `1.0.0-beta.1`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+> **Beta.** The current release is `1.0.0-beta.2`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
 
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
@@ -107,7 +107,7 @@ eval "$(envmgr use dev)"      # exports the server's values (local `envmgr set` 
 
 The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
 
-A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17.0 or newer, installed and set up by you; on `main`, not yet in a release, `envmgr secrets install` can install it, see Packages below). envmgr stores only the reference and reads the secret when you activate:
+A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17.0 or newer, installed and set up by you; `envmgr secrets install` can install it, see Packages below). envmgr stores only the reference and reads the secret when you activate:
 
 ```bash
 envmgr secrets ref dev API_KEY work/api/dev          # --field name reads one field
@@ -183,9 +183,9 @@ envmgr dotfiles unlink                                   # removes only what env
 
 A file already at a destination is moved to `<dest>.envmgr-bak-<timestamp>`, never deleted. On Windows symlinks need Developer Mode or an elevated shell; without them use `link --copy`. See [`.claude/docs/dotfiles.md`](.claude/docs/dotfiles.md).
 
-### Packages (not released, tested only in CI and containers)
+### Packages (tested only in CI and containers)
 
-On `main`, not in a release yet. List the packages you want in `.envmgr.packages.yaml` (in your dotfiles repository or the envmgr home); envmgr installs them with this machine's own package managers.
+Since `1.0.0-beta.2`. List the packages you want in `.envmgr.packages.yaml` (in your dotfiles repository or the envmgr home); envmgr installs them with this machine's own package managers.
 
 ```bash
 envmgr packages plan --group base         # how this machine would install a group (reads files only)
