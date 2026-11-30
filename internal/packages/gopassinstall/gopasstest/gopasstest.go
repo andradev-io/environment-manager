@@ -343,7 +343,7 @@ func (r *Runner) Attach(s proc.Spec) (int, error) {
 		switch m {
 		case pkgid.Scoop:
 			app := r.ScoopRoot + `\apps\` + id
-			r.files[app], r.files[app+`\current`], r.files[app+`\current\manifest.json`] = true, true, false
+			r.files[app], r.files[app+`\current`], r.files[app+`\current\scoop-manifest.json`] = true, true, false
 		case pkgid.Choco:
 			r.files[`C:\ProgramData\chocolatey\lib\`+id] = true
 		}

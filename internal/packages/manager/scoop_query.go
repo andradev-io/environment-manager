@@ -66,7 +66,7 @@ const (
 
 // scoopApp reads one root: absent when <root>\apps\<id> does not exist;
 // present when <root>\apps\<id>\current is a folder holding a regular
-// manifest.json; anything else (a failed or half-removed install, an error
+// install record (scoopRecord); anything else (a failed or half-removed install, an error
 // other than "does not exist") is unclear, and the second result says which
 // check failed and how.
 func scoopApp(files platform.Probe, root, id string) (scoopState, string) {
@@ -83,12 +83,29 @@ func scoopApp(files platform.Probe, root, id string) (scoopState, string) {
 	if err != nil || !cur.IsDir() {
 		return scoopUnclear, scoopProblem(current, "a folder", cur, err)
 	}
-	manifest := current + `\manifest.json`
-	man, err := files.Stat(manifest)
+	record, man, err := scoopRecord(files, current)
 	if err != nil || !man.Mode().IsRegular() {
-		return scoopUnclear, scoopProblem(manifest, "a regular file", man, err)
+		return scoopUnclear, scoopProblem(record, "a regular file", man, err)
 	}
 	return scoopPresent, ""
+}
+
+// scoopRecord looks for the manifest scoop saves in an installed version:
+// scoop-manifest.json, or manifest.json where an older scoop installed it. As
+// in scoop's own lib/versions.ps1, the older name counts only when the newer
+// one does not exist.
+func scoopRecord(files platform.Probe, current string) (string, fs.FileInfo, error) {
+	record := current + `\scoop-manifest.json`
+	fi, err := files.Stat(record)
+	if !errors.Is(err, fs.ErrNotExist) {
+		return record, fi, err
+	}
+	older := current + `\manifest.json`
+	oldInfo, oldErr := files.Stat(older)
+	if errors.Is(oldErr, fs.ErrNotExist) {
+		return record, nil, err
+	}
+	return older, oldInfo, oldErr
 }
 
 // scoopProblem says why path did not pass: the system's error, or the type

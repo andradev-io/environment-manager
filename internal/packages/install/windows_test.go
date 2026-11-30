@@ -187,7 +187,7 @@ func TestScoopPresenceFromFiles(t *testing.T) {
 	for _, p := range []string{`C:\Users\ana\scoop\apps\git`, `C:\Users\ana\scoop\apps\git\current`} {
 		w.m.files[p] = true
 	}
-	w.m.files[`C:\Users\ana\scoop\apps\git\current\manifest.json`] = false
+	w.m.files[`C:\Users\ana\scoop\apps\git\current\scoop-manifest.json`] = false
 	p := w.prepare(w.file("version: 1\ngroups:\n  g:\n    - git: {via: scoop}\n", "g"), Options{})
 	if it := itemOf(t, p.Items(), "git"); it.Outcome != Already {
 		t.Errorf("%+v", it)

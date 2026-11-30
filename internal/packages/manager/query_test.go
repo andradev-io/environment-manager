@@ -323,8 +323,9 @@ func TestScoopInstalledReadsFiles(t *testing.T) {
 	user := `C:\Users\ana\scoop\apps\ripgrep`
 	global := `C:\ProgramData\scoop\apps\ripgrep`
 	complete := func(app string) map[string]bool {
-		return map[string]bool{app: true, app + `\current`: true, app + `\current\manifest.json`: false}
+		return map[string]bool{app: true, app + `\current`: true, app + `\current\scoop-manifest.json`: false}
 	}
+	older := map[string]bool{user: true, user + `\current`: true, user + `\current\manifest.json`: false}
 	merge := func(ms ...map[string]bool) map[string]bool {
 		out := map[string]bool{}
 		for _, m := range ms {
@@ -348,7 +349,12 @@ func TestScoopInstalledReadsFiles(t *testing.T) {
 		{"no current", map[string]bool{user: true}, nil, nil, PresenceUnknown},
 		{"current is a file", map[string]bool{user: true, user + `\current`: false}, nil, nil, PresenceUnknown},
 		{"no manifest", map[string]bool{user: true, user + `\current`: true}, nil, nil, PresenceUnknown},
-		{"manifest is a folder", map[string]bool{user: true, user + `\current`: true, user + `\current\manifest.json`: true}, nil, nil, PresenceUnknown},
+		{"manifest is a folder", map[string]bool{user: true, user + `\current`: true, user + `\current\scoop-manifest.json`: true}, nil, nil, PresenceUnknown},
+		{"older scoop's manifest name", older, nil, nil, Installed},
+		{"older manifest is a folder", map[string]bool{user: true, user + `\current`: true, user + `\current\manifest.json`: true}, nil, nil, PresenceUnknown},
+		{"new manifest is a folder, old one is a file", merge(older, map[string]bool{user + `\current\scoop-manifest.json`: true}), nil, nil, PresenceUnknown},
+		{"new manifest unreadable, old one is a file", older, map[string]error{user + `\current\scoop-manifest.json`: fs.ErrPermission}, nil, PresenceUnknown},
+		{"install record without a manifest", map[string]bool{user: true, user + `\current`: true, user + `\current\scoop-install.json`: false}, nil, nil, PresenceUnknown},
 		{"app is a file", map[string]bool{user: false}, nil, nil, PresenceUnknown},
 		{"permission error", nil, map[string]error{global: fs.ErrPermission}, nil, PresenceUnknown},
 		{"broken user, complete global", merge(map[string]bool{user: true}, complete(global)), nil, nil, Installed},

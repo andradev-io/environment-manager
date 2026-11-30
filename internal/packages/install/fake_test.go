@@ -307,7 +307,7 @@ func (f *fakeMachine) install(path string, args []string, root bool) int {
 		f.installed[key(m, id)] = true
 		if m == pkgid.Scoop {
 			app := `C:\Users\ana\scoop\apps\` + id
-			f.files[app], f.files[app+`\current`], f.files[app+`\current\manifest.json`] = true, true, false
+			f.files[app], f.files[app+`\current`], f.files[app+`\current\scoop-manifest.json`] = true, true, false
 		}
 	}
 	return code

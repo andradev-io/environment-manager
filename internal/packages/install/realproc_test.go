@@ -186,7 +186,7 @@ func realWorld(t *testing.T) (*world, *guardedRunner, packages.Request, string) 
 	if runtime.GOOS == "windows" {
 		app := `C:\Users\Ana O'Neil Maria\scoop\apps\git`
 		g.afterInstall = func() {
-			w.m.files[app], w.m.files[app+`\current`], w.m.files[app+`\current\manifest.json`] = true, true, false
+			w.m.files[app], w.m.files[app+`\current`], w.m.files[app+`\current\scoop-manifest.json`] = true, true, false
 		}
 	}
 	return w, g, req, managerPath
