@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+- `envmgr completion bash|zsh|fish|powershell` prints the script again instead of crashing (it crashed in `1.0.0-beta.1` and `1.0.0-beta.2`).
+- A mistyped command (`envmgr usee dev`) now fails with exit code 1 and an `unknown command` message, with a suggestion when one is close. Before, `envmgr` printed nothing and exited 0.
+
 ## 1.0.0-beta.2
 
 **Update if you use `1.0.0-beta.1`.** This release fixes bugs that could lose your data (`hook --install` / `--uninstall` and `dotfiles link`) and closes security holes in `dotfiles` and in how the config-server API key is printed. It also adds gopass secret references, the `envmgr setup` wizard and package installs.

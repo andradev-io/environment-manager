@@ -3,6 +3,7 @@ package envmgr
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/andradev-io/environment-manager/commands/envmgr/agent"
 	"github.com/andradev-io/environment-manager/commands/envmgr/config"
@@ -50,22 +51,43 @@ func (c *commandDefinition) createCompletitionCommand() *cobra.Command {
 		Long:                  "To load completions",
 		DisableFlagsInUseLine: true,
 		ValidArgs:             []string{"bash", "zsh", "fish", "powershell"},
-		Args:                  cobra.MatchAll(c.cmd.Args),
-		Run: func(cmd *cobra.Command, args []string) {
+		Args:                  cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			out := cmd.OutOrStdout()
 			switch args[0] {
 			case "bash":
-				cmd.Root().GenBashCompletion(os.Stdout)
+				return cmd.Root().GenBashCompletion(out)
 			case "zsh":
-				cmd.Root().GenZshCompletion(os.Stdout)
+				return cmd.Root().GenZshCompletion(out)
 			case "fish":
-				cmd.Root().GenFishCompletion(os.Stdout, true)
-			case "powershell":
-				cmd.Root().GenPowerShellCompletionWithDesc(os.Stdout)
+				return cmd.Root().GenFishCompletion(out, true)
+			default: // powershell: Args allows nothing else
+				return cmd.Root().GenPowerShellCompletionWithDesc(out)
 			}
 		},
 	}
 	return command
 }
+
+// unknownCommand refuses any argument to envmgr itself: it is a mistyped
+// command. Without it cobra (with TraverseChildren) runs the root command,
+// which does nothing and exits 0.
+func unknownCommand(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	// The list of every command would bury the message, and main prints the
+	// error, so cobra must not print it too.
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+	cmd.SuggestionsMinimumDistance = 2
+	if found := cmd.SuggestionsFor(args[0]); args[0] != "" && len(found) > 0 {
+		msg += "\n\nDid you mean this?\n\t" + strings.Join(found, "\n\t") + "\n"
+	}
+	return fmt.Errorf("%s\nRun '%s --help' for usage.", msg, cmd.CommandPath())
+}
+
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 
 	command := &cobra.Command{
@@ -73,6 +95,7 @@ func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 		Short:            "envmgr manages environment variable profiles per shell session.",
 		Long:             `Activate named profiles of environment variables for the current shell session.`,
 		TraverseChildren: true,
+		Args:             unknownCommand,
 		Run:              c.runCommand,
 	}
 
