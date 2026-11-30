@@ -55,8 +55,73 @@ func (d nix) Installed(ctx context.Context, q Query, info platform.ManagerInfo, 
 
 // nixElement is the part of a profile element envmgr reads.
 type nixElement struct {
-	Active   *bool  `json:"active"`
-	AttrPath string `json:"attrPath"`
+	Active     *bool    `json:"active"`
+	AttrPath   string   `json:"attrPath"`
+	StorePaths []string `json:"storePaths"`
+
+	// name is the element's key in a version 3 profile; "" in version 2.
+	name string
+}
+
+// nixMayBe reports whether an element without an attribute path could be
+// attribute id: true unless the element has store paths envmgr can read and
+// neither their package names nor the element's name look like id.
+func nixMayBe(e nixElement, id string) bool {
+	if len(e.StorePaths) == 0 {
+		return true
+	}
+	names := make([]string, 0, len(e.StorePaths)+1)
+	if e.name != "" {
+		names = append(names, e.name)
+	}
+	for _, p := range e.StorePaths {
+		n := nixStoreName(p)
+		if n == "" {
+			return true
+		}
+		names = append(names, n)
+	}
+	leaf := strings.ToLower(id[strings.LastIndexByte(id, '.')+1:])
+	for _, n := range names {
+		if nixNamesAlike(strings.ToLower(n), leaf) {
+			return true
+		}
+	}
+	return false
+}
+
+// nixStoreName is the package name in /nix/store/<hash>-<name>[-<version>...]:
+// what follows the hash, up to the first "-" before a digit. "" when path is
+// not of that shape.
+func nixStoreName(path string) string {
+	rest, ok := strings.CutPrefix(path, "/nix/store/")
+	if !ok || strings.ContainsRune(rest, '/') {
+		return ""
+	}
+	_, name, ok := strings.Cut(rest, "-")
+	if !ok {
+		return ""
+	}
+	for i := 0; i+1 < len(name); i++ {
+		if name[i] == '-' && name[i+1] >= '0' && name[i+1] <= '9' {
+			return name[:i]
+		}
+	}
+	return name
+}
+
+// nixNamesAlike: the same name, or one is the other followed by a variant
+// ("git" and "git-minimal", "nodejs" and "nodejs_20", "openssl" and
+// "openssl3"). Wide on purpose: alike means unknown.
+func nixNamesAlike(a, b string) bool {
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	rest, ok := strings.CutPrefix(b, a)
+	if !ok || a == "" {
+		return false
+	}
+	return rest == "" || rest[0] == '-' || rest[0] == '_' || (rest[0] >= '0' && rest[0] <= '9')
 }
 
 // ParseNixProfile reads the output of "nix profile list --json" and reports
@@ -67,9 +132,11 @@ type nixElement struct {
 //
 //   - a matching active element: Installed;
 //   - a matching element that is not active: unknown;
-//   - an element without an attrPath (installed from a store path, or a
-//     layout envmgr does not know), or one envmgr cannot read: unknown,
-//     since it may be the package;
+//   - an element without a readable attrPath (installed from a store path,
+//     or a layout envmgr does not know) that may be the package (nixMayBe:
+//     its name or a store path's name looks like id, or it has no store path
+//     envmgr can read): unknown. The official nixos/nix image installs its
+//     whole base profile from store paths, so the others do not count;
 //   - otherwise, no matching element: NotInstalled;
 //   - any other version, layout or trailing data: unknown.
 func ParseNixProfile(out []byte, id string) (Presence, error) {
@@ -98,7 +165,8 @@ func ParseNixProfile(out []byte, id string) (Presence, error) {
 		if err := json.Unmarshal(doc.Elements, &byName); err != nil {
 			return PresenceUnknown, unknownf(pkgid.Nix, "nix profile list (version 3) has elements envmgr cannot read")
 		}
-		for _, e := range byName {
+		for name, e := range byName {
+			e.name = name
 			elems = append(elems, e)
 		}
 	default:
@@ -107,7 +175,7 @@ func ParseNixProfile(out []byte, id string) (Presence, error) {
 	inactive, unnamed := false, false
 	for _, e := range elems {
 		if !nixAttrReadable(e.AttrPath) {
-			unnamed = true
+			unnamed = unnamed || nixMayBe(e, id)
 			continue
 		}
 		if !nixAttrMatches(e.AttrPath, id) {

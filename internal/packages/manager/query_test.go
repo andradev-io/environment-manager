@@ -149,6 +149,13 @@ func presenceRows() []presenceRow {
 		{"v2 element without attrPath", pkgid.Nix, answer(0, `{"elements":[{"active":true,"storePaths":["/nix/store/x-ripgrep-14.1.0"]}],"version":2}`), PresenceUnknown, false},
 		{"v2 null attrPath", pkgid.Nix, answer(0, `{"elements":[{"active":true,"attrPath":null}],"version":2}`), PresenceUnknown, false},
 		{"v3 element without attrPath", pkgid.Nix, answer(0, `{"elements":{"ripgrep":{"active":true,"storePaths":["/nix/store/x"]}},"version":3}`), PresenceUnknown, false},
+		{"other store-path elements", pkgid.Nix, answer(0, `{"elements":{"bash-interactive":{"active":true,"storePaths":["/nix/store/abc-bash-interactive-5.3p20"]},"curl":{"active":true,"storePaths":["/nix/store/abc-curl-8.23.0-bin"]},"fd-find":{"active":true,"storePaths":["/nix/store/abc-fdupes-2.4.0"]}},"version":3}`), NotInstalled, false},
+		{"other store path in v2", pkgid.Nix, answer(0, `{"elements":[{"active":true,"storePaths":["/nix/store/abc-nss-cacert-3.131.1"]}],"version":2}`), NotInstalled, false},
+		{"store-path variant", pkgid.Nix, answer(0, `{"elements":{"x":{"active":true,"storePaths":["/nix/store/abc-ripgrep-all-0.10.9"]}},"version":3}`), PresenceUnknown, false},
+		{"element name alike", pkgid.Nix, answer(0, `{"elements":{"ripgrep-1":{"active":true,"storePaths":["/nix/store/abc-source"]}},"version":3}`), PresenceUnknown, false},
+		{"one store path alike", pkgid.Nix, answer(0, `{"elements":{"x":{"active":true,"storePaths":["/nix/store/abc-man-db-2.13.1","/nix/store/abc-ripgrep-14.1.0"]}},"version":3}`), PresenceUnknown, false},
+		{"unreadable store path", pkgid.Nix, answer(0, `{"elements":{"x":{"active":true,"storePaths":["/opt/thing"]}},"version":3}`), PresenceUnknown, false},
+		{"empty store paths", pkgid.Nix, answer(0, `{"elements":{"x":{"active":true,"storePaths":[]}},"version":3}`), PresenceUnknown, false},
 		{"v2 unnamed and listed", pkgid.Nix, answer(0, `{"elements":[{"active":true},{"active":true,"attrPath":"legacyPackages.x86_64-linux.ripgrep"}],"version":2}`), Installed, false},
 		{"error on stderr", pkgid.Nix, answerErr(0, `{"elements":{},"version":3}`, "error: could not read profile\n"), PresenceUnknown, false},
 		{"warning on stderr", pkgid.Nix, answerErr(0, `{"elements":{},"version":3}`, "warning: unknown setting 'foo'\n"), NotInstalled, false},
@@ -581,8 +588,8 @@ func TestNotFoundHints(t *testing.T) {
 	}
 }
 
-// TestPreflightFlags: apt, dnf and pacman need a preflight and, in a normal
-// build, it is not proven; the others need none.
+// TestPreflightFlags: apt, dnf and pacman need a preflight (proven in every
+// build: TestPreflightsProvenInNormalBuilds); the others need none.
 func TestPreflightFlags(t *testing.T) {
 	need := map[pkgid.Manager]bool{pkgid.Apt: true, pkgid.Dnf: true, pkgid.Pacman: true}
 	for _, m := range pkgid.All() {
