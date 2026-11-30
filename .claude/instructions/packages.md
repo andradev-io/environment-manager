@@ -2,7 +2,7 @@
 
 What exists and why: `.claude/docs/packages.md` (section "Install"). Plan: `.claude/plans/phase-5-package-install.md`.
 
-**Before you start.** Real installs have run only in local podman containers: on 2026-11-29 the jobs `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed there (linux/amd64, images pinned in `images.sh`), which proved the apt, dnf and pacman preflights: a release build now installs with them. The GitHub workflow has never run, and Windows and macOS installs are untested. Try real installs only on a throwaway machine or container.
+**Before you start.** Real installs have run only on throwaway machines: the GitHub workflow passed on 2026-11-30 (every job except the catalog sweep, which has never run), and on 2026-11-29 the jobs `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed in local podman containers (linux/amd64, images pinned in `images.sh`), which proved the apt, dnf and pacman preflights: a release build now installs with them. What was not covered: `.claude/docs/packages.md`, "What has run". Try real installs only on a throwaway machine or container.
 
 ## Install packages (as a user)
 
@@ -82,7 +82,7 @@ The scripts in `scripts/ci/packages/` install real packages. Every one that can 
 bash scripts/ci/packages/guard-test.sh      # with ENVMGR_TEST_PACKAGES unset
 ```
 
-GitHub: `.github/workflows/packages.yml` (dispatch it by hand; tick `sweep` for the catalog sweep). Results per assertion (PASS, FAIL, GAP, NOTE) and the raw query outputs are uploaded as an artifact per job. The workflow has never run; only the local container jobs below have.
+GitHub: `.github/workflows/packages.yml` (dispatch it by hand; tick `sweep` for the catalog sweep). Results per assertion (PASS, FAIL, GAP, NOTE) and the raw query outputs are uploaded as an artifact per job. It also runs on pull requests and pushes that touch the packages code, and weekly. A job can pass with a GAP line (an assertion that could not be checked), and `winget` is allowed to fail, so read its `assertions.txt`, not only the check mark.
 
 ### Local containers (podman in WSL)
 
@@ -120,7 +120,7 @@ The Linux jobs can run in local podman containers. Images are pinned by digest (
 
 5. Read `<results>/<job>/assertions.txt` (without `--results`, `<results>` is `./envmgr-ci-results-<time>`). A GAP means the assertion could not be checked; record it. A summary line `PASS` needs exit 0 and a non-empty `assertions.txt` copied out of the container. The apt, dnf and pacman preflights were proven this way (I6, I7 PASS with the probe build) on 2026-11-29; a new root manager's preflight may be set proven only in the change whose job shows the same.
 
-   Last local run, 2026-11-29: `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed (`gopass-debian` before the preflights were set proven; its checks were changed for that, and the changed job has not run).
+   Last local run, 2026-11-29: `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed (`gopass-debian` before the preflights were set proven; the changed job passed in the GitHub workflow on 2026-11-30).
 
 ### Manual checks still outstanding
 

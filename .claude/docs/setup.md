@@ -4,7 +4,7 @@
 
 Every run detects the real state again. Nothing is remembered between runs (no progress file, skips are not kept; the Packages step's remembered groups and approvals belong to `packages install`, `packages.md`), and a step that is already done is left alone, so a second run changes nothing. Steps call the same functions as the commands (`dotfiles.Service`, `hook.Inspect`/`ApplyChange`, `secretcheck.Check`, `secrets.SetupCommand`, `configsrc.FindKeyContext`, the `internal/profileops` writes, the install engine `internal/packages/install` and `internal/packages/gopassinstall`); no step runs a cobra command or a child `envmgr`.
 
-**The wizard's Packages step and its gopass install offer have never run against a real package manager**: their tests use fakes. The install engine they share with `envmgr packages install` and `envmgr secrets install` ran only through those commands, in local containers (`packages.md`, "Known limits").
+**The wizard's Packages step and its gopass install offer have never run against a real package manager**: their tests use fakes. The install engine they share with `envmgr packages install` and `envmgr secrets install` ran only through those commands, in CI and local containers (`packages.md`, "What has run").
 
 ## Steps
 

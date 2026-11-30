@@ -2,7 +2,7 @@
 
 Installing packages with the machine's own package managers. Phase 4 (`.claude/plans/phase-4-package-plan.md`) built the formats, the catalog, detection, the planner and the report-only commands (`plan`, `search`, `check`, `adopt`, hidden `catalog validate|build`). Phase 5 (`.claude/plans/phase-5-package-install.md`) added `envmgr packages install`, the install engine, read-only manager queries, the process runner `internal/proc`, the setup wizard's Packages step (`setup.md`), `envmgr secrets install` and the Secrets tab's `i` key (`secrets.md`, `tui.md`). Built on the branch `feature/phases-2-5`, not released: the first release, `v1.0.0-beta.1`, predates all of it. How to install step by step and how to run the safety-sensitive tests: `.claude/instructions/packages.md`.
 
-**Read "Known limits (phase 5)" before relying on any of it.** In short: the Go tests use fakes only; real installs have run only in local podman containers (linux/amd64, images pinned in `scripts/ci/packages/images.sh`) on 2026-11-29, where the jobs `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed. Those runs proved the apt, dnf and pacman exact-name preflights, which are now proven in every build. The GitHub packages workflow has never run, and Windows and macOS installs are untested.
+**Read "Known limits (phase 5)" before relying on any of it.** In short:the Go tests use fakes only; real installs have run only on throwaway machines: GitHub-hosted runners and CI containers (the packages workflow passed on 2026-11-30, "What has run") and local podman containers (linux/amd64, images pinned in `scripts/ci/packages/images.sh`) on 2026-11-29, where the jobs `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed. The local runs proved the apt, dnf and pacman exact-name preflights, which are now proven in every build. The catalog sweep has never run, and no real install has been tried by a person on their own kind of machine.
 
 YAML is read with `go.yaml.in/yaml/v3` v3.0.6 (the owner approved the dependency), and only through `internal/packages/catalog/strictyaml`: no other package imports the library (import tests enforce it for `strictyaml` and `catalog`).
 
@@ -228,7 +228,7 @@ Two build tags, never used by a release (tests fail if a release workflow, the `
 
 `scripts/ci/packages/build-binaries.sh <out> [goos goarch]` builds `envmgr` (normal), `envmgr-probe` (`envmgr_preflightprobe`) and `envmgr-catalogci` (both tags), CGO off, default linux/amd64.
 
-### CI and container checks (some run locally, the workflow never)
+### CI and container checks
 
 `.github/workflows/packages.yml` (separate from `ci.yml`; on `workflow_dispatch`, a weekly schedule, and pushes or pull requests that touch the packages, proc, platform or secrets code, the scripts or the workflow) runs the scripts in `scripts/ci/packages/`:
 
@@ -242,7 +242,24 @@ Two build tags, never used by a release (tests fail if a release workflow, the `
 
 Assertions (plan section 1.1): I1 `install --yes` exits 0 and each binary runs with `--version`; I2 a second run starts no install; I3 one good and one bad id: exit 1; I4 something installed beforehand is `present` at its version; I5 `--plan` and `--print` change nothing; I6 apt: an id with `.` that would match many packages installs nothing; I7 dnf, pacman: a group and a provides-only name install nothing. I6 and I7 use the probe build. Results per assertion (PASS, FAIL, GAP, NOTE) and the raw query outputs (`verify/`) are uploaded per job; they are meant to settle the [verify] items of the manager package.
 
-**What has run.** On 2026-11-29, in local podman containers (linux/amd64, images pinned in `images.sh`; `.claude/instructions/packages.md`), the jobs `apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed (`gopass-debian` before the preflights were set proven; its checks were changed for that and the changed job has not run). The dnf result covers Fedora only. Never run: the GitHub workflow itself, `gopass-ubuntu`, the real-gopass jobs (`gopass-dnf`, `gopass-pacman`, `gopass-nix`, `gopass-brew`, `gopass-choco`, `gopass-scoop`), the catalog sweep jobs, and `brew`, `brew-linux`, `flatpak`, `choco`, `scoop` and `winget`.
+**What has run.** On 2026-11-30 the GitHub workflow passed on pull request 7 (commit `02cdc37`, run 46401071628): the three `guard` jobs and all 21 install jobs (`apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`, `sudo-allowed`, `sudo-password`, `gopass-debian`, `gopass-ubuntu`, `gopass-dnf`, `gopass-pacman`, `gopass-nix`, `gopass-brew`, `gopass-choco`, `gopass-scoop`, `brew`, `brew-linux`, `flatpak`, `choco`, `scoop`, `winget`), with no FAIL or GAP line in any job's `assertions.txt`. The `sweep` job did not run (weekly or by hand), so no catalog sweep has run.
+
+| Manager | Version in that run | Where |
+|---|---|---|
+| apt | 3.0.4 (Debian), 3.2.1 (Ubuntu) | linux/amd64 containers |
+| dnf | dnf5 5.4.6.0 (Fedora only) | linux/amd64 container |
+| pacman | 7.1.0 | linux/amd64 container |
+| nix | 2.36.0 | linux/amd64 container |
+| Homebrew | 7.0.15 | macOS arm64 and Linux x86_64 runners |
+| flatpak | 1.16.6 | Ubuntu x86_64 runner |
+| choco, winget | 2.7.5, v1.11.510 | Windows 10.0.26100 x86_64 runner |
+| scoop | the commit pinned by the CI script | same Windows runner |
+
+gopass 1.17.4 or 1.17.5 was installed and passed the sandboxed real-gopass test with dnf, pacman, nix (linux/amd64), Homebrew (macOS arm64), choco and scoop (Windows). `gopass-debian` and `gopass-ubuntu` check only that gopass is not installed with apt.
+
+What that run did not cover: on the `brew`, `choco`, `scoop` and `winget` runners jq was already present (that fixture source was not exercised) and so was unzip (I3's install next to a failure was not exercised); `flatpak` installs one test app (I1-I2 only); the Windows runner is elevated, so installs from a normal terminal never ran.
+
+The first two runs of the workflow found a real defect: current scoop records an installed app in `scoop-manifest.json`, and envmgr looked only for `manifest.json`, so a successful scoop install was reported as failed (fixed in `02cdc37`). Before the workflow, on 2026-11-29, the jobs `apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed in local podman containers (linux/amd64, images pinned in `images.sh`; `.claude/instructions/packages.md`).
 
 Every script that can install anything calls `ci_guard` first (`lib.sh`): it refuses (exit 2, nothing written) unless `ENVMGR_TEST_PACKAGES=1` **and** the machine is a GitHub-hosted runner or a container started by `container.sh`. CI scripts may install sudo, scoop (pinned commit) or flatpak and Flathub; envmgr itself never installs a manager, bucket or repository. Local podman runs: `.claude/instructions/packages.md`.
 
@@ -256,12 +273,12 @@ Every script that can install anything calls `ci_guard` first (`lib.sh`): it ref
 
 ### Known limits (phase 5)
 
-- **Real installs ran only in local containers.** Every Go test uses fakes (fake runners, fake manager programs, faked probes). On 2026-11-29 the container jobs `apt-debian`, `apt-ubuntu`, `dnf`, `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed in local podman containers (linux/amd64, images pinned in `images.sh`); the dnf result covers Fedora only. The GitHub workflow (`.github/workflows/packages.yml`) has never run, nor have the real-gopass jobs, the catalog sweep jobs, `gopass-ubuntu`, or the `brew`, `brew-linux`, `flatpak`, `choco`, `scoop` and `winget` jobs ("What has run", above).
+- **Real installs ran only on throwaway machines.** Every Go test uses fakes (fake runners, fake manager programs, faked probes). Real installs ran in the GitHub workflow (2026-11-30) and in local podman containers (2026-11-29); the dnf result covers Fedora only. The catalog sweep jobs have never run ("What has run", above).
 - **apt, dnf and pacman install now.** Their preflights are proven, so a release build installs with them. On Debian and Ubuntu `secrets install` (and the wizard's and the Secrets tab's gopass install) can therefore install git with apt; gopass itself is still never installed with apt. On a machine whose apt package lists are missing, the exact-name check does not find git: git fails (exit 1), nothing is installed. The hint in that message says "run again with --refresh", a flag only `envmgr packages install` has (`secrets install` and `envmgr setup` do not).
-- The "not found" texts (`dpkg-query`, `rpm`, `pacman -Si`) and the listing formats (brew, nix JSON layouts, flatpak's column title, winget's table, choco's output) that the queries rely on are unconfirmed outside the container jobs that passed (their images only); for brew, flatpak, winget and choco they are unconfirmed against real tools. A mismatch makes the answer unknown (nothing runs), not wrong.
+- The "not found" texts (`dpkg-query`, `rpm`, `pacman -Si`) and the listing formats (brew, nix JSON layouts, flatpak's column title, winget's table, choco's output) that the queries rely on were exercised only with the images, runners and versions under "What has run". A mismatch with another version makes the answer unknown (nothing runs), not wrong.
 - choco: in an elevated terminal Windows PowerShell 5.1 can load a module from the person's `Documents\WindowsPowerShell\Modules` as administrator (above). envmgr only warns, in every choco plan.
 - gopass is never installed with apt on Debian-family systems; gnupg is not installed by envmgr (no confirmed catalog id; shown as manual).
-- Windows and macOS installs are untested: the local containers do not cover them and the workflow's runner jobs for them never ran.
+- Windows and macOS installs ran only on GitHub-hosted runners (Windows x86_64 with an elevated terminal, macOS arm64). Windows from a normal terminal, Windows arm64 and Intel macOS are untested.
 - Links: reparse points `os.Readlink` cannot read, custom WSL mounts and a `subst` of a local folder still pass; rooted `\x` link targets are refused.
 - Unattended sudo: `sudo -n -l` runs detached and cannot see a ticket cached for the terminal, so such entries need a person even when sudo would not ask.
 - Windows: the temporary folder above an elevated working folder is the person's (they could rename it away before the program starts); state file owners are not checked.
@@ -466,7 +483,7 @@ A catalog index is untrusted input. Whatever `ParseIndex` returns has passed `pk
 ## Not built
 
 - `packages install` from a downloaded catalog (phase 6), hub setups (phase 7), release downloads (phase 8); zypper, apk, AUR, doas.
-- The CI jobs `catalog-verify` and `plan-real`: the built-in ids are confirmed only by the spike. (`packages.yml` now holds the install checks instead, never run.)
+- The CI jobs `catalog-verify` and `plan-real`: the built-in ids are confirmed only by the spike. (`packages.yml` holds the install checks instead.)
 - `status`, `add`, `remove`, `import` (phase 4 plan, section 11); uninstall, upgrade, version pins.
 
 ## Settled before phase 5 ran anything (2026-11-29)

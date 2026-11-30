@@ -183,7 +183,7 @@ envmgr dotfiles unlink                                   # removes only what env
 
 A file already at a destination is moved to `<dest>.envmgr-bak-<timestamp>`, never deleted. On Windows symlinks need Developer Mode or an elevated shell; without them use `link --copy`. See [`.claude/docs/dotfiles.md`](.claude/docs/dotfiles.md).
 
-### Packages (not released, untested against real package managers)
+### Packages (not released, tested only in CI and containers)
 
 On this branch only, not in a release yet. List the packages you want in `.envmgr.packages.yaml` (in your dotfiles repository or the envmgr home); envmgr installs them with this machine's own package managers.
 
@@ -200,7 +200,7 @@ envmgr secrets install                    # install gopass (and git; GnuPG is sh
 
 `install` shows every command first (those that run with `sudo` first) and runs only after you type `y`; sudo asks for your password itself and envmgr runs `sudo -k` afterwards. It never removes or upgrades anything, and leaves alone what is already installed. `--yes` runs unattended, but never for someone else's package file or a `--catalog`, and for the file in your dotfiles repository only for entries you confirmed once on this machine. Exit codes: 0 done, 1 something failed, 2 refused before anything ran, 3 something needs you, 130 interrupted. The setup wizard has a Packages step (`envmgr setup --step packages --groups base`), and the TUI's Secrets tab installs gopass with `i`.
 
-**Known limits.** Real installs have run only in local Linux containers: on 2026-11-29 the apt (Debian trixie, Ubuntu 26.04), dnf (Fedora only), pacman (Arch) and nix checks passed there, with the sudo checks and gopass on Debian, which proved the exact-name checks of apt, dnf and pacman, so envmgr now installs with them. The other checks (Homebrew, flatpak, choco, scoop, winget, the real gopass installs, the catalog sweep) and the GitHub workflow have never run. gopass is never installed with apt on Debian or Ubuntu, and envmgr does not install GnuPG. With choco in an administrator terminal, Windows PowerShell may load modules from your Documents folder as administrator; envmgr only warns. Windows and macOS installs are untested. See [`.claude/docs/packages.md`](.claude/docs/packages.md).
+**Known limits.** Real installs have run only on throwaway machines. On 2026-11-30 the GitHub workflow passed with apt (Debian, Ubuntu), dnf (Fedora only), pacman (Arch), nix, Homebrew (macOS arm64 and Linux), flatpak, choco, scoop and winget, with the sudo checks and the real gopass installs. The catalog sweep (every catalog entry) has never run. gopass is never installed with apt on Debian or Ubuntu, and envmgr does not install GnuPG. With choco in an administrator terminal, Windows PowerShell may load modules from your Documents folder as administrator; envmgr only warns. Windows installs ran only in an administrator terminal on a CI runner, macOS installs only on arm64, and no one has run the manual checks. See [`.claude/docs/packages.md`](.claude/docs/packages.md).
 
 ### Terminal UI
 

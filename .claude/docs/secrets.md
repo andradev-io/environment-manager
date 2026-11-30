@@ -131,7 +131,7 @@ Attack order closed here: a parent first writes a profile with its own `API_URL`
 - Windows: a process gopass starts before envmgr assigns it to the job would escape a timeout kill.
 - Not verified (phase 2 manual checklist, `.claude/plans/phase-2-gopass-tui.md` section 6): real pinentry windows (`follow`, `check --decrypt`) and real GnuPG error texts; a real Windows console with the hook (progress line, Ctrl-C, no flashing window); Ctrl-C in a real bash or zsh prompt; `secrets setup` and the TUI hand-off with a real gopass; a locked Linux Secret Service or macOS Keychain; fish and macOS hook behaviour.
 - On Debian and Ubuntu the distro package `gopass` is an unrelated tool; `secrets install` never installs it.
-- `secrets install` ran against a real system only in the local `gopass-debian` container job, which passed on 2026-11-29 before the preflights were set proven (its checks were changed since and the changed job has not run). Its Go tests use fakes. The jobs that install a real gopass (`gopass-dnf`, `gopass-pacman`, `gopass-nix`, `gopass-brew`, `gopass-choco`, `gopass-scoop`), `gopass-ubuntu` and the GitHub workflow have never run (`packages.md`, "Known limits").
+- `secrets install` ran against real systems only in CI and local containers. On 2026-11-30 the GitHub workflow passed `gopass-dnf`, `gopass-pacman`, `gopass-nix`, `gopass-brew`, `gopass-choco` and `gopass-scoop` (each installs gopass and runs the sandboxed real-gopass test against it, with `--no-gpg`) and `gopass-debian` and `gopass-ubuntu` (gopass is not installed with apt). Its Go tests use fakes. No person has run it on their own machine (`packages.md`, "What has run").
 
 ## Tests
 
