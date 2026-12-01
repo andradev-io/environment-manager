@@ -184,7 +184,8 @@ func (h *Hub) withAgent(next agentHandler) http.HandlerFunc {
 		a, err := h.state.AuthenticateAgent(bearer(r))
 		if err != nil {
 			if !errors.Is(err, ErrUnauthorized) {
-				h.log.Printf("agents file unreadable, denying: %v", err)
+				h.authUnavailable(w, err)
+				return
 			}
 			h.limiter.fail(ip)
 			h.log.Printf("auth failure from %s %s", ip, r.URL.EscapedPath())
@@ -195,6 +196,28 @@ func (h *Hub) withAgent(next agentHandler) http.HandlerFunc {
 		h.touch(a.Name)
 		next(w, r, a)
 	}
+}
+
+// authUnavailable denies a request whose credential could not be checked. It
+// must not answer 401: a child takes that as a revocation and stops for good.
+func (h *Hub) authUnavailable(w http.ResponseWriter, err error) {
+	h.log.Printf("agents file unreadable, denying: %v", err)
+	writeError(w, http.StatusServiceUnavailable, "the parent cannot check this agent right now")
+}
+
+// stillEnrolled re-checks the credential of an open long-poll. When it returns
+// false the request has been answered.
+func (h *Hub) stillEnrolled(w http.ResponseWriter, cred, name string) bool {
+	cur, err := h.state.AuthenticateAgent(cred)
+	switch {
+	case err != nil && !errors.Is(err, ErrUnauthorized):
+		h.authUnavailable(w, err)
+	case err != nil || cur.Name != name:
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+	default:
+		return true
+	}
+	return false
 }
 
 func (h *Hub) touch(name string) {
@@ -243,8 +266,7 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	for {
 		select {
 		case <-recheck.C:
-			if cur, err := h.state.AuthenticateAgent(cred); err != nil || cur.Name != a.Name {
-				writeError(w, http.StatusUnauthorized, "unauthorized")
+			if !h.stillEnrolled(w, cred, a.Name) {
 				return
 			}
 			continue
@@ -256,9 +278,8 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 				continue // the waiting parent gave up
 			}
 			// Re-check the credential: a revoke during the long-poll wins.
-			if cur, err := h.state.AuthenticateAgent(cred); err != nil || cur.Name != a.Name {
-				h.finish(pj, Result{Error: "agent revoked"})
-				writeError(w, http.StatusUnauthorized, "unauthorized")
+			if !h.stillEnrolled(w, cred, a.Name) {
+				h.finish(pj, Result{Error: "agent not authorized (revoked, or the parent could not check it)"})
 				return
 			}
 			writeJSON(w, http.StatusOK, pj.job)

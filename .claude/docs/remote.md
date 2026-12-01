@@ -71,7 +71,7 @@ Every successful `put`, `set` and `unset` from a parent (also when it creates th
    - It pings, then long-polls `GET /v1/agent/poll` (held about 25 s).
    - It runs only allow-listed operations, validating every name, and POSTs `/v1/agent/result/{id}`.
    - Network errors reconnect with capped exponential backoff (1 s up to 60 s).
-   - A 401 means revoked: the loop stops and tells the user.
+   - A 401 means revoked: the loop stops and tells the user. So the hub sends 401 only when it has read its state and the credential is not in it. When it cannot read the state it denies with 503, which the child retries and which does not count towards the lockout.
    - Ctrl+C stops cleanly.
 5. **Parent operations** go through the hub, which relays them to the child and waits about 15 s for its answer:
 
@@ -107,7 +107,7 @@ Exact commands for two machines are in `.claude/instructions/connect-a-child.md`
 | parent | `parent/state.lock` | cross-process lock for state changes | transient |
 | child | `agent/parent.json` | parent address, pinned fingerprint, **this child's credential**, name, role, caps | 0600 |
 
-All writes are atomic (temp file plus rename). Both the hub and the CLI re-read the state on every use, so `invite`, `cancel` and `revoke` take effect on a running hub without a restart. Raw invite secrets and child credentials are never stored on the parent; a test reads every parent file to check this. The admin token in `admin.json` and the child's own credential in `parent.json` are the only stored bearer secrets, by necessity. On Windows the 0600 mode is not enforced, so protection relies on the user-profile ACLs.
+All writes are atomic (temp file plus rename). Windows briefly refuses to open a file that is being replaced, or to recreate a lock file that is being deleted, so reads retry for up to about half a second and the lock waits as if it were held. Both the hub and the CLI re-read the state on every use, so `invite`, `cancel` and `revoke` take effect on a running hub without a restart. Raw invite secrets and child credentials are never stored on the parent; a test reads every parent file to check this. The admin token in `admin.json` and the child's own credential in `parent.json` are the only stored bearer secrets, by necessity. On Windows the 0600 mode is not enforced, so protection relies on the user-profile ACLs.
 
 ## API
 
@@ -116,7 +116,7 @@ Public listener (TLS 1.3, `--addr`):
 | Method | Path | Auth | Purpose |
 | --- | --- | --- | --- |
 | POST | `/v1/enroll` | invite secret in body | `{secret, name?}` returns `{name, role, caps?, credential, parent}`. 401 bare / 409 name in use / 429 lockout. |
-| GET | `/v1/agent/poll` | Bearer credential | 200 `{id, op, args}`, or 204 after the hold time. 401 once revoked. |
+| GET | `/v1/agent/poll` | Bearer credential | 200 `{id, op, args}`, or 204 after the hold time. 401 once revoked. Every Bearer route: 503 if the hub cannot check the credential. |
 | POST | `/v1/agent/result/{id}` | Bearer credential | `{ok, error?, code?, notFound?, profiles?, profile?, hosts?}`. 404 if the job is not this child's. `profile` may carry `remoteWritten` (accepted, ignored; new children never send it). |
 | GET | `/v1/agent/ping` | Bearer credential | `{name, role, caps?, parent}` |
 | POST | `/v1/agent/leave` | Bearer credential | removes this child |
@@ -171,6 +171,7 @@ The tests use a real TLS hub on `127.0.0.1:0` with separate temporary homes for 
 - wrong fingerprint refused, both at join and in the loop;
 - the one-parent binding and `--force`;
 - revoke stopping the loop, including during an open long-poll;
+- state that cannot be read answering 503 without stopping the child, and reads and the lock while the state is rewritten (`state_access_test.go`);
 - fast offline errors;
 - the admin API's token, loopback and not-public checks;
 - no raw secrets in any parent file, plus file modes;
