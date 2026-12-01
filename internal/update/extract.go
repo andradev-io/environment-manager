@@ -31,8 +31,10 @@ func topLevel(entry, name string) bool {
 	return e == name && path.Base(e) == e
 }
 
-func writeTemp(dir string, r io.Reader) (string, error) {
-	out, err := os.CreateTemp(dir, "envmgr-new-*")
+// writeTemp keeps name's extension on the temporary file: the new binary is run
+// under that name before it is installed, and Windows only runs it as an .exe.
+func writeTemp(dir, name string, r io.Reader) (string, error) {
+	out, err := os.CreateTemp(dir, "envmgr-new-*"+path.Ext(name))
 	if err != nil {
 		return "", err
 	}
@@ -65,7 +67,7 @@ func extractZip(archivePath, name, dir string) (string, error) {
 			return "", err
 		}
 		defer rc.Close()
-		return writeTemp(dir, rc)
+		return writeTemp(dir, name, rc)
 	}
 	return "", fmt.Errorf("%s not found at the top level of the archive", name)
 }
@@ -93,6 +95,6 @@ func extractTarGz(archivePath, name, dir string) (string, error) {
 		if h.Typeflag != tar.TypeReg || !topLevel(h.Name, name) {
 			continue
 		}
-		return writeTemp(dir, tr)
+		return writeTemp(dir, name, tr)
 	}
 }

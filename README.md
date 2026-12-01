@@ -208,6 +208,8 @@ envmgr secrets install                    # install gopass (and git; GnuPG is sh
 
 ## Updating
 
+> **Windows, `1.0.0-beta.1` to `1.0.0-beta.3`:** `envmgr update` fails with `the downloaded binary does not run` and leaves your install unchanged. The fix is not released yet; once a release has it, install that release with the Windows script under [Install](#install).
+
 ```bash
 envmgr version             # version, commit and build date
 envmgr update --check      # is there a newer release?
