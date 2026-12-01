@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+- Windows: `envmgr update` works. In `1.0.0-beta.1` to `1.0.0-beta.3` it stops with `the downloaded binary does not run` and changes nothing, because it ran the new program under a temporary name without `.exe`. The broken updater is the installed one, so get the first release with this fix through `install.ps1`, not `envmgr update`.
+
 ## 1.0.0-beta.3
 
 Fixes two command-line bugs in earlier betas. Update with `envmgr update`; after updating, restart any running `envmgr agent`.

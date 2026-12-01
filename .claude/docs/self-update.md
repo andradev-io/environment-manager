@@ -17,7 +17,7 @@ Flow (`update.Run`):
 3. Not newer: nothing happens ("already up to date") unless `--force` or `--version`. A `dev` build is never replaced without `--force` or `--version` (it has no version to compare).
 4. Pick the asset `envmgr_<version>_<os>_<arch>.{tar.gz|zip}` for this OS/arch and the release's `checksums.txt`. No `checksums.txt`, or no entry for the archive: refuse (an unverified binary is never installed).
 5. Download the archive into the target's directory (same filesystem, so the final rename is atomic), computing SHA-256 while streaming; mismatch: delete and fail.
-6. Extract only the top-level `envmgr`/`envmgr.exe` entry (nested or `../` names are ignored; 200 MiB cap).
+6. Extract only the top-level `envmgr`/`envmgr.exe` entry (nested or `../` names are ignored; 200 MiB cap), into a temporary file that keeps the entry's extension: Windows only runs it in step 7 when it ends in `.exe`.
 7. Run the new binary with `version --short`; it must report the expected version (catches a wrong architecture or a corrupt file) before anything is replaced.
 8. Replace the target, then delete temp files.
 
@@ -37,7 +37,9 @@ Replacement (`internal/update/replace.go`): the target is the running executable
 
 ## Tests
 
-`internal/update/update_test.go` uses an `httptest` fake of the GitHub API and asset server: semver ordering, checksum parsing, zip and tar.gz extraction (traversal and nested entries ignored), update/check/up-to-date/dev/specific-version/prerelease paths, refusal on bad or missing checksums and foreign URLs, wrong platform, replace keeping mode, replacing through a symlink (skipped on Windows without symlink rights; passes under WSL). The self-test step is skipped in those tests and was verified separately against a real packaged binary (right version accepted, wrong version and garbage rejected).
+`internal/update/update_test.go` uses an `httptest` fake of the GitHub API and asset server: semver ordering, checksum parsing, zip and tar.gz extraction (traversal and nested entries ignored), update/check/up-to-date/dev/specific-version/prerelease paths, refusal on bad or missing checksums and foreign URLs, wrong platform, replace keeping mode, replacing through a symlink (skipped on Windows without symlink rights; passes under WSL). The `update.Run` tests skip the self-test step; it was verified separately against a real packaged binary (right version accepted, wrong version and garbage rejected). `selftest_test.go` runs the real steps on a copy of the test binary: extract, self-test, then replace a copy that is running.
+
+**Known bug in released versions:** in `v1.0.0-beta.1` to `v1.0.0-beta.3`, `envmgr update` always fails on Windows at step 7 (`the downloaded binary does not run: ... executable file not found`) and changes nothing: the temporary file had no `.exe`. Fixed in code, not released yet. Those installs must get the fixed release with `install.ps1`.
 
 ## Not done
 
