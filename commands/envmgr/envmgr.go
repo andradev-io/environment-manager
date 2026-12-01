@@ -3,6 +3,7 @@ package envmgr
 import (
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/andradev-io/environment-manager/commands/envmgr/agent"
 	"github.com/andradev-io/environment-manager/commands/envmgr/config"
@@ -50,22 +51,58 @@ func (c *commandDefinition) createCompletitionCommand() *cobra.Command {
 		Long:                  "To load completions",
 		DisableFlagsInUseLine: true,
 		ValidArgs:             []string{"bash", "zsh", "fish", "powershell"},
-		Args:                  cobra.MatchAll(c.cmd.Args),
-		Run: func(cmd *cobra.Command, args []string) {
+		Args:                  cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			out := cmd.OutOrStdout()
 			switch args[0] {
 			case "bash":
-				cmd.Root().GenBashCompletion(os.Stdout)
+				return cmd.Root().GenBashCompletion(out)
 			case "zsh":
-				cmd.Root().GenZshCompletion(os.Stdout)
+				return cmd.Root().GenZshCompletion(out)
 			case "fish":
-				cmd.Root().GenFishCompletion(os.Stdout, true)
-			case "powershell":
-				cmd.Root().GenPowerShellCompletionWithDesc(os.Stdout)
+				return cmd.Root().GenFishCompletion(out, true)
+			default: // powershell: Args allows nothing else
+				return cmd.Root().GenPowerShellCompletionWithDesc(out)
 			}
 		},
 	}
 	return command
 }
+
+// unknownCommand refuses arguments to a command that only groups others
+// (envmgr itself included): they are a mistyped command.
+func unknownCommand(cmd *cobra.Command, args []string) error {
+	if len(args) == 0 {
+		return nil
+	}
+	// The list of every command would bury the message, and main prints the
+	// error, so cobra must not print it too.
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = true
+	msg := fmt.Sprintf("unknown command %q for %q", args[0], cmd.CommandPath())
+	cmd.SuggestionsMinimumDistance = 2
+	if found := cmd.SuggestionsFor(args[0]); args[0] != "" && len(found) > 0 {
+		msg += "\n\nDid you mean this?\n\t" + strings.Join(found, "\n\t") + "\n"
+	}
+	return fmt.Errorf("%s\nRun '%s --help' for usage.", msg, cmd.CommandPath())
+}
+
+// refuseUnknownSubcommands gives unknownCommand to every group that has no
+// argument check of its own. Without one a typo runs the group, which does
+// nothing (envmgr itself, because of TraverseChildren) or prints its help, and
+// exits 0.
+func refuseUnknownSubcommands(cmd *cobra.Command) {
+	if !cmd.HasSubCommands() {
+		return
+	}
+	if cmd.Args == nil {
+		cmd.Args = unknownCommand
+	}
+	for _, sub := range cmd.Commands() {
+		refuseUnknownSubcommands(sub)
+	}
+}
+
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 
 	command := &cobra.Command{
@@ -80,6 +117,7 @@ func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	c.cmd = command
 	c.defineFlags()
 	c.defineSubCommands()
+	refuseUnknownSubcommands(command)
 	return command
 }
 
