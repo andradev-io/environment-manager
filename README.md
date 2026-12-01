@@ -2,7 +2,7 @@
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-> **Beta.** The current release is `1.0.0-beta.3`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+> **Beta.** The current release is `1.0.0-beta.4`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
 
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
@@ -208,7 +208,7 @@ envmgr secrets install                    # install gopass (and git; GnuPG is sh
 
 ## Updating
 
-> **Windows, `1.0.0-beta.1` to `1.0.0-beta.3`:** `envmgr update` fails with `the downloaded binary does not run` and leaves your install unchanged. The fix is not released yet; once a release has it, install that release with the Windows script under [Install](#install).
+> **Windows, `1.0.0-beta.1` to `1.0.0-beta.3`:** `envmgr update` fails with `the downloaded binary does not run` and leaves your install unchanged. Fixed in `1.0.0-beta.4`: from those versions, install it with the Windows script under [Install](#install).
 
 ```bash
 envmgr version             # version, commit and build date

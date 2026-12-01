@@ -39,7 +39,7 @@ Replacement (`internal/update/replace.go`): the target is the running executable
 
 `internal/update/update_test.go` uses an `httptest` fake of the GitHub API and asset server: semver ordering, checksum parsing, zip and tar.gz extraction (traversal and nested entries ignored), update/check/up-to-date/dev/specific-version/prerelease paths, refusal on bad or missing checksums and foreign URLs, wrong platform, replace keeping mode, replacing through a symlink (skipped on Windows without symlink rights; passes under WSL). The `update.Run` tests skip the self-test step; it was verified separately against a real packaged binary (right version accepted, wrong version and garbage rejected). `selftest_test.go` runs the real steps on a copy of the test binary: extract, self-test, then replace a copy that is running.
 
-**Known bug in released versions:** in `v1.0.0-beta.1` to `v1.0.0-beta.3`, `envmgr update` always fails on Windows at step 7 (`the downloaded binary does not run: ... executable file not found`) and changes nothing: the temporary file had no `.exe`. Fixed in code, not released yet. Those installs must get the fixed release with `install.ps1`.
+**Known bug in released versions:** in `v1.0.0-beta.1` to `v1.0.0-beta.3`, `envmgr update` always fails on Windows at step 7 (`the downloaded binary does not run: ... executable file not found`) and changes nothing: the temporary file had no `.exe`. Fixed in `v1.0.0-beta.4`. Those installs must get it with `install.ps1`.
 
 ## Not done
 
