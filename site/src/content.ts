@@ -2,7 +2,7 @@
 // docs/showcase/media (content.test.ts checks it).
 
 /** The release the page announces; update it with each release (see .claude/instructions/cut-a-release.md). */
-export const RELEASE = '1.0.0-beta.2'
+export const RELEASE = '1.0.0-beta.3'
 
 export const REPO = 'https://github.com/andradev-io/environment-manager'
 const RAW = 'https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts'
