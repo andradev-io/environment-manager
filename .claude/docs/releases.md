@@ -26,7 +26,7 @@ Files: `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/pac
 
 ## Versions and release notes
 
-First release: `v1.0.0-beta.1` (2026-11-28), then `v1.0.0-beta.2` (2026-11-30) and `v1.0.0-beta.3` (2026-12-01), all prereleases; `1.0.0` is reserved for the first stable release. The text of each release lives in the root `CHANGELOG.md`, one `## <version>` section; after the workflow publishes (with generated notes), replace title and notes with that section (`.claude/instructions/cut-a-release.md`).
+First release: `v1.0.0-beta.1` (2026-11-28), then `v1.0.0-beta.2` (2026-11-30), `v1.0.0-beta.3` and `v1.0.0-beta.4` (both 2026-12-01), all prereleases; `1.0.0` is reserved for the first stable release. The text of each release lives in the root `CHANGELOG.md`, one `## <version>` section; after the workflow publishes (with generated notes), replace title and notes with that section (`.claude/instructions/cut-a-release.md`).
 
 ## Limits
 

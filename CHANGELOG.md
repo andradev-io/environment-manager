@@ -2,9 +2,25 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.4
 
-- Windows: `envmgr update` works. In `1.0.0-beta.1` to `1.0.0-beta.3` it stops with `the downloaded binary does not run` and changes nothing, because it ran the new program under a temporary name without `.exe`. The broken updater is the installed one, so get the first release with this fix through `install.ps1`, not `envmgr update`.
+Fixes `envmgr update` on Windows. After updating, restart any running `envmgr agent`.
+
+**Windows, coming from `1.0.0-beta.1` to `1.0.0-beta.3`: do not use `envmgr update`.** It fails and leaves your install unchanged, because the broken updater is the installed one. Use the install script once (not yet tested for this release):
+
+```powershell
+irm https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts/install.ps1 | iex
+```
+
+From this release on, `envmgr update` works on Windows.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet. Please [report what breaks](https://github.com/andradev-io/environment-manager/issues).
+
+**Tested before release:** on Windows, a local build of the fixed code updated itself to the published `1.0.0-beta.3`. What is not verified is otherwise the same as listed under 1.0.0-beta.2.
+
+### Changes
+
+- Windows: `envmgr update` works. In `1.0.0-beta.1` to `1.0.0-beta.3` it stops with `the downloaded binary does not run` and changes nothing, because it ran the new program under a temporary name without `.exe`.
 
 ## 1.0.0-beta.3
 
