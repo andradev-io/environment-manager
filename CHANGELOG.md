@@ -2,9 +2,27 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.5
 
-Fixes the parent and child connection on Windows: a child could stop with "the parent revoked this machine's access" when it had not been revoked, because the parent could not read its own state file while another command was rewriting it. `envmgr parent` commands run at the same moment could also fail with "Access is denied" on `state.lock`. Update the parent machine. A child that already stopped can be started again with `envmgr agent run`.
+Fixes the parent and child connection when the parent runs on Windows. To get the fix, update the parent machine, then restart `envmgr parent serve`.
+
+**Windows, coming from `1.0.0-beta.1` to `1.0.0-beta.3`: do not use `envmgr update`.** It fails and leaves your install unchanged. Use the install script once (not yet tested for this release):
+
+```powershell
+irm https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts/install.ps1 | iex
+```
+
+From `1.0.0-beta.4`, use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet. Please [report what breaks](https://github.com/andradev-io/environment-manager/issues).
+
+**Tested before release:** the fix on Windows with automated tests and in CI. It was not tried between two real machines. What is not verified is otherwise the same as listed under 1.0.0-beta.2.
+
+### Changes
+
+- A child could stop with `the parent revoked this machine's access` when it had not been revoked, because the parent could not read its own state file while another command was rewriting it. A child that already stopped this way can be started again with `envmgr agent run`.
+- When the parent cannot check a child, it now refuses the request with HTTP 503 and the child tries again. This does not count towards the lockout.
+- Windows: `envmgr parent` commands run at the same moment could fail with `Access is denied` on `state.lock`.
 
 ## 1.0.0-beta.4
 
