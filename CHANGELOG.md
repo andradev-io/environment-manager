@@ -2,7 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.3
+
+Fixes two command-line bugs in earlier betas. Update with `envmgr update`; after updating, restart any running `envmgr agent`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet. Please [report what breaks](https://github.com/andradev-io/environment-manager/issues).
+
+If a script relied on a mistyped command succeeding, it now fails. What is not verified is the same as listed under 1.0.0-beta.2; also, the zsh and fish completion scripts were generated but not loaded in those shells.
+
+### Changes
 
 - `envmgr completion bash|zsh|fish|powershell` prints the script again instead of crashing (it crashed in `1.0.0-beta.1` and `1.0.0-beta.2`).
 - A mistyped command (`envmgr usee dev`) now fails with exit code 1 and an `unknown command` message, with a suggestion when one is close. Before, `envmgr` printed nothing and exited 0.
