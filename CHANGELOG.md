@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+Fixes the parent and child connection on Windows: a child could stop with "the parent revoked this machine's access" when it had not been revoked, because the parent could not read its own state file while another command was rewriting it. `envmgr parent` commands run at the same moment could also fail with "Access is denied" on `state.lock`. Update the parent machine. A child that already stopped can be started again with `envmgr agent run`.
+
 ## 1.0.0-beta.4
 
 Fixes `envmgr update` on Windows. After updating, restart any running `envmgr agent`.

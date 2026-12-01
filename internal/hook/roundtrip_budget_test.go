@@ -25,8 +25,10 @@ import (
 	"github.com/andradev-io/environment-manager/internal/resolve/resolvetest"
 )
 
-// budgetRoundTrip is the hook budget of these tests.
-const budgetRoundTrip = time.Second
+// budgetRoundTrip is the hook budget of these tests. The fake gopass has to
+// get through three runs and start its grandchild before the budget ends: on a
+// busy Windows machine one second was not always enough for that.
+const budgetRoundTrip = 3 * time.Second
 
 // promptBound is how long the slow prompt may take: the budget plus one
 // second (done-when 1), plus half a second for starting envmgr itself,
@@ -122,7 +124,7 @@ func checkBudgetRun(t *testing.T, out, stderr string, took map[string]time.Durat
 		t.Fatalf("the prompt with the hanging gopass took %s, more than %s", slow, promptBound)
 	}
 	t.Logf("prompt durations: %v", took)
-	for _, part := range []string{`envmgr: profile "prod" NOT applied (gave up after 1s`, `this shell still has "a"`, follow} {
+	for _, part := range []string{`envmgr: profile "prod" NOT applied (gave up after ` + budgetRoundTrip.String(), `this shell still has "a"`, follow} {
 		if !strings.Contains(stderr, part) {
 			t.Errorf("stderr misses %q:\n%s", part, stderr)
 		}
@@ -155,7 +157,7 @@ func TestRoundTripBashHookBudget(t *testing.T) {
 	E := q(exe)
 	sh := `set -u
 export ENVMGR_HOME=` + q(filepath.ToSlash(home)) + `
-export ENVMGR_HOOK_TIMEOUT=1s
+export ENVMGR_HOOK_TIMEOUT=` + budgetRoundTrip.String() + `
 export URL=orig
 eval "$(` + E + ` hook bash)"
 if command -v cygpath >/dev/null 2>&1; then __fake=$(cygpath -u ` + q(fake.BinDir) + `); else __fake=` + q(fake.BinDir) + `; fi
@@ -194,7 +196,7 @@ func TestRoundTripPowerShellHookBudget(t *testing.T) {
 	E := psQuote(exe)
 	sh := `$ErrorActionPreference = 'Continue'
 $env:ENVMGR_HOME = ` + psQuote(home) + `
-$env:ENVMGR_HOOK_TIMEOUT = '1s'
+$env:ENVMGR_HOOK_TIMEOUT = '` + budgetRoundTrip.String() + `'
 $env:URL = 'orig'
 function global:prompt { 'MYPROMPT> ' }
 & ` + E + ` hook powershell | Out-String | Invoke-Expression

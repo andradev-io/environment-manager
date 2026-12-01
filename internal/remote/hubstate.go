@@ -81,7 +81,10 @@ func (h *HubState) withLock(fn func() error) error {
 			f.Close()
 			break
 		}
-		if !errors.Is(err, os.ErrExist) {
+		// Windows answers "access denied", not "exists", while the previous
+		// holder's lock file is still being deleted.
+		busy := isWindows() && errors.Is(err, os.ErrPermission)
+		if !busy && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		if st, serr := os.Stat(p); serr == nil && time.Since(st.ModTime()) > lockStaleAfter {
@@ -89,6 +92,9 @@ func (h *HubState) withLock(fn func() error) error {
 			continue
 		}
 		if time.Now().After(deadline) {
+			if busy {
+				return err
+			}
 			return fmt.Errorf("hub state is locked (%s); remove it if no envmgr parent command is running", p)
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -97,8 +103,20 @@ func (h *HubState) withLock(fn func() error) error {
 	return fn()
 }
 
+// readStateFile reads a file that writeFileAtomic replaces, retrying briefly:
+// Windows refuses to open it at the instant of the rename.
+func readStateFile(path string) ([]byte, error) {
+	for i := 0; ; i++ {
+		b, err := os.ReadFile(path)
+		if err == nil || errors.Is(err, os.ErrNotExist) || i >= 50 {
+			return b, err
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
 func readJSONList[T any](path string) ([]T, error) {
-	b, err := os.ReadFile(path)
+	b, err := readStateFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return []T{}, nil
 	}
@@ -367,7 +385,7 @@ func (h *HubState) AuthenticateAgent(cred string) (AgentRecord, error) {
 // the hub in agents-seen.json.
 func (h *HubState) LastSeen() map[string]time.Time {
 	m := map[string]time.Time{}
-	if b, err := os.ReadFile(filepath.Join(h.dir, seenFile)); err == nil {
+	if b, err := readStateFile(filepath.Join(h.dir, seenFile)); err == nil {
 		_ = json.Unmarshal(b, &m)
 	}
 	return m
