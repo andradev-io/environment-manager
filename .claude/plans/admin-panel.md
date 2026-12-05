@@ -1,0 +1,121 @@
+# Plan: admin panel (web UI, API, webhooks) on the parent hub
+
+Status: nothing built; the agent prompt treats the recommendations below as accepted. Progress per step: `admin-panel-progress.md`; agent prompt: `admin-panel-agent-prompt.md`. Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it.
+
+## Owner answers (2026-12-05)
+
+- **Where:** inside `envmgr parent serve`. The hub the children already dial gains a web UI and an HTTP API; joined children appear without a new pairing.
+- **Scope:** inventory of each machine (read), profiles and hosts edits (exists today through `parent`), remote dotfiles, remote package installs.
+- **Webhooks:** both outgoing events and incoming automation through the API.
+- **Login:** admin password plus TOTP.
+
+## What stays as it is
+
+These are earlier owner decisions; the panel does not change them unless the owner says so.
+
+- The child dials the hub; children open no port. Pairing stays the single-use join code with a pinned fingerprint.
+- **Secret references never reach the parent** (`secrets.md`). The panel shows such a profile by name with a lock, never its variables, and cannot edit it.
+- No remote command execution, no shell, no arbitrary paths or URLs in any operation. Each new operation maps 1:1 to an existing envmgr function.
+- The child enforces every rule again on its side; the hub is not trusted by the child.
+
+## Architecture
+
+```text
+browser / automation ──HTTPS──> [web + API listener]  ┐
+                                                        ├─ envmgr parent serve (hub) <──TLS long-poll── children
+envmgr parent (CLI) ──loopback──> [admin listener]     ┘          │
+                                                                   └──> webhook deliveries (HTTPS out)
+```
+
+- **Third listener** in `parent serve`: `--web-addr` (default `127.0.0.1:7780`, off unless `--web`). The child listener and the loopback admin listener do not change. The web listener never serves `/v1/agent/*` and the child listener never serves the panel.
+- **One API, two clients:** the UI is a static single-page app embedded in the binary (`go:embed`, Vite + React + MUI like `site/`) that only calls `/api/v1`. Automation uses the same endpoints with API tokens. Every write goes through the existing relay (`Hub.Relay`), so the hub and child checks stay in one place.
+- **TLS:** the hub's own certificate by default (browser warning, fingerprint shown at start), or `--web-cert/--web-key` for a real certificate when exposed.
+- **Background service** becomes a prerequisite: a panel is only useful when the hub always runs. `envmgr parent service install|uninstall|status` (Windows service or scheduled task, systemd user unit, launchd agent) and the same for `agent`. This closes the open question in `goals.md`.
+
+## Authentication and authorization
+
+- `envmgr parent admin init` (local only) creates the admin: password hashed with argon2id (or bcrypt if no new dependency is approved), TOTP secret shown as a QR in the terminal, ten one-time recovery codes. The web cannot create or reset the admin.
+- Sessions: random id in an `HttpOnly; Secure; SameSite=Strict` cookie, idle timeout 30 min, absolute 12 h, CSRF token on every write, re-enter TOTP for dangerous actions (package requests, dotfiles link, grant removal, token creation).
+- Lockout per IP and per account, like the enrollment lockout.
+- **API tokens** for automation: created in the UI or `parent token create --scope ...`, shown once, stored hashed, expiry required, scopes: `read`, `profiles:write`, `hosts:write`, `dotfiles:write`, `packages:request`, `webhooks:admin`. Tokens never get `admin` actions (users, tokens, grants).
+- Binding the web listener to a non-loopback address is refused until the admin exists with TOTP, and prints a warning, as `--addr` does.
+
+## Machine grants (capabilities)
+
+Today a capability (`hosts`) is fixed at invite time. New capabilities: `inventory` (default on for new invites), `dotfiles`, `packages`.
+
+- **The panel can only remove a grant, never add one.** Adding needs the person at the child: `envmgr agent allow dotfiles|packages` (or a re-invite). A stolen panel session or token cannot widen what a machine accepts.
+- Both hub and child check the grant, as for `hosts`.
+
+## Features
+
+### 1. Inventory (read)
+
+New operation `inventory`; the child also sends it unasked after it changes something and every 10 minutes (only a hash when nothing changed). Contents, no values and no secrets:
+
+- OS, distro, arch, WSL, hostname, envmgr version, shells found, hook installed per shell, tray running, selected profile;
+- profiles: names, variable names (values only on an explicit "reveal" that re-asks TOTP, never for references), hosts entry count, `remoteWritten`, has-references flag;
+- hosts managed block and applied profile;
+- dotfiles: registered repo, branch, behind/ahead, link status summary;
+- packages: package file found, groups, present/missing per package (the existing read-only `Check`).
+
+Older children answer "unknown operation": the panel shows "update envmgr on this machine".
+
+### 2. Profiles and hosts (write)
+
+Everything `envmgr parent profiles|show|push|pull|set|unset|delete|hosts` does, from the UI and API, plus:
+
+- **Tags and fan-out:** put machines in groups (`work`, `home`, `linux`) and apply one change to a group; results per machine, offline machines listed as skipped (queued delivery is a later option).
+- **Profile templates on the parent:** edit once, push to many.
+
+### 3. Dotfiles (write, `dotfiles` grant)
+
+Operations on the child's **registered** dotfiles repo only: `status`, `pull`, `link --plan`, `link`, `unlink`. No clone, no URL or path from the network. `link` always shows the child's plan first; applying needs the same plan id (like `packages install --expect-plan`), so the child refuses if the plan changed.
+
+### 4. Packages (`packages` grant, local approval)
+
+This changes the rule "never install from a parent", so it is built as a **request**, not a remote install:
+
+1. The panel sends a request: groups from the child's own package file, or built-in catalog ids. No commands, no manager names, no repository files from the network.
+2. The child makes the plan with the existing engine (read-only queries) and returns it; the panel shows it.
+3. **Nothing runs until a person on that machine approves it there**: `envmgr packages pending`, the TUI, or a tray notification, with the full review the local install already shows. sudo and elevation ask locally as today; nothing runs unattended.
+4. The result goes back to the panel and to the webhooks.
+
+Decision needed (below): the owner may want unattended installs; the recommendation is no.
+
+### 5. Audit log
+
+Every change through the panel or API: when, who (admin or token name), machine, operation, profile/names, result. Never values. Kept on the parent (append-only file with rotation), viewable and exportable in the UI. The child keeps its own audit lines as it does for hosts.
+
+### 6. Webhooks
+
+- **Outgoing:** subscriptions per event type: `machine.online`, `machine.offline`, `machine.inventory_changed`, `profile.changed`, `hosts.changed`, `dotfiles.changed`, `packages.requested|approved|finished|failed`, `operation.failed`, `admin.login_failed`. JSON payload with ids and names, never values. Signed: `X-Envmgr-Signature: t=<unix>,v1=<HMAC-SHA256>` with a per-subscription secret shown once. HTTPS only (plain HTTP only to loopback), no redirects, 5 s timeout, retries with backoff for 24 h, delivery log with a "send again" button.
+- **Incoming:** the API with scoped tokens (above). Plus an `Idempotency-Key` header on writes so a retried automation does not apply twice.
+
+## Storage
+
+The state is JSON files today. Audit log, webhook deliveries, inventory history and sessions want a small database. Options: keep JSON/JSONL files (no dependency) or add pure-Go SQLite (`modernc.org/sqlite`, a new dependency, needs owner approval like yaml.v3). Recommendation: JSONL files first; move to SQLite only if the UI needs queries the files cannot serve.
+
+## Phases (each one releasable)
+
+| Phase | Content | Depends on |
+| --- | --- | --- |
+| A | Service install for `parent serve` and `agent run`; `inventory` operation and periodic report | none |
+| B | Web listener, admin init, password + TOTP, sessions; read-only UI and `GET /api/v1` (machines, inventory, profiles masked) | A |
+| C | Profile and hosts writes in UI/API, audit log, tags and fan-out, grant removal | B |
+| D | API tokens with scopes, idempotency, outgoing webhooks with signatures and delivery log | C |
+| E | `dotfiles` grant, `agent allow`, remote dotfiles operations with plan ids | C |
+| F | `packages` grant, package requests with local approval (CLI, TUI, tray) | C, phase 5 engine |
+
+Every phase: Go tests with a real hub on `127.0.0.1:0` like `internal/remote`; UI behaviour tests; a security test list (CSRF, session fixation, lockout, token scopes, grant cannot be widened from the panel, no values in logs, webhooks, audit or inventory).
+
+## Decisions waiting for the owner (recommendation in brackets)
+
+1. Package installs: local approval on the machine, or allow unattended installs for some machines? [local approval only]
+2. Grants: panel can only remove, adding needs the machine? [yes]
+3. Show variable values in the panel at all (reveal with TOTP), or never? [reveal with TOTP, never references]
+4. New dependencies: argon2 (`golang.org/x/crypto`), TOTP (write it, ~100 lines, or a library), QR in terminal, SQLite. [x/crypto yes; TOTP and QR written in-house; no SQLite yet]
+5. UI stack: React + MUI embedded (same as `site/`), or server-rendered Go templates (no JS build in the Go release)? [React + MUI, built in CI before `go build`]
+6. Exposure: will the panel be reached from outside the LAN (needs a real certificate and the hub's child port open), or LAN/VPN only? [LAN/VPN first]
+7. Offline machines in a fan-out: skip, or queue until they come back? [skip first, queue later]
+8. One admin, or several users with roles? [one admin first]

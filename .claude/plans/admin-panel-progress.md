@@ -1,0 +1,118 @@
+# Admin panel: progress
+
+Tracks the build of `admin-panel.md` (the design) phase by phase. The agent prompt is `admin-panel-agent-prompt.md`.
+
+## How to use this file
+
+Every agent iteration, before it ends:
+
+1. Update the marks below. Never delete a step; add new ones where they belong.
+2. Add a line to the **Iteration log** (newest first).
+3. Move anything that failed review, broke a test, or that the owner rejected into **Needs revision**, with the reason and the step id.
+4. Commit this file together with the work it describes.
+
+Marks:
+
+| Mark | Meaning |
+| --- | --- |
+| `[ ]` | not started |
+| `[~]` | in progress (say what is left in the step's note) |
+| `[x]` | done: code, tests and docs merged on the phase branch |
+| `[!]` | needs revision (listed in **Needs revision**) |
+
+A step is `[x]` only when its tests run green and the docs it touches are updated. A phase is done only when every step is `[x]`, its review steps passed, and the owner said "go" for the next phase.
+
+Current phase: **A** (not started)
+
+## Phase A: background service and inventory
+
+- [ ] A1. Design note `admin-panel-phase-A.md`: service layout per OS, `inventory` payload, periodic report, hash-only report when unchanged.
+- [ ] A2. `envmgr parent service install|uninstall|status` (Windows service or scheduled task, systemd user unit, launchd agent), tested with fakes only.
+- [ ] A3. `envmgr agent service install|uninstall|status`, same rules.
+- [ ] A4. `inventory` grant (on by default for new invites; existing children keep working).
+- [ ] A5. `inventory` operation on the child: system, profiles (names, variable names, flags; never values or references), hosts block, dotfiles summary, packages `Check`.
+- [ ] A6. Periodic report every 10 min and after local changes; hash only when nothing changed; stored on the hub.
+- [ ] A7. Older child answers "unknown operation": handled, shown as "update envmgr".
+- [ ] A8. `envmgr parent inventory <agent>` CLI to read it.
+- [ ] A9. Tests: real hub on `127.0.0.1:0`; no values in inventory; grant checked on hub and child.
+- [ ] A10. Docs: `remote.md`, `goals.md` (service question closed), README, CLAUDE.md "Current state", indexes.
+- [ ] A11. `code-review` and `security-review` passed; findings fixed.
+- [ ] A12. Owner said "go" for phase B.
+
+## Phase B: web listener, login, read-only panel
+
+- [ ] B1. Design note `admin-panel-phase-B.md`: API shapes for `GET /api/v1`, session and CSRF flow, UI screens (after `design-philosophy` and `impeccable`).
+- [ ] B2. Third listener: `--web`, `--web-addr` (default `127.0.0.1:7780`), `--web-cert`/`--web-key`; never serves `/v1/agent/*`.
+- [ ] B3. Non-loopback bind refused until admin + TOTP exist; warning printed.
+- [ ] B4. `envmgr parent admin init` (local only): argon2id password, in-house TOTP (RFC 6238), terminal QR, 10 recovery codes.
+- [ ] B5. Login, sessions (`HttpOnly; Secure; SameSite=Strict`, 30 min idle, 12 h absolute), CSRF token, lockout per IP and account.
+- [ ] B6. `GET /api/v1`: machines, online state, inventory, profiles masked; secret-reference profiles shown locked.
+- [ ] B7. UI scaffold: Vite + React + MUI, embedded with `go:embed`; Go build without the UI build compiles with a placeholder page; CI builds the UI first.
+- [ ] B8. UI screens: login, machine list, machine detail (inventory), profile view (masked).
+- [ ] B9. Value reveal with TOTP re-check (never references).
+- [ ] B10. Tests: Go API tests, UI behaviour tests, security list (CSRF, fixation, cookie flags, timeouts, lockout, TOTP replay, recovery codes, bind refusal, listener separation).
+- [ ] B11. Docs: `.claude/docs/admin-panel.md`, instruction for `admin init`, README, CLAUDE.md, indexes.
+- [ ] B12. `code-review` and `security-review` passed; findings fixed.
+- [ ] B13. Owner said "go" for phase C.
+
+## Phase C: writes, audit, fan-out, grant removal
+
+- [ ] C1. Design note `admin-panel-phase-C.md`.
+- [ ] C2. Profile writes in API and UI (push, pull, set, unset, delete) through `Hub.Relay`.
+- [ ] C3. Hosts writes and apply-profile in API and UI (behind the `hosts` grant).
+- [ ] C4. Audit log: append-only JSONL with rotation, no values; UI view and export.
+- [ ] C5. Tags on machines and fan-out of one change to a group; offline machines listed as skipped.
+- [ ] C6. Profile templates on the parent.
+- [ ] C7. Grant removal from the panel (TOTP re-check); adding a grant impossible from the panel.
+- [ ] C8. Tests: writes, audit content, fan-out results, grant cannot be widened, child refuses without grant.
+- [ ] C9. Docs updated.
+- [ ] C10. `code-review` and `security-review` passed; findings fixed.
+- [ ] C11. Owner said "go" for the next phase.
+
+## Phase D: API tokens and webhooks
+
+- [ ] D1. Design note `admin-panel-phase-D.md`.
+- [ ] D2. API tokens: `parent token create --scope ...` and UI; shown once, stored hashed, expiry required, scopes enforced; never admin actions.
+- [ ] D3. `Idempotency-Key` on writes.
+- [ ] D4. Outgoing webhooks: subscriptions per event, signed `X-Envmgr-Signature: t=<unix>,v1=<HMAC-SHA256>`, HTTPS only (loopback HTTP), no redirects, 5 s timeout, retries with backoff for 24 h.
+- [ ] D5. Delivery log with "send again".
+- [ ] D6. Tests: scopes, expiry, hashing, idempotency, signature, redirect refusal, no values in payloads.
+- [ ] D7. Docs and instruction for tokens and webhooks.
+- [ ] D8. `code-review` and `security-review` passed; findings fixed.
+- [ ] D9. Owner said "go" for the next phase.
+
+## Phase E: remote dotfiles
+
+- [ ] E1. Design note `admin-panel-phase-E.md`.
+- [ ] E2. `dotfiles` grant and `envmgr agent allow dotfiles` on the child.
+- [ ] E3. Operations on the registered repo only: `status`, `pull`, `link --plan`, `link` with plan id, `unlink`; no clone, no path or URL from the network.
+- [ ] E4. UI and API for them; link needs TOTP re-check.
+- [ ] E5. Tests: plan id mismatch refused, no grant refused, no path from the network.
+- [ ] E6. Docs updated (`dotfiles.md`, `admin-panel.md`).
+- [ ] E7. `code-review` and `security-review` passed; findings fixed.
+- [ ] E8. Owner said "go" for the next phase.
+
+## Phase F: package requests with local approval
+
+- [ ] F1. Design note `admin-panel-phase-F.md`.
+- [ ] F2. `packages` grant and `envmgr agent allow packages`.
+- [ ] F3. Request from the panel: groups from the child's file or catalog ids only.
+- [ ] F4. Child builds the plan with the existing engine (read-only queries) and returns it.
+- [ ] F5. Local approval: `envmgr packages pending`, TUI, tray notification; full review; nothing unattended.
+- [ ] F6. Result back to the panel and webhooks.
+- [ ] F7. Tests with fakes only (never a real package manager on the dev machine).
+- [ ] F8. Docs updated (`packages.md`, `admin-panel.md`).
+- [ ] F9. `code-review` and `security-review` passed; findings fixed.
+- [ ] F10. Owner accepted the finished panel.
+
+## Needs revision
+
+Format: `- <step id>: <what is wrong> (found <date> by <review / test / owner>)`.
+
+None yet.
+
+## Iteration log
+
+Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
+
+- 2026-12-05 main: file created; nothing built.
