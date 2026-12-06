@@ -8,12 +8,12 @@ import (
 )
 
 type machineSummary struct {
-	Name       string                `json:"name"`
-	Role       remote.Role           `json:"role"`
-	Caps       []string              `json:"caps,omitempty"`
-	EnrolledAt string                `json:"enrolledAt"`
-	LastSeen   *string               `json:"lastSeen,omitempty"`
-	Online     bool                  `json:"online"`
+	Name       string                  `json:"name"`
+	Role       remote.Role             `json:"role"`
+	Caps       []string                `json:"caps,omitempty"`
+	EnrolledAt string                  `json:"enrolledAt"`
+	LastSeen   *string                 `json:"lastSeen,omitempty"`
+	Online     bool                    `json:"online"`
 	System     *remote.InventorySystem `json:"system,omitempty"`
 }
 
@@ -59,12 +59,12 @@ func (h *apiHandlers) listMachines(w http.ResponseWriter, r *http.Request) {
 }
 
 type machineDetail struct {
-	Name       string                 `json:"name"`
-	Role       remote.Role            `json:"role"`
-	Caps       []string               `json:"caps,omitempty"`
-	EnrolledAt string                 `json:"enrolledAt"`
-	LastSeen   *string                `json:"lastSeen,omitempty"`
-	Online     bool                   `json:"online"`
+	Name       string                  `json:"name"`
+	Role       remote.Role             `json:"role"`
+	Caps       []string                `json:"caps,omitempty"`
+	EnrolledAt string                  `json:"enrolledAt"`
+	LastSeen   *string                 `json:"lastSeen,omitempty"`
+	Online     bool                    `json:"online"`
 	Inventory  *remote.InventoryResult `json:"inventory,omitempty"`
 }
 

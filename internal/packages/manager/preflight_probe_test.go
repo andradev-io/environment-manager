@@ -5,7 +5,7 @@ package manager
 import (
 	"testing"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // TestProbeBuildProvesPreflights: the probe build reports its tag and treats

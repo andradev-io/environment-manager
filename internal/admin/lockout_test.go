@@ -146,3 +146,61 @@ func TestLoginLimiterIPCappedBackoff(t *testing.T) {
 		t.Fatalf("backoff exceeded cap: %v > %v", locked.RetryAfter, ipMaxBackoff)
 	}
 }
+
+func TestLoginLimiterIPResetAfterLockElapsed(t *testing.T) {
+	fakeNow := time.Now()
+	l := NewLoginLimiter()
+	l.now = func() time.Time { return fakeNow }
+
+	ip := "9.9.9.9"
+	for i := 0; i < ipMaxFailures; i++ {
+		l.FailIP(ip)
+	}
+	if err := l.CheckIP(ip); err == nil {
+		t.Fatal("expected lockout before the lock elapsed")
+	}
+
+	// Advance past the lock and check: the failure counter resets.
+	fakeNow = fakeNow.Add(ipBaseBackoff + time.Second)
+	if err := l.CheckIP(ip); err != nil {
+		t.Fatalf("expected no lockout after the lock elapsed, got %v", err)
+	}
+
+	// A single failure now must not lock: the IP has a fresh window.
+	l.FailIP(ip)
+	if err := l.CheckIP(ip); err != nil {
+		t.Fatalf("expected a fresh window after reset, got %v", err)
+	}
+}
+
+func TestLoginLimiterAccountResetAfterLockElapsed(t *testing.T) {
+	fakeNow := time.Now()
+	l := NewLoginLimiter()
+	l.now = func() time.Time { return fakeNow }
+
+	account := "admin"
+	for i := 0; i < accountMaxFailures; i++ {
+		l.FailAccount(account)
+	}
+	if err := l.CheckAccount(account); err == nil {
+		t.Fatal("expected account lockout before the lock elapsed")
+	}
+
+	// Advance past the lock and check: the failure counter resets.
+	fakeNow = fakeNow.Add(accountLockDuration + time.Second)
+	if err := l.CheckAccount(account); err != nil {
+		t.Fatalf("expected no lockout after the lock elapsed, got %v", err)
+	}
+
+	// A fresh window of accountMaxFailures-1 failures must not lock.
+	for i := 0; i < accountMaxFailures-1; i++ {
+		l.FailAccount(account)
+		if err := l.CheckAccount(account); err != nil {
+			t.Fatalf("fresh window locked too early at failure %d: %v", i+1, err)
+		}
+	}
+	l.FailAccount(account)
+	if err := l.CheckAccount(account); err == nil {
+		t.Fatal("expected lockout after a full fresh window of failures")
+	}
+}

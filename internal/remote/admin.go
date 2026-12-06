@@ -23,10 +23,10 @@ var ErrHubNotRunning = errors.New("the parent hub is not running (start it with 
 // the local parent CLI can reach its loopback admin API. The admin token is
 // regenerated on every start and the file is removed on clean shutdown.
 type AdminInfo struct {
-	Addr        string `json:"addr"`        // loopback admin listener
-	Token       string `json:"token"`       // admin bearer token (local admin only)
-	Fingerprint string `json:"fingerprint"` // hub certificate, pinned by the CLI
-	PublicAddr  string `json:"publicAddr"`  // where children connect (default for invites)
+	Addr        string `json:"addr"`              // loopback admin listener
+	Token       string `json:"token"`             // admin bearer token (local admin only)
+	Fingerprint string `json:"fingerprint"`       // hub certificate, pinned by the CLI
+	PublicAddr  string `json:"publicAddr"`        // where children connect (default for invites)
 	WebAddr     string `json:"webAddr,omitempty"` // web panel listener; empty when off
 	PID         int    `json:"pid"`
 }
@@ -60,17 +60,18 @@ func ReadAdminInfo(dir string) (*AdminInfo, error) {
 // RunningHub is a started hub: public TLS listener, loopback admin listener,
 // and optional web listener for the admin panel.
 type RunningHub struct {
-	Hub        *Hub
-	Identity   *Identity
-	PublicAddr string
-	AdminAddr  string
-	WebAddr    string // empty when web listener is off
-	adminToken string
-	dir        string
-	public     *http.Server
-	admin      *http.Server
-	web        *http.Server
-	publicErr  chan error
+	Hub         *Hub
+	Identity    *Identity
+	PublicAddr  string
+	AdminAddr   string
+	WebAddr     string // empty when web listener is off
+	adminToken  string
+	dir         string
+	public      *http.Server
+	admin       *http.Server
+	web         *http.Server
+	webHandle   *WebServerHandle
+	publicErr   chan error
 	adminClosed chan error
 	webClosed   chan error
 }
@@ -125,6 +126,7 @@ func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error)
 			return nil, err
 		}
 		rh.web = ws.Server
+		rh.webHandle = ws
 		rh.WebAddr = ws.Addr()
 		info.WebAddr = rh.WebAddr
 	}
@@ -147,6 +149,9 @@ func (rh *RunningHub) Close() error {
 	// Remove admin.json only if it is still ours (another hub may have replaced it).
 	if ai, err := ReadAdminInfo(rh.dir); err == nil && ai.Token == rh.adminToken {
 		_ = os.Remove(filepath.Join(rh.dir, adminFile))
+	}
+	if rh.webHandle != nil && rh.webHandle.Stop != nil {
+		rh.webHandle.Stop()
 	}
 	if rh.web != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -180,6 +185,9 @@ func defaultStartWebListener(cfg WebConfig, hub *Hub, id *Identity, logger *log.
 type WebServerHandle struct {
 	Server *http.Server
 	Addr_  string
+	// Stop, when set, releases resources tied to the listener that outlive
+	// Shutdown (e.g. the admin session cleanup goroutine).
+	Stop func()
 }
 
 // Addr returns the resolved listen address.

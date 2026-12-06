@@ -12,14 +12,20 @@ import (
 
 	"github.com/andradev-io/environment-manager/internal/buildinfo"
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
+	"github.com/andradev-io/environment-manager/internal/hook"
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
-	"github.com/andradev-io/environment-manager/internal/hook"
-	"github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/selected"
 )
+
+// InventoryPackagesProbe reports whether the machine's envmgr package file
+// exists and parses. The root command package wires it to the read-only
+// packages service, because the remote side must not even depend on the
+// package code (internal/packages/imports_test.go guards this). When nil,
+// the packages summary is omitted from the inventory.
+var InventoryPackagesProbe func(ctx context.Context, homeDir string) (bool, error)
 
 // InventoryResult is the child's answer to an inventory op.
 // It contains NO values, NO secret references, NO file paths beyond informational hostname.
@@ -195,12 +201,10 @@ func CollectInventory(ctx context.Context, store *profile.Store, hostsFilePath, 
 		}
 	}
 
-	// Packages check (read-only)
-	if homeDir != "" {
-		svc := &packages.Service{HomeDir: homeDir, Environ: os.Environ()}
-		rep, err := svc.Check(ctx, packages.CheckRequest{})
-		if err == nil {
-			inv.Packages = &InventoryPackages{PackageFileExists: rep.Parsed}
+	// Packages check (read-only), via the probe wired by commands/envmgr.
+	if homeDir != "" && InventoryPackagesProbe != nil {
+		if exists, err := InventoryPackagesProbe(ctx, homeDir); err == nil {
+			inv.Packages = &InventoryPackages{PackageFileExists: exists}
 		}
 	}
 

@@ -28,6 +28,25 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: panel/package-lock.json
+      - name: build and test admin panel UI
+        working-directory: panel
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+      - name: embed panel dist into internal/web
+        shell: bash
+        run: |
+          rm -rf internal/web/dist
+          mkdir -p internal/web/dist
+          cp -r panel/dist/. internal/web/dist/
       - name: vet
         run: go vet ./...
       - name: test

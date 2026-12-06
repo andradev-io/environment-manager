@@ -10,8 +10,8 @@ import (
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/packages"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
 	"github.com/andradev-io/environment-manager/internal/packages/plan"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // ApprovalsFile holds, per repository package file, what a person reviewed

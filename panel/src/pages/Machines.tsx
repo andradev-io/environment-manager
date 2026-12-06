@@ -57,7 +57,9 @@ export function Machines() {
  )}
 
  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
- {content.machines.lastSeen(new Date(machine.lastSeen).toLocaleString())}
+ {machine.lastSeen
+ ? content.machines.lastSeen(new Date(machine.lastSeen).toLocaleString())
+ : content.machines.lastSeenNever}
  </Typography>
 
  {machine.caps.length > 0 && (

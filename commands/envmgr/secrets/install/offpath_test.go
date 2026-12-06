@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	gt "github.com/andradev-io/environment-manager/internal/packages/gopassinstall/gopasstest"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 const offText = "gopass is installed by brew, but not found on this PATH"

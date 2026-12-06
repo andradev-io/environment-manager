@@ -37,16 +37,14 @@ describe('api/client', () => {
 			}))
 		})
 
-		it('throws on 401', async () => {
+		it('throws the server error on 401 without redirecting', async () => {
 			mockFetchResponse({ error: 'invalid credentials' }, 401)
 
-			// Mock window.location.href to prevent actual redirect
-			const locationSpy = vi.spyOn(window, 'location', 'get').mockReturnValue({
-				...window.location,
-				href: '',
-			} as Location)
+			const fakeLocation = { ...window.location, href: '' } as Location
+			const locationSpy = vi.spyOn(window, 'location', 'get').mockReturnValue(fakeLocation)
 
-			await expect(login({ password: 'bad', totpCode: '000000' })).rejects.toThrow()
+			await expect(login({ password: 'bad', totpCode: '000000' })).rejects.toThrow('invalid credentials')
+			expect(fakeLocation.href).toBe('')
 			locationSpy.mockRestore()
 		})
 	})
@@ -62,6 +60,19 @@ describe('api/client', () => {
 			}))
 			const callArgs = vi.mocked(fetch).mock.calls[0][1] as RequestInit
 			expect(callArgs.headers).not.toHaveProperty('X-CSRF-Token')
+		})
+	})
+
+	describe('401 handling', () => {
+		it('redirects to /login on 401 outside the login endpoint', async () => {
+			mockFetchResponse({ error: 'unauthenticated' }, 401)
+
+			const fakeLocation = { ...window.location, href: '' } as Location
+			const locationSpy = vi.spyOn(window, 'location', 'get').mockReturnValue(fakeLocation)
+
+			await expect(fetchMachines()).rejects.toThrow('Unauthorized')
+			expect(fakeLocation.href).toBe('/login')
+			locationSpy.mockRestore()
 		})
 	})
 
@@ -99,10 +110,10 @@ describe('api/client', () => {
 		it('sends POST with CSRF token', async () => {
 			mockFetchResponse({ value: 'secret' })
 
-			const result = await revealValue({ machine: 'laptop', variable: 'API_KEY', totpCode: '123456' })
+			const result = await revealValue({ profile: 'dev', machine: 'laptop', variable: 'API_KEY', totpCode: '123456' })
 
 			expect(result.value).toBe('secret')
-			expect(fetch).toHaveBeenCalledWith('/api/v1/profiles/API_KEY/reveal', expect.objectContaining({
+			expect(fetch).toHaveBeenCalledWith('/api/v1/profiles/dev/reveal', expect.objectContaining({
 				method: 'POST',
 				headers: expect.objectContaining({ 'X-CSRF-Token': 'test-csrf-token' }),
 			}))

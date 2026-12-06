@@ -28,3 +28,12 @@ clean_all:
 	@if [ -d "$(OUTPUT_DIR)" ]; then rm -rf $(OUTPUT_DIR); fi
 build_all: clean build_linux build_windows build_darwin build_freebsd
 
+# Build the admin panel SPA and copy it into internal/web/dist so the Go
+# binary embeds the real UI. Without this target a plain `go build` embeds
+# the committed placeholder index.html.
+panel:
+	cd panel && npm ci && npm run build
+	rm -rf internal/web/dist
+	mkdir -p internal/web/dist
+	cp -r panel/dist/. internal/web/dist/
+

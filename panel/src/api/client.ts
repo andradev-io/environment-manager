@@ -15,8 +15,10 @@ function getCsrfToken(): string {
   return match ? decodeURIComponent(match[1]) : ''
 }
 
-async function handleResponse<T>(response: Response): Promise<T> {
-  if (response.status === 401) {
+async function handleResponse<T>(response: Response, path: string): Promise<T> {
+  // A 401 on the login endpoint is just wrong credentials: let login() surface
+  // the error instead of reloading the page and discarding the typed input.
+  if (response.status === 401 && path !== '/api/v1/login') {
     window.location.href = '/login'
     throw new Error('Unauthorized')
   }
@@ -58,7 +60,7 @@ async function request<T>(
     credentials: 'same-origin',
   })
 
-  return handleResponse<T>(response)
+  return handleResponse<T>(response, path)
 }
 
 export async function login(
@@ -66,6 +68,10 @@ export async function login(
   signal?: AbortSignal,
 ): Promise<LoginResponse> {
   return request<LoginResponse>('/api/v1/login', 'POST', signal, data)
+}
+
+export async function logout(): Promise<void> {
+  await request<void>('/api/v1/logout', 'POST', undefined)
 }
 
 export async function fetchMachines(signal?: AbortSignal): Promise<MachinesResponse> {
@@ -86,7 +92,7 @@ export async function fetchProfile(name: string, signal?: AbortSignal): Promise<
 
 export async function revealValue(data: RevealRequest, signal?: AbortSignal): Promise<RevealResponse> {
   return request<RevealResponse>(
-    `/api/v1/profiles/${encodeURIComponent(data.variable)}/reveal`,
+    `/api/v1/profiles/${encodeURIComponent(data.profile)}/reveal`,
     'POST',
     signal,
     data,

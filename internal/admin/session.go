@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	sessionIdleTimeout    = 30 * time.Minute
+	sessionIdleTimeout     = 30 * time.Minute
 	sessionAbsoluteTimeout = 12 * time.Hour
 	defaultCleanupInterval = 5 * time.Minute
 )
@@ -65,6 +65,24 @@ func (sm *SessionManager) Create() (*Session, error) {
 	sm.sessions[id] = s
 	sm.mu.Unlock()
 	return s, nil
+}
+
+// ClaimTOTPStep atomically checks and sets the last consumed TOTP step for
+// the session. It returns true exactly once per step value: a replayed code
+// (same or older step) loses the race and is refused. Call this BEFORE any
+// expensive work (relay, reveal) so a code cannot be used twice concurrently.
+func (sm *SessionManager) ClaimTOTPStep(id string, step int64) bool {
+	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	s, ok := sm.sessions[id]
+	if !ok {
+		return false
+	}
+	if step <= s.LastTOTPStep {
+		return false
+	}
+	s.LastTOTPStep = step
+	return true
 }
 
 // Validate looks up a session by ID, checks timeouts, and updates LastAccessAt.

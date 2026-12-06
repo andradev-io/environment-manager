@@ -21,7 +21,7 @@ var builderImports = map[string]bool{
 	"strings": true,
 	"unicode": true,
 	"github.com/andradev-io/environment-manager/internal/packages/catalog": true,
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid":   true,
+	"github.com/andradev-io/environment-manager/internal/pkgid":            true,
 	"github.com/andradev-io/environment-manager/internal/platform":         true,
 }
 

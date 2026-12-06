@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -100,5 +101,57 @@ func TestSessionCleanup(t *testing.T) {
 	}
 	if !has2 {
 		t.Fatal("valid session was removed by cleanup")
+	}
+}
+
+func TestSessionClaimTOTPStep(t *testing.T) {
+	sm := NewSessionManager()
+	s, err := sm.Create()
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if !sm.ClaimTOTPStep(s.ID, 100) {
+		t.Fatal("first claim of a step must win")
+	}
+	if sm.ClaimTOTPStep(s.ID, 100) {
+		t.Fatal("replay of the same step must lose")
+	}
+	if sm.ClaimTOTPStep(s.ID, 99) {
+		t.Fatal("older step must lose")
+	}
+	if !sm.ClaimTOTPStep(s.ID, 101) {
+		t.Fatal("newer step must win")
+	}
+	if sm.ClaimTOTPStep("no-such-session", 1) {
+		t.Fatal("unknown session must lose")
+	}
+}
+
+func TestSessionClaimTOTPStepConcurrent(t *testing.T) {
+	sm := NewSessionManager()
+	s, err := sm.Create()
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	const n = 50
+	wins := make(chan struct{}, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if sm.ClaimTOTPStep(s.ID, 7) {
+				wins <- struct{}{}
+			}
+		}()
+	}
+	wg.Wait()
+	close(wins)
+	count := 0
+	for range wins {
+		count++
+	}
+	if count != 1 {
+		t.Fatalf("expected exactly 1 winner for the same step, got %d", count)
 	}
 }

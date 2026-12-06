@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 func link(target string) fakeNode { return fakeNode{mode: fs.ModeSymlink | 0o777, link: target} }

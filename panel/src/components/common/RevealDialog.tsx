@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   Box,
   Button,
@@ -14,18 +14,19 @@ import { useReveal } from '../../hooks/useProfiles'
 
 interface RevealDialogProps {
   open: boolean
+  profile: string
   machine: string
   variable: string
   onClose: () => void
   onRevealed?: (value: string) => void
 }
 
-export function RevealDialog({ open, machine, variable, onClose, onRevealed }: RevealDialogProps) {
+export function RevealDialog({ open, profile, machine, variable, onClose, onRevealed }: RevealDialogProps) {
   const [totpCode, setTotpCode] = useState('')
   const { value, loading, error, reveal, clear } = useReveal()
 
   const handleSubmit = async () => {
-    await reveal({ machine, variable, totpCode })
+    await reveal({ profile, machine, variable, totpCode })
   }
 
   const handleClose = () => {
@@ -34,10 +35,14 @@ export function RevealDialog({ open, machine, variable, onClose, onRevealed }: R
     onClose()
   }
 
-  // When value is revealed successfully, notify parent
-  if (value !== null && onRevealed) {
-    onRevealed(value)
-  }
+  // When value is revealed successfully, notify the parent once per value
+  // (never from the render body: that is a side effect and re-triggers on
+  // every re-render, including StrictMode double-invocation).
+  useEffect(() => {
+    if (value !== null && onRevealed) {
+      onRevealed(value)
+    }
+  }, [value]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth>

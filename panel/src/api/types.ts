@@ -12,7 +12,7 @@ export interface Machine {
   role: string
   caps: string[]
   enrolledAt: string
-  lastSeen: string
+  lastSeen?: string
   online: boolean
   system: MachineSystem | null
 }
@@ -30,27 +30,19 @@ export interface InventoryProfile {
 }
 
 export interface InventoryHosts {
-  managedBlock: string
-  appliedProfile: string | null
+  hasManagedBlock: boolean
+  groupCount: number
+  appliedProfile?: string
 }
 
 export interface InventoryDotfiles {
-  repoUrl: string
-  branch: string
-  behind: number
-  ahead: number
-  linkCount: number
-}
-
-export interface InventoryPackage {
-  id: string
-  present: boolean
+  registered: boolean
+  linksOk: number
+  linksBroken: number
 }
 
 export interface InventoryPackages {
-  filePresent: boolean
-  groups: string[]
-  packages: InventoryPackage[]
+  packageFileExists: boolean
 }
 
 export interface InventoryResult {
@@ -67,7 +59,7 @@ export interface MachineDetail {
   role: string
   caps: string[]
   enrolledAt: string
-  lastSeen: string
+  lastSeen?: string
   online: boolean
   inventory: InventoryResult | null
 }
@@ -101,6 +93,7 @@ export interface ProfileDetailResponse {
 }
 
 export interface RevealRequest {
+  profile: string
   machine: string
   variable: string
   totpCode: string

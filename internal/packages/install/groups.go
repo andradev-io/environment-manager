@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 
 	"github.com/andradev-io/environment-manager/internal/packages"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // GroupsFile holds the remembered groups (phase 5 plan, section 2).

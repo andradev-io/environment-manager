@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useState } from 'react'
 import type { ReactNode } from 'react'
-import { login as apiLogin } from '../api/client'
+import { login as apiLogin, logout as apiLogout } from '../api/client'
 import type { LoginRequest } from '../api/types'
 
 export interface AuthState {
@@ -30,6 +30,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
  }, [])
 
  const logout = useCallback(() => {
+ // Destroy the server session first; client state is cleared regardless.
+ void apiLogout().catch(() => undefined)
  setIsAuthenticated(false)
  setCsrfToken('')
  }, [])

@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"sort"
 
@@ -26,8 +27,8 @@ type profilesResponse struct {
 func (h *apiHandlers) listProfiles(w http.ResponseWriter, r *http.Request) {
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal error")
-		return
+		// A missing inventory.json is the normal empty state on a fresh hub.
+		invMap = nil
 	}
 	var out []profileSummary
 	for machine, inv := range invMap {
@@ -82,8 +83,8 @@ func (h *apiHandlers) getProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
-		writeJSONError(w, http.StatusInternalServerError, "internal error")
-		return
+		// A missing inventory.json is the normal empty state on a fresh hub.
+		invMap = nil
 	}
 	var instances []profileInstance
 	for machine, inv := range invMap {
@@ -140,8 +141,19 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "machine, variable and totpCode are required")
 		return
 	}
-	// Verify TOTP with replay prevention.
+	// Rate-limit TOTP verification on reveal, keyed by session id and client IP.
 	sess := getSession(r)
+	ip := clientIP(r)
+	if retry := h.revealLimiter.check(sess.ID); retry > 0 {
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(retry.Seconds())+1))
+		writeJSONError(w, http.StatusTooManyRequests, "invalid TOTP code")
+		return
+	}
+	if retry := h.revealLimiter.check(ip); retry > 0 {
+		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(retry.Seconds())+1))
+		writeJSONError(w, http.StatusTooManyRequests, "invalid TOTP code")
+		return
+	}
 	creds, err := h.credsLoader()
 	if err != nil {
 		h.log.Printf("reveal: could not load admin creds: %v", err)
@@ -150,11 +162,13 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	step, err := admin.VerifyCode(creds.TOTPSecret, req.TOTPCode)
 	if err != nil {
-		writeJSONError(w, http.StatusUnauthorized, "invalid TOTP code")
+		failReveal(h, sess, ip, w)
 		return
 	}
-	if step <= sess.LastTOTPStep {
-		writeJSONError(w, http.StatusUnauthorized, "invalid TOTP code")
+	// Atomically claim the step BEFORE any work, so two concurrent requests
+	// carrying the same code cannot both pass (replay prevention).
+	if !h.sessMgr.ClaimTOTPStep(sess.ID, step) {
+		failReveal(h, sess, ip, w)
 		return
 	}
 	// Check profile is not locked (has references) from inventory cache.
@@ -216,8 +230,9 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, res.Error)
 		return
 	}
-	// Update session's last TOTP step for replay prevention.
-	sess.LastTOTPStep = step
+	// A successful reveal resets the reveal TOTP failure counters.
+	h.revealLimiter.success(sess.ID)
+	h.revealLimiter.success(ip)
 	w.Header().Set("Cache-Control", "no-store, no-cache")
 	w.Header().Set("Pragma", "no-cache")
 	writeJSON(w, http.StatusOK, revealResponse{Value: res.Value})

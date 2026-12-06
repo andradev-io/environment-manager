@@ -24,12 +24,12 @@ func (e *ErrLockedOut) Error() string {
 }
 
 type ipState struct {
-	failures  int
+	failures    int
 	lockedUntil time.Time
 }
 
 type accountState struct {
-	failures  int
+	failures    int
 	lockedUntil time.Time
 }
 
@@ -51,7 +51,9 @@ func NewLoginLimiter() *LoginLimiter {
 	}
 }
 
-// CheckIP returns an error if the IP is currently locked out.
+// CheckIP returns an error if the IP is currently locked out. When a lock has
+// fully elapsed, the failure counter resets so the IP gets a fresh window of
+// attempts instead of re-locking after every single failure.
 func (l *LoginLimiter) CheckIP(ip string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -62,6 +64,10 @@ func (l *LoginLimiter) CheckIP(ip string) error {
 	now := l.now()
 	if now.Before(s.lockedUntil) {
 		return &ErrLockedOut{RetryAfter: s.lockedUntil.Sub(now)}
+	}
+	if !s.lockedUntil.IsZero() {
+		s.failures = 0
+		s.lockedUntil = time.Time{}
 	}
 	return nil
 }
@@ -98,7 +104,10 @@ func (l *LoginLimiter) SuccessIP(ip string) {
 	delete(l.ips, ip)
 }
 
-// CheckAccount returns an error if the account is currently locked.
+// CheckAccount returns an error if the account is currently locked. When a
+// lock has fully elapsed, the failure counter resets so the account gets a
+// fresh window of attempts instead of re-locking for the full duration on
+// every single failure.
 func (l *LoginLimiter) CheckAccount(name string) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -109,6 +118,10 @@ func (l *LoginLimiter) CheckAccount(name string) error {
 	now := l.now()
 	if now.Before(s.lockedUntil) {
 		return &ErrLockedOut{RetryAfter: s.lockedUntil.Sub(now)}
+	}
+	if !s.lockedUntil.IsZero() {
+		s.failures = 0
+		s.lockedUntil = time.Time{}
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/hosts"
@@ -197,8 +198,8 @@ type Agent struct {
 	lastInventoryHash string
 	// inventoryDirty is set by MarkInventoryDirty and cleared after a
 	// forced upload. It exists only for observability; the channel is the
-	// real signal.
-	inventoryDirty bool
+	// real signal. Written cross-goroutine, so guarded by atomic.
+	inventoryDirty atomic.Bool
 	// InventoryDirtyCh signals that local state changed and the next
 	// inventory upload should be forced. Buffered(1) so callers never
 	// block; multiple mutations within one loop iteration collapse into
@@ -233,7 +234,7 @@ func NewAgent(b *Binding, store *profile.Store, logger *log.Logger) (*Agent, err
 // blocks; concurrent calls within one agent-loop iteration collapse into a
 // single upload.
 func (a *Agent) MarkInventoryDirty() {
-	a.inventoryDirty = true
+	a.inventoryDirty.Store(true)
 	select {
 	case a.InventoryDirtyCh <- struct{}{}:
 	default:
@@ -319,7 +320,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			case <-a.InventoryDirtyCh:
 				if HasCap(a.b.Caps, CapInventory) {
 					if a.uploadInventory(ctx, true) {
-						a.inventoryDirty = false
+						a.inventoryDirty.Store(false)
 					}
 				}
 				continue

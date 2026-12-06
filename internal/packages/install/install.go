@@ -36,7 +36,7 @@ import (
 	"os"
 
 	"github.com/andradev-io/environment-manager/internal/exitcode"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // Terminal is where installers run. In is the terminal itself, nil when

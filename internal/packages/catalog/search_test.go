@@ -3,7 +3,7 @@ package catalog
 import (
 	"testing"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 func searchCatalog() *Catalog {

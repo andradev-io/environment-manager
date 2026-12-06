@@ -1,9 +1,9 @@
 package web
 
 import (
+	"encoding/json"
 	"log"
 	"net/http"
-	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/remote"
@@ -18,8 +18,9 @@ func NewHandler(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func
 		logger = log.Default()
 	}
 	api := http.NewServeMux()
-	h := &apiHandlers{hub: hub, sessMgr: sessMgr, credsLoader: credsLoader, parentDir: parentDir, limiter: admin.NewLoginLimiter(), log: logger}
+	h := &apiHandlers{hub: hub, sessMgr: sessMgr, credsLoader: credsLoader, parentDir: parentDir, limiter: admin.NewLoginLimiter(), revealLimiter: newRevealLimiter(), log: logger}
 	api.HandleFunc("POST /api/v1/login", h.login)
+	api.HandleFunc("POST /api/v1/logout", h.logout)
 	api.HandleFunc("GET /api/v1/machines", h.listMachines)
 	api.HandleFunc("GET /api/v1/machines/{name}", h.getMachine)
 	api.HandleFunc("GET /api/v1/machines/{name}/inventory", h.getMachineInventory)
@@ -77,23 +78,23 @@ func cookieValue(r *http.Request, name string) string {
 
 // apiHandlers groups the shared dependencies for all API endpoints.
 type apiHandlers struct {
-	hub         *remote.Hub
-	sessMgr     *admin.SessionManager
-	credsLoader func() (*admin.AdminCreds, error)
-	parentDir   string // ENVMGR_HOME/parent for recovery code consumption
-	limiter     *admin.LoginLimiter
-	log         *log.Logger
+	hub           *remote.Hub
+	sessMgr       *admin.SessionManager
+	credsLoader   func() (*admin.AdminCreds, error)
+	parentDir     string // ENVMGR_HOME/parent for recovery code consumption
+	limiter       *admin.LoginLimiter
+	revealLimiter *revealLimiter
+	log           *log.Logger
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_, _ = w.Write([]byte(`{"error":"` + escapeJSON(msg) + `"}` + "\n"))
-}
-
-func escapeJSON(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `"`, `\"`)
-	s = strings.ReplaceAll(s, "\n", `\n`)
-	return s
+	b, err := json.Marshal(struct {
+		Error string `json:"error"`
+	}{Error: msg})
+	if err != nil {
+		b = []byte(`{"error":"internal error"}` + "\n")
+	}
+	_, _ = w.Write(append(b, '\n'))
 }

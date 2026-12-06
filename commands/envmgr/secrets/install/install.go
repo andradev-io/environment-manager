@@ -26,7 +26,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/packages/gopassinstall"
 	"github.com/andradev-io/environment-manager/internal/packages/install"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
 	envcontext "github.com/andradev-io/environment-manager/types/context"

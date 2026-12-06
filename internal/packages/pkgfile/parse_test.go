@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog/strictyaml"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 const sample = `version: 1                     # required

@@ -39,8 +39,8 @@ import (
 	"github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/packages/install"
 	"github.com/andradev-io/environment-manager/internal/packages/manager"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
 	"github.com/andradev-io/environment-manager/internal/packages/plan"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
 )

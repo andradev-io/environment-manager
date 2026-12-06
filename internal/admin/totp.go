@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	totpPeriod = 30
-	totpDigits = 6
+	totpPeriod    = 30
+	totpDigits    = 6
 	totpSecretLen = 20
 )
 

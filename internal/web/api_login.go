@@ -29,8 +29,9 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	}
 	var req loginRequest
 	if !decodeJSON(w, r, &req) {
-		h.limiter.FailIP(ip)
-		h.limiter.FailAccount("admin")
+		// A malformed request never evaluated credentials: do not count it
+		// against the limiters (that would turn bad requests into a free
+		// admin-account lockout denial of service).
 		return
 	}
 	if req.TOTPCode != "" && req.RecoveryCode != "" {
@@ -117,10 +118,11 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)
 }
 
+// clientIP returns the TCP peer address host. The web listener terminates TLS
+// itself and there is no trusted proxy, so X-Forwarded-For is deliberately
+// ignored: trusting it would let an attacker rotate a fake header per request
+// and defeat the per-IP lockout.
 func clientIP(r *http.Request) string {
-	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
-		return xff
-	}
 	host, _, _ := splitHostPort(r.RemoteAddr)
 	return host
 }

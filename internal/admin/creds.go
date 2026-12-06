@@ -179,8 +179,16 @@ func generateRecoveryCodes(n int) (plaintext, hashes []string, err error) {
 		code := make([]byte, 16)
 		for j := range code {
 			b := make([]byte, 1)
-			if _, err := rand.Read(b); err != nil {
-				return nil, nil, err
+			// Rejection sampling keeps the draw uniform: 240 is the largest
+			// multiple of len(charset) (30) in a byte, so plain modulo would
+			// favour the first 16 alphabet characters.
+			for {
+				if _, err := rand.Read(b); err != nil {
+					return nil, nil, err
+				}
+				if b[0] < byte(256/len(charset)*len(charset)) {
+					break
+				}
 			}
 			code[j] = charset[int(b[0])%len(charset)]
 		}

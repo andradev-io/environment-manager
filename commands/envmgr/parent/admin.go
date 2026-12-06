@@ -4,11 +4,10 @@ import (
 	stdctx "context"
 	"fmt"
 	"os"
-	"syscall"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
-	agent "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/internal/prompt"
+	agent "github.com/andradev-io/environment-manager/internal/remote"
 	envctx "github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
@@ -103,16 +102,4 @@ func createAdminInitCommand(parent *cobra.Command) {
 			return nil
 		})
 	command.Flags().BoolVar(&force, "force", false, "overwrite existing credentials")
-}
-
-func processAlive(pid int) bool {
-	if pid <= 0 {
-		return false
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = p.Signal(syscall.Signal(0))
-	return err == nil
 }

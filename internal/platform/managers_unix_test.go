@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // withDeadline runs f and fails if it does not return in time; unblock is

@@ -17,6 +17,7 @@ export const content = {
     statusOnline: 'Online',
     statusOffline: 'Offline',
     lastSeen: (time: string) => `Last seen: ${time}`,
+    lastSeenNever: 'Last seen: never',
   },
   machineDetail: {
     tabSystem: 'System',

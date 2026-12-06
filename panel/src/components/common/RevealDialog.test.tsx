@@ -10,6 +10,7 @@ vi.mock('../../api/client', () => ({
 describe('RevealDialog', () => {
 	const defaultProps = {
 		open: true,
+		profile: 'dev',
 		machine: 'laptop',
 		variable: 'API_KEY',
 		onClose: vi.fn(),
@@ -38,7 +39,7 @@ describe('RevealDialog', () => {
 		expect(button).not.toBeDisabled()
 	})
 
-	it('calls revealValue on submit and displays result', async () => {
+	it('calls revealValue with the profile name and displays result', async () => {
 		vi.mocked(client.revealValue).mockResolvedValueOnce({ value: 'secret-value' })
 
 		render(<RevealDialog {...defaultProps} />)
@@ -52,6 +53,10 @@ describe('RevealDialog', () => {
 		await waitFor(() => {
 			expect(screen.getByText('secret-value')).toBeInTheDocument()
 		})
+		expect(vi.mocked(client.revealValue)).toHaveBeenCalledWith(
+			expect.objectContaining({ profile: 'dev', machine: 'laptop', variable: 'API_KEY', totpCode: '123456' }),
+			expect.anything(),
+		)
 	})
 
 	it('shows error on failed reveal', async () => {
@@ -75,5 +80,26 @@ describe('RevealDialog', () => {
 		const cancelButton = screen.getByRole('button', { name: /cancel/i })
 		fireEvent.click(cancelButton)
 		expect(defaultProps.onClose).toHaveBeenCalled()
+	})
+
+	it('notifies the parent once per revealed value, not on every render', async () => {
+		const onRevealed = vi.fn()
+		vi.mocked(client.revealValue).mockResolvedValueOnce({ value: 'secret-value' })
+
+		const { rerender } = render(<RevealDialog {...defaultProps} onRevealed={onRevealed} />)
+
+		const input = screen.getByLabelText(/totp/i)
+		fireEvent.change(input, { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: /reveal/i }))
+
+		await waitFor(() => {
+			expect(onRevealed).toHaveBeenCalledTimes(1)
+		})
+
+		// A parent re-render (StrictMode or state update) must not re-notify.
+		rerender(<RevealDialog {...defaultProps} onRevealed={onRevealed} />)
+		await waitFor(() => {
+			expect(onRevealed).toHaveBeenCalledTimes(1)
+		})
 	})
 })

@@ -8,7 +8,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	ipkg "github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/packages/pkgfile"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 	"github.com/andradev-io/environment-manager/internal/prompt"
 	isetup "github.com/andradev-io/environment-manager/internal/setup"
 	"github.com/andradev-io/environment-manager/internal/setup/steps"

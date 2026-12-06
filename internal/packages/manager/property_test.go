@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // fixedFlags restates, per manager, every constant argument section 3.5

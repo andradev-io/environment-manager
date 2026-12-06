@@ -127,7 +127,7 @@ export function MachineDetail() {
  )}
  <Paper variant="outlined" sx={{ p: 2, bgcolor: 'background.default' }}>
  <Typography component="pre" sx={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '0.8rem', whiteSpace: 'pre-wrap', m: 0 }}>
- {inventory.hosts.managedBlock || '(empty)'}
+ {inventory.hosts.hasManagedBlock ? content.machineDetail.hostsBlock : '(empty)'}
  </Typography>
  </Paper>
  </Box>
@@ -139,14 +139,12 @@ export function MachineDetail() {
  {tab === 3 && (
  inventory.dotfiles ? (
  <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 1, py: 2 }}>
- <Typography variant="body2" color="text.secondary">Repository</Typography>
- <Typography variant="body2" sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{inventory.dotfiles.repoUrl}</Typography>
- <Typography variant="body2" color="text.secondary">Branch</Typography>
- <Typography variant="body2" sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{inventory.dotfiles.branch}</Typography>
- <Typography variant="body2" color="text.secondary">Status</Typography>
- <Typography variant="body2">{inventory.dotfiles.behind} behind, {inventory.dotfiles.ahead} ahead</Typography>
- <Typography variant="body2" color="text.secondary">Links</Typography>
- <Typography variant="body2">{inventory.dotfiles.linkCount}</Typography>
+ <Typography variant="body2" color="text.secondary">Registered</Typography>
+ <Typography variant="body2">{inventory.dotfiles.registered ? '✓' : ''}</Typography>
+ <Typography variant="body2" color="text.secondary">Links OK</Typography>
+ <Typography variant="body2">{inventory.dotfiles.linksOk}</Typography>
+ <Typography variant="body2" color="text.secondary">Links broken</Typography>
+ <Typography variant="body2">{inventory.dotfiles.linksBroken}</Typography>
  </Box>
  ) : (
  <EmptyState message={content.machineDetail.notConfigured} />
@@ -156,28 +154,8 @@ export function MachineDetail() {
  {tab === 4 && (
  inventory.packages ? (
  <Box sx={{ py: 2 }}>
- <Typography variant="body2" color="text.secondary" gutterBottom>Groups</Typography>
- <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mb: 2 }}>
- {inventory.packages.groups.map((g) => (
- <Chip key={g} label={g} size="small" variant="outlined" />
- ))}
- </Box>
- <Table size="small">
- <TableHead>
- <TableRow>
- <TableCell>Package</TableCell>
- <TableCell>Status</TableCell>
- </TableRow>
- </TableHead>
- <TableBody>
- {inventory.packages.packages.map((pkg) => (
- <TableRow key={pkg.id}>
- <TableCell>{pkg.id}</TableCell>
- <TableCell>{pkg.present ? '✓' : '✗'}</TableCell>
- </TableRow>
- ))}
- </TableBody>
- </Table>
+ <Typography variant="body2" color="text.secondary" gutterBottom>Package file</Typography>
+ <Typography variant="body2">{inventory.packages.packageFileExists ? 'present' : 'not found'}</Typography>
  </Box>
  ) : (
  <EmptyState message={content.machineDetail.notConfigured} />

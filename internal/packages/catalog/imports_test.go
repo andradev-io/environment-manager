@@ -31,7 +31,7 @@ var allowedImports = map[string]bool{
 	"time":          true,
 	"unicode/utf8":  true,
 	"github.com/andradev-io/environment-manager/internal/packages/catalog/strictyaml": true,
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid":              true,
+	"github.com/andradev-io/environment-manager/internal/pkgid":                       true,
 }
 
 // forbiddenText are calls that would read the clock or the environment.

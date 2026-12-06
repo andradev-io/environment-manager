@@ -112,6 +112,7 @@ export function ProfileDetail() {
       {revealTarget && (
         <RevealDialog
           open={!!revealTarget}
+          profile={profile.name}
           machine={revealTarget.machine}
           variable={revealTarget.variable}
           onClose={() => setRevealTarget(null)}

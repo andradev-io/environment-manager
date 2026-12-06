@@ -55,6 +55,6 @@ func init() {
 				logger.Printf("web listener error: %v", err)
 			}
 		}()
-		return &remote.WebServerHandle{Server: srv, Addr_: ln.Addr().String()}, nil
+		return &remote.WebServerHandle{Server: srv, Addr_: ln.Addr().String(), Stop: sessMgr.StopCleanup}, nil
 	})
 }

@@ -8,9 +8,9 @@ import (
 
 // FakeCall records one call to a FakeManager method.
 type FakeCall struct {
-	Method string   // "Install", "Uninstall", "Status"
-	Name   string   // service name
-	Config *Config  // non-nil only for Install
+	Method string  // "Install", "Uninstall", "Status"
+	Name   string  // service name
+	Config *Config // non-nil only for Install
 }
 
 // FakeManager is an in-memory Manager for tests. It records every call and
