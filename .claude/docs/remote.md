@@ -146,9 +146,16 @@ The admin API is not served on the public listener.
 | Resource exhaustion | 1 MiB request body limit, 64 KiB headers, server timeouts (ReadHeader 10 s, Read 30 s, Write 45 s, Idle 90 s), client response limit 8 MiB, per-child job queue of 8. |
 | Secret leakage | Logs carry agent name, operation and profile name, never values, secrets or tokens. Failed auth logs only IP and path. `parent show` masks values (`********`, length hidden) unless `--reveal`. Listings never print secrets. |
 
+## Background service
+
+`envmgr parent service install|uninstall|status` and `envmgr agent service install|uninstall|status` install the hub or agent as a background service. Windows supports both scheduled tasks (`--mode task`, default) and services (`--mode service`, requires elevation). Linux uses systemd user units (note: `loginctl enable-linger $USER` for persistence after logout). macOS uses launchd agents. All implementations are tested with fakes only; no test installs a real service. The service runs the same binary with the same arguments as the foreground command, under the current user's identity (or the service account on Windows `--mode service`).
+
+## Inventory
+
+The `inventory` capability grant (on by default for new invites; opt out with `parent invite --no-inventory`) lets the parent collect read-only machine metadata from a child. The child sends full inventory on connect and after local mutations (dirty flag), and a hash-only heartbeat every 10 minutes when nothing changed. Inventory contains system info, profile names and variable names (never values or secret references), hosts block summary, dotfiles status and packages check results. Stored in `<ENVMGR_HOME>/parent/inventory.json`. Read it with `envmgr parent inventory <agent>` (human-readable table or `--json`). Older children that do not support inventory return `CodeUnknownOperation`; the CLI suggests updating envmgr on that machine. Both hub and child enforce the grant.
+
 ## Limits
 
-- `parent serve`, `agent run` and `join` run in the foreground; there is no service or daemon installation yet.
 - One parent per child. A parent has many children, but there is no fan-out command; run one command per agent.
 - Last-seen is recorded at most once a minute per child. "Online" means a poll is open, or one ended less than 10 s ago.
 - A parent whose identity is regenerated, or whose address changes, needs every child to re-join.

@@ -318,8 +318,9 @@ func (a *Agent) Run(ctx context.Context) error {
 			select {
 			case <-a.InventoryDirtyCh:
 				if HasCap(a.b.Caps, CapInventory) {
-					a.inventoryDirty = false
-					a.uploadInventory(ctx, true)
+					if a.uploadInventory(ctx, true) {
+						a.inventoryDirty = false
+					}
 				}
 				continue
 			case <-invC:
@@ -358,25 +359,28 @@ func (a *Agent) Run(ctx context.Context) error {
 
 // uploadInventory collects and POSTs the inventory to the hub. When force is
 // false and the hash matches the last upload, the upload is skipped. Errors
-// are logged but do not break the agent loop.
-func (a *Agent) uploadInventory(ctx context.Context, force bool) {
+// are logged but do not break the agent loop. Returns true when the upload
+// succeeded (or was intentionally skipped because nothing changed), false on
+// failure so callers can preserve dirty flags for retry.
+func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 	if a.store == nil {
-		return
+		return false
 	}
 	inv, err := CollectInventory(ctx, a.store, a.HostsFile, a.HomeDir)
 	if err != nil {
 		a.log.Printf("inventory collect failed: %v", err)
-		return
+		return false
 	}
 	if !force && inv.Hash == a.lastInventoryHash && a.lastInventoryHash != "" {
-		return // unchanged
+		return true // unchanged; not a failure
 	}
 	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
 	if err != nil {
 		a.log.Printf("inventory upload failed: %v", err)
-		return
+		return false
 	}
 	a.lastInventoryHash = inv.Hash
+	return true
 }
 
 // once performs one poll and, if a job arrived, executes it and posts the result.

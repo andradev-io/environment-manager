@@ -288,7 +288,11 @@ func ExecuteJob(t Target, j Job) Result {
 		return executeHosts(t, j)
 	}
 	if j.Op == OpInventory {
-		return executeInventory(context.Background(), t, "")
+		homeDir := ""
+		if t.Store != nil {
+			homeDir = t.Store.Dir
+		}
+		return executeInventory(context.Background(), t, homeDir)
 	}
 	if t.Store == nil {
 		return Result{Error: "no profile store"}

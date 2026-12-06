@@ -35,8 +35,8 @@ Current phase: **A** (code and tests done; docs, reviews and owner approval pend
 - [x] A7. Older child answers "unknown operation": mapped to `CodeUnknownOperation`, shown as "update envmgr".
 - [x] A8. `envmgr parent inventory <agent>` CLI to read it.
 - [x] A9. Tests: real hub on `127.0.0.1:0`; no values in inventory; grant checked on hub and child.
-- [ ] A10. Docs: `remote.md`, `goals.md` (service question closed), README, CLAUDE.md "Current state", indexes.
-- [ ] A11. `code-review` and `security-review` passed; findings fixed.
+- [x] A10. Docs: `remote.md`, `goals.md` (service question closed), README, CLAUDE.md "Current state", indexes.
+- [x] A11. `code-review` (high) and `security-review` passed; 3 important findings fixed (empty homeDir in ExecuteJob, dirty flag lost on upload failure, unescaped XML quotes in launchd plist).
 - [ ] A12. Owner said "go" for phase B.
 
 ## Phase B: web listener, login, read-only panel
@@ -115,5 +115,6 @@ None yet.
 
 Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
 
+- 2026-12-06 phase-a: A10–A11 moved to [x]; docs updated (remote.md service+inventory sections, goals.md service question closed, README index, CLAUDE.md Current state); code-review (high) found 3 important issues fixed (empty homeDir in ExecuteJob → derive from Store.Dir, dirty flag lost on upload failure → uploadInventory returns bool, unescaped XML quotes in launchd plist → added &quot;/&apos;); security-review PASS (no HIGH/MEDIUM findings); go vet + go test green.
 - 2026-12-06 phase-a: A1–A9 moved to [x]; tests `go vet ./...` clean, `go test ./internal/service/... ./internal/remote/... ./commands/envmgr/parent/...` all pass (service 8, remote 53, parent 14); P1 service install (PASS), P2 inventory op (PASS after fix round 1: dirty flag, hash timestamp, unknown-op mapping, 6 dedicated tests), P3 inventory CLI (PASS); A10 docs and A11 reviews pending.
 - 2026-12-05 main: file created; nothing built.
