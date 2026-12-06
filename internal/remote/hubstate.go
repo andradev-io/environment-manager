@@ -394,3 +394,42 @@ func (h *HubState) LastSeen() map[string]time.Time {
 func (h *HubState) writeSeen(m map[string]time.Time) error {
 	return writeJSONFile(filepath.Join(h.dir, seenFile), m)
 }
+
+const inventoryFile = "inventory.json"
+
+// SaveInventory stores the latest inventory result for an agent, overwriting
+// any previous entry. Phase A keeps latest only; no history rotation.
+func (h *HubState) SaveInventory(agent string, inv InventoryResult) error {
+	return h.withLock(func() error {
+		all, err := h.readInventory()
+		if err != nil {
+			return err
+		}
+		all[agent] = inv
+		return writeJSONFile(filepath.Join(h.dir, inventoryFile), all)
+	})
+}
+
+// LoadInventory returns the stored inventory results keyed by agent name.
+// A missing file is not an error; it returns an empty map.
+func (h *HubState) LoadInventory() (map[string]InventoryResult, error) {
+	return h.readInventory()
+}
+
+func (h *HubState) readInventory() (map[string]InventoryResult, error) {
+	b, err := readStateFile(filepath.Join(h.dir, inventoryFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return map[string]InventoryResult{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m map[string]InventoryResult
+	if err := json.Unmarshal(b, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", inventoryFile, err)
+	}
+	if m == nil {
+		m = map[string]InventoryResult{}
+	}
+	return m, nil
+}

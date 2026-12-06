@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 )
@@ -114,6 +115,7 @@ func (h *Hub) PublicHandler() http.Handler {
 	mux.HandleFunc("POST /v1/agent/result/{id}", h.withAgent(h.result))
 	mux.HandleFunc("GET /v1/agent/ping", h.withAgent(h.ping))
 	mux.HandleFunc("POST /v1/agent/leave", h.withAgent(h.leave))
+	mux.HandleFunc("POST /v1/agent/inventory", h.withAgent(h.uploadInventory))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -328,6 +330,11 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		h.log.Printf("agent=%s answered with secret references; dropped", a.Name)
 		res = Result{Code: CodeSecretProfile, Error: ErrChildSecrets.Error()}
 	}
+	// Normalize unknown-operation errors from older children so the parent
+	// CLI sees a structured code instead of parsing free-text.
+	if !res.OK && res.Code == "" && strings.Contains(res.Error, "unknown operation") {
+		res = Result{OK: false, Code: CodeUnknownOperation, Error: "this agent runs an older envmgr version that does not support this operation; update envmgr on that machine"}
+	}
 	h.finish(pj, res)
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -351,6 +358,27 @@ func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		return
 	}
 	h.log.Printf("agent=%s left", a.Name)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// uploadInventory accepts an unsolicited inventory report from a child.
+// The child must have CapInventory; uploads are rate-limited to one per
+// agent per minute.
+func (h *Hub) uploadInventory(w http.ResponseWriter, r *http.Request, a AgentRecord) {
+	if !HasCap(a.Caps, CapInventory) {
+		writeError(w, http.StatusForbidden, "inventory was not granted to this agent")
+		return
+	}
+	var inv InventoryResult
+	if !decodeBody(w, r, &inv) {
+		return
+	}
+	if err := h.cfg.State.SaveInventory(a.Name, inv); err != nil {
+		h.log.Printf("agent=%s inventory save failed: %v", a.Name, err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	h.log.Printf("agent=%s inventory uploaded (hash=%s)", a.Name, inv.Hash)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -400,6 +428,9 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	}
 	if job.IsHosts() && !HasCap(rec.Caps, CapHosts) {
 		return Result{}, ErrAgentNoHosts
+	}
+	if job.Op == OpInventory && !HasCap(rec.Caps, CapInventory) {
+		return Result{}, ErrAgentNoInventory
 	}
 	if job.Mutates() && rec.Role != RoleReadWrite {
 		return Result{}, ErrAgentReadOnly
@@ -469,6 +500,24 @@ func (h *Hub) AdminHandler(adminToken string) http.Handler {
 		default:
 			writeError(w, http.StatusBadRequest, err.Error())
 		}
+	})
+	mux.HandleFunc("GET /admin/v1/inventory/{agent}", func(w http.ResponseWriter, r *http.Request) {
+		agent := r.PathValue("agent")
+		if agent == "" {
+			writeError(w, http.StatusBadRequest, "missing agent name")
+			return
+		}
+		inv, err := h.cfg.State.LoadInventory()
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal error")
+			return
+		}
+		result, ok := inv[agent]
+		if !ok {
+			writeError(w, http.StatusNotFound, fmt.Sprintf("no inventory for agent %q", agent))
+			return
+		}
+		writeJSON(w, http.StatusOK, result)
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")

@@ -55,7 +55,7 @@ func TestParentHostsEndToEnd(t *testing.T) {
 	defer rh.Close()
 
 	_, stderr, err := run(t, "parent", "invite", "--name", "kid", "--allow-hosts")
-	if err != nil || !strings.Contains(stderr, "caps hosts") || !strings.Contains(stderr, "warning") {
+	if err != nil || !strings.Contains(stderr, "hosts") || !strings.Contains(stderr, "warning") {
 		t.Fatalf("invite --allow-hosts: %v %q", err, stderr)
 	}
 	_ = mustRun(t, "parent", "cancel", "kid")
@@ -87,7 +87,7 @@ func TestParentHostsEndToEnd(t *testing.T) {
 	}
 	for _, line := range strings.Split(agents, "\n") {
 		f := strings.Fields(line)
-		if len(f) > 2 && f[0] == "kid" && f[2] != "hosts" || len(f) > 2 && f[0] == "plain" && f[2] != "-" {
+		if len(f) > 2 && f[0] == "kid" && !strings.Contains(f[2], "hosts") || len(f) > 2 && f[0] == "plain" && !strings.Contains(f[2], "inventory") {
 			t.Fatalf("caps column: %q", line)
 		}
 	}

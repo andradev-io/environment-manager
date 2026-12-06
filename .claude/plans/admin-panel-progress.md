@@ -22,19 +22,19 @@ Marks:
 
 A step is `[x]` only when its tests run green and the docs it touches are updated. A phase is done only when every step is `[x]`, its review steps passed, and the owner said "go" for the next phase.
 
-Current phase: **A** (not started)
+Current phase: **A** (code and tests done; docs, reviews and owner approval pending)
 
 ## Phase A: background service and inventory
 
-- [ ] A1. Design note `admin-panel-phase-A.md`: service layout per OS, `inventory` payload, periodic report, hash-only report when unchanged.
-- [ ] A2. `envmgr parent service install|uninstall|status` (Windows service or scheduled task, systemd user unit, launchd agent), tested with fakes only.
-- [ ] A3. `envmgr agent service install|uninstall|status`, same rules.
-- [ ] A4. `inventory` grant (on by default for new invites; existing children keep working).
-- [ ] A5. `inventory` operation on the child: system, profiles (names, variable names, flags; never values or references), hosts block, dotfiles summary, packages `Check`.
-- [ ] A6. Periodic report every 10 min and after local changes; hash only when nothing changed; stored on the hub.
-- [ ] A7. Older child answers "unknown operation": handled, shown as "update envmgr".
-- [ ] A8. `envmgr parent inventory <agent>` CLI to read it.
-- [ ] A9. Tests: real hub on `127.0.0.1:0`; no values in inventory; grant checked on hub and child.
+- [x] A1. Design note `admin-panel-phase-A.md`: service layout per OS, `inventory` payload, periodic report, hash-only report when unchanged.
+- [x] A2. `envmgr parent service install|uninstall|status` (Windows scheduled task or service via `--mode`, systemd user unit, launchd agent), tested with fakes only.
+- [x] A3. `envmgr agent service install|uninstall|status`, same rules.
+- [x] A4. `inventory` grant (on by default for new invites; existing children keep working).
+- [x] A5. `inventory` operation on the child: system, profiles (names, variable names, flags; never values or references), hosts block, dotfiles summary, packages `Check`.
+- [x] A6. Periodic report every 10 min and after local changes (dirty flag + timer); hash only when nothing changed; stored on the hub.
+- [x] A7. Older child answers "unknown operation": mapped to `CodeUnknownOperation`, shown as "update envmgr".
+- [x] A8. `envmgr parent inventory <agent>` CLI to read it.
+- [x] A9. Tests: real hub on `127.0.0.1:0`; no values in inventory; grant checked on hub and child.
 - [ ] A10. Docs: `remote.md`, `goals.md` (service question closed), README, CLAUDE.md "Current state", indexes.
 - [ ] A11. `code-review` and `security-review` passed; findings fixed.
 - [ ] A12. Owner said "go" for phase B.
@@ -115,4 +115,5 @@ None yet.
 
 Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
 
+- 2026-12-06 phase-a: A1–A9 moved to [x]; tests `go vet ./...` clean, `go test ./internal/service/... ./internal/remote/... ./commands/envmgr/parent/...` all pass (service 8, remote 53, parent 14); P1 service install (PASS), P2 inventory op (PASS after fix round 1: dirty flag, hash timestamp, unknown-op mapping, 6 dedicated tests), P3 inventory CLI (PASS); A10 docs and A11 reviews pending.
 - 2026-12-05 main: file created; nothing built.

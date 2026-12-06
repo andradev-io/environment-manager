@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -43,11 +44,19 @@ const (
 	// the network); OpHostsUnapply removes the applied profile's group.
 	OpHostsApplyProfile = "hosts.apply-profile"
 	OpHostsUnapply      = "hosts.unapply"
+
+	// OpInventory collects a read-only summary of the child's state. It needs
+	// the CapInventory grant and returns an InventoryResult in Result.Inventory.
+	OpInventory = "inventory"
 )
 
 // CapHosts is the explicit, off-by-default grant (`parent invite
 // --allow-hosts`) that lets a parent edit the child's hosts file.
 const CapHosts = "hosts"
+
+// CapInventory is the grant that allows a parent to request or receive
+// inventory from a child. It is on by default for new invites.
+const CapInventory = "inventory"
 
 // Error codes carried in Result.Code.
 const (
@@ -56,12 +65,15 @@ const (
 	// CodeSecretProfile: the target profile has secret references (or could
 	// not be read, so it might), and a parent may not touch it.
 	CodeSecretProfile = "secret_profile"
+	// CodeUnknownOperation marks a result from an older child that does not
+	// recognise the requested operation.
+	CodeUnknownOperation = "unknown_operation"
 )
 
 // ValidCaps reports whether every capability is known.
 func ValidCaps(caps []string) bool {
 	for _, c := range caps {
-		if c != CapHosts {
+		if c != CapHosts && c != CapInventory {
 			return false
 		}
 	}
@@ -109,13 +121,14 @@ type JobArgs struct {
 
 // Result is a child's answer to a Job.
 type Result struct {
-	OK       bool             `json:"ok"`
-	Error    string           `json:"error,omitempty"`
-	Code     string           `json:"code,omitempty"`
-	NotFound bool             `json:"notFound,omitempty"`
-	Profiles []string         `json:"profiles,omitempty"`
-	Profile  *profile.Profile `json:"profile,omitempty"`
-	Hosts    *HostsResult     `json:"hosts,omitempty"`
+	OK        bool             `json:"ok"`
+	Error     string           `json:"error,omitempty"`
+	Code      string           `json:"code,omitempty"`
+	NotFound  bool             `json:"notFound,omitempty"`
+	Profiles  []string         `json:"profiles,omitempty"`
+	Profile   *profile.Profile `json:"profile,omitempty"`
+	Hosts     *HostsResult     `json:"hosts,omitempty"`
+	Inventory *InventoryResult `json:"inventory,omitempty"`
 }
 
 // HostsResult is the answer to a hosts.* operation.
@@ -226,6 +239,12 @@ func (j Job) Validate() error {
 			return fmt.Errorf("%s takes only a profile name and dryRun (the child uses its own profile)", j.Op)
 		}
 		return nil
+	case OpInventory:
+		// Inventory takes no arguments; it is read-only.
+		if a.Profile != "" || a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.DryRun {
+			return fmt.Errorf("%s takes no arguments", j.Op)
+		}
+		return nil
 	}
 	return fmt.Errorf("unknown operation %q", j.Op)
 }
@@ -267,6 +286,9 @@ func ExecuteJob(t Target, j Job) Result {
 	}
 	if j.IsHosts() {
 		return executeHosts(t, j)
+	}
+	if j.Op == OpInventory {
+		return executeInventory(context.Background(), t, "")
 	}
 	if t.Store == nil {
 		return Result{Error: "no profile store"}

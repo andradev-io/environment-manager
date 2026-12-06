@@ -176,6 +176,21 @@ func (a *AdminClient) Relay(agent string, job Job) (Result, error) {
 	return res, nil
 }
 
+// Inventory returns the stored inventory result for an agent from the hub's
+// admin API. A 404 means no inventory has been collected yet.
+func (a *AdminClient) Inventory(agent string) (InventoryResult, error) {
+	var out InventoryResult
+	err := a.do(http.MethodGet, "/admin/v1/inventory/"+agent, nil, &out)
+	if err != nil {
+		var ae *APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+			return InventoryResult{}, fmt.Errorf("no inventory for agent %q", agent)
+		}
+		return InventoryResult{}, err
+	}
+	return out, nil
+}
+
 // CreateJoinCode stores a single-use invite in st and returns the join code
 // for a child (publicAddr must be reachable from the child).
 // caps are extra grants recorded with the invite (only CapHosts exists).

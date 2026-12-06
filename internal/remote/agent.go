@@ -187,6 +187,24 @@ type Agent struct {
 	// (default: hosts.ResolvePath, i.e. $ENVMGR_HOSTS_FILE or the system file).
 	// It is never taken from the network.
 	HostsFile string
+	// HomeDir is the envmgr home directory for inventory collection.
+	HomeDir string
+	// InventoryInterval is how often the agent uploads inventory when
+	// unchanged (default 10 minutes). Zero disables periodic uploads.
+	InventoryInterval time.Duration
+	// lastInventoryHash tracks the last uploaded hash so unchanged
+	// inventories can be skipped.
+	lastInventoryHash string
+	// inventoryDirty is set by MarkInventoryDirty and cleared after a
+	// forced upload. It exists only for observability; the channel is the
+	// real signal.
+	inventoryDirty bool
+	// InventoryDirtyCh signals that local state changed and the next
+	// inventory upload should be forced. Buffered(1) so callers never
+	// block; multiple mutations within one loop iteration collapse into
+	// one upload. External callers (TUI, tray, local commands) use
+	// MarkInventoryDirty to signal without coupling to agent internals.
+	InventoryDirtyCh chan struct{}
 }
 
 // NewAgent returns the loop for binding b.
@@ -199,7 +217,27 @@ func NewAgent(b *Binding, store *profile.Store, logger *log.Logger) (*Agent, err
 		return nil, err
 	}
 	hostsFile, _ := hosts.ResolvePath("")
-	return &Agent{b: b, store: store, log: logger, http: c, MaxBackoff: 60 * time.Second, HostsFile: hostsFile}, nil
+	return &Agent{
+		b:                b,
+		store:            store,
+		log:              logger,
+		http:             c,
+		MaxBackoff:       60 * time.Second,
+		HostsFile:        hostsFile,
+		InventoryDirtyCh: make(chan struct{}, 1),
+	}, nil
+}
+
+// MarkInventoryDirty signals that local state changed and the next inventory
+// upload should be forced. It is safe to call from any goroutine and never
+// blocks; concurrent calls within one agent-loop iteration collapse into a
+// single upload.
+func (a *Agent) MarkInventoryDirty() {
+	a.inventoryDirty = true
+	select {
+	case a.InventoryDirtyCh <- struct{}{}:
+	default:
+	}
 }
 
 func (a *Agent) url(path string) string { return "https://" + a.b.Addr + path }
@@ -222,7 +260,9 @@ func (a *Agent) Leave(ctx context.Context) error {
 
 // Run polls until ctx is cancelled (returns nil) or the parent revokes this
 // child (returns ErrRevoked). Network errors reconnect with capped
-// exponential backoff.
+// exponential backoff. When CapInventory is granted, the agent uploads a
+// full inventory on connect and then every InventoryInterval (default 10
+// minutes), sending only the hash when nothing changed.
 func (a *Agent) Run(ctx context.Context) error {
 	if a.store == nil {
 		return errors.New("remote: agent has no store")
@@ -234,6 +274,20 @@ func (a *Agent) Run(ctx context.Context) error {
 			a.OnState(s)
 		}
 	}
+	interval := a.InventoryInterval
+	if interval == 0 {
+		interval = 10 * time.Minute
+	}
+	var invTicker *time.Ticker
+	var invC <-chan time.Time
+	stopTicker := func() {
+		if invTicker != nil {
+			invTicker.Stop()
+			invTicker = nil
+			invC = nil
+		}
+	}
+	defer stopTicker()
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -246,9 +300,35 @@ func (a *Agent) Run(ctx context.Context) error {
 				connected = true
 				backoff = time.Second
 				state("connected")
+				// Upload full inventory on connect when granted.
+				if HasCap(a.b.Caps, CapInventory) {
+					a.uploadInventory(ctx, true)
+				}
+				// Start periodic inventory ticker.
+				if HasCap(a.b.Caps, CapInventory) && interval > 0 {
+					stopTicker()
+					invTicker = time.NewTicker(interval)
+					invC = invTicker.C
+				}
 			}
 		}
 		if err == nil {
+			// Use select to also respond to inventory ticks and dirty
+			// signals while polling.
+			select {
+			case <-a.InventoryDirtyCh:
+				if HasCap(a.b.Caps, CapInventory) {
+					a.inventoryDirty = false
+					a.uploadInventory(ctx, true)
+				}
+				continue
+			case <-invC:
+				if HasCap(a.b.Caps, CapInventory) {
+					a.uploadInventory(ctx, false)
+				}
+				continue
+			default:
+			}
 			if err = a.once(ctx); err == nil {
 				continue
 			}
@@ -263,6 +343,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			return err // never talk to a different certificate
 		}
 		connected = false
+		stopTicker()
 		state("disconnected: " + err.Error())
 		select {
 		case <-ctx.Done():
@@ -273,6 +354,29 @@ func (a *Agent) Run(ctx context.Context) error {
 			backoff = a.MaxBackoff
 		}
 	}
+}
+
+// uploadInventory collects and POSTs the inventory to the hub. When force is
+// false and the hash matches the last upload, the upload is skipped. Errors
+// are logged but do not break the agent loop.
+func (a *Agent) uploadInventory(ctx context.Context, force bool) {
+	if a.store == nil {
+		return
+	}
+	inv, err := CollectInventory(ctx, a.store, a.HostsFile, a.HomeDir)
+	if err != nil {
+		a.log.Printf("inventory collect failed: %v", err)
+		return
+	}
+	if !force && inv.Hash == a.lastInventoryHash && a.lastInventoryHash != "" {
+		return // unchanged
+	}
+	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	if err != nil {
+		a.log.Printf("inventory upload failed: %v", err)
+		return
+	}
+	a.lastInventoryHash = inv.Hash
 }
 
 // once performs one poll and, if a job arrived, executes it and posts the result.
