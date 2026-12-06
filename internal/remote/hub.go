@@ -321,7 +321,10 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		writeError(w, http.StatusNotFound, "unknown job")
 		return
 	}
-	if pj.job.IsHosts() {
+	if pj.job.Op == OpReveal {
+		// Never log the revealed value; log only metadata.
+		h.log.Printf("agent=%s op=reveal profile=%q variable=%q ok=%v", a.Name, pj.job.Args.Profile, pj.job.Args.Var, res.OK)
+	} else if pj.job.IsHosts() {
 		h.log.Printf("agent=%s op=%s profile=%q group=%q hostnames=%v dryRun=%v ok=%v", a.Name, pj.job.Op, pj.job.Args.Profile, pj.job.Args.Group, pj.job.Args.Hostnames, pj.job.Args.DryRun, res.OK)
 	} else {
 		h.log.Printf("agent=%s op=%s profile=%q ok=%v", a.Name, pj.job.Op, pj.job.Args.Profile, res.OK)
@@ -391,6 +394,9 @@ type AgentStatus struct {
 	LastSeen   *time.Time `json:"lastSeen,omitempty"`
 	Online     bool       `json:"online"`
 }
+
+// State returns the underlying HubState for read access by the web layer.
+func (h *Hub) State() *HubState { return h.state }
 
 // Status lists enrolled agents with their connection state.
 func (h *Hub) Status() ([]AgentStatus, error) {

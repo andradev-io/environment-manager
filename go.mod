@@ -1,6 +1,6 @@
 module github.com/andradev-io/environment-manager
 
-go 1.24.2
+go 1.26.0
 
 require (
 	fyne.io/systray v1.11.0
@@ -14,10 +14,12 @@ require (
 	github.com/muesli/termenv v0.16.0
 	github.com/spf13/cobra v1.8.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/sys v0.38.0
+	golang.org/x/sys v0.50.0
 )
 
-require golang.org/x/term v0.37.0
+require golang.org/x/term v0.48.0
+
+require golang.org/x/crypto v0.60.0 // indirect
 
 require (
 	al.essio.dev/pkg/shellescape v1.5.1 // indirect
@@ -42,5 +44,5 @@ require (
 	github.com/spf13/pflag v1.0.5 // indirect
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
 	github.com/zalando/go-keyring v0.2.6
-	golang.org/x/text v0.3.8 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )

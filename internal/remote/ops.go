@@ -48,6 +48,11 @@ const (
 	// OpInventory collects a read-only summary of the child's state. It needs
 	// the CapInventory grant and returns an InventoryResult in Result.Inventory.
 	OpInventory = "inventory"
+
+	// OpReveal returns the plain value of one variable in a profile that has
+	// no secret references. Reference profiles refuse entirely. The value is
+	// returned in Result.Value and must never be logged.
+	OpReveal = "reveal"
 )
 
 // CapHosts is the explicit, off-by-default grant (`parent invite
@@ -129,6 +134,9 @@ type Result struct {
 	Profile   *profile.Profile `json:"profile,omitempty"`
 	Hosts     *HostsResult     `json:"hosts,omitempty"`
 	Inventory *InventoryResult `json:"inventory,omitempty"`
+	// Value carries the plain text of a revealed variable (OpReveal only).
+	// It must never be logged or cached server-side.
+	Value string `json:"value,omitempty"`
 }
 
 // HostsResult is the answer to a hosts.* operation.
@@ -245,6 +253,11 @@ func (j Job) Validate() error {
 			return fmt.Errorf("%s takes no arguments", j.Op)
 		}
 		return nil
+	case OpReveal:
+		if err := needProfile(); err != nil {
+			return err
+		}
+		return needVar()
 	}
 	return fmt.Errorf("unknown operation %q", j.Op)
 }
@@ -293,6 +306,9 @@ func ExecuteJob(t Target, j Job) Result {
 			homeDir = t.Store.Dir
 		}
 		return executeInventory(context.Background(), t, homeDir)
+	}
+	if j.Op == OpReveal {
+		return executeReveal(t, j.Args.Profile, j.Args.Var)
 	}
 	if t.Store == nil {
 		return Result{Error: "no profile store"}
@@ -411,6 +427,30 @@ func executeProfileMutation(l profile.Locked, j Job) Result {
 		return profileFail(err)
 	}
 	return Result{OK: true}
+}
+
+// executeReveal returns the plain value of one variable in a non-reference
+// profile. Reference profiles refuse entirely (defense in depth: the parent
+// already checks, but a child must never leak a secret reference value).
+func executeReveal(t Target, profileName, varName string) Result {
+	if t.Store == nil {
+		return Result{Error: "no profile store"}
+	}
+	p, err := t.Store.Get(profileName)
+	if errors.Is(err, profile.ErrNotFound) {
+		return Result{Error: "profile not found", NotFound: true}
+	}
+	if err != nil {
+		return unreadableProfileRefusal(profileName)
+	}
+	if p.HasSecrets() {
+		return secretProfileRefusal(profileName)
+	}
+	v, ok := p.Vars[varName]
+	if !ok {
+		return Result{Error: fmt.Sprintf("variable %q not found in profile %q", varName, profileName), NotFound: true}
+	}
+	return Result{OK: true, Value: v}
 }
 
 func copyVars(in map[string]string) map[string]string {

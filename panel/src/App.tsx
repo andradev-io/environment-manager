@@ -1,0 +1,25 @@
+import { Navigate, Route, Routes } from 'react-router-dom'
+import { Shell } from './components/layout/Shell'
+import { ProtectedRoute } from './components/layout/ProtectedRoute'
+import { Login } from './pages/Login'
+import { Machines } from './pages/Machines'
+import { MachineDetail } from './pages/MachineDetail'
+import { Profiles } from './pages/Profiles'
+import { ProfileDetail } from './pages/ProfileDetail'
+
+export function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route element={<ProtectedRoute />}>
+        <Route element={<Shell />}>
+          <Route path="/machines" element={<Machines />} />
+          <Route path="/machines/:name" element={<MachineDetail />} />
+          <Route path="/profiles" element={<Profiles />} />
+          <Route path="/profiles/:name" element={<ProfileDetail />} />
+        </Route>
+      </Route>
+      <Route path="*" element={<Navigate to="/machines" replace />} />
+    </Routes>
+  )
+}

@@ -46,7 +46,7 @@ func TestParentCommandsEndToEnd(t *testing.T) {
 		t.Fatalf("invite without hub: %v", err)
 	}
 
-	rh, err := agent.StartHub(agent.HubConfig{State: st, PollTimeout: 300 * time.Millisecond, RelayTimeout: 5 * time.Second}, "127.0.0.1:0")
+	rh, err := agent.StartHub(agent.HubConfig{State: st, PollTimeout: 300 * time.Millisecond, RelayTimeout: 5 * time.Second}, "127.0.0.1:0", agent.WebConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

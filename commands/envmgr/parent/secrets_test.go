@@ -24,7 +24,7 @@ func startParentHub(t *testing.T) *profile.Store {
 	home := t.TempDir()
 	t.Setenv("ENVMGR_HOME", home)
 	dir, _ := agent.ParentDir()
-	rh, err := agent.StartHub(agent.HubConfig{State: agent.NewHubState(dir), PollTimeout: 300 * time.Millisecond, RelayTimeout: 5 * time.Second}, "127.0.0.1:0")
+	rh, err := agent.StartHub(agent.HubConfig{State: agent.NewHubState(dir), PollTimeout: 300 * time.Millisecond, RelayTimeout: 5 * time.Second}, "127.0.0.1:0", agent.WebConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

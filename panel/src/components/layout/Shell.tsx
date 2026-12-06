@@ -1,0 +1,35 @@
+import { AppBar, Box, Button, Container, Toolbar, Typography } from '@mui/material'
+import { Outlet, useNavigate } from 'react-router-dom'
+import { content } from '../../content'
+import { useAuth } from '../../hooks/useAuth'
+import { layout } from '../../theme'
+
+export function Shell() {
+  const { logout } = useAuth()
+  const navigate = useNavigate()
+
+  const handleLogout = () => {
+    logout()
+    navigate('/login')
+  }
+
+  return (
+    <Box sx={{ minHeight: '100vh', display: 'flex', flexDirection: 'column' }}>
+      <AppBar position="static" color="transparent" elevation={0} sx={{ borderBottom: '1px solid rgba(255,255,255,0.12)' }}>
+        <Container maxWidth={false} sx={{ maxWidth: layout.maxWidth }}>
+          <Toolbar disableGutters sx={{ justifyContent: 'space-between' }}>
+            <Typography variant="h6" sx={{ cursor: 'pointer' }} onClick={() => navigate('/machines')}>
+              {content.app.title}
+            </Typography>
+            <Button color="inherit" size="small" onClick={handleLogout}>
+              {content.common.logout}
+            </Button>
+          </Toolbar>
+        </Container>
+      </AppBar>
+      <Container component="main" sx={{ flex: 1, py: 4, maxWidth: `${layout.maxWidth}px !important` }}>
+        <Outlet />
+      </Container>
+    </Box>
+  )
+}

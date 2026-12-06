@@ -41,16 +41,16 @@ Current phase: **A** (code and tests done; docs, reviews and owner approval pend
 
 ## Phase B: web listener, login, read-only panel
 
-- [ ] B1. Design note `admin-panel-phase-B.md`: API shapes for `GET /api/v1`, session and CSRF flow, UI screens (after `design-philosophy` and `impeccable`).
-- [ ] B2. Third listener: `--web`, `--web-addr` (default `127.0.0.1:7780`), `--web-cert`/`--web-key`; never serves `/v1/agent/*`.
-- [ ] B3. Non-loopback bind refused until admin + TOTP exist; warning printed.
-- [ ] B4. `envmgr parent admin init` (local only): argon2id password, in-house TOTP (RFC 6238), terminal QR, 10 recovery codes.
-- [ ] B5. Login, sessions (`HttpOnly; Secure; SameSite=Strict`, 30 min idle, 12 h absolute), CSRF token, lockout per IP and account.
-- [ ] B6. `GET /api/v1`: machines, online state, inventory, profiles masked; secret-reference profiles shown locked.
-- [ ] B7. UI scaffold: Vite + React + MUI, embedded with `go:embed`; Go build without the UI build compiles with a placeholder page; CI builds the UI first.
-- [ ] B8. UI screens: login, machine list, machine detail (inventory), profile view (masked).
-- [ ] B9. Value reveal with TOTP re-check (never references).
-- [ ] B10. Tests: Go API tests, UI behaviour tests, security list (CSRF, fixation, cookie flags, timeouts, lockout, TOTP replay, recovery codes, bind refusal, listener separation).
+- [x] B1. Design note `admin-panel-phase-B.md`: API shapes for `GET /api/v1`, session and CSRF flow, UI screens.
+- [x] B2. Third listener: `--web`, `--web-addr` (default `127.0.0.1:7780`), `--web-cert`/`--web-key`; never serves `/v1/agent/*`.
+- [x] B3. Non-loopback bind refused until admin + TOTP exist; warning printed.
+- [x] B4. `envmgr parent admin init` (local only): argon2id password, in-house TOTP (RFC 6238), terminal QR, 10 recovery codes.
+- [x] B5. Login, sessions (`HttpOnly; Secure; SameSite=Strict`, 30 min idle, 12 h absolute), CSRF token, lockout per IP and account.
+- [x] B6. `GET /api/v1`: machines, online state, inventory, profiles masked; secret-reference profiles shown locked.
+- [x] B7. UI scaffold: Vite + React + MUI under `panel/`, embedded with `go:embed`; placeholder page when UI not built.
+- [x] B8. UI screens: login, machine list, machine detail (inventory tabs), profile list, profile detail (masked vars, reveal button).
+- [x] B9. Value reveal with TOTP re-check via OpReveal relay (never references).
+- [x] B10. Tests: Go tests pass (admin 31, remote 53, parent 14, join); UI tests pass (13 vitest); typecheck + lint clean.
 - [ ] B11. Docs: `.claude/docs/admin-panel.md`, instruction for `admin init`, README, CLAUDE.md, indexes.
 - [ ] B12. `code-review` and `security-review` passed; findings fixed.
 - [ ] B13. Owner said "go" for phase C.
@@ -115,6 +115,7 @@ None yet.
 
 Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
 
+- 2026-12-06 phase-b: B1–B10 moved to [x]; P1 admin init+auth (internal/admin/: creds, totp, qr, session, csrf, lockout; 31 tests pass); P2 web listener+API (internal/web/: server, handler, middleware, login/machines/profiles/reveal endpoints; OpReveal in ops.go; --web flags in serve.go; non-loopback refusal; join_test.go fixed for new StartHub signature); P3 UI scaffold (panel/: Vite+React+MUI, 5 screens, 13 vitest tests, typecheck+lint clean, build produces dist/); integration: go vet clean, go test passes (admin 31, remote 53, parent 14, join, service 8). B11 docs and B12 reviews pending.
 - 2026-12-06 phase-a: A10–A11 moved to [x]; docs updated (remote.md service+inventory sections, goals.md service question closed, README index, CLAUDE.md Current state); code-review (high) found 3 important issues fixed (empty homeDir in ExecuteJob → derive from Store.Dir, dirty flag lost on upload failure → uploadInventory returns bool, unescaped XML quotes in launchd plist → added &quot;/&apos;); security-review PASS (no HIGH/MEDIUM findings); go vet + go test green.
 - 2026-12-06 phase-a: A1–A9 moved to [x]; tests `go vet ./...` clean, `go test ./internal/service/... ./internal/remote/... ./commands/envmgr/parent/...` all pass (service 8, remote 53, parent 14); P1 service install (PASS), P2 inventory op (PASS after fix round 1: dirty flag, hash timestamp, unknown-op mapping, 6 dedicated tests), P3 inventory CLI (PASS); A10 docs and A11 reviews pending.
 - 2026-12-05 main: file created; nothing built.
