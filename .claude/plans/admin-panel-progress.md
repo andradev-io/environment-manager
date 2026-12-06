@@ -51,8 +51,8 @@ Current phase: **A** (code and tests done; docs, reviews and owner approval pend
 - [x] B8. UI screens: login, machine list, machine detail (inventory tabs), profile list, profile detail (masked vars, reveal button).
 - [x] B9. Value reveal with TOTP re-check via OpReveal relay (never references).
 - [x] B10. Tests: Go tests pass (admin 31, remote 53, parent 14, join); UI tests pass (13 vitest); typecheck + lint clean.
-- [ ] B11. Docs: `.claude/docs/admin-panel.md`, instruction for `admin init`, README, CLAUDE.md, indexes.
-- [ ] B12. `code-review` and `security-review` passed; findings fixed.
+- [x] B11. Docs: `.claude/docs/admin-panel.md`, instruction for `admin init`, README, CLAUDE.md, indexes.
+- [x] B12. `code-review` and `security-review` passed; findings fixed.
 - [ ] B13. Owner said "go" for phase C.
 
 ## Phase C: writes, audit, fan-out, grant removal
@@ -115,6 +115,7 @@ None yet.
 
 Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
 
+- 2026-12-06 phase-b: B11–B12 moved to [x]; security-review PASS (no HIGH/MEDIUM); code-review (high) found 3 important + 4 nit, all fixed: panel inventory types matched to the Go structs (hosts/dotfiles/packages tabs), lastSeen optional with a never-seen fallback, writeJSONError via json.Marshal (control chars safe), Agent.inventoryDirty atomic.Bool, per-OS processAlive (alive_unix.go / alive_windows.go), rejection sampling for recovery codes, session cleanup goroutine stopped on hub Close; internal/packages/pkgid moved to internal/pkgid and the child's packages check now goes through remote.InventoryPackagesProbe wired in commands/envmgr/inventory_probe.go, so TestRemoteDoesNotDependOnPackages passes again; tests: go vet clean, go test ./... green except the pre-existing TestRoundTripPowerShell (fails on main too), panel typecheck+lint+vitest 15/15, panel rebuilt.
 - 2026-12-06 phase-b: B1–B10 moved to [x]; P1 admin init+auth (internal/admin/: creds, totp, qr, session, csrf, lockout; 31 tests pass); P2 web listener+API (internal/web/: server, handler, middleware, login/machines/profiles/reveal endpoints; OpReveal in ops.go; --web flags in serve.go; non-loopback refusal; join_test.go fixed for new StartHub signature); P3 UI scaffold (panel/: Vite+React+MUI, 5 screens, 13 vitest tests, typecheck+lint clean, build produces dist/); integration: go vet clean, go test passes (admin 31, remote 53, parent 14, join, service 8). B11 docs and B12 reviews pending.
 - 2026-12-06 phase-a: A10–A11 moved to [x]; docs updated (remote.md service+inventory sections, goals.md service question closed, README index, CLAUDE.md Current state); code-review (high) found 3 important issues fixed (empty homeDir in ExecuteJob → derive from Store.Dir, dirty flag lost on upload failure → uploadInventory returns bool, unescaped XML quotes in launchd plist → added &quot;/&apos;); security-review PASS (no HIGH/MEDIUM findings); go vet + go test green.
 - 2026-12-06 phase-a: A1–A9 moved to [x]; tests `go vet ./...` clean, `go test ./internal/service/... ./internal/remote/... ./commands/envmgr/parent/...` all pass (service 8, remote 53, parent 14); P1 service install (PASS), P2 inventory op (PASS after fix round 1: dirty flag, hash timestamp, unknown-op mapping, 6 dedicated tests), P3 inventory CLI (PASS); A10 docs and A11 reviews pending.
