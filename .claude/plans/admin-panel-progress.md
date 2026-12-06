@@ -37,7 +37,7 @@ Current phase: **A** (code and tests done; docs, reviews and owner approval pend
 - [x] A9. Tests: real hub on `127.0.0.1:0`; no values in inventory; grant checked on hub and child.
 - [x] A10. Docs: `remote.md`, `goals.md` (service question closed), README, CLAUDE.md "Current state", indexes.
 - [x] A11. `code-review` (high) and `security-review` passed; 3 important findings fixed (empty homeDir in ExecuteJob, dirty flag lost on upload failure, unescaped XML quotes in launchd plist).
-- [ ] A12. Owner said "go" for phase B.
+- [x] A12. Owner said "go" for phase B.
 
 ## Phase B: web listener, login, read-only panel
 
@@ -53,7 +53,7 @@ Current phase: **A** (code and tests done; docs, reviews and owner approval pend
 - [x] B10. Tests: Go tests pass (admin 31, remote 53, parent 14, join); UI tests pass (13 vitest); typecheck + lint clean.
 - [x] B11. Docs: `.claude/docs/admin-panel.md`, instruction for `admin init`, README, CLAUDE.md, indexes.
 - [x] B12. `code-review` and `security-review` passed; findings fixed.
-- [ ] B13. Owner said "go" for phase C.
+- [x] B13. Owner said "go" for phase C.
 
 ## Phase C: writes, audit, fan-out, grant removal
 
