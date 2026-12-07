@@ -54,6 +54,17 @@ export const content = {
     errorInvalidTotp: 'Invalid TOTP code',
     copyButton: 'Copy',
   },
+  writes: {
+    setButton: 'Set variable',
+    setDialogTitle: (machine: string) => `Set variable on ${machine}`,
+    variableLabel: 'Variable',
+    valueLabel: 'Value',
+    unsetButton: 'Unset',
+    deleteButton: 'Delete profile',
+    confirmDelete: (machine: string) => `Delete this profile on ${machine}?`,
+    confirmButton: 'Apply',
+    cancelButton: 'Cancel',
+  },
   common: {
     loading: 'Loading...',
     error: 'An error occurred',

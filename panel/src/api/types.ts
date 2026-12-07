@@ -103,6 +103,19 @@ export interface RevealResponse {
   value: string
 }
 
+export interface WriteResponse {
+  ok: boolean
+}
+
+export interface SetVariableRequest {
+  variable: string
+  value: string
+}
+
+export interface UnsetVariableRequest {
+  variable: string
+}
+
 export interface LoginRequest {
   password: string
   totpCode?: string

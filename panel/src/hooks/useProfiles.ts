@@ -158,3 +158,50 @@ export function useReveal(): UseRevealResult {
 
 	return { value, loading, error, reveal: revealFn, clear }
 }
+
+interface UseProfileWriteResult {
+	loading: boolean
+	error: string | null
+	done: boolean
+	run: (fn: (signal: AbortSignal) => Promise<unknown>) => Promise<void>
+	clear: () => void
+}
+
+// useProfileWrite runs one write call (set/unset/delete) with loading, error
+// and completion state for the write dialogs.
+export function useProfileWrite(): UseProfileWriteResult {
+	const [loading, setLoading] = useState(false)
+	const [error, setError] = useState<string | null>(null)
+	const [done, setDone] = useState(false)
+	const abortRef = useRef<AbortController | null>(null)
+
+	const run = async (fn: (signal: AbortSignal) => Promise<unknown>) => {
+		abortRef.current?.abort()
+		const controller = new AbortController()
+		abortRef.current = controller
+		setLoading(true)
+		setError(null)
+		setDone(false)
+		try {
+			await fn(controller.signal)
+			if (!controller.signal.aborted) {
+				setDone(true)
+				setLoading(false)
+			}
+		} catch (err) {
+			if (!controller.signal.aborted) {
+				setError(err instanceof Error ? err.message : String(err))
+				setLoading(false)
+			}
+		}
+	}
+
+	const clear = () => {
+		abortRef.current?.abort()
+		setLoading(false)
+		setError(null)
+		setDone(false)
+	}
+
+	return { loading, error, done, run, clear }
+}

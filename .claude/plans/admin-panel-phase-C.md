@@ -4,7 +4,7 @@
 
 **Delivers (C1-C11):**
 - C1 this design note.
-- C2 profile writes from the panel and API: put (create/overwrite), set, unset, delete — relayed through `Hub.Relay` like the reveal endpoint.
+- C2 profile writes from the panel and API: put (create/overwrite), set, unset, delete — relayed through `Hub.Relay` like the reveal endpoint. (C2 shipped 2026-12-07: endpoints, panel set-variable/delete UI, tests. Hosts and fan-out endpoints land with C3/C5.)
 - C3 hosts writes and apply-profile behind the existing `hosts` grant, same relay pattern.
 - C4 append-only JSONL audit log with rotation; every change through the panel/API records when, who, machine, operation, names, result — never values; UI view and export.
 - C5 tags on machines and fan-out of one change to a group; offline machines listed as skipped.
