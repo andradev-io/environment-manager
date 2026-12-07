@@ -22,7 +22,7 @@ Marks:
 
 A step is `[x]` only when its tests run green and the docs it touches are updated. A phase is done only when every step is `[x]`, its review steps passed, and the owner said "go" for the next phase.
 
-Current phase: **C** (C1-C9 done; C10 formal reviews of the merged round and C11 owner approval pending)
+Current phase: **D** (C1-C9 + C11 done; C10 formal reviews of the merged round still open; D1 design note drafted, D2 next)
 
 ## Phase A: background service and inventory
 
@@ -67,11 +67,11 @@ Current phase: **C** (C1-C9 done; C10 formal reviews of the merged round and C11
 - [x] C8. Tests: writes, audit content, fan-out results, grant cannot be widened, child refuses without grant.
 - [x] C9. Docs updated.
 - [ ] C10. `code-review` and `security-review` passed; findings fixed.
-- [ ] C11. Owner said "go" for the next phase.
+- [x] C11. Owner said "go" for the next phase (2026-12-07; C10 formal reviews still open).
 
 ## Phase D: API tokens and webhooks
 
-- [ ] D1. Design note `admin-panel-phase-D.md`.
+- [x] D1. Design note `admin-panel-phase-D.md` (drafted and merged; the 3 confirmed review defects fixed 2026-12-07: token 64 hex chars, D1-D9 ids match this checklist, deliveries.jsonl stores the names-only payload).
 - [ ] D2. API tokens: `parent token create --scope ...` and UI; shown once, stored hashed, expiry required, scopes enforced; never admin actions.
 - [ ] D3. `Idempotency-Key` on writes.
 - [ ] D4. Outgoing webhooks: subscriptions per event, signed `X-Envmgr-Signature: t=<unix>,v1=<HMAC-SHA256>`, HTTPS only (loopback HTTP), no redirects, 5 s timeout, retries with backoff for 24 h.
@@ -114,6 +114,8 @@ None yet.
 ## Iteration log
 
 Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
+
+- 2026-12-07 main: C11 moved to [x] (owner go for phase D, given after the merge round) and D1 to [x] (design note merged and spec-fixed); C10 formal code/security reviews of the merged round remain open; no code change.
 
 - 2026-12-07 main merge round: C4-C6, C8, C9 moved to [x]; merged the 7 review-approved branches (ci-fish-roundtrip, phase-c-docs, phase-c-hosts-grants, phase-c-audit-fanout, phase-c-panel-polish, phase-c-ui, phase-d-design) into main after a 14-agent branch review with adversarial verification (verdicts: 1 merge, 6 merge-with-fixes, 0 hold); confirmed findings fixed at merge: registerPhaseCRest wired into NewHandler (the C4-C6 endpoints were dead code on their branch), panel fetchAudit unwraps {"entries": [...]}, useAudit refetches on limit change, template edit excludes empty-value rows instead of silently storing '' (note added in the edit dialog, test updated), phase-D note fixes (token is 64 hex chars, D1-D9 ids match this checklist, deliveries.jsonl stores the names-only payload so resend has something to re-queue), admin-panel.md fanout/apply → push-template, CLAUDE.md fish line updated, ConfirmDialog delete strings via content.ts, trailing newlines on panel files; tests `go vet ./...` clean, `go test -buildvcs=false ./...` green, panel typecheck+lint+vitest 49/49 green; embedded dist left at the committed placeholder (repo convention: CI builds the panel; a manual rebuild was reverted) and the `make panel` target fixed to actually run — it was shadowed by the `panel/` directory (no .PHONY); C10 (formal code-review/security-review on the merged round) and C11 (owner go) still open.
 
