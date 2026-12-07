@@ -8,6 +8,7 @@ import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { RevealDialog } from '../components/common/RevealDialog'
+import { ConfirmDialog } from '../components/common/ConfirmDialog'
 import { SetVariableDialog } from '../components/common/SetVariableDialog'
 import { statusColors } from '../theme'
 
@@ -24,6 +25,8 @@ export function ProfileDetail() {
   const [revealedValues, setRevealedValues] = useState<Record<string, string>>({})
   const [setTarget, setSetTarget] = useState<RevealTarget | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
   const writer = useProfileWrite()
 
   if (loading) return <LoadingState />
@@ -49,14 +52,17 @@ export function ProfileDetail() {
     }
   }
 
-  const handleDelete = async (machine: string) => {
-    if (!window.confirm(content.writes.confirmDelete(machine))) return
+  const handleDeleteConfirmed = async (machine: string) => {
     setWriteError(null)
+    setDeleting(true)
     try {
       await deleteProfile(profile!.name, machine)
       refresh()
     } catch (err) {
       setWriteError(err instanceof Error ? err.message : String(err))
+    } finally {
+      setDeleting(false)
+      setDeleteTarget(null)
     }
   }
 
@@ -105,7 +111,7 @@ export function ProfileDetail() {
                       size="small"
                       variant="outlined"
                       color="error"
-                      onClick={() => void handleDelete(instance.machine)}
+                      onClick={() => setDeleteTarget(instance.machine)}
                     >
                       {content.writes.deleteButton}
                     </Button>
@@ -189,6 +195,22 @@ export function ProfileDetail() {
           machine={setTarget.machine}
           onClose={() => setSetTarget(null)}
           onApplied={() => refresh()}
+        />
+      )}
+
+      {deleteTarget && (
+        <ConfirmDialog
+          open
+          title={content.writes.deleteButton}
+          message={`Delete "${profile.name}" on ${deleteTarget}?`}
+          confirmLabel="Delete"
+          cancelLabel={content.writes.cancelButton}
+          loadingLabel={content.common.loading}
+          loading={deleting}
+          onClose={() => {
+            if (!deleting) setDeleteTarget(null)
+          }}
+          onConfirm={() => void handleDeleteConfirmed(deleteTarget)}
         />
       )}
     </Box>
