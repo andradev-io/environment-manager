@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import {
+  Alert,
   Button,
   Dialog,
   DialogActions,
@@ -56,8 +57,6 @@ export function SetVariableDialog({ open, profile, machine, onClose, onApplied }
           value={variable}
           onChange={(e) => setVariable(e.target.value)}
           disabled={loading}
-          error={error !== null}
-          helperText={error ?? undefined}
         />
         <TextField
           margin="dense"
@@ -70,6 +69,11 @@ export function SetVariableDialog({ open, profile, machine, onClose, onApplied }
           disabled={loading}
         />
       </DialogContent>
+      {error !== null && (
+        <Alert severity="error" sx={{ mx: 3 }}>
+          {error}
+        </Alert>
+      )}
       <DialogActions>
         <Button onClick={handleClose} variant="outlined">
           {content.writes.cancelButton}

@@ -57,7 +57,7 @@ describe('SetVariableDialog', () => {
 		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
 
 		await waitFor(() => {
-			expect(screen.getByText(/agent is offline/)).toBeInTheDocument()
+			expect(screen.getByRole('alert')).toHaveTextContent('agent is offline')
 		})
 		expect(defaultProps.onApplied).not.toHaveBeenCalled()
 	})
