@@ -3,6 +3,7 @@ package admin
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -35,8 +36,13 @@ func TestInitAndLoadCreds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat: %v", err)
 	}
-	if perm := info.Mode().Perm(); perm != 0600 {
-		t.Fatalf("expected mode 0600, got %o", perm)
+	// Windows has no POSIX permission bits: Stat reports 0666 for a normal
+	// file regardless of the mode passed to WriteFile, so the 0600 contract
+	// of admin-creds.json is asserted on Unix only.
+	if runtime.GOOS != "windows" {
+		if perm := info.Mode().Perm(); perm != 0600 {
+			t.Fatalf("expected mode 0600, got %o", perm)
+		}
 	}
 }
 

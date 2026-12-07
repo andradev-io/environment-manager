@@ -2,6 +2,7 @@ package secrets
 
 import (
 	"context"
+	"os"
 	"os/signal"
 )
 
@@ -13,6 +14,27 @@ import (
 // envmgr while caught. Call the CancelFunc as soon as gopass is done: it
 // restores the previous handling (default, or ignored as under nohup). The
 // signals are those of internal/resolve (readSecrets).
+//
+// The cause is always context.Canceled. signal.NotifyContext would cancel
+// with a per-signal cause ("interrupt signal received") on Go 1.25+, and
+// callers classify an interruption by errors.Is(err, context.Canceled)
+// (internal/secrets, internal/resolve, commands/envmgr/synccmd), so the
+// notification is wired by hand to keep that contract stable across
+// toolchains.
 func WithCancelSignals(ctx context.Context) (context.Context, context.CancelFunc) {
-	return signal.NotifyContext(ctx, cancelSignals...)
+	ctx2, cancel := context.WithCancel(ctx)
+	ch := make(chan os.Signal, 1)
+	signal.Notify(ch, cancelSignals...)
+	stop := func() {
+		signal.Stop(ch)
+		cancel()
+	}
+	go func() {
+		select {
+		case <-ch:
+			cancel()
+		case <-ctx2.Done():
+		}
+	}()
+	return ctx2, stop
 }
