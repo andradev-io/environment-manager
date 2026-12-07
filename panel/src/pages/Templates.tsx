@@ -75,6 +75,13 @@ export function Templates() {
     for (const row of dialog.rows) {
       const key = row.variable.trim()
       if (key !== '') {
+        // In edit mode an empty value is ambiguous: the API never echoes
+        // values back, so an empty field may mean "kept as is" — storing ''
+        // would silently overwrite the stored value. The row is excluded
+        // (the full-replace PUT removes the variable) and the dialog notes it.
+        if (!dialog.isNew && row.value === '') {
+          continue
+        }
         vars[key] = row.value
       }
     }
@@ -246,6 +253,11 @@ export function Templates() {
             >
               {contentPhaseC.templates.addVariableButton}
             </Button>
+            {!dialog.isNew && (
+              <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                {contentPhaseC.templates.editEmptyNote}
+              </Typography>
+            )}
             {dialogError && (
               <Alert severity="error" sx={{ mt: 2 }}>
                 {dialogError}

@@ -5,11 +5,9 @@ import (
 	"strconv"
 )
 
-// Phase C REST endpoints (audit view, tags, fan-out, templates). The
-// orchestrator wires registerPhaseCRest into NewHandler (handler.go is being
-// edited concurrently by another work package, so it is not touched here).
-// All routes run under the same withSessionAndCSRF middleware as the rest of
-// /api/v1: GET needs a session only, mutations need session + CSRF.
+// Phase C REST endpoints (audit view, tags, fan-out, templates), wired into
+// NewHandler. All routes run under the same withSessionAndCSRF middleware as
+// the rest of /api/v1: GET needs a session only, mutations need session + CSRF.
 func registerPhaseCRest(api *http.ServeMux, h *apiHandlers) {
 	api.HandleFunc("GET /api/v1/audit", h.listAudit)
 	api.HandleFunc("POST /api/v1/tags", h.setMachineTags)

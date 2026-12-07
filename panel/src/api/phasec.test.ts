@@ -35,7 +35,8 @@ describe('api/phasec', () => {
 	}
 
 	it('fetchAudit passes the limit in the query string without a CSRF header', async () => {
-		mockFetchResponse([{ ts: '2026-12-07T10:00:00Z', who: 'admin', machine: 'laptop', op: 'profiles.set', result: 'ok' }])
+		// The backend wraps the list: {"entries": [...]}.
+		mockFetchResponse({ entries: [{ ts: '2026-12-07T10:00:00Z', who: 'admin', machine: 'laptop', op: 'profiles.set', result: 'ok' }] })
 
 		const result = await fetchAudit(200)
 

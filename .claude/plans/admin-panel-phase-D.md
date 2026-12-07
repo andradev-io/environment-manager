@@ -2,15 +2,16 @@
 
 ## 1. Scope and Non-Goals
 
-**Delivers (D1-D8):**
+**Delivers (D1-D9, ids per admin-panel-progress.md):**
 - D1 this design note.
 - D2 API tokens with scopes: CLI `envmgr parent token create --scope ... --expires ...` and a panel UI; shown once; stored hashed; expiry required.
-- D3 token middleware coexisting with `withSessionAndCSRF`; scope enforcement on every `/api/v1` endpoint.
-- D4 `Idempotency-Key` on panel/API writes (single and fan-out) with replay and conflict semantics.
-- D5 outgoing webhooks: subscriptions, the event list from the plan, signed deliveries, retries with backoff for 24 h, delivery log with resend.
-- D6 CLI: `commands/envmgr/parent/token.go` and `commands/envmgr/parent/webhook.go`.
-- D7 panel UI: Tokens screen, Webhooks screen (subscriptions + delivery log).
-- D8 tests, docs, reviews, owner sign-off.
+- D3 `Idempotency-Key` on panel/API writes (single and fan-out) with replay and conflict semantics.
+- D4 outgoing webhooks: subscriptions, the event list from the plan, signed deliveries, retries with backoff for 24 h.
+- D5 delivery log with "send again" (resend).
+- D6 token middleware coexisting with `withSessionAndCSRF`; scope enforcement on every `/api/v1` endpoint; CLI `commands/envmgr/parent/token.go` and `commands/envmgr/parent/webhook.go`; panel UI (Tokens screen, Webhooks screen with subscriptions + delivery log); tests (D6 tests step in the checklist covers all of these).
+- D7 docs and instruction for tokens and webhooks.
+- D8 `code-review` and `security-review` passed; findings fixed.
+- D9 owner said "go" for the next phase.
 
 **Does NOT deliver:** incoming webhooks beyond the scoped-token API (the API itself is the incoming side, owner decision); dotfiles (E); packages (F); grant management by tokens (never, owner decision); admin actions of any kind for tokens.
 
@@ -19,7 +20,7 @@
 ### Lifecycle
 
 - Owner decision: created in the UI or `parent token create --scope ...`, shown once, stored hashed, expiry required, tokens never get admin actions (users, tokens, grants).
-- Format: `envmgr_` + 32 random bytes hex (43 chars) — the prefix lets log scanners and secret scanners recognize a leaked token (same motivation as `sk-`/`ghp_`). The random part is generated with `crypto/rand` like session ids (`admin.randomHex`).
+- Format: `envmgr_` + 32 random bytes hex (64 hex chars, 71 total with the prefix) — the prefix lets log scanners and secret scanners recognize a leaked token (same motivation as `sk-`/`ghp_`). The random part is generated with `crypto/rand` like session ids (`admin.randomHex`).
 - Hash: **bcrypt**, cost 10, same as recovery codes. Justification: tokens are high-entropy random strings (no dictionary attack), so bcrypt is safe; it is already a dependency used in `internal/admin/creds.go`, and the code to compare and store it exists (`ConsumeRecoveryCode` pattern to copy). argon2id would also work but adds a second hashing pattern for no security gain here — a 256-bit random token does not need memory-hard KDF against offline guessing of weak input.
 - Expiry REQUIRED at create: `--expires 90d` / `--expires 2027-03-01`; the UI offers 30/90/365 days and a date picker. No never-expiring tokens (owner decision). Expired tokens are refused at auth time and cleaned from the file on the next write.
 - Listing: name, prefix (first 12 chars incl. `envmgr_`), scopes, created, expires, last-used — never the token itself, and the hash is never served.
@@ -85,8 +86,8 @@ A small `internal/webhooks.Notifier` (process-wide, created in `parent serve`) w
 - Header (owner decision): `X-Envmgr-Signature: t=<unix>,v1=<HMAC-SHA256>`; the HMAC input is `<t>.` + raw body, key = subscription secret.
 - Receiver guidance (documented in `.claude/docs/` when implemented): recompute HMAC-SHA256 over `t + "." + rawBody` with the shared secret and constant-time-compare to `v1`; reject when `|now - t| > 5 min` (replay window); compare in constant time.
 - Retries: on non-2xx/transport error, exponential backoff 10 s → 20 s → ... capped at 5 min, until 24 h since the first attempt, then the delivery is marked `failed`. Concurrent deliveries per subscription up to 4; per-attempt timeout 5 s.
-- Delivery log: `<ENVMGR_HOME>/parent/deliveries.jsonl` — `{id, subscription, event, attempt, status, httpStatus, nextRetryAt, ts}` per attempt, 0600, append-only, rotation like the audit log (1 MiB, current + 4). No values in the log (payload names only are safe, but the log stores the event name and ids, not the payload body).
-- Resend: `POST /api/v1/webhooks/deliveries/{id}/resend` (scope `webhooks:admin`, session+CSRF too) re-queues the stored payload for that delivery with a fresh timestamp/signature — the "send again" button.
+- Delivery log: `<ENVMGR_HOME>/parent/deliveries.jsonl` — `{id, subscription, event, attempt, status, httpStatus, nextRetryAt, ts, payload}` per attempt, 0600, append-only, rotation like the audit log (1 MiB, current + 4). The `payload` field stores the delivered body (names and ids only, never values) so resend has something to re-queue; the log never carries a value.
+- Resend: `POST /api/v1/webhooks/deliveries/{id}/resend` (scope `webhooks:admin`, session+CSRF too) re-queues the delivery's stored `payload` with a fresh timestamp/signature — the "send again" button.
 
 ## 5. Storage summary
 

@@ -22,7 +22,7 @@ Marks:
 
 A step is `[x]` only when its tests run green and the docs it touches are updated. A phase is done only when every step is `[x]`, its review steps passed, and the owner said "go" for the next phase.
 
-Current phase: **A** (code and tests done; docs, reviews and owner approval pending)
+Current phase: **C** (C1-C9 done; C10 formal reviews of the merged round and C11 owner approval pending)
 
 ## Phase A: background service and inventory
 
@@ -60,12 +60,12 @@ Current phase: **A** (code and tests done; docs, reviews and owner approval pend
 - [x] C1. Design note `admin-panel-phase-C.md`.
 - [x] C2. Profile writes in API and UI (put, set, unset, delete) through `Hub.Relay`.
 - [x] C3. Hosts writes and apply-profile in API and UI (behind the `hosts` grant).
-- [ ] C4. Audit log: append-only JSONL with rotation, no values; UI view and export.
-- [ ] C5. Tags on machines and fan-out of one change to a group; offline machines listed as skipped.
-- [ ] C6. Profile templates on the parent.
+- [x] C4. Audit log: append-only JSONL with rotation, no values; UI view and export.
+- [x] C5. Tags on machines and fan-out of one change to a group; offline machines listed as skipped.
+- [x] C6. Profile templates on the parent.
 - [x] C7. Grant removal from the panel (TOTP re-check); adding a grant impossible from the panel.
-- [ ] C8. Tests: writes, audit content, fan-out results, grant cannot be widened, child refuses without grant.
-- [ ] C9. Docs updated.
+- [x] C8. Tests: writes, audit content, fan-out results, grant cannot be widened, child refuses without grant.
+- [x] C9. Docs updated.
 - [ ] C10. `code-review` and `security-review` passed; findings fixed.
 - [ ] C11. Owner said "go" for the next phase.
 
@@ -114,6 +114,8 @@ None yet.
 ## Iteration log
 
 Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
+
+- 2026-12-07 main merge round: C4-C6, C8, C9 moved to [x]; merged the 7 review-approved branches (ci-fish-roundtrip, phase-c-docs, phase-c-hosts-grants, phase-c-audit-fanout, phase-c-panel-polish, phase-c-ui, phase-d-design) into main after a 14-agent branch review with adversarial verification (verdicts: 1 merge, 6 merge-with-fixes, 0 hold); confirmed findings fixed at merge: registerPhaseCRest wired into NewHandler (the C4-C6 endpoints were dead code on their branch), panel fetchAudit unwraps {"entries": [...]}, useAudit refetches on limit change, template edit excludes empty-value rows instead of silently storing '' (note added in the edit dialog, test updated), phase-D note fixes (token is 64 hex chars, D1-D9 ids match this checklist, deliveries.jsonl stores the names-only payload so resend has something to re-queue), admin-panel.md fanout/apply → push-template, CLAUDE.md fish line updated, ConfirmDialog delete strings via content.ts, trailing newlines on panel files; tests `go vet ./...` clean, `go test -buildvcs=false ./...` green, panel typecheck+lint+vitest 49/49 green; embedded dist left at the committed placeholder (repo convention: CI builds the panel; a manual rebuild was reverted) and the `make panel` target fixed to actually run — it was shadowed by the `panel/` directory (no .PHONY); C10 (formal code-review/security-review on the merged round) and C11 (owner go) still open.
 
 - 2026-12-07 phase-c-hosts-grants: C3 and C7 moved to [x]; hosts writes (`internal/web/api_hosts.go`: apply-profile, unapply, add, remove, group enable/disable on `/api/v1/machines/{machine}/...`, same remote.Job shapes as the parent hosts CLI, relayed via Hub.Relay; apply/unapply re-ask TOTP through a shared checkTOTP helper = reveal limiter + admin.VerifyCode + ClaimTOTPStep, dry runs return the child's HostsResult diff with session+CSRF only) and grant removal (`internal/web/api_grants.go`: DELETE `/machines/{m}/grants/{cap}` behind the same TOTP re-check, only `hosts`/`inventory` removable, new `HubState.RemoveAgentCap` under the state lock; no add-grant endpoint); panel: hosts forms + new Grants tab in MachineDetail, RemoveGrantDialog with 6-digit TOTP; tests `go vet ./...` clean, `go test ./internal/web/ ./internal/admin/ ./internal/remote/ ./commands/envmgr/parent/` all pass (8 new tests in hosts_grants_test.go: dry-run vs real write into a real child hosts file, wrong/missing/replayed TOTP, session+CSRF, no-grant 403 hub-side, grant removal happy/replay/400/405, no totp in logs), `GOTOOLCHAIN=go1.26.0 go test ./internal/web/` pass, panel typecheck+lint+vitest 26/26 (6 new RemoveGrantDialog tests); C4 audit log, C5 tags/fan-out, C6 templates remain.
 - 2026-12-07 phase-c: C1–C2 moved to [x]; design note `.claude/plans/admin-panel-phase-C.md` (covers C1–C11; writes through Hub.Relay with no new child op, JSONL audit with rotation and no values, tags.json + fan-out with offline skipped, grant removal behind TOTP, no grant-add endpoint; panel pull excluded by design); C2 implemented: `internal/web/api_writes.go` (PUT/POST set/unset/DELETE profile endpoints on `/api/v1/machines/{machine}/profiles/...`, hub-side inventory pre-check for reference profiles, error mapping incl. 409 offline / 403 read-only), routes in handler.go, panel: set/unset/delete actions on ProfileDetail + SetVariableDialog with error display, api client + types + content strings, useProfileWrite hook; tests `go vet ./...` clean, `go test ./internal/web/ ./internal/admin/ ./internal/remote/ ./commands/envmgr/parent/` all pass (7 new write tests: happy path into a real child store via runExecutingAgent, CSRF/session enforced, ro-role refusal, secret-ref refused hub+child, no values in logs/response), panel typecheck+lint+vitest 20/20 (5 new SetVariableDialog tests); deferred: C3–C7 (audit log, fan-out, tags, templates, grant removal), full push/pull from the panel (push covered as put).

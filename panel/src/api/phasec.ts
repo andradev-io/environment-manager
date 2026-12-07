@@ -111,7 +111,9 @@ async function request<T>(
 }
 
 export async function fetchAudit(limit: number, signal?: AbortSignal): Promise<AuditEntry[]> {
-  return request<AuditEntry[]>(`/api/v1/audit?limit=${limit}`, 'GET', undefined, signal)
+  // The backend wraps the list: {"entries": [...]}.
+  const res = await request<{ entries: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`, 'GET', undefined, signal)
+  return res.entries
 }
 
 // Raw audit export: the JSON as-is from the server, for a client-side blob

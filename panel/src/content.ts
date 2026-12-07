@@ -61,7 +61,7 @@ export const content = {
     valueLabel: 'Value',
     unsetButton: 'Unset',
     deleteButton: 'Delete profile',
-    confirmDelete: (machine: string) => `Delete this profile on ${machine}?`,
+    confirmDelete: (machine: string) => `Delete this profile on ${machine}? The profile is removed from that machine.`,
     confirmButton: 'Apply',
     cancelButton: 'Cancel',
   },

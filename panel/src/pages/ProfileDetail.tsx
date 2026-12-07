@@ -202,8 +202,8 @@ export function ProfileDetail() {
         <ConfirmDialog
           open
           title={content.writes.deleteButton}
-          message={`Delete "${profile.name}" on ${deleteTarget}?`}
-          confirmLabel="Delete"
+          message={content.writes.confirmDelete(deleteTarget)}
+          confirmLabel={content.writes.deleteButton}
           cancelLabel={content.writes.cancelButton}
           loadingLabel={content.common.loading}
           loading={deleting}

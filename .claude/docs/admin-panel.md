@@ -48,7 +48,7 @@ DELETE /api/v1/machines/{machine}/hosts/{hostname}            (C3 remove entry {
 POST   /api/v1/machines/{machine}/hosts/{group}/enabled       (C3 enable/disable a group)
 GET    /api/v1/audit                                           (C4 audit log, read-only, ?limit=&before=)
 GET|POST /api/v1/tags                                          (C5 list tags / replace a machine's tag set)
-POST   /api/v1/fanout/use|unset|delete|apply                   (C5 fan-out by tags, per-machine results, offline machines skipped)
+POST   /api/v1/fanout/use|unset|delete|push-template          (C5 fan-out by tags, per-machine results, offline machines skipped)
 GET /api/v1/templates; PUT|DELETE /api/v1/templates/{name}; POST /api/v1/fanout/push-template   (C6 templates)
 DELETE /api/v1/machines/{machine}/grants/{cap}                 (C7 grant removal, TOTP re-check; no add-grant endpoint exists)
 ```

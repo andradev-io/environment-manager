@@ -8,6 +8,7 @@ ifeq ($(OS),Windows_NT)
 else
     RM = if [ -d "$(OUTPUT_DIR)" ]; then rm -rf "$(OUTPUT_DIR)"; fi
 endif
+.PHONY: clean build build_linux build_windows build_darwin build_freebsd clean_all build_all panel
 clean:
 	@$(RM)
 build:

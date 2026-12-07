@@ -4,7 +4,7 @@ import type { AuditEntry, TagsResponse, TemplatesResponse } from '../api/phasec'
 
 // Shared list-fetch hook pattern for the phase C screens: mirrors
 // useMachines/useProfiles with a refresh trigger and abort handling.
-function usePhaseCList<T>(fetcher: (signal: AbortSignal) => Promise<T>): {
+function usePhaseCList<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps: unknown[] = []): {
   data: T | null
   loading: boolean
   error: string | null
@@ -50,7 +50,7 @@ function usePhaseCList<T>(fetcher: (signal: AbortSignal) => Promise<T>): {
       controller.abort()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trigger])
+  }, [trigger, ...deps])
 
   return { data, loading, error, refresh }
 }
@@ -61,7 +61,7 @@ export function useAudit(limit: number): {
   error: string | null
   refresh: () => void
 } {
-  const { data, loading, error, refresh } = usePhaseCList<AuditEntry[]>((signal) => fetchAudit(limit, signal))
+  const { data, loading, error, refresh } = usePhaseCList<AuditEntry[]>((signal) => fetchAudit(limit, signal), [limit])
   return { entries: data ?? [], loading, error, refresh }
 }
 

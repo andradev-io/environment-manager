@@ -84,16 +84,18 @@ describe('Templates', () => {
 		expect(varFields.map((f) => f.value)).toEqual(['API_URL', 'DB_HOST'])
 		const valueFields = screen.getAllByLabelText('Value') as HTMLInputElement[]
 		expect(valueFields.every((f) => f.value === '')).toBe(true)
+		// The edit dialog notes that a variable left without a value is removed
+		// on save (values are never echoed back, so empty must not mean "keep").
+		expect(screen.getByText(/removed when you save/)).toBeInTheDocument()
 
 		fireEvent.change(valueFields[0], { target: { value: 'new-secret' } })
 		fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-		// PUT replaces the whole var set: the retyped value goes in, the row
-		// left empty is stored as an empty value.
+		// PUT replaces the whole var set: the retyped value goes in, and the row
+		// left empty is excluded (a silent '' would overwrite the stored value).
 		await waitFor(() => {
 			expect(vi.mocked(api.putTemplate)).toHaveBeenCalledWith('dev-template', {
 				API_URL: 'new-secret',
-				DB_HOST: '',
 			})
 		})
 	})

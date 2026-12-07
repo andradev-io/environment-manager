@@ -40,6 +40,9 @@ func NewHandler(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func
 	api.HandleFunc("POST /api/v1/machines/{machine}/hosts/{group}/enabled", h.hostsSetGroup)
 	// Phase C7: grant removal (remove-only; there is no add-grant endpoint).
 	api.HandleFunc("DELETE /api/v1/machines/{machine}/grants/{cap}", h.removeGrant)
+	// Phase C4-C6: audit log, tags, fan-out and templates (same session+CSRF
+	// middleware applies to everything under /api/v1).
+	registerPhaseCRest(api, h)
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", withSessionAndCSRF(api, sessMgr))
 	mux.Handle("/", spaHandler())

@@ -37,6 +37,7 @@ export const contentPhaseC = {
     removeVariableButton: 'Remove',
     saveButton: 'Save',
     savedNote: 'Saved. Values are stored on the parent and never shown again.',
+    editEmptyNote: 'Values are never shown again: a variable left without a value is removed when you save.',
     pushDialogTitle: (name: string) => `Push ${name} to machines with tags`,
     pushTagsLabel: 'Tags (comma separated)',
     pushButtonLabel: 'Push',
