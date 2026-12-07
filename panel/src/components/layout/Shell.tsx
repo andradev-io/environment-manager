@@ -1,6 +1,7 @@
 import { AppBar, Box, Button, Container, Toolbar, Typography } from '@mui/material'
 import { Outlet, useNavigate } from 'react-router-dom'
 import { content } from '../../content'
+import { contentPhaseC } from '../../contentPhaseC'
 import { useAuth } from '../../hooks/useAuth'
 import { layout } from '../../theme'
 
@@ -21,9 +22,23 @@ export function Shell() {
             <Typography variant="h6" sx={{ cursor: 'pointer' }} onClick={() => navigate('/machines')}>
               {content.app.title}
             </Typography>
-            <Button color="inherit" size="small" onClick={handleLogout}>
-              {content.common.logout}
-            </Button>
+            <Box sx={{ display: 'flex', gap: 1, alignItems: 'center' }}>
+              <Button color="inherit" size="small" onClick={() => navigate('/machines')}>
+                {content.machines.title}
+              </Button>
+              <Button color="inherit" size="small" onClick={() => navigate('/profiles')}>
+                {content.profiles.title}
+              </Button>
+              <Button color="inherit" size="small" onClick={() => navigate('/audit')}>
+                {contentPhaseC.nav.audit}
+              </Button>
+              <Button color="inherit" size="small" onClick={() => navigate('/templates')}>
+                {contentPhaseC.nav.templates}
+              </Button>
+              <Button color="inherit" size="small" onClick={handleLogout}>
+                {content.common.logout}
+              </Button>
+            </Box>
           </Toolbar>
         </Container>
       </AppBar>
