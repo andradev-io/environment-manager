@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 var updateGolden = flag.Bool("update", false, "rewrite testdata/machines/*.golden.json")

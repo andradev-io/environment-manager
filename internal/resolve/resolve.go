@@ -11,7 +11,6 @@ import (
 	"io"
 	"maps"
 	"os"
-	"os/signal"
 	"runtime"
 	"strings"
 	"time"
@@ -231,7 +230,11 @@ func (r *Resolver) readSecrets(ctx context.Context, p profile.Profile) (map[stri
 	// not reach it and it would outlive envmgr: catch them while reading and
 	// let the provider stop what it started. stop restores the previous
 	// handling (default, or ignored as under nohup) before Resolve returns.
-	ctx, stop := signal.NotifyContext(ctx, cancelSignals...)
+	// The shared helper (not signal.NotifyContext directly) keeps the cause
+	// at context.Canceled on every Go version: callers classify an
+	// interruption by errors.Is(err, context.Canceled), and Go 1.25+ would
+	// give NotifyContext a per-signal cause instead.
+	ctx, stop := secrets.WithCancelSignals(ctx)
 	defer stop()
 	values, err := r.provider().Read(ctx, maps.Clone(p.Secrets), r.options(ctx))
 	if err != nil {

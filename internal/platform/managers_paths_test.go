@@ -10,7 +10,7 @@ import (
 	"testing"
 	"unicode"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // Regression tests for the first tester round (choco origin, WSL mounts,

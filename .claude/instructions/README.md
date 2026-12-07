@@ -5,6 +5,8 @@ Specialized how-to guides: how to do one specific thing in this repo (e.g. add a
 Add one line per file: `file — what it explains`.
 
 - `add-subcommand.md` — how to add a cobra subcommand and wire it into the root
+- `admin-init.md` — run `envmgr parent admin init` (password + TOTP + recovery codes) safely, re-init with `--force`, try it with a temp home, troubleshoot
+- `admin-panel-build.md` — build the panel UI (`make panel`), panel-only checks, CI step, placeholder page, troubleshooting
 - `e2e-demo.md` — run the two-machine end-to-end demo and negative checks
 - `connect-a-child.md` — connect a child machine to a parent (invite, join, operate, revoke, rotate)
 - `install-shell-hook.md` — install/uninstall the prompt hook that follows the tray selection (PowerShell, bash, zsh, fish), try it with a temp home, troubleshooting

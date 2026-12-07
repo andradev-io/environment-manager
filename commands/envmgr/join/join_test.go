@@ -28,7 +28,7 @@ func run(t *testing.T, args ...string) (string, error) {
 
 func TestJoinStatusLeave(t *testing.T) {
 	st := remote.NewHubState(filepath.Join(t.TempDir(), "parent"))
-	rh, err := remote.StartHub(remote.HubConfig{State: st, Label: "hub1"}, "127.0.0.1:0")
+	rh, err := remote.StartHub(remote.HubConfig{State: st, Label: "hub1"}, "127.0.0.1:0", remote.WebConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

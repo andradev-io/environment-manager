@@ -6,7 +6,7 @@ import (
 	"unicode"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog/strictyaml"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // SupportedVersion is the package file version this envmgr reads.

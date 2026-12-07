@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog/strictyaml"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // head is the start of a valid source file for the package bat.

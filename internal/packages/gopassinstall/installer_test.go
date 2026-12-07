@@ -10,7 +10,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/packages/gopassinstall"
 	gt "github.com/andradev-io/environment-manager/internal/packages/gopassinstall/gopasstest"
 	"github.com/andradev-io/environment-manager/internal/packages/install"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
 

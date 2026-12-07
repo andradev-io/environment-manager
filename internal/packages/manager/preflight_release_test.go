@@ -5,7 +5,7 @@ package manager
 import (
 	"testing"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // TestPreflightsProvenInNormalBuilds: in every build without the probe tag

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 func pkg(name string, sources map[pkgid.Manager][]Source) Package {

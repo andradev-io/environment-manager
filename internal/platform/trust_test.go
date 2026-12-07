@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 const userSID = "S-1-5-21-1111111111-2222222222-3333333333-1001"

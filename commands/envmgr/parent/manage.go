@@ -29,7 +29,7 @@ func fmtCaps(caps []string) string {
 func createInviteCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
 	var name, addrPublic string
 	var expires time.Duration
-	var readOnly, allowHosts bool
+	var readOnly, allowHosts, noInventory bool
 	command := newLeaf(parent, "invite", "Create a single-use, expiring join code for a child", 0,
 		func(cmd *cobra.Command, args []string) error {
 			st, err := hubState()
@@ -57,6 +57,9 @@ func createInviteCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Co
 				role = agent.RoleReadOnly
 			}
 			var caps []string
+			if !noInventory {
+				caps = append(caps, agent.CapInventory)
+			}
 			if allowHosts {
 				caps = append(caps, agent.CapHosts)
 			}
@@ -81,6 +84,7 @@ func createInviteCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Co
 	f.DurationVar(&expires, "expires", 15*time.Minute, "how long the code stays valid")
 	f.BoolVar(&readOnly, "read-only", false, "this parent may only read the child's profiles")
 	f.BoolVar(&allowHosts, "allow-hosts", false, "also let this parent edit the child's hosts file (managed block only; off by default)")
+	f.BoolVar(&noInventory, "no-inventory", false, "do not grant inventory collection to this child (on by default)")
 	f.StringVar(&addrPublic, "addr-public", "", "host:port the child dials (default: the running hub's listen address)")
 	return command
 }

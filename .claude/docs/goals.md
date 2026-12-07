@@ -26,9 +26,8 @@ One machine (the **parent**) controls the profiles of other machines (its **chil
 
 ### Open questions
 
-- Running the hub/agent as a background service (today: foreground commands).
 - Fan-out commands across many children.
-- Owner request (2026-12-05): a web admin panel and API with webhooks on the parent hub, with inventory, remote dotfiles and package requests. Proposal and open decisions: `../plans/admin-panel.md` (not built).
+- Owner request (2026-12-05): a web admin panel and API with webhooks on the parent hub, with inventory, remote dotfiles and package requests. Phase A (service install, inventory) is built on branch `phase-a`; remaining phases B–F are planned in `../plans/admin-panel.md`.
 
 ## 3. Dotfiles
 

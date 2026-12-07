@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/packages/pkgfile"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 	"github.com/andradev-io/environment-manager/internal/platform"
 )
 

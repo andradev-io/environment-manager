@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // maxRevision is the largest revision ParseIndex reads (18 digits).

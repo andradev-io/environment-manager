@@ -48,14 +48,14 @@ func joinCode(t *testing.T, args ...string) string {
 func TestParentHostsEndToEnd(t *testing.T) {
 	t.Setenv("ENVMGR_HOME", t.TempDir())
 	dir, _ := agent.ParentDir()
-	rh, err := agent.StartHub(agent.HubConfig{State: agent.NewHubState(dir), PollTimeout: 300 * time.Millisecond, RelayTimeout: 5 * time.Second}, "127.0.0.1:0")
+	rh, err := agent.StartHub(agent.HubConfig{State: agent.NewHubState(dir), PollTimeout: 300 * time.Millisecond, RelayTimeout: 5 * time.Second}, "127.0.0.1:0", agent.WebConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer rh.Close()
 
 	_, stderr, err := run(t, "parent", "invite", "--name", "kid", "--allow-hosts")
-	if err != nil || !strings.Contains(stderr, "caps hosts") || !strings.Contains(stderr, "warning") {
+	if err != nil || !strings.Contains(stderr, "hosts") || !strings.Contains(stderr, "warning") {
 		t.Fatalf("invite --allow-hosts: %v %q", err, stderr)
 	}
 	_ = mustRun(t, "parent", "cancel", "kid")
@@ -87,7 +87,7 @@ func TestParentHostsEndToEnd(t *testing.T) {
 	}
 	for _, line := range strings.Split(agents, "\n") {
 		f := strings.Fields(line)
-		if len(f) > 2 && f[0] == "kid" && f[2] != "hosts" || len(f) > 2 && f[0] == "plain" && f[2] != "-" {
+		if len(f) > 2 && f[0] == "kid" && !strings.Contains(f[2], "hosts") || len(f) > 2 && f[0] == "plain" && !strings.Contains(f[2], "inventory") {
 			t.Fatalf("caps column: %q", line)
 		}
 	}

@@ -23,11 +23,22 @@ var ErrHubNotRunning = errors.New("the parent hub is not running (start it with 
 // the local parent CLI can reach its loopback admin API. The admin token is
 // regenerated on every start and the file is removed on clean shutdown.
 type AdminInfo struct {
-	Addr        string `json:"addr"`        // loopback admin listener
-	Token       string `json:"token"`       // admin bearer token (local admin only)
-	Fingerprint string `json:"fingerprint"` // hub certificate, pinned by the CLI
-	PublicAddr  string `json:"publicAddr"`  // where children connect (default for invites)
+	Addr        string `json:"addr"`              // loopback admin listener
+	Token       string `json:"token"`             // admin bearer token (local admin only)
+	Fingerprint string `json:"fingerprint"`       // hub certificate, pinned by the CLI
+	PublicAddr  string `json:"publicAddr"`        // where children connect (default for invites)
+	WebAddr     string `json:"webAddr,omitempty"` // web panel listener; empty when off
 	PID         int    `json:"pid"`
+}
+
+// WebConfig configures the optional web listener started alongside the hub.
+// It lives here (not in internal/web) so StartHub can accept it without an
+// import cycle.
+type WebConfig struct {
+	Enabled  bool
+	Addr     string // e.g. "127.0.0.1:7780"
+	CertFile string // optional; when empty, reuse hub identity cert
+	KeyFile  string // required when CertFile is set
 }
 
 // ReadAdminInfo reads admin.json from dir.
@@ -46,24 +57,32 @@ func ReadAdminInfo(dir string) (*AdminInfo, error) {
 	return &ai, nil
 }
 
-// RunningHub is a started hub: public TLS listener plus loopback admin listener.
+// RunningHub is a started hub: public TLS listener, loopback admin listener,
+// and optional web listener for the admin panel.
 type RunningHub struct {
 	Hub         *Hub
 	Identity    *Identity
 	PublicAddr  string
 	AdminAddr   string
+	WebAddr     string // empty when web listener is off
 	adminToken  string
 	dir         string
 	public      *http.Server
 	admin       *http.Server
+	web         *http.Server
+	webHandle   *WebServerHandle
 	publicErr   chan error
 	adminClosed chan error
+	webClosed   chan error
 }
 
 // StartHub loads/creates the identity in cfg.State's dir, listens on addr
-// (public, TLS) and on 127.0.0.1:0 (admin, TLS, loopback only), and writes
-// admin.json. Call Close to stop and remove admin.json.
-func StartHub(cfg HubConfig, addr string) (*RunningHub, error) {
+// (public, TLS) and on 127.0.0.1:0 (admin, TLS, loopback only), and optionally
+// starts a web listener for the admin panel. When webCfg.Enabled is true the
+// web listener binds to webCfg.Addr using webCfg.CertFile/KeyFile (or the hub
+// identity cert when those are empty). Call Close to stop all listeners and
+// remove admin.json.
+func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error) {
 	if cfg.State == nil {
 		return nil, errors.New("remote: nil hub state")
 	}
@@ -92,11 +111,25 @@ func StartHub(cfg HubConfig, addr string) (*RunningHub, error) {
 	rh := &RunningHub{
 		Hub: hub, Identity: id, dir: dir, adminToken: token,
 		PublicAddr: pubLn.Addr().String(), AdminAddr: admLn.Addr().String(),
-		public:    newTLSServer(hub.PublicHandler(), id.Cert),
-		admin:     newTLSServer(hub.AdminHandler(token), id.Cert),
-		publicErr: make(chan error, 1), adminClosed: make(chan error, 1),
+		public:      newTLSServer(hub.PublicHandler(), id.Cert),
+		admin:       newTLSServer(hub.AdminHandler(token), id.Cert),
+		publicErr:   make(chan error, 1),
+		adminClosed: make(chan error, 1),
+		webClosed:   make(chan error, 1),
 	}
 	info := AdminInfo{Addr: rh.AdminAddr, Token: token, Fingerprint: id.Fingerprint, PublicAddr: rh.PublicAddr, PID: os.Getpid()}
+	if webCfg.Enabled {
+		ws, err := startWebListener(webCfg, hub, id, cfg.Logger)
+		if err != nil {
+			pubLn.Close()
+			admLn.Close()
+			return nil, err
+		}
+		rh.web = ws.Server
+		rh.webHandle = ws
+		rh.WebAddr = ws.Addr()
+		info.WebAddr = rh.WebAddr
+	}
 	if err := writeJSONFile(filepath.Join(dir, adminFile), info); err != nil {
 		pubLn.Close()
 		admLn.Close()
@@ -110,15 +143,70 @@ func StartHub(cfg HubConfig, addr string) (*RunningHub, error) {
 // Done returns a channel that receives the public listener's terminal error.
 func (rh *RunningHub) Done() <-chan error { return rh.publicErr }
 
-// Close shuts both listeners down and removes admin.json.
+// Close shuts all listeners down and removes admin.json.
 // Long-polls and in-flight relays are cut immediately (children reconnect).
 func (rh *RunningHub) Close() error {
 	// Remove admin.json only if it is still ours (another hub may have replaced it).
 	if ai, err := ReadAdminInfo(rh.dir); err == nil && ai.Token == rh.adminToken {
 		_ = os.Remove(filepath.Join(rh.dir, adminFile))
 	}
+	if rh.webHandle != nil && rh.webHandle.Stop != nil {
+		rh.webHandle.Stop()
+	}
+	if rh.web != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = rh.web.Shutdown(ctx)
+	}
 	_ = rh.admin.Close()
 	return rh.public.Close()
+}
+
+// startWebListener starts the admin panel HTTPS listener. It imports internal/web
+// lazily through a function variable so tests can stub it; production code sets
+// it in init(). The handler receives the hub, a fresh session manager, a creds
+// loader pointed at dir, and the parent dir for recovery code consumption.
+var startWebListener = defaultStartWebListener
+
+func defaultStartWebListener(cfg WebConfig, hub *Hub, id *Identity, logger *log.Logger) (*WebServerHandle, error) {
+	// This indirection exists because internal/web imports internal/remote,
+	// so we cannot import internal/web here directly. The real implementation
+	// is wired in internal/web/server.go's init-time registration via
+	// RegisterWebStarter. When no starter is registered (e.g. tests that do
+	// not import internal/web), we return an error.
+	if webStarterFunc == nil {
+		return nil, errors.New("web listener requested but internal/web package not loaded")
+	}
+	return webStarterFunc(cfg, hub, id, logger)
+}
+
+// WebServerHandle is the minimal interface StartHub needs from the web server.
+// Exported so internal/web can construct it via RegisterWebStarter.
+type WebServerHandle struct {
+	Server *http.Server
+	Addr_  string
+	// Stop, when set, releases resources tied to the listener that outlive
+	// Shutdown (e.g. the admin session cleanup goroutine).
+	Stop func()
+}
+
+// Addr returns the resolved listen address.
+func (h *WebServerHandle) Addr() string { return h.Addr_ }
+
+// webStarterFunc is set by internal/web.RegisterWebStarter at init time.
+var webStarterFunc func(cfg WebConfig, hub *Hub, id *Identity, logger *log.Logger) (*WebServerHandle, error)
+
+// RegisterWebStarter is called by internal/web's init to wire the real web
+// listener factory without an import cycle.
+func RegisterWebStarter(fn func(cfg WebConfig, hub *Hub, id *Identity, logger *log.Logger) (*WebServerHandle, error)) {
+	webStarterFunc = fn
+}
+
+func webStarter(cfg WebConfig, hub *Hub, id *Identity, logger *log.Logger) (*WebServerHandle, error) {
+	if webStarterFunc == nil {
+		return nil, errors.New("web listener requested but internal/web package not loaded")
+	}
+	return webStarterFunc(cfg, hub, id, logger)
 }
 
 // AdminClient talks to a running hub's loopback admin API.
@@ -174,6 +262,21 @@ func (a *AdminClient) Relay(agent string, job Job) (Result, error) {
 		return Result{}, err
 	}
 	return res, nil
+}
+
+// Inventory returns the stored inventory result for an agent from the hub's
+// admin API. A 404 means no inventory has been collected yet.
+func (a *AdminClient) Inventory(agent string) (InventoryResult, error) {
+	var out InventoryResult
+	err := a.do(http.MethodGet, "/admin/v1/inventory/"+agent, nil, &out)
+	if err != nil {
+		var ae *APIError
+		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {
+			return InventoryResult{}, fmt.Errorf("no inventory for agent %q", agent)
+		}
+		return InventoryResult{}, err
+	}
+	return out, nil
 }
 
 // CreateJoinCode stores a single-use invite in st and returns the join code

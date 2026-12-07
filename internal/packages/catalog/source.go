@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/packages/catalog/strictyaml"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // SourceFileExt is the extension of a catalog source file: packages/<name>.yaml.

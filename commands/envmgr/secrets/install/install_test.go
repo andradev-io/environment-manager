@@ -17,7 +17,7 @@ import (
 	gt "github.com/andradev-io/environment-manager/internal/packages/gopassinstall/gopasstest"
 	pinstall "github.com/andradev-io/environment-manager/internal/packages/install"
 	"github.com/andradev-io/environment-manager/internal/packages/manager"
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 	"github.com/andradev-io/environment-manager/internal/proc"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
 	"github.com/spf13/cobra"

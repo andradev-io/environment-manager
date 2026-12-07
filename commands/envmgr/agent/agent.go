@@ -47,6 +47,7 @@ No port is opened and no command can be executed through it.`,
 }
 
 func (c *commandDefinition) defineSubCommands() {
+	createServiceCommand(c.context, c.cmd)
 	leaf := func(use, short string, run func(cmd *cobra.Command, args []string) error) {
 		helpers.CobraHelper.AddCommandToParent(&cobra.Command{
 			Use: use, Short: short, Args: cobra.NoArgs, SilenceUsage: true, RunE: run,

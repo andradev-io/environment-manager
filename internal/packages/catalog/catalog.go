@@ -20,7 +20,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // When limits where a source or manual entry applies. All present keys must

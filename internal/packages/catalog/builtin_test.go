@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 var update = flag.Bool("update", false, "rewrite builtin/index.json from builtin/packages and builtin/retired.yaml")

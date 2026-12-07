@@ -31,7 +31,7 @@ func startHub(t *testing.T, mutate func(*HubConfig)) *hubEnv {
 	if mutate != nil {
 		mutate(&cfg)
 	}
-	rh, err := StartHub(cfg, "127.0.0.1:0")
+	rh, err := StartHub(cfg, "127.0.0.1:0", WebConfig{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid"
+	"github.com/andradev-io/environment-manager/internal/pkgid"
 )
 
 // checkCatalogRules applies the rules of section 4.3 that span a whole set

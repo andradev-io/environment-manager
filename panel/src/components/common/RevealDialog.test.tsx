@@ -1,0 +1,105 @@
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { RevealDialog } from './RevealDialog'
+import * as client from '../../api/client'
+
+vi.mock('../../api/client', () => ({
+	revealValue: vi.fn(),
+}))
+
+describe('RevealDialog', () => {
+	const defaultProps = {
+		open: true,
+		profile: 'dev',
+		machine: 'laptop',
+		variable: 'API_KEY',
+		onClose: vi.fn(),
+	}
+
+	beforeEach(() => {
+		vi.clearAllMocks()
+	})
+
+	it('renders TOTP input when open', () => {
+		render(<RevealDialog {...defaultProps} />)
+		expect(screen.getByLabelText(/totp/i)).toBeInTheDocument()
+	})
+
+	it('disables reveal button until 6 digits entered', () => {
+		render(<RevealDialog {...defaultProps} />)
+		const button = screen.getByRole('button', { name: /reveal/i })
+		expect(button).toBeDisabled()
+	})
+
+	it('enables reveal button with valid 6-digit code', () => {
+		render(<RevealDialog {...defaultProps} />)
+		const input = screen.getByLabelText(/totp/i)
+		fireEvent.change(input, { target: { value: '123456' } })
+		const button = screen.getByRole('button', { name: /reveal/i })
+		expect(button).not.toBeDisabled()
+	})
+
+	it('calls revealValue with the profile name and displays result', async () => {
+		vi.mocked(client.revealValue).mockResolvedValueOnce({ value: 'secret-value' })
+
+		render(<RevealDialog {...defaultProps} />)
+
+		const input = screen.getByLabelText(/totp/i)
+		fireEvent.change(input, { target: { value: '123456' } })
+
+		const button = screen.getByRole('button', { name: /reveal/i })
+		fireEvent.click(button)
+
+		await waitFor(() => {
+			expect(screen.getByText('secret-value')).toBeInTheDocument()
+		})
+		expect(vi.mocked(client.revealValue)).toHaveBeenCalledWith(
+			expect.objectContaining({ profile: 'dev', machine: 'laptop', variable: 'API_KEY', totpCode: '123456' }),
+			expect.anything(),
+		)
+	})
+
+	it('shows error on failed reveal', async () => {
+		vi.mocked(client.revealValue).mockRejectedValueOnce(new Error('invalid TOTP code'))
+
+		render(<RevealDialog {...defaultProps} />)
+
+		const input = screen.getByLabelText(/totp/i)
+		fireEvent.change(input, { target: { value: '000000' } })
+
+		const button = screen.getByRole('button', { name: /reveal/i })
+		fireEvent.click(button)
+
+		await waitFor(() => {
+			expect(screen.getByText(/invalid totp/i)).toBeInTheDocument()
+		})
+	})
+
+	it('calls onClose when cancel clicked', () => {
+		render(<RevealDialog {...defaultProps} />)
+		const cancelButton = screen.getByRole('button', { name: /cancel/i })
+		fireEvent.click(cancelButton)
+		expect(defaultProps.onClose).toHaveBeenCalled()
+	})
+
+	it('notifies the parent once per revealed value, not on every render', async () => {
+		const onRevealed = vi.fn()
+		vi.mocked(client.revealValue).mockResolvedValueOnce({ value: 'secret-value' })
+
+		const { rerender } = render(<RevealDialog {...defaultProps} onRevealed={onRevealed} />)
+
+		const input = screen.getByLabelText(/totp/i)
+		fireEvent.change(input, { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: /reveal/i }))
+
+		await waitFor(() => {
+			expect(onRevealed).toHaveBeenCalledTimes(1)
+		})
+
+		// A parent re-render (StrictMode or state update) must not re-notify.
+		rerender(<RevealDialog {...defaultProps} onRevealed={onRevealed} />)
+		await waitFor(() => {
+			expect(onRevealed).toHaveBeenCalledTimes(1)
+		})
+	})
+})

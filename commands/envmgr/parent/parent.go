@@ -63,6 +63,9 @@ func (c *commandDefinition) defineSubCommands() {
 		createUnsetCommand,
 		createDeleteCommand,
 		createHostsCommand,
+		createInventoryCommand,
+		createServiceCommand,
+		createAdminCommand,
 	} {
 		sub(c.context, c.cmd)
 	}

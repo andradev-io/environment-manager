@@ -32,7 +32,7 @@ var allowedImports = map[string]bool{
 	"github.com/andradev-io/environment-manager/internal/packages/catalog": true,
 	"github.com/andradev-io/environment-manager/internal/packages/manager": true,
 	"github.com/andradev-io/environment-manager/internal/packages/pkgfile": true,
-	"github.com/andradev-io/environment-manager/internal/packages/pkgid":   true,
+	"github.com/andradev-io/environment-manager/internal/pkgid":            true,
 	"github.com/andradev-io/environment-manager/internal/platform":         true,
 }
 
