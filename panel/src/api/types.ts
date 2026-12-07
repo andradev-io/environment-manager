@@ -129,3 +129,23 @@ export interface LoginResponse {
 export interface ApiError {
   error: string
 }
+
+// Hosts write results (phase C3): the child's own answer for a hosts
+// operation — diff, backup and warning metadata, never profile values.
+export interface HostsResult {
+  path: string
+  changed?: boolean
+  diff?: string
+  backup?: string
+  warning?: string
+  applied?: string[]
+}
+
+export interface HostsWriteResponse {
+  ok: boolean
+  hosts?: HostsResult
+}
+
+export interface RemoveGrantRequest {
+  totpCode: string
+}

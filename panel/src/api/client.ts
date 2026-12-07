@@ -11,6 +11,7 @@ import type {
   SetVariableRequest,
   UnsetVariableRequest,
   WriteResponse,
+  HostsWriteResponse,
 } from './types'
 
 function getCsrfToken(): string {
@@ -143,5 +144,103 @@ export async function deleteProfile(
     `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}`,
     'DELETE',
     signal,
+  )
+}
+
+// Hosts writes (phase C3): relayed by the hub behind the machine's hosts
+// grant. Apply/unapply carry a TOTP re-check in the body; dry runs return
+// the child's diff without writing.
+export async function applyProfileHosts(
+  profile: string,
+  machine: string,
+  totpCode: string,
+  dryRun: boolean,
+  signal?: AbortSignal,
+): Promise<HostsWriteResponse> {
+  return request<HostsWriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}/apply`,
+    'POST',
+    signal,
+    { totpCode, dryRun },
+  )
+}
+
+export async function hostsUnapply(
+  machine: string,
+  totpCode: string,
+  dryRun: boolean,
+  signal?: AbortSignal,
+): Promise<HostsWriteResponse> {
+  return request<HostsWriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/hosts/apply`,
+    'POST',
+    signal,
+    { totpCode, dryRun },
+  )
+}
+
+export interface HostsAddEntry {
+  ip: string
+  hostnames: string[]
+  group?: string
+  dryRun?: boolean
+}
+
+export async function hostsAdd(
+  machine: string,
+  data: HostsAddEntry,
+  signal?: AbortSignal,
+): Promise<HostsWriteResponse> {
+  return request<HostsWriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/hosts`,
+    'POST',
+    signal,
+    data,
+  )
+}
+
+export async function hostsRemove(
+  machine: string,
+  hostname: string,
+  group: string,
+  dryRun: boolean,
+  signal?: AbortSignal,
+): Promise<HostsWriteResponse> {
+  return request<HostsWriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/hosts/${encodeURIComponent(hostname)}`,
+    'DELETE',
+    signal,
+    { group, dryRun },
+  )
+}
+
+export async function hostsSetGroupEnabled(
+  machine: string,
+  group: string,
+  enable: boolean,
+  dryRun: boolean,
+  signal?: AbortSignal,
+): Promise<HostsWriteResponse> {
+  return request<HostsWriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/hosts/${encodeURIComponent(group)}/enabled`,
+    'POST',
+    signal,
+    { enable, dryRun },
+  )
+}
+
+// Grant removal (phase C7): remove-only, behind a TOTP re-check. There is
+// deliberately no add-grant API.
+export async function removeGrant(
+  machine: string,
+  cap: string,
+  totpCode: string,
+  signal?: AbortSignal,
+): Promise<WriteResponse> {
+  return request<WriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/grants/${encodeURIComponent(cap)}`,
+    'DELETE',
+    signal,
+    { totpCode },
   )
 }
