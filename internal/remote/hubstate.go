@@ -302,6 +302,40 @@ func (h *HubState) Revoke(name string) error {
 	})
 }
 
+// ErrCapNotGranted means the agent record does not hold the requested cap.
+var ErrCapNotGranted = errors.New("cap not granted")
+
+// RemoveAgentCap removes one capability grant from an enrolled agent, under
+// the hub state lock, writing agents.json atomically. It returns
+// ErrAgentNotFound for an unknown agent and ErrCapNotGranted when the agent
+// does not hold the cap. The child learns the change on its next poll (its
+// credential is re-checked there); no push to the child is needed.
+func (h *HubState) RemoveAgentCap(name, capName string) error {
+	return h.withLock(func() error {
+		agents, err := h.readAgents()
+		if err != nil {
+			return err
+		}
+		for i, a := range agents {
+			if a.Name != name {
+				continue
+			}
+			if !HasCap(a.Caps, capName) {
+				return fmt.Errorf("%w: agent %q does not hold cap %q", ErrCapNotGranted, name, capName)
+			}
+			out := make([]string, 0, len(a.Caps))
+			for _, c := range a.Caps {
+				if c != capName {
+					out = append(out, c)
+				}
+			}
+			agents[i].Caps = out
+			return h.writeAgents(agents)
+		}
+		return fmt.Errorf("%w: %q", ErrAgentNotFound, name)
+	})
+}
+
 // Enroll consumes the invite matching secret (single use) and enrolls a new
 // agent, returning its record and credential (shown once, never stored).
 // proposedName is used only when the invite's name was not fixed by the
