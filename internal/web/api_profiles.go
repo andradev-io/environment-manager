@@ -208,6 +208,7 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.hub.Relay(context.Background(), req.Machine, job)
 	if err != nil {
+		revealAudit(h, req, profileName, "error", relayAuditMessage(err))
 		switch {
 		case err == remote.ErrAgentOffline:
 			writeJSONError(w, http.StatusConflict, "agent is offline")
@@ -219,6 +220,7 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !res.OK {
+		revealAudit(h, req, profileName, "error", res.Error)
 		if res.Code == remote.CodeSecretProfile {
 			writeJSONError(w, http.StatusBadRequest, "profile has secret references; values cannot be revealed")
 			return
@@ -235,5 +237,16 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	h.revealLimiter.success(ip)
 	w.Header().Set("Cache-Control", "no-store, no-cache")
 	w.Header().Set("Pragma", "no-cache")
+	revealAudit(h, req, profileName, "ok", "")
 	writeJSON(w, http.StatusOK, revealResponse{Value: res.Value})
+}
+
+// revealAudit records one profiles.reveal audit line (names and result
+// only — the revealed value itself is never audited).
+func revealAudit(h *apiHandlers, req revealRequest, profileName, result, errText string) {
+	e := auditEntry{Op: "profiles.reveal", Machine: req.Machine, Profile: profileName, Variable: req.Variable, Result: result}
+	if errText != "" {
+		e.Error = errText
+	}
+	h.record(e)
 }
