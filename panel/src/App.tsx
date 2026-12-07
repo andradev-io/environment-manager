@@ -6,6 +6,8 @@ import { Machines } from './pages/Machines'
 import { MachineDetail } from './pages/MachineDetail'
 import { Profiles } from './pages/Profiles'
 import { ProfileDetail } from './pages/ProfileDetail'
+import { Audit } from './pages/Audit'
+import { Templates } from './pages/Templates'
 
 export function App() {
   return (
@@ -17,6 +19,8 @@ export function App() {
           <Route path="/machines/:name" element={<MachineDetail />} />
           <Route path="/profiles" element={<Profiles />} />
           <Route path="/profiles/:name" element={<ProfileDetail />} />
+          <Route path="/audit" element={<Audit />} />
+          <Route path="/templates" element={<Templates />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/machines" replace />} />

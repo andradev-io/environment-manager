@@ -1,15 +1,21 @@
-import { Box, Card, CardActionArea, CardContent, Chip, Grid, Typography } from '@mui/material'
+import { useState } from 'react'
+import { Box, Button, Card, CardActionArea, CardContent, Chip, Grid, Typography } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { content } from '../content'
+import { contentPhaseC } from '../contentPhaseC'
 import { useMachines } from '../hooks/useMachines'
+import { useTags } from '../hooks/usePhaseC'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
+import { TagsEditor } from '../components/common/TagsEditor'
 import { statusColors } from '../theme'
 
 export function Machines() {
  const { machines, loading, error, refresh } = useMachines()
+ const { tags, refresh: refreshTags } = useTags()
  const navigate = useNavigate()
+ const [tagsTarget, setTagsTarget] = useState<string | null>(null)
 
  if (loading) return <LoadingState />
  if (error) return <ErrorState message={error} onRetry={refresh} />
@@ -69,12 +75,38 @@ export function Machines() {
  ))}
  </Box>
  )}
+
+ <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5, mt: 1, alignItems: 'center' }}>
+ {(tags[machine.name] ?? []).map((tag) => (
+ <Chip key={tag} label={tag} size="small" variant="outlined" color="primary" />
+ ))}
+ <Button
+ size="small"
+ variant="outlined"
+ onClick={(e) => {
+ e.stopPropagation()
+ setTagsTarget(machine.name)
+ }}
+ >
+ {contentPhaseC.tags.tagsLabel}
+ </Button>
+ </Box>
  </CardContent>
  </CardActionArea>
  </Card>
  </Grid>
  ))}
  </Grid>
+
+ {tagsTarget && (
+ <TagsEditor
+ open
+ machine={tagsTarget}
+ initialTags={tags[tagsTarget] ?? []}
+ onClose={() => setTagsTarget(null)}
+ onSaved={refreshTags}
+ />
+ )}
  </Box>
  )
 }
