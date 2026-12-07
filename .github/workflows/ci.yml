@@ -81,6 +81,51 @@ jobs:
           ENVMGR_TEST_GOPASS: "1"
         run: go test -count=1 -v ./internal/secrets/realgopass
 
+  fish:
+    # TestRoundTripFish evaluates the emitted code with a real fish, but fish is
+    # installed on no dev machine or standard runner, so the test skipped since
+    # it was written. This job installs fish (there is no Windows fish build, so
+    # Windows is not in the matrix) and fails unless the test really ran: the
+    # verbose log must hold --- PASS and must not hold --- SKIP.
+    name: fish (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: install fish
+        shell: bash
+        run: |
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            brew install fish
+          else
+            sudo apt-get update
+            sudo apt-get install -y fish
+          fi
+      - name: assert fish is installed
+        shell: bash
+        run: command -v fish
+      - name: fish round trip (must run, not skip)
+        shell: bash
+        run: |
+          go test -count=1 -v -run TestRoundTripFish ./internal/shell/ | tee fish-run.log
+          if grep -q -- '--- SKIP' fish-run.log; then
+            echo '::error::TestRoundTripFish skipped: fish is present but not usable'
+            exit 1
+          fi
+          if ! grep -q -- '--- PASS' fish-run.log; then
+            echo '::error::TestRoundTripFish did not report --- PASS'
+            exit 1
+          fi
+      - name: whole shell package
+        shell: bash
+        run: go test -count=1 ./internal/shell/
+
   site:
     # the landing page in site/: lint, typecheck, tests and a production build
     runs-on: ubuntu-latest

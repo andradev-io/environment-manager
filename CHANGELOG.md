@@ -2,6 +2,18 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+Changes merged to `main` since `1.0.0-beta.5`, to become the next release's notes. This section lists only what is already shipped on `main`; work still in progress on branches is not listed.
+
+### Changes
+
+- **New admin panel.** `envmgr parent serve --web` serves a web panel for the parent machine (default address `127.0.0.1:7780`, `--web-addr` to change it, `--web-cert`/`--web-key` for TLS). The panel listener never serves the agent API, and the child listener never serves the panel. `envmgr parent admin init` creates the login: an argon2id password and TOTP (QR shown in the terminal, 10 one-time recovery codes; credentials in `admin-creds.json`, mode 0600). Sessions are `HttpOnly; Secure; SameSite=Strict` cookies (30 minutes idle, 12 hours absolute) with CSRF double-submit and lockout per IP and per account; a non-loopback web address is refused until the admin exists with TOTP. The panel is a React + MUI app embedded in the binary (`make panel`; a placeholder page until it is built). It is read-only: machines and their inventory, profiles with values masked, secret-reference profiles locked. Revealing a value needs a fresh TOTP check and is never possible for secret references; the revealed value is never logged.
+- **New `inventory` capability.** New invites grant it by default (`--no-inventory` opts out). The child reports system information, profile and variable names (never values or references), its hosts block, a dotfiles summary and a packages check. The parent stores it in `parent/inventory.json` and refreshes it on connect, on a timer and when something changed. `envmgr parent inventory <agent>` prints it (`--json`).
+- **Background services.** `envmgr parent serve` and `envmgr agent run` can be installed as background services: a scheduled task or a Windows service on Windows (`--mode`), a systemd user unit on Linux, a launchd agent on macOS; with `status` and uninstall. The installers are tested with fakes only so far.
+- **Profile writes from the panel.** The panel can now change a child machine's profiles through the parent relay: set or unset a variable, create or replace a profile, and delete a profile.
+- **Note (PowerShell):** an environment variable cannot hold an empty string in PowerShell — assigning an empty string removes the variable instead of setting it. That is PowerShell's behavior on every OS (Windows PowerShell 5.1 and pwsh 7 alike), and envmgr's activation code is tested against it: an empty value is treated as unset.
+
 ## 1.0.0-beta.5
 
 Fixes the parent and child connection when the parent runs on Windows. To get the fix, update the parent machine, then restart `envmgr parent serve`.
