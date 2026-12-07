@@ -1,0 +1,86 @@
+import { useState } from 'react'
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  TextField,
+  Typography,
+} from '@mui/material'
+import { content } from '../../content'
+import { removeGrant } from '../../api/client'
+
+interface RemoveGrantDialogProps {
+  open: boolean
+  machine: string
+  cap: string
+  onClose: () => void
+  onRemoved?: () => void
+}
+
+// RemoveGrantDialog removes one capability grant from a machine (phase C7).
+// Remove-only: there is no add-grant API, so a lost grant needs the person
+// at the machine. A 6-digit TOTP re-check is required, like reveal.
+export function RemoveGrantDialog({ open, machine, cap, onClose, onRemoved }: RemoveGrantDialogProps) {
+  const [totpCode, setTotpCode] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  const handleSubmit = async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      await removeGrant(machine, cap, totpCode)
+      setLoading(false)
+      onRemoved?.()
+      onClose()
+    } catch (err) {
+      setLoading(false)
+      setError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const handleClose = () => {
+    setTotpCode('')
+    setError(null)
+    setLoading(false)
+    onClose()
+  }
+
+  return (
+    <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth>
+      <DialogTitle>{content.grants.removeDialogTitle(machine, cap)}</DialogTitle>
+      <DialogContent>
+        <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+          {content.grants.removeWarning}
+        </Typography>
+        <TextField
+          autoFocus
+          margin="dense"
+          label={content.reveal.totpLabel}
+          type="text"
+          inputMode="numeric"
+          fullWidth
+          value={totpCode}
+          onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+          disabled={loading}
+          error={error !== null}
+          helperText={error ?? undefined}
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={handleClose} variant="outlined">
+          {content.writes.cancelButton}
+        </Button>
+        <Button
+          onClick={handleSubmit}
+          variant="contained"
+          disabled={loading || totpCode.length !== 6}
+        >
+          {loading ? content.common.loading : content.grants.removeButton}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
+}

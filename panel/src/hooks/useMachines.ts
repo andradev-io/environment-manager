@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchMachine, fetchMachines } from '../api/client'
-import type { Machine, MachineDetail } from '../api/types'
+import type { HostsResult, Machine, MachineDetail } from '../api/types'
 
 interface UseMachinesResult {
 	machines: Machine[]
@@ -110,4 +110,57 @@ export function useMachine(name: string): UseMachineResult {
 	}, [name, trigger])
 
 	return { machine, loading, error, refresh }
+}
+
+interface UseHostsWriteResult {
+	loading: boolean
+	error: string | null
+	result: HostsResult | null
+	run: (fn: () => Promise<{ ok: boolean; hosts?: HostsResult }>) => Promise<void>
+	clear: () => void
+}
+
+// useHostsWrite runs one hosts write call (apply/unapply/add/remove/group
+// toggle) with loading and error state, keeping the child's HostsResult
+// (diff/backup/warning metadata, never profile values) for display.
+export function useHostsWrite(): UseHostsWriteResult {
+	const [loading, setLoading] = useState(false)
+	const [error, setError] = useState<string | null>(null)
+	const [result, setResult] = useState<HostsResult | null>(null)
+	const mountedRef = useRef(true)
+
+	useEffect(() => {
+		mountedRef.current = true
+		return () => {
+			mountedRef.current = false
+		}
+	}, [])
+
+	const run = async (fn: () => Promise<{ ok: boolean; hosts?: HostsResult }>) => {
+		setLoading(true)
+		setError(null)
+		setResult(null)
+		try {
+			const res = await fn()
+			if (mountedRef.current && res.hosts) {
+				setResult(res.hosts)
+			}
+		} catch (err) {
+			if (mountedRef.current) {
+				setError(err instanceof Error ? err.message : String(err))
+			}
+		} finally {
+			if (mountedRef.current) {
+				setLoading(false)
+			}
+		}
+	}
+
+	const clear = useCallback(() => {
+		setError(null)
+		setResult(null)
+		setLoading(false)
+	}, [])
+
+	return { loading, error, result, run, clear }
 }

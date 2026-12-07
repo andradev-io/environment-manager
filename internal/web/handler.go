@@ -32,6 +32,14 @@ func NewHandler(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func
 	api.HandleFunc("POST /api/v1/machines/{machine}/profiles/{profile}/set", h.setProfileVariable)
 	api.HandleFunc("POST /api/v1/machines/{machine}/profiles/{profile}/unset", h.unsetProfileVariable)
 	api.HandleFunc("DELETE /api/v1/machines/{machine}/profiles/{profile}", h.deleteProfile)
+	// Phase C3: hosts writes behind the hosts grant (the child re-checks it).
+	api.HandleFunc("POST /api/v1/machines/{machine}/profiles/{profile}/apply", h.applyProfileHosts)
+	api.HandleFunc("POST /api/v1/machines/{machine}/hosts/apply", h.hostsUnapply)
+	api.HandleFunc("POST /api/v1/machines/{machine}/hosts", h.hostsAdd)
+	api.HandleFunc("DELETE /api/v1/machines/{machine}/hosts/{hostname}", h.hostsRemove)
+	api.HandleFunc("POST /api/v1/machines/{machine}/hosts/{group}/enabled", h.hostsSetGroup)
+	// Phase C7: grant removal (remove-only; there is no add-grant endpoint).
+	api.HandleFunc("DELETE /api/v1/machines/{machine}/grants/{cap}", h.removeGrant)
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", withSessionAndCSRF(api, sessMgr))
 	mux.Handle("/", spaHandler())

@@ -1,0 +1,61 @@
+package web
+
+import (
+	"errors"
+	"net/http"
+
+	"github.com/andradev-io/environment-manager/internal/remote"
+)
+
+// Grant removal (phase C7). Owner decision: the panel can only REMOVE a
+// grant, never add one — there is deliberately no add-grant endpoint, so a
+// stolen session cannot widen what a machine accepts.
+
+// removableCaps are the caps a panel session may remove. Only these: there
+// are no other caps today, and re-adding one needs the person at the child.
+var removableCaps = map[string]bool{
+	remote.CapHosts:     true,
+	remote.CapInventory: true,
+}
+
+// removeGrant handles DELETE /api/v1/machines/{machine}/grants/{cap}.
+// Body: {"totpCode": "..."}. The TOTP re-check (same limiter + replay
+// prevention as reveal) protects against a hostile session blinding the
+// admin by silently dropping a machine's grants. The child learns the
+// change on its next poll; no push is needed.
+func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
+	machine := r.PathValue("machine")
+	capName := r.PathValue("cap")
+	if machine == "" || capName == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing machine or capability")
+		return
+	}
+	if !removableCaps[capName] {
+		writeJSONError(w, http.StatusBadRequest, "this grant cannot be removed from the panel (only hosts and inventory)")
+		return
+	}
+	var req struct {
+		TOTPCode string `json:"totpCode"`
+	}
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if !h.checkTOTP(w, r, req.TOTPCode) {
+		return
+	}
+	if err := h.hub.State().RemoveAgentCap(machine, capName); err != nil {
+		switch {
+		case errors.Is(err, remote.ErrAgentNotFound):
+			writeJSONError(w, http.StatusNotFound, "machine not found")
+		case errors.Is(err, remote.ErrCapNotGranted):
+			writeJSONError(w, http.StatusNotFound, err.Error())
+		default:
+			h.log.Printf("grant removal: machine=%s cap=%s error: %v", machine, capName, err)
+			writeJSONError(w, http.StatusInternalServerError, "internal error")
+		}
+		return
+	}
+	// Names only, never anything secret.
+	h.log.Printf("grant removed: machine=%s cap=%s", machine, capName)
+	writeJSON(w, http.StatusOK, writeResponse{OK: true})
+}
