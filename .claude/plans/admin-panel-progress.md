@@ -57,8 +57,8 @@ Current phase: **A** (code and tests done; docs, reviews and owner approval pend
 
 ## Phase C: writes, audit, fan-out, grant removal
 
-- [ ] C1. Design note `admin-panel-phase-C.md`.
-- [ ] C2. Profile writes in API and UI (push, pull, set, unset, delete) through `Hub.Relay`.
+- [x] C1. Design note `admin-panel-phase-C.md`.
+- [x] C2. Profile writes in API and UI (put, set, unset, delete) through `Hub.Relay`.
 - [ ] C3. Hosts writes and apply-profile in API and UI (behind the `hosts` grant).
 - [ ] C4. Audit log: append-only JSONL with rotation, no values; UI view and export.
 - [ ] C5. Tags on machines and fan-out of one change to a group; offline machines listed as skipped.
@@ -114,6 +114,8 @@ None yet.
 ## Iteration log
 
 Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
+
+- 2026-12-07 phase-c: C1–C2 moved to [x]; design note `.claude/plans/admin-panel-phase-C.md` (covers C1–C11; writes through Hub.Relay with no new child op, JSONL audit with rotation and no values, tags.json + fan-out with offline skipped, grant removal behind TOTP, no grant-add endpoint; panel pull excluded by design); C2 implemented: `internal/web/api_writes.go` (PUT/POST set/unset/DELETE profile endpoints on `/api/v1/machines/{machine}/profiles/...`, hub-side inventory pre-check for reference profiles, error mapping incl. 409 offline / 403 read-only), routes in handler.go, panel: set/unset/delete actions on ProfileDetail + SetVariableDialog with error display, api client + types + content strings, useProfileWrite hook; tests `go vet ./...` clean, `go test ./internal/web/ ./internal/admin/ ./internal/remote/ ./commands/envmgr/parent/` all pass (7 new write tests: happy path into a real child store via runExecutingAgent, CSRF/session enforced, ro-role refusal, secret-ref refused hub+child, no values in logs/response), panel typecheck+lint+vitest 20/20 (5 new SetVariableDialog tests); deferred: C3–C7 (audit log, fan-out, tags, templates, grant removal), full push/pull from the panel (push covered as put).
 
 - 2026-12-06 phase-b: B11–B12 moved to [x]; security-review PASS (no HIGH/MEDIUM); code-review (high) found 3 important + 4 nit, all fixed: panel inventory types matched to the Go structs (hosts/dotfiles/packages tabs), lastSeen optional with a never-seen fallback, writeJSONError via json.Marshal (control chars safe), Agent.inventoryDirty atomic.Bool, per-OS processAlive (alive_unix.go / alive_windows.go), rejection sampling for recovery codes, session cleanup goroutine stopped on hub Close; internal/packages/pkgid moved to internal/pkgid and the child's packages check now goes through remote.InventoryPackagesProbe wired in commands/envmgr/inventory_probe.go, so TestRemoteDoesNotDependOnPackages passes again; tests: go vet clean, go test ./... green except the pre-existing TestRoundTripPowerShell (fails on main too), panel typecheck+lint+vitest 15/15, panel rebuilt.
 - 2026-12-06 phase-b: B1–B10 moved to [x]; P1 admin init+auth (internal/admin/: creds, totp, qr, session, csrf, lockout; 31 tests pass); P2 web listener+API (internal/web/: server, handler, middleware, login/machines/profiles/reveal endpoints; OpReveal in ops.go; --web flags in serve.go; non-loopback refusal; join_test.go fixed for new StartHub signature); P3 UI scaffold (panel/: Vite+React+MUI, 5 screens, 13 vitest tests, typecheck+lint clean, build produces dist/); integration: go vet clean, go test passes (admin 31, remote 53, parent 14, join, service 8). B11 docs and B12 reviews pending.

@@ -1,0 +1,87 @@
+import { useEffect, useState } from 'react'
+import {
+  Button,
+  Dialog,
+  DialogActions,
+  DialogContent,
+  DialogTitle,
+  TextField,
+} from '@mui/material'
+import { content } from '../../content'
+import { useProfileWrite } from '../../hooks/useProfiles'
+import { setProfileVariable } from '../../api/client'
+
+interface SetVariableDialogProps {
+  open: boolean
+  profile: string
+  machine: string
+  onClose: () => void
+  onApplied?: () => void
+}
+
+export function SetVariableDialog({ open, profile, machine, onClose, onApplied }: SetVariableDialogProps) {
+  const [variable, setVariable] = useState('')
+  const [value, setValue] = useState('')
+  const { loading, error, done, run, clear } = useProfileWrite()
+
+  const handleSubmit = async () => {
+    await run((signal) => setProfileVariable(profile, machine, variable.trim(), value, signal))
+  }
+
+  const handleClose = () => {
+    setVariable('')
+    setValue('')
+    clear()
+    onClose()
+  }
+
+  // Notify the parent once per successful write (never from the render body:
+  // that is a side effect and re-triggers on every re-render).
+  useEffect(() => {
+    if (done && onApplied) {
+      onApplied()
+    }
+  }, [done]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth>
+      <DialogTitle>{content.writes.setDialogTitle(machine)}</DialogTitle>
+      <DialogContent>
+        <TextField
+          autoFocus
+          margin="dense"
+          label={content.writes.variableLabel}
+          type="text"
+          fullWidth
+          value={variable}
+          onChange={(e) => setVariable(e.target.value)}
+          disabled={loading}
+          error={error !== null}
+          helperText={error ?? undefined}
+        />
+        <TextField
+          margin="dense"
+          label={content.writes.valueLabel}
+          type="text"
+          fullWidth
+          multiline
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          disabled={loading}
+        />
+      </DialogContent>
+      <DialogActions>
+        <Button onClick={handleClose} variant="outlined">
+          {content.writes.cancelButton}
+        </Button>
+        <Button
+          onClick={handleSubmit}
+          variant="contained"
+          disabled={loading || variable.trim() === ''}
+        >
+          {loading ? content.common.loading : content.writes.confirmButton}
+        </Button>
+      </DialogActions>
+    </Dialog>
+  )
+}

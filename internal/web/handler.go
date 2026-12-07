@@ -27,6 +27,11 @@ func NewHandler(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func
 	api.HandleFunc("GET /api/v1/profiles", h.listProfiles)
 	api.HandleFunc("GET /api/v1/profiles/{name}", h.getProfile)
 	api.HandleFunc("POST /api/v1/profiles/{name}/reveal", h.revealProfile)
+	// Phase C2: profile writes relayed through Hub.Relay.
+	api.HandleFunc("PUT /api/v1/machines/{machine}/profiles/{profile}", h.putProfile)
+	api.HandleFunc("POST /api/v1/machines/{machine}/profiles/{profile}/set", h.setProfileVariable)
+	api.HandleFunc("POST /api/v1/machines/{machine}/profiles/{profile}/unset", h.unsetProfileVariable)
+	api.HandleFunc("DELETE /api/v1/machines/{machine}/profiles/{profile}", h.deleteProfile)
 	mux := http.NewServeMux()
 	mux.Handle("/api/v1/", withSessionAndCSRF(api, sessMgr))
 	mux.Handle("/", spaHandler())

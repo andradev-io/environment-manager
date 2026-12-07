@@ -8,6 +8,9 @@ import type {
   ProfileDetailResponse,
   RevealRequest,
   RevealResponse,
+  SetVariableRequest,
+  UnsetVariableRequest,
+  WriteResponse,
 } from './types'
 
 function getCsrfToken(): string {
@@ -96,5 +99,49 @@ export async function revealValue(data: RevealRequest, signal?: AbortSignal): Pr
     'POST',
     signal,
     data,
+  )
+}
+
+// Profile writes (phase C2): relayed by the hub to the named machine.
+export async function setProfileVariable(
+  profile: string,
+  machine: string,
+  variable: string,
+  value: string,
+  signal?: AbortSignal,
+): Promise<WriteResponse> {
+  const data: SetVariableRequest = { variable, value }
+  return request<WriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}/set`,
+    'POST',
+    signal,
+    data,
+  )
+}
+
+export async function unsetProfileVariable(
+  profile: string,
+  machine: string,
+  variable: string,
+  signal?: AbortSignal,
+): Promise<WriteResponse> {
+  const data: UnsetVariableRequest = { variable }
+  return request<WriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}/unset`,
+    'POST',
+    signal,
+    data,
+  )
+}
+
+export async function deleteProfile(
+  profile: string,
+  machine: string,
+  signal?: AbortSignal,
+): Promise<WriteResponse> {
+  return request<WriteResponse>(
+    `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}`,
+    'DELETE',
+    signal,
   )
 }

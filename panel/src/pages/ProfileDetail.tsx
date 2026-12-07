@@ -2,11 +2,13 @@ import { Fragment, useState } from 'react'
 import { Alert, Box, Button, Card, CardContent, Chip, Typography } from '@mui/material'
 import { useNavigate, useParams } from 'react-router-dom'
 import { content } from '../content'
-import { useProfile } from '../hooks/useProfiles'
+import { useProfile, useProfileWrite } from '../hooks/useProfiles'
+import { unsetProfileVariable, deleteProfile } from '../api/client'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { RevealDialog } from '../components/common/RevealDialog'
+import { SetVariableDialog } from '../components/common/SetVariableDialog'
 import { statusColors } from '../theme'
 
 interface RevealTarget {
@@ -20,6 +22,9 @@ export function ProfileDetail() {
   const { profile, loading, error, refresh } = useProfile(name || '')
   const [revealTarget, setRevealTarget] = useState<RevealTarget | null>(null)
   const [revealedValues, setRevealedValues] = useState<Record<string, string>>({})
+  const [setTarget, setSetTarget] = useState<RevealTarget | null>(null)
+  const [writeError, setWriteError] = useState<string | null>(null)
+  const writer = useProfileWrite()
 
   if (loading) return <LoadingState />
   if (error) return <ErrorState message={error} onRetry={refresh} />
@@ -31,6 +36,27 @@ export function ProfileDetail() {
     if (revealTarget) {
       const key = `${revealTarget.machine}:${revealTarget.variable}`
       setRevealedValues((prev) => ({ ...prev, [key]: value }))
+    }
+  }
+
+  const handleUnset = async (machine: string, variable: string) => {
+    setWriteError(null)
+    try {
+      await unsetProfileVariable(profile!.name, machine, variable)
+      refresh()
+    } catch (err) {
+      setWriteError(err instanceof Error ? err.message : String(err))
+    }
+  }
+
+  const handleDelete = async (machine: string) => {
+    if (!window.confirm(content.writes.confirmDelete(machine))) return
+    setWriteError(null)
+    try {
+      await deleteProfile(profile!.name, machine)
+      refresh()
+    } catch (err) {
+      setWriteError(err instanceof Error ? err.message : String(err))
     }
   }
 
@@ -61,12 +87,36 @@ export function ProfileDetail() {
             <CardContent>
               <Typography variant="h6" gutterBottom>{instance.machine}</Typography>
 
-              <Box sx={{ display: 'flex', gap: 1, mb: 2 }}>
+              <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
                 <Chip label={content.profileDetail.hostsEntries(instance.hostsEntryCount)} size="small" variant="outlined" />
                 {instance.remoteWritten && (
                   <Chip label={content.profileDetail.remoteWritten} size="small" variant="outlined" color="primary" />
                 )}
+                {!instance.locked && (
+                  <>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      onClick={() => setSetTarget({ machine: instance.machine, variable: '' })}
+                    >
+                      {content.writes.setButton}
+                    </Button>
+                    <Button
+                      size="small"
+                      variant="outlined"
+                      color="error"
+                      onClick={() => void handleDelete(instance.machine)}
+                    >
+                      {content.writes.deleteButton}
+                    </Button>
+                  </>
+                )}
               </Box>
+              {writeError && (
+                <Alert severity="error" sx={{ mb: 2 }} onClose={() => setWriteError(null)}>
+                  {writeError}
+                </Alert>
+              )}
 
               {instance.varNames.length > 0 ? (
                 <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 1, alignItems: 'center' }}>
@@ -88,14 +138,26 @@ export function ProfileDetail() {
                         >
                           = {revealed || content.profileDetail.maskedValue}
                         </Typography>
-                        {!instance.locked && !revealed && (
-                          <Button
-                            size="small"
-                            variant="outlined"
-                            onClick={() => setRevealTarget({ machine: instance.machine, variable: varName })}
-                          >
-                            {content.profileDetail.revealButton}
-                          </Button>
+                        {!instance.locked && (
+                          <Box sx={{ display: 'flex', gap: 1 }}>
+                            {!revealed && (
+                              <Button
+                                size="small"
+                                variant="outlined"
+                                onClick={() => setRevealTarget({ machine: instance.machine, variable: varName })}
+                              >
+                                {content.profileDetail.revealButton}
+                              </Button>
+                            )}
+                            <Button
+                              size="small"
+                              variant="outlined"
+                              onClick={() => void handleUnset(instance.machine, varName)}
+                              disabled={writer.loading}
+                            >
+                              {content.writes.unsetButton}
+                            </Button>
+                          </Box>
                         )}
                       </Fragment>
                     )
@@ -117,6 +179,16 @@ export function ProfileDetail() {
           variable={revealTarget.variable}
           onClose={() => setRevealTarget(null)}
           onRevealed={handleRevealed}
+        />
+      )}
+
+      {setTarget && (
+        <SetVariableDialog
+          open={!!setTarget}
+          profile={profile.name}
+          machine={setTarget.machine}
+          onClose={() => setSetTarget(null)}
+          onApplied={() => refresh()}
         />
       )}
     </Box>
