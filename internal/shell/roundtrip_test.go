@@ -262,8 +262,14 @@ func TestRoundTripPowerShell(t *testing.T) {
 		t.Skip("powershell/pwsh not on PATH")
 	}
 	runRoundTrip(t, roundTrip{
-		kind:         PowerShell,
-		emptyIsUnset: runtime.GOOS == "windows",
+		kind: PowerShell,
+		// An empty value cannot be represented: PowerShell deletes an
+		// environment variable that is assigned an empty string, so
+		// `$env:X = ''` (and [Environment]::SetEnvironmentVariable with "")
+		// unsets X instead of creating it. That holds on pwsh 7 on Linux as
+		// well as on Windows (Windows PowerShell 5.1 included), so the round
+		// trip normalizes empty to unset on every platform.
+		emptyIsUnset: true,
 		prelude: func(clear []string) string {
 			var s strings.Builder
 			s.WriteString("$env:ORIG = 'orig value'\n$env:KEEP = 'keep'\n")
