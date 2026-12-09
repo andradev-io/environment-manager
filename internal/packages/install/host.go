@@ -169,6 +169,26 @@ func (refuseRunner) Attach(proc.Spec) (int, error) {
 	return -1, fmt.Errorf("%w: %w", proc.ErrInvalidSpec, errNoRunner)
 }
 
+// errQueryOnly is what Attach answers in a plan-only Prepare (Options.PlanOnly).
+var errQueryOnly = errors.New("this plan only asks the package managers read-only questions: it starts no installer")
+
+// queryOnlyRunner is the Runner of a plan-only Prepare (Options.PlanOnly):
+// the queries go to the runner the engine resolved (the real one outside
+// tests, refuseRunner in a test binary that gave none, else the one given),
+// and Attach is refused without starting anything. So no plan-only path
+// (`envmgr packages install --plan` or `--print`, the agent's plan of a
+// package request) can start an installer, whatever code after Prepare
+// asks of it.
+type queryOnlyRunner struct{ queries proc.Runner }
+
+func (r queryOnlyRunner) Query(ctx context.Context, s proc.Spec, limit time.Duration) (proc.Result, error) {
+	return r.queries.Query(ctx, s, limit)
+}
+
+func (queryOnlyRunner) Attach(proc.Spec) (int, error) {
+	return -1, fmt.Errorf("%w: %w", proc.ErrInvalidSpec, errQueryOnly)
+}
+
 // newWorkDir is the default Host.WorkDir.
 func newWorkDir(elevated bool) (string, func(), error) {
 	dir, err := makeWorkDir(elevated)
