@@ -281,24 +281,36 @@ func (h *Hub) inventoryChanged(name string) {
 
 // inventoryTrailing emits the trailing event scheduled by inventoryChanged,
 // unless it was cancelled, the machine was forgotten or left meanwhile, or
-// the machine is no longer enrolled: a revoke made by the parent CLI reaches
-// the hub only through the state files, so they are read here, before h.mu
-// is taken (a file read does not belong under it). When the state cannot be
-// read, the event goes out: the change was made while the machine was
-// enrolled.
+// the machine no longer reports its inventory: it was revoked, or its
+// inventory grant was removed (which also drops the stored inventory). A
+// revoke made by the parent CLI and a grant removal made by the panel both
+// reach the hub only through the state files, so they are read here, before
+// h.mu is taken (a file read does not belong under it). When the state
+// cannot be read, the event goes out: the change was made while the machine
+// was enrolled with the grant.
 func (h *Hub) inventoryTrailing(name string, ev *inventoryEvents, gen uint64) {
-	_, err := h.state.Agent(name)
-	revoked := errors.Is(err, ErrAgentNotFound)
+	reports := h.reportsInventory(name)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.stopped || h.invEvents[name] != ev || ev.gen != gen || ev.trailing == nil {
 		return
 	}
 	ev.trailing = nil
-	if revoked {
+	if !reports {
 		delete(h.invEvents, name)
 		return
 	}
 	ev.last = h.now()
 	h.emit("machine.inventory_changed", map[string]string{"machine": name})
+}
+
+// reportsInventory reports whether the state files say that name still
+// reports its inventory: it is enrolled and its record holds the inventory
+// grant. A state that cannot be read counts as yes.
+func (h *Hub) reportsInventory(name string) bool {
+	rec, err := h.state.Agent(name)
+	if err != nil {
+		return !errors.Is(err, ErrAgentNotFound)
+	}
+	return HasCap(rec.Caps, CapInventory)
 }

@@ -304,7 +304,11 @@ func (h *apiHandlers) deleteTemplate(w http.ResponseWriter, r *http.Request) {
 // fanoutPushTemplate handles POST /api/v1/fanout/push-template {tags,
 // template}: pushes the stored vars through the fan-out runner as one put
 // per machine (profile name = template name). Values go to the children
-// only; the response and the audit log never carry them.
+// only; the response and the audit log never carry them. The tags are
+// checked before the template is looked up, as the fan-out runner checks
+// them, so a request refused for its input writes no audit line; an unknown
+// template is an attempt that failed: 404 and one "error" line without a
+// machine, naming the template and the tags.
 func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request) {
 	var req fanoutRequest
 	if !decodeJSON(w, r, &req) {
@@ -312,6 +316,9 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 	}
 	if !profile.ValidName(req.Template) {
 		writeJSONError(w, http.StatusBadRequest, "invalid or missing template name")
+		return
+	}
+	if !hdlPushTagsValid(w, req.Tags) {
 		return
 	}
 	m, err := templatesFor(h.parentDir).list()
@@ -322,6 +329,8 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 	}
 	entry, ok := m[req.Template]
 	if !ok {
+		ae := &auditEntry{Op: "fanout.put", Profile: req.Template, Tags: req.Tags}
+		h.hdlAuditResult(r, ae, false, "template not found")
 		writeJSONError(w, http.StatusNotFound, "template not found")
 		return
 	}
@@ -330,4 +339,19 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 	h.runFanout(w, r, req, "fanout.put", "", func(machine string) remote.Job {
 		return remote.Job{Op: remote.OpPut, Args: remote.JobArgs{Profile: req.Template, Vars: vars}}
 	})
+}
+
+// hdlPushTagsValid answers 400 and reports false unless tags pass the
+// checks runFanout applies to a fan-out's tags (at least one, at most
+// hdlMaxFanoutTags, each a valid tag name), with the same texts.
+func hdlPushTagsValid(w http.ResponseWriter, tags []string) bool {
+	if len(tags) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "at least one tag is required")
+		return false
+	}
+	if err := hdlCheckTags(tags, hdlMaxFanoutTags); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	return true
 }
