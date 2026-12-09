@@ -6,6 +6,7 @@ import type { AuditEntry } from '../api/phasec'
 import { ApiError } from '../api/http'
 import { useAudit } from '../hooks/usePhaseC'
 import { HUB_AUDIT_OPS } from '../test-utils/hubAuditOps'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
 vi.mock('../api/phasec', () => ({
 	exportAuditJsonl: vi.fn(),
@@ -110,6 +111,7 @@ describe('Audit', () => {
 		expect(screen.getByText('offline')).toBeInTheDocument()
 		expect(screen.getByText('ok')).toBeInTheDocument()
 		expect(screen.getByText('error')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('shows the empty state when there are no entries', () => {

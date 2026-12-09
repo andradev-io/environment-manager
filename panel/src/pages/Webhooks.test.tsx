@@ -5,6 +5,7 @@ import * as api from '../api/phaseD'
 import type { CreateSubscriptionResponse, Subscription, Delivery, ResendResponse } from '../api/phaseD'
 import { ApiError } from '../api/http'
 import { useSubscriptions, useDeliveries } from '../hooks/usePhaseD'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
 vi.mock('../api/phaseD', () => ({
 	createSubscription: vi.fn(),
@@ -92,6 +93,7 @@ describe('Webhooks', () => {
 		expect(screen.getByText('https://ci.example.com/hook')).toBeInTheDocument()
 		expect(screen.getByText('machine.online')).toBeInTheDocument()
 		expect(screen.getByText('profile.changed')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('creates a subscription: POST with name, url and selected events', async () => {
@@ -346,6 +348,50 @@ describe('Webhooks', () => {
 			expect(within(dialog).getByText(/Queued as a new delivery \(dl-dddddddddddd\)/)).toBeInTheDocument()
 		})
 		expect(refresh).toHaveBeenCalledTimes(1)
+	})
+
+	it('names the Send again notice\'s close button apart from the dialog\'s Close', async () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+		vi.mocked(api.resendDelivery).mockResolvedValueOnce({ deliveryId: 'dl-dddddddddddd' })
+
+		render(<Webhooks />)
+		const dialog = openDeliveries()
+		expectUniqueControlNames()
+		fireEvent.click(within(rowOf(dialog, 'profile.changed')).getByRole('button', { name: /send again/i }))
+		expect(await within(dialog).findByText(/Queued as a new delivery/)).toBeInTheDocument()
+
+		const closeNotice = within(dialog).getByRole('button', { name: 'Close send again notice' })
+		expect(within(dialog).getByRole('button', { name: 'Close' })).toHaveTextContent(/^Close$/)
+		expectUniqueControlNames()
+
+		// The notice's button closes the notice only.
+		fireEvent.click(closeNotice)
+		expect(within(dialog).queryByText(/Queued as a new delivery/)).not.toBeInTheDocument()
+		expect(screen.getByRole('dialog')).toBe(dialog)
+	})
+
+	it('gives every control in its other dialogs a name of its own', async () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+		vi.mocked(api.createSubscription).mockResolvedValueOnce({ subscription: subscriptions[0], secret: 'whsec_names' })
+		vi.mocked(api.deleteSubscription).mockRejectedValueOnce(new ApiError(404, 'webhooks: unknown subscription'))
+
+		render(<Webhooks />)
+		fireEvent.click(screen.getByRole('button', { name: /new subscription/i }))
+		expectUniqueControlNames()
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci-hook' } })
+		fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://ci.example.com/hook' } })
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+		expect(await screen.findByText('whsec_names')).toBeInTheDocument()
+		expectUniqueControlNames()
+		fireEvent.click(screen.getByRole('button', { name: 'Done, I have copied it' }))
+
+		fireEvent.click(screen.getByRole('button', { name: 'Delete subscription ci-hook' }))
+		expectUniqueControlNames()
+		fireEvent.click(screen.getByRole('button', { name: /^delete$/i }))
+		expect(await screen.findByText(/Subscription deletion failed/)).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('disables Send again while its request runs', async () => {

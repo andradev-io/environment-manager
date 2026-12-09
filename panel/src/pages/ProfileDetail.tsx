@@ -42,6 +42,9 @@ export function ProfileDetail() {
   const [revealedValues, setRevealedValues] = useState<Record<string, string>>({})
   const [setTarget, setSetTarget] = useState<RevealTarget | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
+  // writeNotice says what the last successful set wrote. At most one of
+  // writeError and writeNotice shows: every write clears both first.
+  const [writeNotice, setWriteNotice] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
   const [unsetting, setUnsetting] = useState<string | null>(null)
@@ -75,8 +78,29 @@ export function ProfileDetail() {
     }
   }
 
-  const handleUnset = async (machine: string, variable: string) => {
+  // clearWriteMessages takes the last write's error or notice off the page
+  // when another write starts.
+  const clearWriteMessages = () => {
     setWriteError(null)
+    setWriteNotice(null)
+  }
+
+  const openSetDialog = (machine: string) => {
+    clearWriteMessages()
+    setSetTarget({ machine, variable: '' })
+  }
+
+  // handleSetApplied closes the Set variable dialog after a successful write,
+  // so the typed value leaves the page, and says what was set. The reload
+  // comes from onSettled, which follows every attempt.
+  const handleSetApplied = (machine: string, variable: string) => {
+    setSetTarget(null)
+    setWriteError(null)
+    setWriteNotice(content.writes.setApplied(variable, machine))
+  }
+
+  const handleUnset = async (machine: string, variable: string) => {
+    clearWriteMessages()
     setUnsetting(revealKey(profile.name, machine, variable))
     try {
       await unsetProfileVariable(profile.name, machine, variable)
@@ -90,7 +114,7 @@ export function ProfileDetail() {
   }
 
   const handleDeleteConfirmed = async (machine: string) => {
-    setWriteError(null)
+    clearWriteMessages()
     setDeleting(true)
     try {
       await deleteProfile(profile.name, machine)
@@ -130,6 +154,12 @@ export function ProfileDetail() {
         </Alert>
       )}
 
+      {writeNotice && (
+        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setWriteNotice(null)}>
+          {writeNotice}
+        </Alert>
+      )}
+
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {instances.map((instance) => {
           const varNames = instance.varNames ?? []
@@ -149,7 +179,7 @@ export function ProfileDetail() {
                         size="small"
                         variant="outlined"
                         aria-label={content.writes.setLabel(instance.machine)}
-                        onClick={() => setSetTarget({ machine: instance.machine, variable: '' })}
+                        onClick={() => openSetDialog(instance.machine)}
                       >
                         {content.writes.setButton}
                       </Button>
@@ -251,6 +281,9 @@ export function ProfileDetail() {
           profile={profile.name}
           machine={setTarget.machine}
           onClose={() => setSetTarget(null)}
+          // A successful write closes the dialog; a failed one keeps it open
+          // with its error and the typed value, for another try.
+          onApplied={(variable) => handleSetApplied(setTarget.machine, variable)}
           // After every attempt, failed ones too, like unset and delete: even
           // a failed write (a relay timeout) may have changed the value.
           onSettled={afterWrite}

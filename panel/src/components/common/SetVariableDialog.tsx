@@ -17,8 +17,9 @@ interface SetVariableDialogProps {
   profile: string
   machine: string
   onClose: () => void
-  // onApplied runs once per successful write.
-  onApplied?: () => void
+  // onApplied runs once per successful write, with the variable written. A
+  // page closes the dialog here, so the typed value leaves the screen.
+  onApplied?: (variable: string) => void
   // onSettled runs once per finished write attempt, failed or cancelled
   // ones included: a failed write (a relay timeout) may still have changed
   // the value on the machine.
@@ -47,7 +48,7 @@ export function SetVariableDialog({ open, profile, machine, onClose, onApplied, 
   // that is a side effect and re-triggers on every re-render).
   useEffect(() => {
     if (done && onApplied) {
-      onApplied()
+      onApplied(variable.trim())
     }
   }, [done]) // eslint-disable-line react-hooks/exhaustive-deps
 

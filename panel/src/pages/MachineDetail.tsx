@@ -150,6 +150,7 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
           <TextField size="small" label={content.reveal.totpLabel} inputMode="numeric" value={totp}
             onChange={(e) => setTotp(e.target.value.replace(/\D/g, '').slice(0, 6))} disabled={busy} sx={{ maxWidth: 140 }} />
           <Button size="small" variant="outlined" disabled={busy || !applyProfile}
+            aria-label={content.hosts.dryRunApplyLabel}
             onClick={() => void run(() => applyProfileHosts(applyProfile, machine, '', true))}>
             {content.hosts.dryRunButton}
           </Button>
@@ -164,6 +165,7 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
             {content.hosts.unapplyButton}
           </Button>
           <Button size="small" disabled={busy}
+            aria-label={content.hosts.dryRunUnapplyLabel}
             onClick={() => void run(() => hostsUnapply(machine, '', true))}>
             {content.hosts.dryRunButton}
           </Button>
@@ -175,7 +177,8 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           <TextField size="small" label={content.hosts.ipLabel} value={ip} onChange={(e) => setIp(e.target.value)} disabled={busy} />
           <TextField size="small" label={content.hosts.hostnamesLabel} value={hostnames} onChange={(e) => setHostnames(e.target.value)} disabled={busy} />
-          <TextField size="small" label={content.hosts.groupLabel} value={group} onChange={(e) => setGroup(e.target.value)} disabled={busy} />
+          <TextField size="small" label={content.hosts.groupLabel} value={group} onChange={(e) => setGroup(e.target.value)} disabled={busy}
+            slotProps={{ htmlInput: { 'aria-label': content.hosts.addGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !ip || !hostnames.trim()}
             onClick={() => void run(() => hostsAdd(machine, { ip, hostnames: hostnames.trim().split(/\s+/), group: group || undefined }))}>
             {content.hosts.addEntryButton}
@@ -187,7 +190,8 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
         <Typography variant="subtitle2" gutterBottom>{content.hosts.removeEntryButton}</Typography>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
           <TextField size="small" label={content.hosts.hostnameLabel} value={removeHostname} onChange={(e) => setRemoveHostname(e.target.value)} disabled={busy} />
-          <TextField size="small" label={content.hosts.groupLabel} value={removeGroup} onChange={(e) => setRemoveGroup(e.target.value)} disabled={busy} />
+          <TextField size="small" label={content.hosts.groupLabel} value={removeGroup} onChange={(e) => setRemoveGroup(e.target.value)} disabled={busy}
+            slotProps={{ htmlInput: { 'aria-label': content.hosts.removeGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !removeHostname}
             onClick={() => void run(() => hostsRemove(machine, removeHostname, removeGroup, false))}>
             {content.hosts.removeEntryButton}
@@ -198,7 +202,8 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
       <Box>
         <Typography variant="subtitle2" gutterBottom>{content.hosts.enableButton} / {content.hosts.disableButton}</Typography>
         <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap', alignItems: 'center' }}>
-          <TextField size="small" label={content.hosts.groupLabel} value={toggleGroup} onChange={(e) => setToggleGroup(e.target.value)} disabled={busy} />
+          <TextField size="small" label={content.hosts.groupLabel} value={toggleGroup} onChange={(e) => setToggleGroup(e.target.value)} disabled={busy}
+            slotProps={{ htmlInput: { 'aria-label': content.hosts.toggleGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !toggleGroup}
             onClick={() => void run(() => hostsSetGroupEnabled(machine, toggleGroup, true, false))}>
             {content.hosts.enableButton}

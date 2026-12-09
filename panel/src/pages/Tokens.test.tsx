@@ -5,6 +5,7 @@ import * as api from '../api/phaseD'
 import type { CreateTokenResponse, TokenInfo } from '../api/phaseD'
 import { ApiError } from '../api/http'
 import { useTokens } from '../hooks/usePhaseD'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
 vi.mock('../api/phaseD', () => ({
 	createToken: vi.fn(),
@@ -79,6 +80,7 @@ describe('Tokens', () => {
 		expect(screen.getByText('envmgr_ab12cd34')).toBeInTheDocument()
 		expect(screen.getByText('read')).toBeInTheDocument()
 		expect(screen.getByText('profiles:write')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('disables save while expiry is missing: expiry is required', () => {
@@ -382,6 +384,28 @@ describe('Tokens', () => {
 		await waitFor(() => {
 			expect(vi.mocked(api.revokeToken)).toHaveBeenCalledWith('deploy-bot')
 		})
+	})
+
+	it('gives every control in its dialogs a name of its own', async () => {
+		mockUseTokens()
+		vi.mocked(api.createToken).mockResolvedValueOnce(created('envmgr_' + 'c'.repeat(64)))
+		vi.mocked(api.revokeToken).mockRejectedValueOnce(new ApiError(404, 'unknown token'))
+
+		render(<Tokens />)
+		fillCreateForm()
+		chooseExpiry('Custom date')
+		expectUniqueControlNames()
+		chooseExpiry('30 days')
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+		expect(await screen.findByText('envmgr_' + 'c'.repeat(64))).toBeInTheDocument()
+		expectUniqueControlNames()
+		fireEvent.click(screen.getByRole('button', { name: 'Done, I have copied it' }))
+
+		fireEvent.click(screen.getByRole('button', { name: 'Revoke token ci-token' }))
+		expectUniqueControlNames()
+		fireEvent.click(screen.getByRole('button', { name: /^revoke$/i }))
+		expect(await screen.findByText(/Token revocation failed/)).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('shows an error when revocation fails', async () => {

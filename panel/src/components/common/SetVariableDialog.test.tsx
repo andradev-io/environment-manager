@@ -50,6 +50,22 @@ describe('SetVariableDialog', () => {
 		})
 	})
 
+	it('tells onApplied which variable it wrote, as sent', async () => {
+		vi.mocked(client.setProfileVariable).mockResolvedValueOnce({ ok: true })
+
+		render(<SetVariableDialog {...defaultProps} />)
+		fireEvent.change(screen.getByLabelText('Variable'), { target: { value: '  API_URL ' } })
+		fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'https://api.local' } })
+		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
+
+		await waitFor(() => {
+			expect(defaultProps.onApplied).toHaveBeenCalledWith('API_URL')
+		})
+		expect(vi.mocked(client.setProfileVariable)).toHaveBeenCalledWith(
+			'dev', 'laptop', 'API_URL', 'https://api.local', expect.anything(),
+		)
+	})
+
 	it('shows the server error on failure and does not notify', async () => {
 		vi.mocked(client.setProfileVariable).mockRejectedValueOnce(new Error('agent is offline'))
 

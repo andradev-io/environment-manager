@@ -59,8 +59,15 @@ export const contentPhaseC = {
     variableLabelFor: (row: string) => `Variable for ${row}`,
     removeVariableLabel: (row: string) => `Remove ${row}`,
     unnamedRow: (position: number) => `row ${position}`,
+    // A row repeating an earlier row's variable (which Save refuses) adds its
+    // position, so the two rows' controls are still told apart.
+    repeatedRow: (variable: string, position: string) => `${variable} (${position})`,
     saveButton: 'Save',
     savedNote: 'Saved. Values are stored on the parent and never shown again.',
+    // Accessible names of the close buttons of the saved note and the delete
+    // error, which can show together: "Close" plus what each one closes.
+    savedNoteCloseLabel: 'Close saved note',
+    deleteErrorCloseLabel: 'Close delete error',
     editEmptyNote: 'Values are never shown again. Leave a value empty to keep the stored one; use Remove to delete a variable.',
     keepPlaceholder: 'unchanged',
     duplicateVariable: (name: string) => `Variable ${name} appears twice.`,
