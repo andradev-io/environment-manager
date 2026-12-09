@@ -17,6 +17,7 @@ import {
 	planChangedAnswer,
 	pullAnswer,
 	pullUpToDate,
+	repoNotGit,
 	statusAnswer,
 	touchedPlan,
 	unlinkAnswer,
@@ -417,7 +418,7 @@ describe('DotfilesTab summary and status', () => {
 		routeFetch({
 			[STATUS]: () => {
 				calls += 1
-				return jsonResponse(calls === 1 ? { ...statusAnswer, repo: { git: false } } : statusAnswer)
+				return jsonResponse(calls === 1 ? { ...statusAnswer, repo: repoNotGit } : statusAnswer)
 			},
 		})
 		renderTab()

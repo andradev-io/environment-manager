@@ -20,6 +20,18 @@ export const repoClean = {
 
 export const repoDirty = { ...repoClean, dirty: 3 }
 
+// A registered folder that is not a git work tree: repoBlock still sends
+// every field, each one empty or zero.
+export const repoNotGit = {
+  git: false,
+  branch: '',
+  head: '',
+  upstream: '',
+  ahead: 0,
+  behind: 0,
+  dirty: 0,
+}
+
 // A Linux machine that allows dotfiles control, with the inventory's git
 // detail (only sent while the allowance is in effect).
 export const grantedMachine = {
