@@ -382,6 +382,57 @@ describe('DotfilesTab summary and status', () => {
 		expect(summaryValue('Behind / ahead since the last fetch')).toBe('2 behind, 1 ahead (since the last fetch)')
 	})
 
+	it('says the registered folder is not a git repository instead of git facts, and turns Pull off', () => {
+		routeFetch({})
+		// The git fields as a machine may still send them for such a folder.
+		renderTab({ inventory: withDetail({ branch: '', head: '', upstream: '', ahead: 0, behind: 0, dirty: 0, notGit: true }) })
+
+		expect(screen.getByText('The registered folder is not a git repository.')).toBeInTheDocument()
+		for (const text of ['HEAD', 'Upstream', 'Behind / ahead since the last fetch', 'Local changes', '(no commit yet)', '(none)']) {
+			expect(screen.queryByText(text), text).not.toBeInTheDocument()
+		}
+		expect(summaryValue('Not in place')).toBe('2')
+		expect(button('Pull')).toBeDisabled()
+		expect(screen.getByText('Pull is off: the registered folder there is not a git repository.')).toBeInTheDocument()
+		expect(button('Show plan / Link')).toBeEnabled()
+		expect(button('Unlink')).toBeEnabled()
+	})
+
+	it('keeps the git facts and Pull of an older machine that does not say notGit', () => {
+		routeFetch({})
+		renderTab({ inventory: withDetail({ branch: '', head: '', upstream: '', ahead: 0, behind: 0, dirty: 0 }) })
+
+		expect(screen.queryByText('The registered folder is not a git repository.')).not.toBeInTheDocument()
+		expect(summaryValue('HEAD')).toBe('(no commit yet)')
+		expect(summaryValue('Upstream')).toBe('(none)')
+		expect(button('Pull')).toBeEnabled()
+		expect(screen.queryByText(/Pull is off/)).not.toBeInTheDocument()
+	})
+
+	it('follows the last status on whether the folder is a git repository', async () => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return jsonResponse(calls === 1 ? { ...statusAnswer, repo: { git: false } } : statusAnswer)
+			},
+		})
+		renderTab()
+		expect(button('Pull')).toBeEnabled()
+
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+		await waitFor(() => expect(button('Check status')).toBeEnabled())
+		expect(button('Pull')).toBeDisabled()
+		expect(screen.getByText('Pull is off: the registered folder there is not a git repository.')).toBeInTheDocument()
+
+		// git init ran there meanwhile: the next status says git again.
+		fireEvent.click(button('Check status'))
+		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(2))
+		await waitFor(() => expect(button('Pull')).toBeEnabled())
+		expect(screen.queryByText(/Pull is off/)).not.toBeInTheDocument()
+	})
+
 	it('runs a status and lists the entries by state, with the repository since the last fetch', async () => {
 		routeFetch({ [STATUS]: () => jsonResponse(statusAnswer) })
 		renderTab({ inventory: { ...grantedMachine.inventory, dotfiles: { registered: true, linksOk: 7, linksBroken: 1 } } })

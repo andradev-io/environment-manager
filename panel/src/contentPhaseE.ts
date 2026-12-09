@@ -169,6 +169,7 @@ export const contentPhaseE = {
     close: 'Close',
     cancel: 'Cancel',
     pullDirtyHint: 'Pull is off: the repository there has local changes. Commit or discard them on that machine first.',
+    pullNotGitHint: 'Pull is off: the registered folder there is not a git repository.',
   },
   status: {
     title: 'Status',

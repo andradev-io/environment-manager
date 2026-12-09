@@ -83,7 +83,15 @@ function Summary({ inventory }: { inventory: InventoryResult | null }) {
         <Typography variant="body2" color="text.secondary">{s.linksBroken}</Typography>
         <Typography variant="body2">{nonNegative(dotfiles.linksBroken) ?? 0}</Typography>
       </Box>
-      {detail && <RepoFacts repo={detail} extra={extra} />}
+      {/* A folder that is not a git repository has no git facts to show, whatever fields came with it. */}
+      {detail && (detail.notGit === true ? (
+        <>
+          <Typography variant="body2">{s.notGit}</Typography>
+          <RepoFacts repo={{}} extra={extra} />
+        </>
+      ) : (
+        <RepoFacts repo={detail} extra={extra} />
+      ))}
     </Box>
   )
 }
@@ -152,8 +160,15 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
     lastCode,
   })
   const running = status.loading || pull.loading || plan.loading !== null || unlink.loading !== null
+  const a = contentPhaseE.actions
   // Local changes from the last status, else from the inventory's detail.
   const dirty = nonNegative(status.status?.repo?.dirty) ?? nonNegative(inventory?.dotfiles?.detail?.dirty) ?? 0
+  // Whether the registered folder is not a git repository there: from the
+  // last status when it carried the repository, else from the inventory's
+  // detail (an older machine never says so, and keeps Pull).
+  const statusRepo = status.status?.repo
+  const notGit = statusRepo ? statusRepo.git === false : inventory?.dotfiles?.detail?.notGit === true
+  const pullHint = notGit ? a.pullNotGitHint : dirty > 0 ? a.pullDirtyHint : null
 
   const settle = (outcome: DotfilesOutcome | null) => {
     if (outcome === null) {
@@ -195,7 +210,6 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
 
   const statusEntries = entriesOf(status.status)
   const actionsOff = view.actions === 'disabled' || running
-  const a = contentPhaseE.actions
 
   return (
     <Box sx={{ py: 2, display: 'grid', gap: 2 }}>
@@ -210,7 +224,7 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
             </Button>
             {(view.actions === 'all' || view.actions === 'disabled') && (
               <>
-                <Button variant="outlined" size="small" disabled={actionsOff || dirty > 0} onClick={openPull}>
+                <Button variant="outlined" size="small" disabled={actionsOff || pullHint !== null} onClick={openPull}>
                   {a.pull}
                 </Button>
                 <Button variant="contained" size="small" disabled={actionsOff} onClick={() => openPlan('link')}>
@@ -222,8 +236,8 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
               </>
             )}
           </Box>
-          {dirty > 0 && (view.actions === 'all' || view.actions === 'disabled') && (
-            <Typography variant="caption" color="text.secondary">{a.pullDirtyHint}</Typography>
+          {pullHint !== null && (view.actions === 'all' || view.actions === 'disabled') && (
+            <Typography variant="caption" color="text.secondary">{pullHint}</Typography>
           )}
         </Box>
       )}
