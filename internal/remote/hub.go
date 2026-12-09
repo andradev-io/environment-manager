@@ -111,6 +111,12 @@ type Hub struct {
 	invEvents map[string]*inventoryEvents
 	// uploads limits inventory uploads per machine (hub_uploads.go).
 	uploads map[string]*uploadBudget
+	// caps orders and limits the changes to each machine's dotfiles mirror
+	// (capsStateOf).
+	caps map[string]*capsState
+	// seq numbers job deliveries and mirror stamps in the order h.mu saw
+	// them (pendingJob.deliveredSeq, capsState.stamp).
+	seq uint64
 	// stopped is set by stopTimers: no timer is armed and no timer event is
 	// emitted after it.
 	stopped bool
@@ -148,6 +154,10 @@ type pendingJob struct {
 	// delivered is set under Hub.mu when a poll hands the job to the child:
 	// from then on the child may have acted on it.
 	delivered bool
+	// deliveredSeq is Hub.seq when delivered was set: a not_granted answer
+	// drops the dotfiles mirror only for a job delivered after the mirror's
+	// last stamp (dropDotfilesMirror).
+	deliveredSeq uint64
 	// deliveredCh is closed when delivered is set (dotfiles jobs only; nil
 	// otherwise): their run timeout counts from delivery.
 	deliveredCh chan struct{}
@@ -197,6 +207,7 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 		seen:      cfg.State.LastSeen(),
 		invEvents: map[string]*inventoryEvents{},
 		uploads:   map[string]*uploadBudget{},
+		caps:      map[string]*capsState{},
 	}, nil
 }
 
@@ -435,6 +446,8 @@ func (h *Hub) markDelivered(pj *pendingJob) bool {
 	}
 	if !pj.delivered {
 		pj.delivered = true
+		h.seq++
+		pj.deliveredSeq = h.seq
 		if pj.deliveredCh != nil {
 			close(pj.deliveredCh)
 		}
@@ -465,8 +478,10 @@ func (h *Hub) finish(pj *pendingJob, res Result) {
 // (checkDotfilesAnswer, outside h.mu: a short hold only reads which job it
 // is) and replaced by what the hub accepted, with the hub's fixed text; one
 // that fails becomes CodeInvalidAnswer. A not_granted answer drops the hub's
-// mirror of the dotfiles allowance, after h.mu is released (the state lock
-// may wait) and before the relay gets the answer. On the answer to any other
+// mirror of the dotfiles allowance (unless the job was handed over before
+// the machine last announced the allowance: dropDotfilesMirror), after h.mu
+// is released (the state lock may wait) and before the relay gets the
+// answer. On the answer to any other
 // job a dotfiles block is dropped, so the hub passes on exactly what it
 // accepted before phase E.
 func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
@@ -490,7 +505,9 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	}
 	h.mu.Lock()
 	pj := h.takeLocked(id, a.Name)
+	var deliveredSeq uint64
 	if pj != nil {
+		deliveredSeq = pj.deliveredSeq
 		h.emitResultLocked(a.Name, pj.job, res)
 		// The child reports its new state next (markDirtyAfter follows the
 		// same rule): a stopped dotfiles run that changed entries earns the
@@ -513,7 +530,7 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		h.log.Printf("agent=%s answered with secret references; dropped", a.Name)
 	}
 	if pj.job.IsDotfiles() && res.Code == CodeNotGranted {
-		h.dropDotfilesMirror(a)
+		h.dropDotfilesMirror(a, deliveredSeq)
 	}
 	pj.deliver(res)
 	w.WriteHeader(http.StatusNoContent)
@@ -532,9 +549,24 @@ func (h *Hub) pendingJobOf(id, agent string) (Job, bool) {
 }
 
 // dropDotfilesMirror removes the hub's mirror of the dotfiles allowance of a,
-// which answered not_granted: the person at the machine took it back (or
-// never gave it to this enrollment). Never called under h.mu.
-func (h *Hub) dropDotfilesMirror(a AgentRecord) {
+// which answered not_granted to a job delivered at deliveredSeq: the person
+// at the machine took it back (or never gave it to this enrollment). An
+// answer to a job delivered before the machine last announced the allowance
+// (the mirror's stamp) is older than that allowance, which the child may be
+// recording right now; it keeps the mirror, or the child's next reconcile
+// would remove the fresh allowance. The drop holds the machine's capsState.mu
+// against a concurrent announcement. Never called under h.mu.
+func (h *Hub) dropDotfilesMirror(a AgentRecord, deliveredSeq uint64) {
+	cs := h.capsStateOf(a.Name)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	h.mu.Lock()
+	stamp := cs.stamp
+	h.mu.Unlock()
+	if deliveredSeq < stamp {
+		h.log.Printf("agent=%s answered not_granted to a job it was handed before it allowed dotfiles again: the dotfiles mirror is kept", a.Name)
+		return
+	}
 	if err := h.state.SetLocalCap(a, CapDotfiles, false); err != nil {
 		h.log.Printf("agent=%s answered not_granted, but the dotfiles mirror could not be dropped: %v", a.Name, err)
 		return
@@ -626,13 +658,90 @@ type capsRequest struct {
 	Allowed *bool  `json:"allowed"`
 }
 
+// Announcements that change a machine's mirror are limited per machine: each
+// one takes the state lock, rewrites agents.json (which every child request
+// reads again) and writes a log line, so an enrolled child, broken or
+// compromised, must not be able to toggle its allowance in a loop and starve
+// what waits for that lock (the inventory upload budget's reason). An
+// announcement that changes nothing takes none of these and is not limited;
+// a person runs `envmgr agent allow|deny` by hand, far below the budget.
+const (
+	// capsChangeBurst is how many changing announcements a machine may send
+	// at once.
+	capsChangeBurst = 4
+	// capsChangeEvery is how often a machine earns one more, up to the burst.
+	capsChangeEvery = 15 * time.Second
+)
+
+// capsState is the hub's in-memory bookkeeping of one machine's dotfiles
+// mirror.
+type capsState struct {
+	// mu orders the changes to the machine's mirror: an announcement
+	// (agentCaps) and the drop on a not_granted answer (dropDotfilesMirror)
+	// each hold it from their read to their write, so neither acts on what
+	// the other is about to change. It is taken before the state lock and
+	// never under h.mu.
+	mu sync.Mutex
+
+	// The fields below are guarded by Hub.mu.
+
+	// stamp is Hub.seq when an announcement last allowed the capability
+	// (0: none since the hub started or the name was enrolled again).
+	stamp uint64
+	// tokens and at are the budget of changing announcements, a token bucket
+	// like the inventory upload budget: capsChangeBurst at first, one more
+	// every capsChangeEvery up to the burst.
+	tokens float64
+	at     time.Time
+}
+
+// capsStateOf returns name's bookkeeping, made on first use. forgetMachine
+// and machineLeft drop it; whoever still holds the old one only reaches
+// SetLocalCap, which checks the enrollment again.
+func (h *Hub) capsStateOf(name string) *capsState {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cs := h.caps[name]
+	if cs == nil {
+		cs = &capsState{tokens: capsChangeBurst, at: h.now()}
+		h.caps[name] = cs
+	}
+	return cs
+}
+
+// takeCapsChangeLocked spends one changing announcement of cs's budget. It
+// returns 0 when the change may go ahead, otherwise how long until the next
+// one may.
+func (h *Hub) takeCapsChangeLocked(cs *capsState) time.Duration {
+	now := h.now()
+	if elapsed := now.Sub(cs.at); elapsed > 0 && cs.tokens < capsChangeBurst {
+		cs.tokens = min(capsChangeBurst, cs.tokens+float64(elapsed)/float64(capsChangeEvery))
+	}
+	cs.at = now
+	if cs.tokens >= 1 {
+		cs.tokens--
+		return 0
+	}
+	return time.Duration((1 - cs.tokens) * float64(capsChangeEvery))
+}
+
 // agentCaps records a child's announcement of a child-local allowance
 // (`envmgr agent allow|deny dotfiles`) in the hub's mirror (SetLocalCap). It
 // accepts only LocalCaps: a child can never add an invite grant this way, and
-// nothing else (web, admin loopback, token) can add a cap at all. The
-// enrollment is checked again under the state lock: a machine revoked or
-// re-enrolled under its name since the request was authenticated gets 401
-// and nothing changes. It emits no webhook.
+// nothing else (web, admin loopback, token) can add a cap at all. It emits no
+// webhook.
+//
+// Holding the machine's capsState.mu, it reads agents.json again without the
+// state lock. A machine revoked or enrolled again under its name since the
+// request was authenticated gets 401. An announcement that changes nothing
+// is answered 204 from that read: no state lock, no write, no log line. A
+// change spends one of the machine's budget (429 with Retry-After beyond
+// it, nothing changed) and is written under the state lock, which checks the
+// enrollment again (401). An allow, changed or not, stamps the mirror before
+// the 204, so a not_granted answer to a job handed over before it cannot
+// drop it (dropDotfilesMirror). When agents.json cannot be read or the
+// change cannot be recorded, the answer is 503 with Retry-After: never 401,
+// which a child takes as a revocation.
 func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	var req capsRequest
 	if !decodeBody(w, r, &req) {
@@ -646,22 +755,60 @@ func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		writeError(w, http.StatusBadRequest, "only a capability the child allows itself (dotfiles) can be set here")
 		return
 	}
-	err := h.state.SetLocalCap(a, req.Cap, *req.Allowed)
-	switch {
-	case errors.Is(err, ErrUnauthorized):
+	allowed := *req.Allowed
+	cs := h.capsStateOf(a.Name)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	agents, err := h.state.readAgents()
+	if err != nil {
+		h.capsUnavailable(w, a.Name, req.Cap, err)
+		return
+	}
+	cur, ok := sameEnrollment(agents, a)
+	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
-	case err != nil:
-		h.log.Printf("agent=%s cap %s: could not record the change: %v", a.Name, req.Cap, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
 	}
-	verb := "allowed"
-	if !*req.Allowed {
-		verb = "took back"
+	if HasCap(cur.Caps, req.Cap) != allowed {
+		h.mu.Lock()
+		wait := h.takeCapsChangeLocked(cs)
+		h.mu.Unlock()
+		if wait > 0 {
+			w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+			writeError(w, http.StatusTooManyRequests, "too many capability changes, try again later")
+			return
+		}
+		err := h.state.SetLocalCap(a, req.Cap, allowed)
+		switch {
+		case errors.Is(err, ErrUnauthorized):
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		case err != nil:
+			h.capsUnavailable(w, a.Name, req.Cap, err)
+			return
+		}
+		verb := "allowed"
+		if !allowed {
+			verb = "took back"
+		}
+		h.log.Printf("agent=%s %s %s on the machine", a.Name, verb, req.Cap)
 	}
-	h.log.Printf("agent=%s %s %s on the machine", a.Name, verb, req.Cap)
+	if allowed {
+		h.mu.Lock()
+		h.seq++
+		cs.stamp = h.seq
+		h.mu.Unlock()
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// capsUnavailable answers an announcement whose change could not be read or
+// recorded (agents.json unreadable, the state lock held too long): 503 with
+// Retry-After. Nothing changed, and the child's command says so.
+func (h *Hub) capsUnavailable(w http.ResponseWriter, name, capName string, err error) {
+	h.log.Printf("agent=%s cap %s: could not record the change: %v", name, capName, err)
+	w.Header().Set("Retry-After", fmt.Sprint(int(lockWait.Seconds())))
+	writeError(w, http.StatusServiceUnavailable, "the parent cannot record the change right now; try again later")
 }
 
 func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
