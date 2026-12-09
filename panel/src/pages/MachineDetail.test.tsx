@@ -408,3 +408,97 @@ describe('MachineDetail', () => {
 		expect(screen.getByLabelText('TOTP Code')).toHaveValue('')
 	})
 })
+
+describe('MachineDetail packages (phase F)', () => {
+	// A Linux machine online with an envmgr that has package requests.
+	const phaseFMachine = {
+		...linuxMachine,
+		online: true,
+		inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.7' } },
+	}
+	const REQUESTS = 'GET /api/v1/machines/devbox/packages/requests'
+
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it('shows the Packages tab: the hub\'s requests, and the allow command without the grant', async () => {
+		routeFetch({
+			'GET /api/v1/machines/devbox': () => jsonResponse(phaseFMachine),
+			[REQUESTS]: () => jsonResponse({ requests: null }),
+		})
+
+		renderDetail('devbox')
+		await screen.findByText('ubuntu 24.04')
+		fireEvent.click(screen.getByRole('tab', { name: 'Packages' }))
+
+		expect(await screen.findByText('No package requests for this machine yet.')).toBeInTheDocument()
+		expect(screen.getByText('envmgr agent allow packages')).toBeInTheDocument()
+		expect(screen.getByText('not found')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'New request' })).toBeDisabled()
+		expect(callsTo(REQUESTS)).toHaveLength(1)
+		expectUniqueControlNames()
+	})
+
+	it('reloads the machine when a package answer says the grant is gone', async () => {
+		let revoked = false
+		routeFetch({
+			'GET /api/v1/machines/devbox': () => jsonResponse({ ...phaseFMachine, caps: revoked ? ['inventory'] : ['inventory', 'packages'] }),
+			[REQUESTS]: () => jsonResponse({ requests: [] }),
+			'POST /api/v1/machines/devbox/packages/options': () => {
+				revoked = true
+				return jsonResponse({ error: 'package requests were not granted', code: 'not_granted' }, 403)
+			},
+		})
+
+		renderDetail('devbox')
+		await screen.findByText('ubuntu 24.04')
+		fireEvent.click(screen.getByRole('tab', { name: 'Packages' }))
+		await waitFor(() => {
+			expect(screen.getByRole('button', { name: 'New request' })).toBeEnabled()
+		})
+		fireEvent.click(screen.getByRole('button', { name: 'New request' }))
+
+		const dialog = await screen.findByRole('dialog')
+		expect(await within(dialog).findByText(/Package requests are not allowed on that machine/)).toBeInTheDocument()
+		await waitFor(() => {
+			expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(2)
+		})
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+		expect(screen.getByText('envmgr agent allow packages')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'New request' })).toBeDisabled()
+	})
+
+	it('lists packages among the removable grants and removes it with a TOTP code', async () => {
+		let removed = false
+		routeFetch({
+			'GET /api/v1/machines/winbox': () => jsonResponse({ ...windowsMachine, caps: removed ? ['inventory'] : ['inventory', 'packages'] }),
+			'DELETE /api/v1/machines/winbox/grants/packages': () => {
+				removed = true
+				return jsonResponse({ ok: true })
+			},
+		})
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+
+		expect(screen.getByRole('row', { name: /^packages / })).toBeInTheDocument()
+		expect(screen.getByText(/Removing the packages grant cancels the held requests and the open request of this machine/)).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('button', { name: 'Remove grant packages' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant' }))
+
+		// The rows sit behind the dialog until it closes: look at hidden ones too.
+		await waitFor(() => {
+			expect(screen.queryByRole('row', { name: /^packages /, hidden: true })).not.toBeInTheDocument()
+		})
+		expect(screen.getByRole('row', { name: /^inventory /, hidden: true })).toBeInTheDocument()
+		expect(callsTo('DELETE /api/v1/machines/winbox/grants/packages')).toEqual([{ totpCode: '123456' }])
+		expect(screen.queryByText(/Removing the packages grant/)).not.toBeInTheDocument()
+	})
+})

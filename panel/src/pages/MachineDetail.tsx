@@ -23,6 +23,8 @@ import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { RemoveGrantDialog } from '../components/common/RemoveGrantDialog'
 import { DotfilesTab } from '../components/dotfiles/DotfilesTab'
+import { PackagesTab } from '../components/packages/PackagesTab'
+import { contentPhaseF } from '../contentPhaseF'
 import {
   applyProfileHosts,
   hostsAdd,
@@ -242,9 +244,10 @@ function HostsSummary({ inventory }: { inventory: InventoryResult | null }) {
 }
 
 // The grants the panel can remove (the hub's removableCaps). Dotfiles
-// control is allowed by the person at the machine (`envmgr agent allow
-// dotfiles`); the panel can take it away, never give it.
-const REMOVABLE_CAPS: readonly string[] = ['hosts', 'inventory', 'dotfiles']
+// control and package requests are allowed by the person at the machine
+// (`envmgr agent allow dotfiles|packages`); the panel can take them away,
+// never give them.
+const REMOVABLE_CAPS: readonly string[] = ['hosts', 'inventory', 'dotfiles', 'packages']
 
 // GrantsTab: a Remove grant action per granted cap (phase C7, remove-only).
 function GrantsTab({ machine, caps, onChanged }: { machine: string; caps: string[]; onChanged: () => void }) {
@@ -282,6 +285,11 @@ function GrantsTab({ machine, caps, onChanged }: { machine: string; caps: string
           </TableBody>
         </Table>
       )}
+      {removable.includes('packages') && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+          {contentPhaseF.grants.packagesNote}
+        </Typography>
+      )}
       <RemoveGrantDialog
         open={dialogCap !== null}
         machine={machine}
@@ -309,7 +317,8 @@ export function MachineDetail() {
 
   // Both may be missing: caps from an older hub when the machine holds no
   // grant, the inventory until the machine uploads one (or without the
-  // inventory grant). Hosts, Dotfiles and Grants work without an inventory.
+  // inventory grant). Hosts, Dotfiles, Packages and Grants work without an
+  // inventory.
   const caps = machine.caps ?? []
   const inventory = machine.inventory ?? null
 
@@ -367,16 +376,15 @@ export function MachineDetail() {
       )}
 
       {tab === 4 && (
-        !inventory ? (
-          <NoInventory />
-        ) : inventory.packages ? (
-          <Box sx={{ py: 2 }}>
-            <Typography variant="body2" color="text.secondary" gutterBottom>Package file</Typography>
-            <Typography variant="body2">{inventory.packages.packageFileExists ? 'present' : 'not found'}</Typography>
-          </Box>
-        ) : (
-          <EmptyState message={content.machineDetail.notConfigured} />
-        )
+        <PackagesTab
+          key={machine.name}
+          machine={machine.name}
+          online={machine.online}
+          role={machine.role}
+          caps={caps}
+          inventory={inventory}
+          onChanged={refresh}
+        />
       )}
 
       {tab === 5 && <GrantsTab machine={machine.name} caps={caps} onChanged={refresh} />}
