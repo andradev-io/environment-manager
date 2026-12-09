@@ -1041,6 +1041,13 @@ func (h *Hub) AdminHandler(adminToken string) http.Handler {
 			writeError(w, http.StatusBadRequest, "dotfiles operations are only available from the panel")
 			return
 		}
+		if req.Job.IsPackages() {
+			// Phase F decision 27: no side door around the panel's TOTP
+			// re-check on send; the loopback relay takes no packages op at all
+			// (options and cancel included), refused before anything is queued.
+			writeError(w, http.StatusBadRequest, "package requests are only available from the panel")
+			return
+		}
 		res, err := h.Relay(r.Context(), req.Agent, req.Job)
 		switch {
 		case err == nil:
