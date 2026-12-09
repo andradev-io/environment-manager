@@ -276,6 +276,35 @@ func TestRewriteKeepsUnknownAllowances(t *testing.T) {
 	}
 }
 
+// An allowance dated further ahead than clocks drift apart (a clock set
+// back after the allow, or a hand-edited parent.json) cannot be "after the
+// ping began" for real: when the parent lacks the cap the reconcile drops it
+// as one from before the ping. One a little ahead stays (an allow whose 204
+// came after the ping began).
+func TestReconcileDropsFutureAllowance(t *testing.T) {
+	h := newFakeHub(t)
+	b := h.binding()
+	dir := bound(t, b)
+	a, _ := reconcileAgent(t, b, dir)
+	start := time.Now()
+	writeAllowance(t, dir, CapDotfiles, start.Add(time.Minute))
+	a.reconcileAllowances(start, AgentInfo{})
+	if !loadBound(t, dir).Allows(CapDotfiles) {
+		t.Fatal("an allowance a minute after the ping began was dropped")
+	}
+	for _, ahead := range []time.Duration{sinceSkew + time.Minute, 24 * time.Hour, 50 * 365 * 24 * time.Hour} {
+		writeAllowance(t, dir, CapDotfiles, time.Now().Add(ahead))
+		a.reconcileAllowances(time.Now(), AgentInfo{Caps: []string{CapDotfiles}})
+		if !loadBound(t, dir).Allows(CapDotfiles) {
+			t.Fatalf("%v ahead: dropped although the parent lists it", ahead)
+		}
+		a.reconcileAllowances(time.Now(), AgentInfo{})
+		if loadBound(t, dir).Allows(CapDotfiles) {
+			t.Fatalf("%v ahead: kept although the parent no longer lists it", ahead)
+		}
+	}
+}
+
 // The parent's own error text in an announce's error (allow and deny show
 // it to the person) is escaped and capped: no control character reaches the
 // terminal and a parent cannot fill it with megabytes.

@@ -415,15 +415,23 @@ func allowedNow(dir, credential, c string) (bool, error) {
 	return sameCredential(b.Credential, credential) && b.Allows(c), nil
 }
 
+// sinceSkew is how far past this machine's clock an allowance's Since may
+// lie and still count as recorded after a ping began. An allow records the
+// time after the parent's 204, before the reconcile reads the file, so a
+// Since further ahead was not written by an allow that raced the ping (the
+// clock was set back since, or the file was edited by hand); the reconcile
+// treats it as recorded before the ping.
+const sinceSkew = 5 * time.Minute
+
 // reconcileAllowances narrows the local allowances to what the parent still
 // lists. start is when the ping that returned info began. For every local
 // capability the parent's caps lack, it drops the allowances recorded
-// before start, under the binding lock, from parent.json read again, and only
-// when the file still holds the running credential: an allow that got its
-// 204 after the ping began keeps its fresh allowance, and a join --force or
-// a leave in between is never undone. It never adds an allowance, never tells
-// the parent anything and never writes the in-memory binding. A busy lock
-// skips this round.
+// before start (or more than sinceSkew ahead of now), under the binding
+// lock, from parent.json read again, and only when the file still holds the
+// running credential: an allow that got its 204 after the ping began keeps
+// its fresh allowance, and a join --force or a leave in between is never
+// undone. It never adds an allowance, never tells the parent anything and
+// never writes the in-memory binding. A busy lock skips this round.
 func (a *Agent) reconcileAllowances(start time.Time, info AgentInfo) {
 	if a.BindingDir == "" {
 		return
@@ -455,9 +463,11 @@ func (a *Agent) reconcileAllowances(start time.Time, info AgentInfo) {
 	if err != nil || !sameCredential(cur.Credential, a.b.Credential) {
 		return
 	}
+	ahead := time.Now().Add(sinceSkew)
+	stale := func(al LocalAllowance) bool { return al.Since.Before(start) || al.Since.After(ahead) }
 	var dropped []string
 	for _, c := range lacking {
-		if cur.dropAllowance(c, func(al LocalAllowance) bool { return al.Since.Before(start) }) {
+		if cur.dropAllowance(c, stale) {
 			dropped = append(dropped, c)
 		}
 	}
