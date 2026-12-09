@@ -27,8 +27,26 @@ func init() {
 		srv := &http.Server{
 			Handler:           handler,
 			ReadHeaderTimeout: 10 * time.Second,
-			IdleTimeout:       60 * time.Second,
-			ErrorLog:          logger,
+			// ReadTimeout bounds reading a whole request (the bodies are
+			// capped at 1 MiB, so 30 s is plenty) and MaxHeaderBytes the
+			// header, the same limits as the child listener.
+			//
+			// ReadTimeout also cancels r.Context() of an HTTP/1.1 request
+			// still running after 30 s, so handlers must not hand
+			// r.Context() to Hub.Relay; they relay with context.Background().
+			//
+			// There is deliberately no WriteTimeout: a fan-out relays to its
+			// machines one after another and each relay may wait the hub's
+			// RelayTimeout (15 s by default), so a legitimate fan-out over a
+			// few slow machines runs past any fixed limit, and a write
+			// timeout would drop its response (HTTP/2 resets the stream)
+			// after the changes were made. The cost: a client that stops
+			// reading a large response holds its connection until it goes
+			// away, and only an authenticated caller gets a large response.
+			ReadTimeout:    30 * time.Second,
+			MaxHeaderBytes: 64 << 10,
+			IdleTimeout:    60 * time.Second,
+			ErrorLog:       logger,
 		}
 		var cert tls.Certificate
 		if cfg.CertFile != "" && cfg.KeyFile != "" {

@@ -176,7 +176,11 @@ func TestRevealTOTPReplayRefused(t *testing.T) {
 		t.Fatalf("SaveInventory: %v", err)
 	}
 	h := e.authHeaders(sess, csrf, token)
-	code, _ := totpCode(t, e.secret(t))
+	// The login used the current step's code and the session holds that
+	// step as used, so the reveal takes the next step's code (the +1 window
+	// accepts it).
+	_, step := totpCode(t, e.secret(t))
+	code := coreTOTPCodeAt(t, e.secret(t), step+1)
 	body := map[string]string{"machine": "m1", "variable": "V", "totpCode": code}
 	first := e.postJSON(t, "/api/v1/profiles/p1/reveal", h, body)
 	// The relay itself fails (agent offline), but the code was consumed.

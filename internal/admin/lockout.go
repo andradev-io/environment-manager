@@ -17,6 +17,10 @@ const (
 // ErrLockedOut means login attempts are temporarily blocked.
 type ErrLockedOut struct {
 	RetryAfter time.Duration
+	// Until is the end of the lock. It stays the same for every refused
+	// attempt of one lock, so a caller can tell a new lock from the same one
+	// (the web login reports each lock once, not each refused request).
+	Until time.Time
 }
 
 func (e *ErrLockedOut) Error() string {
@@ -63,7 +67,7 @@ func (l *LoginLimiter) CheckIP(ip string) error {
 	}
 	now := l.now()
 	if now.Before(s.lockedUntil) {
-		return &ErrLockedOut{RetryAfter: s.lockedUntil.Sub(now)}
+		return &ErrLockedOut{RetryAfter: s.lockedUntil.Sub(now), Until: s.lockedUntil}
 	}
 	if !s.lockedUntil.IsZero() {
 		s.failures = 0
@@ -117,7 +121,7 @@ func (l *LoginLimiter) CheckAccount(name string) error {
 	}
 	now := l.now()
 	if now.Before(s.lockedUntil) {
-		return &ErrLockedOut{RetryAfter: s.lockedUntil.Sub(now)}
+		return &ErrLockedOut{RetryAfter: s.lockedUntil.Sub(now), Until: s.lockedUntil}
 	}
 	if !s.lockedUntil.IsZero() {
 		s.failures = 0
@@ -147,4 +151,106 @@ func (l *LoginLimiter) SuccessAccount(name string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	delete(l.accounts, name)
+}
+
+// windowLimiterMaxKeys bounds the WindowLimiter table, so a flood of source
+// addresses cannot grow it without limit.
+const windowLimiterMaxKeys = 10000
+
+// WindowLimiter locks a key (a client IP) for a fixed time once it has failed
+// maxFailures times within window. Unlike LoginLimiter it has no gradual
+// backoff and a success does not reset it: the API-token guard wants a hard
+// stop after a burst of bad tokens, and a client holding one valid token must
+// not be able to keep guessing others from the same address by interleaving
+// it.
+type WindowLimiter struct {
+	mu          sync.Mutex
+	maxFailures int
+	window      time.Duration
+	lock        time.Duration
+	entries     map[string]*windowEntry
+	now         func() time.Time // testing hook
+}
+
+type windowEntry struct {
+	failures    []time.Time // inside the window, oldest first, at most maxFailures
+	lockedUntil time.Time
+}
+
+// NewWindowLimiter returns a limiter that locks a key for lock after
+// maxFailures failures within window.
+func NewWindowLimiter(maxFailures int, window, lock time.Duration) *WindowLimiter {
+	if maxFailures < 1 {
+		maxFailures = 1
+	}
+	return &WindowLimiter{maxFailures: maxFailures, window: window, lock: lock, entries: map[string]*windowEntry{}, now: time.Now}
+}
+
+// Check returns how long key stays locked, or zero when it is not locked.
+func (l *WindowLimiter) Check(key string) time.Duration {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e := l.entries[key]
+	if e == nil {
+		return 0
+	}
+	if d := e.lockedUntil.Sub(l.now()); d > 0 {
+		return d
+	}
+	return 0
+}
+
+// Fail records one failure for key and reports whether it locked the key.
+func (l *WindowLimiter) Fail(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	e := l.entries[key]
+	if e == nil {
+		if !l.makeRoomLocked(now) {
+			return false // table full of locked keys: this one is not tracked
+		}
+		e = &windowEntry{}
+		l.entries[key] = e
+	}
+	e.failures = append(recentFailures(e.failures, now, l.window), now)
+	if len(e.failures) < l.maxFailures {
+		return false
+	}
+	e.failures = nil
+	e.lockedUntil = now.Add(l.lock)
+	return true
+}
+
+// recentFailures drops the failures that fell out of the window.
+func recentFailures(failures []time.Time, now time.Time, window time.Duration) []time.Time {
+	i := 0
+	for i < len(failures) && now.Sub(failures[i]) >= window {
+		i++
+	}
+	return failures[i:]
+}
+
+// makeRoomLocked frees a slot when the table is full: first every idle entry
+// (no lock, no failure inside the window), then any unlocked one. It reports
+// false when every tracked key is locked.
+func (l *WindowLimiter) makeRoomLocked(now time.Time) bool {
+	if len(l.entries) < windowLimiterMaxKeys {
+		return true
+	}
+	for k, e := range l.entries {
+		if !e.lockedUntil.After(now) && len(recentFailures(e.failures, now, l.window)) == 0 {
+			delete(l.entries, k)
+		}
+	}
+	if len(l.entries) < windowLimiterMaxKeys {
+		return true
+	}
+	for k, e := range l.entries {
+		if !e.lockedUntil.After(now) {
+			delete(l.entries, k)
+			return true
+		}
+	}
+	return false
 }
