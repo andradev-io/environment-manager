@@ -90,10 +90,13 @@ export const content = {
   },
   // A failed TOTP re-check: the hub says only "invalid TOTP code" (it never
   // tells a wrong code from a replayed one), as a 401 or, once locked out
-  // for a while, as a 429.
+  // for a while, as a 429. The hub ends the session on its fifth wrong code
+  // in a row and answers 429 (the next request then goes to the sign-in
+  // page); a lock on the client address answers 429 for up to a minute and
+  // keeps the session.
   totp: {
     invalid: 'Wrong or already used code (invalid TOTP code). Each code works once: wait for the next one and try again.',
-    lockedOut: 'Too many wrong codes (invalid TOTP code). Wait a minute, then try again with a new code.',
+    lockedOut: 'Too many wrong codes (invalid TOTP code). Five wrong codes in a row end your session: sign in again when the panel asks. If it does not, wait up to a minute, then try again with a new code.',
   },
   writes: {
     setButton: 'Set variable',

@@ -110,7 +110,7 @@ describe('RemoveGrantDialog', () => {
 		expect(screen.getByRole('button', { name: /remove grant/i })).toBeDisabled()
 	})
 
-	it('says to wait when the hub locks TOTP checks (429)', async () => {
+	it('says the session may have ended when the hub locks TOTP checks (429)', async () => {
 		vi.mocked(client.removeGrant).mockRejectedValueOnce(new ApiError(429, 'invalid TOTP code'))
 
 		render(<RemoveGrantDialog {...defaultProps} />)
@@ -120,6 +120,7 @@ describe('RemoveGrantDialog', () => {
 		await waitFor(() => {
 			expect(screen.getByText(/Too many wrong codes/)).toBeInTheDocument()
 		})
+		expect(screen.getByText(/Too many wrong codes/)).toHaveTextContent(/Five wrong codes in a row end your session: sign in again when the panel asks\./)
 	})
 
 	it('opens empty again after a successful removal: a spent code is never offered twice', async () => {
