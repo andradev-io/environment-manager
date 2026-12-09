@@ -43,7 +43,7 @@ envmgr agent allow dotfiles        # phase E (branch phase-e): let the parent co
 envmgr agent deny dotfiles         # take that back (removed here first, then the parent is told)
 ```
 
-- `agent allow dotfiles` is only for the person at the child: it needs a terminal, shows what the parent may then do and asks (default no, no `--yes`). Run it as your own user, never with `sudo -E`, and not on an agent that runs as root, elevated or as a service (such an agent refuses every dotfiles job). Steps and what each refusal means: `remote-dotfiles.md`.
+- `agent allow dotfiles` is only for the person at the child: it needs a terminal, shows what the parent may then do and asks (default no, no `--yes`). Run it as your own user, never with `sudo -E`, and not on an agent that runs as root or elevated, a Windows service as LocalSystem included (such an agent refuses every dotfiles job). Too many allow or deny runs in a row print `the parent refused: too many allowance changes; try again in a minute`: wait and run it again. Steps and what each refusal means: `remote-dotfiles.md`.
 
 - If the parent did not fix `--name`, the child may choose one: `envmgr join <code> --name laptop`.
 - A child that already has a parent refuses to join; add `--force` to switch parents.
