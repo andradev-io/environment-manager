@@ -45,6 +45,7 @@ type fakeHub struct {
 	jobs        []string // raw job bodies, %ID% replaced per poll
 	results     []json.RawMessage
 	resultPosts int
+	resultDelay time.Duration // how long the hub takes before it reads a result
 	inventories []json.RawMessage
 	invPosts    int
 	strictOld   bool
@@ -105,7 +106,17 @@ func newFakeHub(t *testing.T) *fakeHub {
 		_, _ = io.WriteString(w, body)
 	})
 	mux.HandleFunc("POST /v1/agent/result/{id}", func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
+		raw, _ := io.ReadAll(r.Body) // read first, so a post given up ends the wait below
+		h.mu.Lock()
+		delay := h.resultDelay
+		h.mu.Unlock()
+		if delay > 0 {
+			select { // a slow parent (or uplink): a post given up meanwhile is not taken
+			case <-r.Context().Done():
+				return
+			case <-time.After(delay):
+			}
+		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.resultPosts++

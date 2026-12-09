@@ -636,18 +636,27 @@ func (a *Agent) once(ctx context.Context) error {
 	return err
 }
 
-// resultPostTimeout bounds the post of a job's answer.
-const resultPostTimeout = 5 * time.Second
+// resultPostTimeout is how long the post of a job's answer may still take
+// once the loop's context has ended (a var for tests).
+var resultPostTimeout = 5 * time.Second
 
-// postResult posts res as the answer to job id. The post has a short time of
-// its own that does not end with ctx: when `agent run` stops during a job (a
-// stop signal cancels the loop's context), the job ends part-way and its
-// answer still reaches the parent, which would otherwise wait out its run
-// timeout knowing nothing of what was applied (a stopped link's entries).
+// postResult posts res as the answer to job id. The post does not end with
+// ctx: when `agent run` stops during a job (a stop signal cancels the loop's
+// context), the job ends part-way and its answer still reaches the parent,
+// which would otherwise wait out its run timeout knowing nothing of what was
+// applied (a stopped link's entries). From the moment ctx ends the post has
+// resultPostTimeout left, so a stop never waits long; until then it has the
+// HTTP client's own bound (60 s), as every other call to the parent, so a
+// large answer on a slow uplink or a parent slow to take it is not cut short.
 func (a *Agent) postResult(ctx context.Context, id string, res Result) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resultPostTimeout)
+	post, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
-	_, err := doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
+	stop := context.AfterFunc(ctx, func() {
+		t := time.AfterFunc(resultPostTimeout, cancel)
+		context.AfterFunc(post, func() { t.Stop() })
+	})
+	defer stop()
+	_, err := doJSON(post, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
 	return err
 }
 
