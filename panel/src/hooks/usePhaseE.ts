@@ -46,11 +46,20 @@ const INVALID_ANSWER: DotfilesFailure = { status: 200, code: 'invalid_answer', m
 // pull failed or was killed part way.
 const UNKNOWN_OUTCOME_CODES: ReadonlySet<string> = new Set(['timeout', 'stopped', 'invalid_answer', 'git_failed', 'git_timeout'])
 
+// NOT_DELIVERED is the hub's 504 for a dotfiles job no poll took within its
+// queue wait: the hub claimed the job back before the machine saw it, so
+// nothing ran there (design note section 5, decision 29).
+const NOT_DELIVERED = 'not_delivered'
+
 // mayHaveRun reports whether a real write that failed this way may still
-// have changed the machine: one of the codes above, any 5xx answer, or no
-// answer at all (status 0: the request may have reached the hub). Every
-// other failure is a refusal before anything ran (a 4xx, a 409 with a code).
+// have changed the machine: one of the codes above, any other 5xx answer, or
+// no answer at all (status 0: the request may have reached the hub). Every
+// other failure is a refusal before anything ran (a 4xx, a 409 with a code,
+// a 504 not_delivered).
 function mayHaveRun(f: DotfilesFailure): boolean {
+  if (f.code === NOT_DELIVERED) {
+    return false
+  }
   return f.status === 0 || f.status >= 500 || (f.code !== null && UNKNOWN_OUTCOME_CODES.has(f.code))
 }
 

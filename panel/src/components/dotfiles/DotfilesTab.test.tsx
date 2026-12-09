@@ -372,6 +372,23 @@ describe('DotfilesTab pull', () => {
 		expect(screen.getByText(/Something changed on the machine since this status/)).toBeInTheDocument()
 	})
 
+	it('marks nothing stale and reloads nothing when a pull never reached the machine', async () => {
+		routeFetch({
+			[STATUS]: () => jsonResponse(statusAnswer),
+			[PULL]: () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504),
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('The machine did not take the job in time; nothing was changed.')).toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+		expect(screen.queryByText(/Something changed on the machine since this status/)).not.toBeInTheDocument()
+	})
+
 	it('marks the status stale and reloads the machine when a pull got no answer', async () => {
 		routeFetch({
 			[STATUS]: () => jsonResponse(statusAnswer),
@@ -568,6 +585,23 @@ describe('DotfilesTab plan and link', () => {
 		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
 		expect(within(dialog).getByRole('button', { name: 'Show the plan again' })).toBeInTheDocument()
 		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it('keeps the plan and reloads nothing when the link never reached the machine', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('The machine did not take the job in time; nothing was changed.')).toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
+		expect(within(dialog).queryByText(/show the plan again before linking/)).not.toBeInTheDocument()
+		// The code was spent at the hub: a new one links the same plan.
+		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
+		expect(onChanged).not.toHaveBeenCalled()
 	})
 
 	it('keeps the plan and reloads nothing when the machine was busy', async () => {
@@ -862,8 +896,11 @@ describe('DotfilesTab unlink', () => {
 		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }, { dryRun: false }, { dryRun: true }])
 	})
 
-	it('keeps the dry run and reloads nothing after a refused unlink: nothing ran', async () => {
-		unlinkRoutes(() => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409))
+	it.each([
+		['refused (busy)', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409), 'Another dotfiles change or operation is running there; try again.'],
+		['never delivered', () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504), 'The machine did not take the job in time; nothing was changed.'],
+	])('keeps the dry run and reloads nothing after an unlink %s: nothing ran', async (_name, real, text) => {
+		unlinkRoutes(real)
 		const { onChanged } = renderTab()
 
 		fireEvent.click(button('Unlink'))
@@ -871,7 +908,7 @@ describe('DotfilesTab unlink', () => {
 		await within(dialog).findByText('Will remove')
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
 
-		expect(await within(dialog).findByText(/Another dotfiles change or operation is running there/)).toBeInTheDocument()
+		expect(await within(dialog).findByText(text)).toBeInTheDocument()
 		expect(within(dialog).getByText('Will remove')).toBeInTheDocument()
 		expect(within(dialog).queryByText(/The unlink may have run in part/)).not.toBeInTheDocument()
 		expect(within(dialog).getByRole('button', { name: 'Unlink' })).toBeEnabled()
