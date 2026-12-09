@@ -24,9 +24,11 @@ import (
 // Concurrency: every write (create, revoke, the lastUsedAt update) is a
 // read-modify-write inside withTokensLock that loads tokens.json after taking
 // tokens.lock, so no write saves a list read before the lock: a revoke or a
-// create that landed in between would be undone. Reads (Authenticate,
-// ListTokens) take no lock and never write: every write replaces the file by
-// an atomic rename, so a reader sees the old list or the new one.
+// create that landed in between would be undone. Authenticate's check and
+// ListTokens read without the lock: every write replaces the file by an
+// atomic rename, so a reader sees the old list or the new one. ListTokens
+// never writes; Authenticate's only write is the best-effort lastUsedAt
+// update, itself a locked read-modify-write (touchLastUsed).
 
 const (
 	tokensFile     = "tokens.json"
@@ -535,11 +537,18 @@ func breakStaleTokensLock(path string) bool {
 		return false
 	}
 	defer removeTokensLockFile(guard)
+	afterTokensBreakGuard()
 	if !tokensLockStale(path) {
 		return false
 	}
 	return os.Remove(path) == nil
 }
+
+// afterTokensBreakGuard runs right after breakStaleTokensLock takes its
+// guard, before the re-check. Tests use it to put a fresh lock in place at
+// that moment, as a waiter that broke the same stale lock first would have;
+// production code never changes it.
+var afterTokensBreakGuard = func() {}
 
 func tokensLockStale(path string) bool {
 	st, err := os.Stat(path)

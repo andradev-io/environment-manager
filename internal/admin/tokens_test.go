@@ -126,7 +126,7 @@ func TestExpiredTokenRefused(t *testing.T) {
 	if _, err := Authenticate(dir, plain); err == nil || !strings.Contains(err.Error(), `expired`) {
 		t.Fatalf(`expired token: err=%v`, err)
 	}
-	// Listing drops it. ListTokens never writes (decision D2 of the fix
+	// Listing drops it. ListTokens never writes (work item 2 of the fix
 	// round: a read that saves can undo a concurrent revoke), so the record
 	// is still in the file until the next write.
 	active, err := ListTokens(dir)

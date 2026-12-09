@@ -226,6 +226,36 @@ func TestStaleTokensLockIsBroken(t *testing.T) {
 	assertGone(t, lock+tokensLockBreak)
 }
 
+// Two waiters can see the same stale lock. The first breaks it and takes a
+// fresh lock; the second, getting the break guard only after that, must check
+// staleness again and leave the fresh lock alone: removing it would let the
+// second waiter take the lock too, and one of the two saves would then be
+// refused for a lock it never lost.
+func TestStaleTokensLockBreakRechecksUnderTheGuard(t *testing.T) {
+	dir := t.TempDir()
+	lock := filepath.Join(dir, tokensLockFile)
+	writeAgedFile(t, lock, "4242 crashed-holder", time.Hour)
+	ran := false
+	prev := afterTokensBreakGuard
+	afterTokensBreakGuard = func() {
+		ran = true
+		// The first waiter's lock: written now, so it is not stale.
+		if err := os.WriteFile(lock, []byte("4243 first-waiter"), 0o600); err != nil {
+			t.Errorf("put the first waiter's lock in place: %v", err)
+		}
+	}
+	t.Cleanup(func() { afterTokensBreakGuard = prev })
+
+	if breakStaleTokensLock(lock) {
+		t.Error("breakStaleTokensLock removed a lock that was fresh when it held the guard")
+	}
+	if !ran {
+		t.Fatal("breakStaleTokensLock never took its guard for a stale lock")
+	}
+	assertFileHolds(t, lock, "4243 first-waiter")
+	assertGone(t, lock+tokensLockBreak)
+}
+
 // A live holder's lock is never broken or removed: writers wait for it and
 // then fail with nothing written.
 func TestTokenWritersWaitForAHeldLock(t *testing.T) {
@@ -400,6 +430,86 @@ func TestTokenWriteRetriesWhileTheFileIsOpen(t *testing.T) {
 	if tmp, _ := filepath.Glob(filepath.Join(dir, tokensFile+".*.tmp")); len(tmp) != 0 {
 		t.Fatalf("temp files left behind: %v", tmp)
 	}
+}
+
+// Windows refuses to open tokens.json at the instant a writer renames over
+// it, the failure commit 1935ec7 fixed for agents.json: a request checking a
+// valid token while another request, the panel or `envmgr parent token`
+// rewrites the file must not get a 401, so the lock-free read retries.
+func TestAuthenticateWhileTokensAreRewritten(t *testing.T) {
+	useCheapTokenHash(t)
+	dir := t.TempDir()
+	plain := mustCreateToken(t, dir, "a")
+	// A first use records lastUsedAt, so the checks below never write: the
+	// rewrites are the only writer.
+	if _, err := Authenticate(dir, plain); err != nil {
+		t.Fatal(err)
+	}
+	stop, started, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		for i := 0; ; i++ {
+			rec, err := Authenticate(dir, plain)
+			if err == nil && rec.Name != "a" {
+				err = fmt.Errorf("authenticated as %q", rec.Name)
+			}
+			if err != nil {
+				done <- err
+				return
+			}
+			if i == 0 {
+				close(started)
+			}
+			select {
+			case <-stop:
+				done <- nil
+				return
+			default:
+			}
+		}
+	}()
+	// The rewrites start once a check has run, so the two always overlap.
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("Authenticate before the rewrites: %v", err)
+	}
+	for i := 0; i < 200; i++ {
+		err := withTokensLock(dir, tokensLockWait, func(tx tokensTx) error {
+			list, err := tx.load()
+			if err != nil {
+				return err
+			}
+			return tx.save(list)
+		})
+		if err != nil {
+			t.Errorf("rewrite %d: %v", i, err)
+			break
+		}
+	}
+	close(stop)
+	if err := <-done; err != nil {
+		t.Fatalf("Authenticate while tokens.json was rewritten: %v", err)
+	}
+}
+
+// On Windows, creating tokens.lock while the previous holder's file is still
+// being deleted answers "access denied": that means busy, not broken, so
+// writers contending for the lock all get it in turn.
+func TestTokensLockUnderContention(t *testing.T) {
+	dir := t.TempDir()
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Go(func() {
+			for i := 0; i < 100; i++ {
+				if err := withTokensLock(dir, tokensLockWait, func(tokensTx) error { return nil }); err != nil {
+					t.Errorf("writer %d, lock %d: %v", g, i, err)
+					return
+				}
+			}
+		})
+	}
+	wg.Wait()
+	assertGone(t, filepath.Join(dir, tokensLockFile))
 }
 
 // --- TOK-1: concurrent writers never lose each other's changes ---
