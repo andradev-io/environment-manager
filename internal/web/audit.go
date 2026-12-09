@@ -376,17 +376,43 @@ func relayAuditMessage(err error) string {
 }
 
 // Paging (GET /api/v1/audit?before=). A cursor names a position as
-// "<file id>.<line index>": the file id is a hash of the file's first line,
-// which never changes (appends go to the end and rotation renames the whole
-// file), so a cursor stays valid when the current file is rotated between
-// two pages. A cursor whose file was trimmed away matches no file and is
-// refused as expired.
+// "<file id>.<line index>.<anchor>". The anchor names the file by its place
+// in the rotation set: "r<stem>" is the rotated file audit-<stem>.jsonl;
+// "c<stem>" is the current file that followed the rotation to
+// audit-<stem>.jsonl, and "c" the current file while no rotated file exists.
+// Rotation renames the current file without changing that place, so once
+// the file a "c" anchor named has rotated, the anchor still finds it:
+// "c<stem>" is the next rotated file after audit-<stem>.jsonl, and "c" is
+// the oldest rotated file as long as fewer than maxAuditRotations exist
+// (trimming has then never removed one). The file id, a hash of the file's
+// first line, must match as well; the first line never changes (appends go
+// to the end and rotation renames the whole file). The id alone does not
+// name a file: two files start with the same line when identical entries
+// are written in the same second around two rotations. A cursor whose file
+// was trimmed away, or may have been, is refused as expired, and so is the
+// older "<file id>.<line index>" form: a cursor is a short-lived paging
+// token, and a client whose cursor is refused starts again from the newest
+// page.
 
 // errHdlBadCursor is a before cursor that does not parse or names a file
 // the log no longer holds.
 var errHdlBadCursor = errors.New("invalid or expired cursor")
 
 const hdlCursorIDLen = 16 // hex characters of the first-line hash
+
+// hdlPageFile is one audit file in paging order and the anchor that names it
+// in a cursor.
+type hdlPageFile struct {
+	path   string
+	anchor string
+}
+
+// hdlCursor is a parsed before cursor.
+type hdlCursor struct {
+	id     string // hdlFileID of the file's first line
+	idx    int    // line index of the last entry served
+	anchor string // the file's place in the rotation set
+}
 
 // hdlPage returns up to limit entries strictly older than the before cursor
 // ("" starts at the newest entry), newest first, read from the current file
@@ -402,33 +428,31 @@ func (a *auditLogger) hdlPage(before string, limit int) ([]auditEntry, string, e
 	}
 	start, startIdx := 0, -1
 	if before != "" {
-		id, idx, ok := hdlParseCursor(before)
+		c, ok := hdlParseCursor(before)
 		if !ok {
 			return nil, "", errHdlBadCursor
 		}
-		found := false
-		for i, f := range files {
-			first, err := hdlFirstLine(f)
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			if err != nil {
-				return nil, "", err
-			}
-			if hdlFileID(first) == id {
-				start, startIdx, found = i, idx, true
-				break
-			}
-		}
-		if !found {
+		i, ok := hdlCursorFile(files, c.anchor)
+		if !ok {
 			return nil, "", errHdlBadCursor
 		}
+		first, err := hdlFirstLine(files[i].path)
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, "", errHdlBadCursor
+		}
+		if err != nil {
+			return nil, "", err
+		}
+		if hdlFileID(first) != c.id {
+			return nil, "", errHdlBadCursor
+		}
+		start, startIdx = i, c.idx
 	}
 	out := []auditEntry{}
-	var lastID string
+	var lastID, lastAnchor string
 	lastIdx := 0
 	for i := start; i < len(files); i++ {
-		lines, err := hdlReadLines(files[i])
+		lines, err := hdlReadLines(files[i].path)
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
@@ -453,50 +477,121 @@ func (a *auditLogger) hdlPage(before string, limit int) ([]auditEntry, string, e
 			}
 			if len(out) == limit {
 				// The page is full and an older entry exists.
-				return out, lastID + "." + strconv.Itoa(lastIdx), nil
+				return out, lastID + "." + strconv.Itoa(lastIdx) + "." + lastAnchor, nil
 			}
 			out = append(out, e)
-			lastID, lastIdx = id, j
+			lastID, lastIdx, lastAnchor = id, j, files[i].anchor
 		}
 	}
 	return out, "", nil
 }
 
 // hdlFilesNewestFirstLocked lists the current file (when it exists) and the
-// rotated files, newest first. Callers hold a.mu.
-func (a *auditLogger) hdlFilesNewestFirstLocked() ([]string, error) {
+// rotated files, newest first, each with the anchor that names it in a
+// cursor. Callers hold a.mu.
+func (a *auditLogger) hdlFilesNewestFirstLocked() ([]hdlPageFile, error) {
 	rotated, err := a.hdlRotatedLocked()
 	if err != nil {
 		return nil, err
 	}
-	var files []string
+	var files []hdlPageFile
 	if _, err := os.Stat(a.path); err == nil {
-		files = append(files, a.path)
+		anchor := "c"
+		if n := len(rotated); n > 0 {
+			anchor += a.hdlRotationStem(rotated[n-1].path)
+		}
+		files = append(files, hdlPageFile{path: a.path, anchor: anchor})
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	for i := len(rotated) - 1; i >= 0; i-- {
-		files = append(files, rotated[i].path)
+		files = append(files, hdlPageFile{path: rotated[i].path, anchor: "r" + a.hdlRotationStem(rotated[i].path)})
 	}
 	return files, nil
 }
 
-// hdlParseCursor reads "<16 hex>.<line index>".
-func hdlParseCursor(c string) (id string, idx int, ok bool) {
-	id, n, found := strings.Cut(c, ".")
-	if !found || len(id) != hdlCursorIDLen || len(n) > 9 || !hdlDigits(n) {
-		return "", 0, false
+// hdlRotationStem returns the stem of a rotated file: "<stem>" of
+// audit-<stem>.jsonl, exactly as named on disk.
+func (a *auditLogger) hdlRotationStem(path string) string {
+	prefix := strings.TrimSuffix(filepath.Base(a.path), ".jsonl") + "-"
+	return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), prefix), ".jsonl")
+}
+
+// hdlCursorFile returns the index in files (newest first, as listed by
+// hdlFilesNewestFirstLocked) of the file a cursor anchor names, or false when
+// that file is gone or may be.
+func hdlCursorFile(files []hdlPageFile, anchor string) (int, bool) {
+	for i, f := range files {
+		if f.anchor == anchor {
+			return i, true
+		}
+	}
+	// Not found as named: a "c" anchor's file was current then and has
+	// rotated since.
+	stem, ok := strings.CutPrefix(anchor, "c")
+	if !ok {
+		return 0, false
+	}
+	if stem != "" {
+		// The rotation after audit-<stem>.jsonl renamed it: it is the next
+		// newer file. (When audit-<stem>.jsonl is the newest rotated file,
+		// the current file carries the anchor and matched above, so the file
+		// before it in this list is a rotated one.)
+		for i, f := range files {
+			if f.anchor == "r"+stem {
+				return i - 1, i > 0
+			}
+		}
+		return 0, false
+	}
+	// "c": no rotated file existed, so the file is the oldest one unless
+	// trimming may have removed it. Trimming removes files only once more
+	// than maxAuditRotations exist, and leaves that many behind.
+	rotated := 0
+	for _, f := range files {
+		if strings.HasPrefix(f.anchor, "r") {
+			rotated++
+		}
+	}
+	if rotated == 0 || rotated >= maxAuditRotations {
+		return 0, false
+	}
+	return len(files) - 1, true
+}
+
+// hdlParseCursor reads "<16 hex>.<line index>.<anchor>".
+func hdlParseCursor(s string) (hdlCursor, bool) {
+	id, rest, ok := strings.Cut(s, ".")
+	if !ok {
+		return hdlCursor{}, false
+	}
+	n, anchor, ok := strings.Cut(rest, ".")
+	if !ok || len(id) != hdlCursorIDLen || len(n) > 9 || !hdlDigits(n) || !hdlValidAnchor(anchor) {
+		return hdlCursor{}, false
 	}
 	for i := 0; i < len(id); i++ {
 		if !(id[i] >= '0' && id[i] <= '9' || id[i] >= 'a' && id[i] <= 'f') {
-			return "", 0, false
+			return hdlCursor{}, false
 		}
 	}
 	idx, err := strconv.Atoi(n)
 	if err != nil {
-		return "", 0, false
+		return hdlCursor{}, false
 	}
-	return id, idx, true
+	return hdlCursor{id: id, idx: idx, anchor: anchor}, true
+}
+
+// hdlValidAnchor reports whether s is "c", "c<stem>" or "r<stem>", where
+// stem is a rotation stem: "<unixnano>" or the legacy "<unixnano>-<i>".
+func hdlValidAnchor(s string) bool {
+	if s == "c" {
+		return true
+	}
+	if len(s) < 2 || (s[0] != 'c' && s[0] != 'r') {
+		return false
+	}
+	_, _, ok := hdlParseRotationStem(s[1:])
+	return ok
 }
 
 // hdlFileID is the cursor id of a file: a hash of its first line.
