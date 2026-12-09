@@ -1,8 +1,14 @@
 package parent
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	agent "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/webhooks"
 )
 
 func TestWebhookAddListRemoveDeliveries(t *testing.T) {
@@ -93,5 +99,69 @@ func TestWebhookAddListRemoveDeliveries(t *testing.T) {
 	}
 	if _, _, err := run(t, "parent", "webhook", "remove", id); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("remove unknown: %v", err)
+	}
+}
+
+// The delivery log keeps the payload so a delivery can be resent; the CLI
+// shows the attempts and never that payload, as a table or as JSON.
+func TestWebhookDeliveriesNeverShowPayload(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+
+	_, stderr, err := run(t, "parent", "webhook", "add", "--name", "ops", "--url", "https://example.com/hook", "--event", "machine.online")
+	if err != nil {
+		t.Fatalf("add: %v (%s)", err, stderr)
+	}
+	idx := strings.Index(stderr, "id wh-")
+	if idx < 0 {
+		t.Fatalf("add output missing subscription id: %q", stderr)
+	}
+	rest := stderr[idx+len("id "):]
+	id := rest[:strings.IndexByte(rest, ')')]
+
+	// Two attempts of one delivery, written the way the hub logs them, plus an
+	// attempt of another subscription that must not be listed.
+	dir, err := agent.ParentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const marker = "PAYLOAD-MARKER"
+	payload := `{"event":"machine.online","machine":"` + marker + `"}`
+	var log []byte
+	for _, d := range []webhooks.DeliveryAttempt{
+		{ID: "dl-000000000001", Subscription: id, Event: "machine.online", Attempt: 1, Status: webhooks.StatusPending, HTTPStatus: 503, NextRetryAt: "2026-12-09T10:00:10Z", TS: "2026-12-09T10:00:00Z", Payload: payload},
+		{ID: "dl-000000000001", Subscription: id, Event: "machine.online", Attempt: 2, Status: webhooks.StatusDelivered, HTTPStatus: 204, TS: "2026-12-09T10:00:10Z", Payload: payload},
+		{ID: "dl-000000000002", Subscription: "wh-other", Event: "machine.offline", Attempt: 1, Status: webhooks.StatusFailed, TS: "2026-12-09T10:00:20Z", Payload: payload},
+	} {
+		line, err := json.Marshal(d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		log = append(append(log, line...), '\n')
+	}
+	if err := os.WriteFile(filepath.Join(dir, "deliveries.jsonl"), log, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	table := mustRun(t, "parent", "webhook", "deliveries", id)
+	for _, want := range []string{"dl-000000000001", "machine.online", webhooks.StatusPending, webhooks.StatusDelivered, "503", "204", "2026-12-09T10:00:10Z"} {
+		if !strings.Contains(table, want) {
+			t.Errorf("deliveries table %q missing %q", table, want)
+		}
+	}
+	js := mustRun(t, "parent", "webhook", "deliveries", id, "--json")
+	var got []map[string]any
+	if err := json.Unmarshal([]byte(js), &got); err != nil {
+		t.Fatalf("deliveries --json is not a JSON list: %v (%q)", err, js)
+	}
+	if len(got) != 2 {
+		t.Fatalf("deliveries --json has %d attempts, want 2: %q", len(got), js)
+	}
+	for name, out := range map[string]string{"table": table, "json": js} {
+		if strings.Contains(out, marker) || strings.Contains(out, "payload") {
+			t.Errorf("deliveries %s shows the payload: %q", name, out)
+		}
+		if strings.Contains(out, "dl-000000000002") {
+			t.Errorf("deliveries %s lists another subscription's delivery: %q", name, out)
+		}
 	}
 }

@@ -20,15 +20,15 @@ func tokenParentDir() (string, error) {
 
 // createTokenCommand builds `envmgr parent token` (create, list, revoke).
 func createTokenCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
-	command := &cobra.Command{
-		Use:   "token",
-		Short: "Manage admin panel API tokens",
-	}
+	command := newGroup(parent, "token", "Manage admin panel API tokens")
 	createTokenCreateCommand(command)
 	createTokenListCommand(command)
 	createTokenRevokeCommand(command)
 	return command
 }
+
+// tokenScopes lists the scopes in the order of the design note, for messages.
+const tokenScopes = "read, profiles:write, hosts:write, dotfiles:write, packages:request, webhooks:admin"
 
 // parent token create --name ci --scope read [--scope profiles:write] --expires 90d
 func createTokenCreateCommand(parent *cobra.Command) {
@@ -40,7 +40,13 @@ func createTokenCreateCommand(parent *cobra.Command) {
 				return fmt.Errorf("--name is required")
 			}
 			if len(scopes) == 0 {
-				return fmt.Errorf("at least one --scope is required (valid: read, profiles:write, hosts:write, dotfiles:write, packages:request, webhooks:admin)")
+				return fmt.Errorf("at least one --scope is required (valid: %s)", tokenScopes)
+			}
+			// Name the scope that is wrong; the store only says "invalid scopes".
+			for _, s := range scopes {
+				if !admin.ValidScopes[s] {
+					return fmt.Errorf("unknown --scope %q (valid: %s)", s, tokenScopes)
+				}
 			}
 			if expires == "" {
 				return fmt.Errorf("--expires is required (30d, 90d, 365d or an ISO date)")
@@ -60,7 +66,7 @@ func createTokenCreateCommand(parent *cobra.Command) {
 			stderr := cmd.ErrOrStderr()
 			fmt.Fprintln(stderr, "store this token now; it is shown only once and only its hash is kept:")
 			fmt.Fprintln(stderr, plain)
-			fmt.Fprintf(stderr, "token %q created (prefix %s, scopes %s, expires %s)\n", rec.Name, admin.TokenPrefix, strings.Join(rec.Scopes, ","), fmtTime(rec.ExpiresAt))
+			fmt.Fprintf(stderr, "token %q created (prefix %s, scopes %s, expires %s)\n", rec.Name, rec.Prefix, strings.Join(rec.Scopes, ","), fmtTime(rec.ExpiresAt))
 			return nil
 		})
 	f := command.Flags()
@@ -70,7 +76,8 @@ func createTokenCreateCommand(parent *cobra.Command) {
 }
 
 // tokenView is the listing form of a token: the hash and the plaintext are
-// never part of it.
+// never part of it. Prefix is the stored start of the token (the same value
+// the panel shows), enough to tell two tokens apart and no more.
 type tokenView struct {
 	Name       string     `json:"name"`
 	Prefix     string     `json:"prefix"`
@@ -83,7 +90,7 @@ type tokenView struct {
 func tokenViews(recs []admin.TokenRecord) []tokenView {
 	out := make([]tokenView, 0, len(recs))
 	for _, r := range recs {
-		out = append(out, tokenView{Name: r.Name, Prefix: admin.TokenPrefix, Scopes: r.Scopes,
+		out = append(out, tokenView{Name: r.Name, Prefix: r.Prefix, Scopes: r.Scopes,
 			CreatedAt: r.CreatedAt, ExpiresAt: r.ExpiresAt, LastUsedAt: r.LastUsedAt})
 	}
 	return out

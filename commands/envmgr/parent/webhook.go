@@ -24,10 +24,7 @@ func webhookStore() (*webhooks.Store, error) {
 
 // createWebhookCommand builds `envmgr parent webhook` (add, list, remove, deliveries).
 func createWebhookCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
-	command := &cobra.Command{
-		Use:   "webhook",
-		Short: "Manage outgoing webhook subscriptions",
-	}
+	command := newGroup(parent, "webhook", "Manage outgoing webhook subscriptions")
 	createWebhookAddCommand(command)
 	createWebhookListCommand(command)
 	createWebhookRemoveCommand(command)
@@ -61,7 +58,8 @@ func createWebhookAddCommand(parent *cobra.Command) {
 			stderr := cmd.ErrOrStderr()
 			fmt.Fprintln(stderr, "store the signing secret now; it is shown only once and never served back:")
 			fmt.Fprintln(stderr, secret)
-			fmt.Fprintf(stderr, "subscription %q created (id %s, events %s)\n", sub.Name, sub.ID, strings.Join(sub.Events, ","))
+			// The id closes the line so a script can cut it out: "... id wh-xxxx)".
+			fmt.Fprintf(stderr, "subscription %q created (events %s; id %s)\n", sub.Name, strings.Join(sub.Events, ","), sub.ID)
 			return nil
 		})
 	f := command.Flags()
