@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -108,7 +109,8 @@ type InventoryDotfilesDetail struct {
 	// (dotfiles.Item.InPlace). It is nil, and left out of the JSON, when
 	// they were not counted: a manifest with more entries than a dotfiles
 	// answer may carry (dotfilesMaxEntries), a manifest that cannot be
-	// planned, or detailTimeout ran out first.
+	// planned, or detailTimeout ran out first and no count of the same state
+	// finished earlier (lastCount).
 	NotInPlace *int `json:"notInPlace,omitempty"`
 }
 
@@ -125,9 +127,44 @@ var detailTimeout = 5 * time.Second
 
 // detailCounting is set while a count of the entries not in place runs.
 // Service.Plan takes no context, so a count the deadline gave up on goes on
-// in the background until Plan returns; no other count starts meanwhile
-// (those details leave notInPlace out).
+// in the background until Plan returns; no other count starts meanwhile.
 var detailCounting atomic.Bool
+
+// lastCount is the last count of the entries not in place that finished,
+// with the state it describes (countKey); a count the deadline gave up on is
+// kept here when it ends. A collection whose own count does not finish in
+// time reports it while that state is unchanged: a manifest whose plan takes
+// longer than detailTimeout (on Windows a manifest of about a hundred
+// entries can) is counted one collection late instead of never, and a count
+// near the deadline does not come and go, which would change the
+// inventory's hash and force an upload. A change the state does not cover
+// (a destination edited by hand) shows once the next count ends.
+var lastCount countCache
+
+// countCache holds one count and its state.
+type countCache struct {
+	mu  sync.Mutex
+	key [sha256.Size]byte
+	n   *int
+}
+
+// put keeps n (nil: none) as the count of the state key.
+func (c *countCache) put(key [sha256.Size]byte, n *int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.key, c.n = key, n
+}
+
+// get is the kept count of the state key, nil when none is kept for it.
+func (c *countCache) get(key [sha256.Size]byte) *int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n == nil || c.key != key {
+		return nil
+	}
+	n := *c.n
+	return &n
+}
 
 // InventoryPackages summarises the package check result.
 type InventoryPackages struct {
@@ -333,7 +370,8 @@ func inventoryDetailFor(t Target) func(context.Context) *InventoryDotfilesDetail
 // detailTimeout: nil when none is registered, CheckRepoDir refuses its
 // folder, or the hardened RepoState fails (git missing or failing, a
 // non-empty no-hooks folder, the deadline). The entries not in place are
-// counted only within the same deadline (notInPlace).
+// counted within the same deadline, or come from an earlier count of the
+// same state (notInPlace).
 func dotfilesDetail(ctx context.Context, svc dotfiles.Service) *InventoryDotfilesDetail {
 	ctx, cancel := context.WithTimeout(ctx, detailTimeout)
 	defer cancel()
@@ -351,44 +389,87 @@ func dotfilesDetail(ctx context.Context, svc dotfiles.Service) *InventoryDotfile
 		d.Branch, d.Head, d.Upstream = dotfiles.Printable(st.Branch), st.Head, st.Upstream
 		d.Ahead, d.Behind, d.Dirty = st.Ahead, st.Behind, st.Dirty
 	}
-	d.NotInPlace = notInPlace(ctx, b, repo)
+	d.NotInPlace = notInPlace(ctx, b, repo, st)
 	return d
 }
 
-// notInPlace counts the manifest entries of repo that are not in place, or
-// returns nil when it does not: the manifest has more entries than a
-// dotfiles answer may carry (planning them would take far too long, and the
-// executor refuses such a manifest too), the plan fails, ctx ends first, or
-// a count an earlier collection gave up on still runs.
-func notInPlace(ctx context.Context, b dotfilesBackend, repo string) *int {
-	if tooManyEntries(repo) != nil || ctx.Err() != nil {
+// notInPlace counts the manifest entries of repo that are not in place. When
+// the count does not finish before ctx ends, or a count started by an
+// earlier collection still runs, it returns the last finished count of the
+// same state (lastCount) and the count goes on in the background (one at a
+// time), kept when it ends. It returns nil when nothing was counted: the
+// manifest has more entries than a dotfiles answer may carry (planning them
+// would take far too long, and the executor refuses such a manifest too),
+// the manifest or envmgr's record cannot be read, the plan fails, or no
+// count of this state finished yet.
+func notInPlace(ctx context.Context, b dotfilesBackend, repo string, st dotfiles.RepoState) *int {
+	key, ok := countKey(b, repo, st)
+	if !ok {
 		return nil
 	}
-	if !detailCounting.CompareAndSwap(false, true) {
-		return nil
-	}
-	done := make(chan *int, 1)
-	go func() {
-		defer detailCounting.Store(false)
-		p, err := b.Plan("")
-		if err != nil {
-			done <- nil
-			return
+	if detailCounting.CompareAndSwap(false, true) {
+		done := make(chan *int, 1)
+		go func() {
+			n := countNotInPlace(b)
+			lastCount.put(key, n)
+			detailCounting.Store(false) // before the answer: the next collection may count again
+			done <- n
+		}()
+		select {
+		case n := <-done:
+			return n
+		case <-ctx.Done():
 		}
-		n := 0
-		for _, it := range p.Items {
-			if !it.InPlace() {
-				n++
-			}
-		}
-		done <- &n
-	}()
-	select {
-	case n := <-done:
-		return n
-	case <-ctx.Done():
+	}
+	return lastCount.get(key)
+}
+
+// countNotInPlace plans the registered repository and counts the entries
+// not in place; nil when the plan fails.
+func countNotInPlace(b dotfilesBackend) *int {
+	p, err := b.Plan("")
+	if err != nil {
 		return nil
 	}
+	n := 0
+	for _, it := range p.Items {
+		if !it.InPlace() {
+			n++
+		}
+	}
+	return &n
+}
+
+// countKey is the state a count of the entries not in place describes, as
+// far as envmgr follows it: the registered folder, what ~ means, the
+// manifest, envmgr's record of the links it applied (a link or unlink, from
+// here or from the parent, changes it) and the repository's HEAD and number
+// of changed entries (a pull or a commit). ok is false when the manifest
+// cannot be loaded, has more entries than a dotfiles answer may carry, or
+// the record cannot be read: there is nothing to count then.
+func countKey(b dotfilesBackend, repo string, st dotfiles.RepoState) (key [sha256.Size]byte, ok bool) {
+	m, err := dotfiles.LoadManifest(repo)
+	if err != nil || len(m.Links) > dotfilesMaxEntries {
+		return key, false
+	}
+	home, err := b.HomeDir()
+	if err != nil {
+		return key, false
+	}
+	rec, err := b.LoadApplied()
+	if err != nil {
+		return key, false
+	}
+	raw, err := json.Marshal(struct {
+		Repo, Home, Head string
+		Dirty            int
+		Manifest         dotfiles.Manifest
+		Applied          dotfiles.Applied
+	}{repo, home, st.Head, st.Dirty, m, rec})
+	if err != nil {
+		return key, false
+	}
+	return sha256.Sum256(raw), true
 }
 
 // withoutDetail removes the dotfiles detail from inv (and sets its hash

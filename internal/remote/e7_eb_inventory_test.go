@@ -10,7 +10,9 @@ package remote
 import (
 	"encoding/json"
 	"fmt"
+	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -112,4 +114,108 @@ func TestInventoryDetailDeadline(t *testing.T) {
 	if !strings.Contains(raw, `"notInPlace":1`) {
 		t.Fatalf("after the slow plan ended: %s", raw)
 	}
+	if detailCounting.Load() {
+		t.Fatal("a count that answered in time still counts as running")
+	}
+}
+
+// planGate holds up the plans of the recording backend while it is shut.
+type planGate struct {
+	mu   sync.Mutex
+	shut chan struct{}
+}
+
+func (g *planGate) hold() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.shut == nil {
+		g.shut = make(chan struct{})
+	}
+}
+
+func (g *planGate) open() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.shut != nil {
+		close(g.shut)
+		g.shut = nil
+	}
+}
+
+func (g *planGate) wait() {
+	g.mu.Lock()
+	c := g.shut
+	g.mu.Unlock()
+	if c != nil {
+		<-c
+	}
+}
+
+// A count that outlasted the deadline is not thrown away: a later
+// collection whose own count does not finish in time reports it while the
+// state it describes is unchanged (the registered folder, what ~ means, the
+// manifest, envmgr's record of applied links, the repository's HEAD), so a
+// manifest whose plan takes longer than the deadline is counted one
+// collection late, and a count near the deadline does not come and go (which
+// would change the inventory's hash). Once that state changed, an older
+// count is never reported.
+func TestInventoryDetailKeepsLastCount(t *testing.T) {
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+	rb := recordBackend(t)
+	prev := detailTimeout
+	detailTimeout = 500 * time.Millisecond
+	t.Cleanup(func() { detailTimeout = prev })
+	gate := &planGate{}
+	rb.planHook = func(*dotfiles.Plan) { gate.wait() }
+	var head atomic.Value // the HEAD RepoState reports; a pull or a commit moves it
+	head.Store("")
+	rb.stateHook = func(st *dotfiles.RepoState, _ *error) { st.Head = head.Load().(string) }
+	t.Cleanup(func() {
+		gate.open()
+		waitFor(t, func() bool { return !detailCounting.Load() })
+	})
+	// slowly is a collection whose own count does not finish in time; that
+	// count then ends in the background.
+	slowly := func() *InventoryResult {
+		t.Helper()
+		gate.hold()
+		inv := inventoryOf(t, w.inventoryTarget(allowedYes))
+		gate.open()
+		waitFor(t, func() bool { return !detailCounting.Load() })
+		return inv
+	}
+	counted := func(stage string, inv *InventoryResult, want string) {
+		t.Helper()
+		raw := detailJSON(t, inv)
+		if raw == "" || !strings.Contains(raw, `"notGit":true`) {
+			t.Fatalf("%s: no detail: %s", stage, raw)
+		}
+		if want == "" && strings.Contains(raw, "notInPlace") || want != "" && !strings.Contains(raw, `"notInPlace":`+want) {
+			t.Fatalf("%s: %s, want notInPlace %q", stage, raw, want)
+		}
+	}
+
+	counted("the first collection, its plan slow", slowly(), "")
+	kept := slowly()
+	counted("a slow plan after one that ended late", kept, "2")
+	fresh := inventoryOf(t, w.inventoryTarget(allowedYes))
+	counted("a plan in time", fresh, "2")
+	if fresh.Hash != kept.Hash {
+		t.Fatal("the inventory's hash changed with the same count")
+	}
+
+	// envmgr's record changed (a link or unlink, here or from the parent)
+	rec := dotfiles.Applied{Links: []dotfiles.AppliedLink{{Src: filepath.Join(w.repo, ".zshrc"), Dest: filepath.Join(w.home, ".zshrc"), Mode: "copy"}}}
+	if err := w.svc.Store.SaveApplied(rec); err != nil {
+		t.Fatal(err)
+	}
+	counted("after the record changed", slowly(), "")
+	// the manifest changed
+	writeTestFile(t, filepath.Join(w.repo, dotfiles.ManifestFile), `{"links": [{"src": ".zshrc", "dest": "~/.zshrc"}]}`)
+	counted("after the manifest changed", slowly(), "")
+	counted("the new state, kept in its turn", slowly(), "1")
+	// HEAD moved
+	head.Store("0123456789ab")
+	counted("after HEAD moved", slowly(), "")
+	counted("the new HEAD, kept in its turn", slowly(), "1")
 }
