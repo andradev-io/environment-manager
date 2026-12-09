@@ -3,6 +3,7 @@ package parent
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -60,9 +61,21 @@ func TestInventoryUsesTheStoredCopyWithoutARelay(t *testing.T) {
 	}
 }
 
+// The live answer's note says why the stored copy was not shown: "no stored
+// inventory" for the hub's 404 (and when the hub could not be asked), "could
+// not be read" for its 500, which the admin client returns as an
+// *agent.APIError (C10 L3).
 func TestInventoryRelaysOnceAndShowsTheLiveAnswer(t *testing.T) {
 	t.Setenv("ENVMGR_HOME", t.TempDir())
-	for _, getErr := range []error{nil, errors.New("internal error"), agent.ErrHubNotRunning} {
+	for _, tc := range []struct {
+		getErr error
+		note   string
+	}{
+		{nil, liveNote("kid")},
+		{&agent.APIError{Status: http.StatusInternalServerError, Message: "internal error"}, readFailedNote("kid")},
+		{agent.ErrHubNotRunning, liveNote("kid")},
+	} {
+		getErr := tc.getErr
 		live := childInventory("live-host")
 		f := &fakeInventoryClient{getErr: getErr, res: agent.Result{OK: true, Inventory: &live}}
 		useInventoryClient(t, f, nil)
@@ -72,8 +85,8 @@ func TestInventoryRelaysOnceAndShowsTheLiveAnswer(t *testing.T) {
 			t.Fatalf("stored copy error %v: %v (%s)", getErr, err, stderr)
 		}
 		wantInventoryTable(t, out, stderr, "live-host")
-		if !strings.Contains(stderr, `no stored inventory for "kid"`) || !strings.Contains(stderr, "live answer") {
-			t.Errorf("stored copy error %v: the table does not say it is the live answer: %q", getErr, stderr)
+		if !strings.HasPrefix(stderr, tc.note) {
+			t.Errorf("stored copy error %v: the table does not say why it is the live answer: %q, want %q first", getErr, stderr, tc.note)
 		}
 		if len(f.jobs) != 1 || f.jobs[0].Op != agent.OpInventory || f.jobs[0].Validate() != nil {
 			t.Errorf("stored copy error %v: relayed %+v, want one valid inventory job", getErr, f.jobs)
@@ -98,7 +111,7 @@ func TestInventoryJSONNotesALiveAnswerOnStderr(t *testing.T) {
 	}{
 		{"stored copy", &fakeInventoryClient{stored: map[string]agent.InventoryResult{"kid": stored}, res: answer}, stored, "", 0},
 		{"live answer", &fakeInventoryClient{res: answer}, live, liveNote("kid"), 1},
-		{"live answer after a failed read", &fakeInventoryClient{getErr: errors.New("internal error"), res: answer}, live, liveNote("kid"), 1},
+		{"live answer after a failed read", &fakeInventoryClient{getErr: &agent.APIError{Status: http.StatusInternalServerError, Message: "internal error"}, res: answer}, live, readFailedNote("kid"), 1},
 	} {
 		useInventoryClient(t, tc.f, nil)
 		js, stderr, err := run(t, "parent", "inventory", "kid", "--json")
