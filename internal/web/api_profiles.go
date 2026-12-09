@@ -163,8 +163,13 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	// Every refusal from here on comes after a spent TOTP code, so it is
+	// audited like a refusal from the child: a reveal attempt that passed the
+	// re-check always leaves a line.
 	machInv, ok := invMap[req.Machine]
 	if !ok {
+		// Unknown, or revoked (revoking deletes the stored inventory).
+		revealAudit(h, r, req, profileName, false, "machine not found")
 		writeJSONError(w, http.StatusNotFound, "machine not found")
 		return
 	}
@@ -173,6 +178,7 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		if p.Name == profileName {
 			found = true
 			if p.HasReferences {
+				revealAudit(h, r, req, profileName, false, "profile has secret references")
 				writeJSONError(w, http.StatusBadRequest, "profile has secret references; values cannot be revealed")
 				return
 			}
@@ -180,6 +186,7 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if !found {
+		revealAudit(h, r, req, profileName, false, "profile not found")
 		writeJSONError(w, http.StatusNotFound, "profile not found")
 		return
 	}

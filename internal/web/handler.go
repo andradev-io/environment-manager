@@ -37,13 +37,12 @@ func newWebStack(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader fun
 	h := &apiHandlers{hub: hub, sessMgr: sessMgr, credsLoader: credsLoader, parentDir: parentDir, limiter: admin.NewLoginLimiter(), revealLimiter: newRevealLimiter(), log: logger}
 	routes := newRouteRecorder()
 	h.registerCoreRoutes(routes)
-	// These register functions still take *http.ServeMux, so their routes
-	// reach the mux without passing through the recorder. The route-coverage
-	// test also lists them from the package source; once they take a
-	// routeRegistrar (which *http.ServeMux satisfies too), pass routes here.
-	registerPhaseCRest(routes.mux, h)
-	registerTokenRest(routes.mux, h)
-	RegisterWebhookRest(routes.mux, h)
+	// Every route registers through the recorder, so the route-coverage test
+	// sees them all; it also scans the package source and fails on a route
+	// registered on the mux directly.
+	registerPhaseCRest(routes, h)
+	registerTokenRest(routes, h)
+	RegisterWebhookRest(routes, h)
 	s := &webStack{api: routes.mux, routes: routes, h: h}
 	s.idem = newIdempotencyCache(func(r *http.Request) idemPolicy { return routePolicy(s.api, r) })
 	s.guard = newBearerGuard(parentDir, logger)

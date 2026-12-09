@@ -15,7 +15,7 @@ import (
 
 // RegisterWebhookRest attaches the webhook endpoints to the API mux. The
 // orchestrator calls this once from NewHandler after registerPhaseCRest.
-func RegisterWebhookRest(api *http.ServeMux, h *apiHandlers) {
+func RegisterWebhookRest(api routeRegistrar, h *apiHandlers) {
 	api.HandleFunc("GET /api/v1/webhooks/subscriptions", h.listWebhookSubscriptions)
 	api.HandleFunc("POST /api/v1/webhooks/subscriptions", h.createWebhookSubscription)
 	api.HandleFunc("DELETE /api/v1/webhooks/subscriptions/{id}", h.deleteWebhookSubscription)
@@ -200,10 +200,10 @@ func (h *apiHandlers) listWebhookDeliveries(w http.ResponseWriter, r *http.Reque
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	// The store lists attempts in log order (oldest first).
+	// The store already lists attempts newest first, across the current and
+	// the rotated logs.
 	out := make([]webhookDeliveryView, 0, len(attempts))
-	for i := len(attempts) - 1; i >= 0; i-- {
-		d := attempts[i]
+	for _, d := range attempts {
 		// The payload body is never listed; only metadata leaves the API.
 		out = append(out, webhookDeliveryView{
 			ID: d.ID, Subscription: d.Subscription, Event: d.Event,

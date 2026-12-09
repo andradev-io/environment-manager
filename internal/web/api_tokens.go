@@ -15,7 +15,7 @@ import (
 // tokens), and every handler refuses a token request itself as well.
 // Creating a token re-asks TOTP (D10); create and revoke are audited (D12).
 
-func registerTokenRest(api *http.ServeMux, h *apiHandlers) {
+func registerTokenRest(api routeRegistrar, h *apiHandlers) {
 	api.HandleFunc("POST /api/v1/tokens", h.createToken)
 	api.HandleFunc("GET /api/v1/tokens", h.listTokensRest)
 	api.HandleFunc("DELETE /api/v1/tokens/{name}", h.revokeTokenRest)
@@ -84,7 +84,8 @@ func hdlTokenCreateError(err error) (status int, msg string, logged bool) {
 }
 
 // createToken handles POST /api/v1/tokens {name, scopes, expires, totp}.
-// Expiry is required (30d/90d/365d or an ISO date). The input is checked
+// Expiry is required (D9: 1d to 366d, or an ISO date valid through that UTC
+// day, at most 366 days ahead). The input is checked
 // before the TOTP re-check, so a typo never burns the admin's TOTP step;
 // the plaintext is shown once and never stored or served again.
 func (h *apiHandlers) createToken(w http.ResponseWriter, r *http.Request) {
@@ -105,7 +106,7 @@ func (h *apiHandlers) createToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Expires == "" {
-		writeJSONError(w, http.StatusBadRequest, "expires is required (30d, 90d, 365d or an ISO date); tokens never expire-less")
+		writeJSONError(w, http.StatusBadRequest, "expires is required: a day count from 1d to 366d, or a date YYYY-MM-DD (valid through that day, UTC); tokens always expire")
 		return
 	}
 	expires, err := admin.ParseExpiry(req.Expires)

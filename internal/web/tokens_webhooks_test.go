@@ -85,11 +85,12 @@ func TestTokenScopeEnforcement(t *testing.T) {
 }
 
 // Group 1: route coverage over what is actually registered. The routes come
-// from the recorder that NewHandler registers through and from the package
-// source (the register functions that still take *http.ServeMux); each must
-// be live on the API mux under exactly that pattern, have a rule (a write
-// also an idempotency policy), and every rule must belong to a registered
-// route. A new endpoint without a rule, or a stale rule, fails here.
+// from the recorder that NewHandler registers through; a scan of the package
+// source must find exactly those patterns, so a route registered on the mux
+// directly (bypassing the recorder) fails. Each route must be live on the
+// API mux under exactly that pattern and have a rule (a write also an
+// idempotency policy), and every rule must belong to a registered route. A
+// new endpoint without a rule, or a stale rule, fails here.
 func TestRouteScopeCoverage(t *testing.T) {
 	stack := newWebStack(nil, admin.NewSessionManager(), nil, t.TempDir(), nil)
 	source := coreSourceRoutes(t)
@@ -104,11 +105,13 @@ func TestRouteScopeCoverage(t *testing.T) {
 		}
 		registered[p] = true
 	}
-	for _, p := range source {
-		registered[p] = true
+	if len(registered) == 0 {
+		t.Fatal("the recorder holds no route")
 	}
-	if len(stack.routes.patterns) == 0 || len(registered) <= len(stack.routes.patterns) {
-		t.Fatalf("recorded %d routes, %d in all: the scan found no routes outside the recorder", len(stack.routes.patterns), len(registered))
+	for _, p := range source {
+		if !registered[p] {
+			t.Fatalf("route %q is registered on the mux directly; register it through the routeRegistrar newWebStack passes", p)
+		}
 	}
 	for p := range registered {
 		if _, got := stack.api.Handler(coreRequestFor(p)); got != p {
@@ -207,11 +210,12 @@ func TestTokenExpiryRules(t *testing.T) {
 }
 
 // Group 4: tokens.json holds only bcrypt hashes; the plaintext never appears
-// on disk or in the listing; duplicate active name is 409.
+// on disk or in the listing; duplicate active name is 409. Creating a token
+// re-asks TOTP (D10), so this runs in the hosts env, which has admin creds.
 func TestTokenHashingNoLeak(t *testing.T) {
-	e := newWriteEnv(t, remote.RoleReadWrite)
-	rec := e.writeReq(t, http.MethodPost, "/api/v1/tokens", authFull,
-		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d"})
+	e := newHostsEnv(t)
+	rec := hdlDo(t, e.handler, http.MethodPost, "/api/v1/tokens", e.sess, "",
+		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d", "totp": e.code(t)})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create: got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -232,7 +236,7 @@ func TestTokenHashingNoLeak(t *testing.T) {
 	if !strings.Contains(string(b), "$2") {
 		t.Fatal("tokens.json holds no bcrypt hash")
 	}
-	rec = e.writeReq(t, http.MethodGet, "/api/v1/tokens", authFull, nil)
+	rec = hdlDo(t, e.handler, http.MethodGet, "/api/v1/tokens", e.sess, "", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list: got %d", rec.Code)
 	}
@@ -243,10 +247,13 @@ func TestTokenHashingNoLeak(t *testing.T) {
 	if !strings.Contains(body, `"prefix"`) {
 		t.Fatal("listing lacks prefix")
 	}
-	rec = e.writeReq(t, http.MethodPost, "/api/v1/tokens", authFull,
-		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d"})
+	// The first session has claimed the current TOTP step; a fresh one may
+	// use it again (replay protection is per session).
+	e.freshSession(t)
+	rec = hdlDo(t, e.handler, http.MethodPost, "/api/v1/tokens", e.sess, "",
+		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d", "totp": e.code(t)})
 	if rec.Code != http.StatusConflict {
-		t.Fatalf("duplicate name: got %d, want 409", rec.Code)
+		t.Fatalf("duplicate name: got %d, want 409: %s", rec.Code, rec.Body.String())
 	}
 }
 
