@@ -2,9 +2,11 @@ package envmgr
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 
+	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/spf13/cobra"
 )
 
@@ -122,5 +124,136 @@ func TestUnknownSubcommandFailsInEveryGroup(t *testing.T) {
 		if _, _, err := execRoot(t, g...); err != nil {
 			t.Errorf("bare %s: %v", name, err)
 		}
+	}
+}
+
+// runMain runs args through the real root command and then does with the
+// error what main does: exitcode.Report on the same stderr. It returns both
+// streams, the error and the exit code.
+func runMain(t *testing.T, args ...string) (stdout, stderr string, err error, code int) {
+	t.Helper()
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	root := CreateCommand()
+	var out, errb bytes.Buffer
+	root.SetOut(&out)
+	root.SetErr(&errb)
+	// Never nil: cobra would read the test binary's own arguments instead.
+	root.SetArgs(append([]string{}, args...))
+	err = root.Execute()
+	code = exitcode.Report(&errb, err)
+	return out.String(), errb.String(), err, code
+}
+
+// wantPrintedOnce fails unless err's text is on stderr exactly once, without
+// cobra's "Error:" line, and the exit code is want.
+func wantPrintedOnce(t *testing.T, args []string, stderr string, err error, code, want int) {
+	t.Helper()
+	if err == nil {
+		t.Fatalf("%q: no error", args)
+	}
+	if n := strings.Count(stderr, err.Error()); n != 1 {
+		t.Errorf("%q: the error is on stderr %d times, want once:\n%s", args, n, stderr)
+	}
+	if strings.Contains(stderr, "Error:") {
+		t.Errorf("%q: cobra printed the error as well:\n%s", args, stderr)
+	}
+	if code != want {
+		t.Errorf("%q: exit code %d, want %d", args, code, want)
+	}
+}
+
+// Every command's returned error is printed once, by main: cobra's own
+// "Error: ..." line is silenced for every subcommand, the exit codes stay,
+// and a command that shows its usage on an error still does.
+func TestFailingCommandPrintsItsErrorOnce(t *testing.T) {
+	for _, tc := range []struct {
+		args      []string
+		want      string // in the error
+		code      int
+		withUsage bool // the command lets cobra print its usage
+	}{
+		{[]string{"parent", "webhook", "add", "--url", "https://example.com/hook", "--event", "machine.online"}, "--name is required", exitcode.Failed, false},
+		{[]string{"parent", "agents", "--no-such-flag"}, "unknown flag: --no-such-flag", exitcode.Failed, false},
+		{[]string{"parent", "inventory"}, "accepts 1 arg(s), received 0", exitcode.Failed, false},
+		{[]string{"completion", "tcsh"}, `invalid argument "tcsh" for "envmgr completion"`, exitcode.Failed, true},
+		{[]string{"setup", "--no-such-flag"}, "no-such-flag", exitcode.Refused, false},
+		{[]string{"definitely-not-a-command"}, `unknown command "definitely-not-a-command" for "envmgr"`, exitcode.Failed, false},
+		{[]string{"parent", "zzz"}, `unknown command "zzz" for "envmgr parent"`, exitcode.Failed, false},
+	} {
+		out, stderr, err, code := runMain(t, tc.args...)
+		wantPrintedOnce(t, tc.args, stderr, err, code, tc.code)
+		if err != nil && !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: error %q, want %q in it", tc.args, err, tc.want)
+		}
+		// Cobra writes the usage to the writer SetOut gave (stderr in main).
+		if usage := strings.Contains(out, "Usage:"); usage != tc.withUsage {
+			t.Errorf("%q: usage printed %v, want %v:\n%s", tc.args, usage, tc.withUsage, out)
+		}
+	}
+}
+
+// stubBareRun makes a bare "envmgr" run as in a terminal, with offer as the
+// setup offer and tuiRun as the TUI, until the test ends.
+func stubBareRun(t *testing.T, offer func(*cobra.Command) (bool, error), tuiRun func(*cobra.Command, string) error) {
+	t.Helper()
+	launch, oldOffer, oldTUI := shouldLaunchTUI, offerSetup, runTUI
+	t.Cleanup(func() { shouldLaunchTUI, offerSetup, runTUI = launch, oldOffer, oldTUI })
+	shouldLaunchTUI = func() bool { return true }
+	offerSetup = offer
+	runTUI = tuiRun
+}
+
+// A bare "envmgr" in a terminal returns the error of the wizard or the TUI
+// to main, which prints it once and exits with its code; it never exits
+// itself, prints nothing of its own and shows no usage.
+func TestBareRunReturnsWizardAndTUIErrorsToMain(t *testing.T) {
+	noTUI := func(*cobra.Command, string) error {
+		t.Error("the TUI opened after the wizard ran")
+		return nil
+	}
+	for _, tc := range []struct {
+		name   string
+		offer  func(*cobra.Command) (bool, error)
+		tuiRun func(*cobra.Command, string) error
+		code   int
+		text   string // the error text main prints; "" prints nothing
+	}{
+		{"wizard needs a person",
+			func(*cobra.Command) (bool, error) {
+				return true, exitcode.New(exitcode.NeedsPerson, errors.New("the wizard needs you"))
+			}, noTUI, exitcode.NeedsPerson, "the wizard needs you"},
+		{"wizard interrupted, already reported",
+			func(*cobra.Command) (bool, error) { return true, exitcode.New(exitcode.Interrupted, nil) },
+			noTUI, exitcode.Interrupted, ""},
+		{"wizard done",
+			func(*cobra.Command) (bool, error) { return true, nil }, noTUI, exitcode.OK, ""},
+		{"TUI fails",
+			func(*cobra.Command) (bool, error) { return false, nil },
+			func(*cobra.Command, string) error { return errors.New("no room for the TUI") },
+			exitcode.Failed, "no room for the TUI"},
+		{"TUI closed",
+			func(*cobra.Command) (bool, error) { return false, nil },
+			func(*cobra.Command, string) error { return nil }, exitcode.OK, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			stubBareRun(t, tc.offer, tc.tuiRun)
+			out, stderr, err, code := runMain(t)
+			if code != tc.code {
+				t.Errorf("exit code %d (%v), want %d", code, err, tc.code)
+			}
+			if tc.text == "" {
+				if stderr != "" {
+					t.Errorf("stderr %q, want nothing", stderr)
+				}
+			} else {
+				wantPrintedOnce(t, nil, stderr, err, code, tc.code)
+				if stderr != tc.text+"\n" {
+					t.Errorf("stderr %q, want only %q", stderr, tc.text+"\n")
+				}
+			}
+			if out != "" {
+				t.Errorf("stdout %q, want nothing (no usage, no help)", out)
+			}
+		})
 	}
 }
