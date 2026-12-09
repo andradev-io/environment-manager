@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -135,23 +136,69 @@ func (h *apiHandlers) profileHasReferences(machine, profileName string) (bool, e
 	return false, nil
 }
 
-// writeRefused is the hub-side fast rejection for writes to a reference
-// profile (the child refuses independently — defense in depth). A refusal
-// is answered and, when ae is not nil, audited.
-func (h *apiHandlers) writeRefused(w http.ResponseWriter, r *http.Request, machine, profileName string, ae *auditEntry) bool {
-	refs, err := h.profileHasReferences(machine, profileName)
+// hdlHubRefusal returns the refusal Hub.Relay would answer for job from the
+// hub's own record of machine, checked in Relay's order: unknown (404), a
+// hosts job without the hosts grant (403), a change to a read-only machine
+// (403), offline (409). It returns nil when Relay would take the job; Relay
+// checks all of these again. err is a failure to read the hub's state.
+func (h *apiHandlers) hdlHubRefusal(machine string, job remote.Job) (*relayOutcome, error) {
+	statuses, err := h.hub.Status()
 	if err != nil {
-		h.log.Printf("write: machine=%q profile=%q inventory error: %v", machine, profileName, err)
+		return nil, err
+	}
+	i := slices.IndexFunc(statuses, func(s remote.AgentStatus) bool { return s.Name == machine })
+	var refused error
+	switch {
+	case i < 0:
+		refused = fmt.Errorf("%w: %q", remote.ErrAgentNotFound, machine)
+	case job.IsHosts() && !remote.HasCap(statuses[i].Caps, remote.CapHosts):
+		refused = remote.ErrAgentNoHosts
+	case job.Mutates() && statuses[i].Role != remote.RoleReadWrite:
+		refused = remote.ErrAgentReadOnly
+	case !statuses[i].Online:
+		refused = remote.ErrAgentOffline
+	default:
+		return nil, nil
+	}
+	out := h.hdlRelayErr(machine, job, refused)
+	return &out, nil
+}
+
+// hdlWriteRefused is the hub-side fast rejection of a write before it is
+// relayed: first the refusals of the hub's own record of the machine
+// (hdlHubRefusal), then a profile the cached inventory marks as holding
+// secret references (the child refuses independently: defense in depth).
+// That order keeps the answer for an unknown, ungranted, read-only or
+// offline machine independent of what the cache says about the profile. A
+// refusal is answered and, when ae is not nil, audited.
+func (h *apiHandlers) hdlWriteRefused(w http.ResponseWriter, r *http.Request, machine string, job remote.Job, ae *auditEntry) bool {
+	refusal, err := h.hdlHubRefusal(machine, job)
+	if err == nil && refusal == nil {
+		var refs bool
+		refs, err = h.profileHasReferences(machine, job.Args.Profile)
+		if refs {
+			refusal = &relayOutcome{Code: remote.CodeSecretProfile, Status: http.StatusBadRequest, Message: "profile has secret references; the panel cannot change it (manage it on the machine)", Audit: "profile has secret references"}
+		}
+	}
+	if err != nil {
+		h.log.Printf("write: machine=%q op=%s profile=%q state read error: %v", machine, job.Op, job.Args.Profile, err)
 		h.hdlAuditResult(r, ae, false, "internal error")
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return true
 	}
-	if refs {
-		h.hdlAuditResult(r, ae, false, "profile has secret references")
-		writeJSONError(w, http.StatusBadRequest, "profile has secret references; the panel cannot change it (manage it on the machine)")
-		return true
+	if refusal == nil {
+		return false
 	}
-	return false
+	h.hdlAuditResult(r, ae, false, refusal.Audit)
+	writeJSONError(w, refusal.Status, refusal.Message)
+	return true
+}
+
+// writeRefused is hdlWriteRefused for a hosts apply of profileName, the
+// job of its one caller (applyProfileHosts); a dry run needs the same
+// rights, so it is the same job here.
+func (h *apiHandlers) writeRefused(w http.ResponseWriter, r *http.Request, machine, profileName string, ae *auditEntry) bool {
+	return h.hdlWriteRefused(w, r, machine, remote.Job{Op: remote.OpHostsApplyProfile, Args: remote.JobArgs{Profile: profileName}}, ae)
 }
 
 // hdlWriteTarget reads and validates the {machine} and {profile} path
@@ -232,10 +279,10 @@ func (h *apiHandlers) putProfile(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	ae := &auditEntry{Machine: machine, Op: "profiles.put", Profile: name}
-	if h.writeRefused(w, r, machine, name, ae) {
+	job := remote.Job{Op: remote.OpPut, Args: remote.JobArgs{Profile: name, Vars: vars}}
+	if h.hdlWriteRefused(w, r, machine, job, ae) {
 		return
 	}
-	job := remote.Job{Op: remote.OpPut, Args: remote.JobArgs{Profile: name, Vars: vars}}
 	h.log.Printf("write: machine=%q op=put profile=%q vars=%d", machine, name, len(vars))
 	h.relayWrite(w, r, machine, job, ae)
 }
@@ -278,11 +325,11 @@ func (h *apiHandlers) setProfileVariable(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	ae := &auditEntry{Machine: machine, Op: "profiles.set", Profile: name, Variable: req.Variable}
-	if h.writeRefused(w, r, machine, name, ae) {
-		return
-	}
 	value := *req.Value
 	job := remote.Job{Op: remote.OpSet, Args: remote.JobArgs{Profile: name, Var: req.Variable, Value: &value}}
+	if h.hdlWriteRefused(w, r, machine, job, ae) {
+		return
+	}
 	h.log.Printf("write: machine=%q op=set profile=%q variable=%q", machine, name, hdlAuditText(req.Variable))
 	h.relayWrite(w, r, machine, job, ae)
 }
@@ -306,10 +353,10 @@ func (h *apiHandlers) unsetProfileVariable(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	ae := &auditEntry{Machine: machine, Op: "profiles.unset", Profile: name, Variable: req.Variable}
-	if h.writeRefused(w, r, machine, name, ae) {
+	job := remote.Job{Op: remote.OpUnset, Args: remote.JobArgs{Profile: name, Var: req.Variable}}
+	if h.hdlWriteRefused(w, r, machine, job, ae) {
 		return
 	}
-	job := remote.Job{Op: remote.OpUnset, Args: remote.JobArgs{Profile: name, Var: req.Variable}}
 	h.log.Printf("write: machine=%q op=unset profile=%q variable=%q", machine, name, hdlAuditText(req.Variable))
 	h.relayWrite(w, r, machine, job, ae)
 }
