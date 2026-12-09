@@ -6,6 +6,7 @@ import (
 	ctx "context"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/signal"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/types"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -24,6 +26,7 @@ type commandDefinition struct {
 	cmd           *cobra.Command
 	context       *context.EnvContext
 	parentCommand *cobra.Command
+	deps          deps
 }
 
 func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) {
@@ -35,7 +38,9 @@ func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 		Use:   "agent",
 		Short: "Run or inspect this machine's connection to its parent",
 		Long: `This machine as a child: it dials its single parent (set by ` + "`envmgr join <code>`" + `),
-waits for profile operations and runs only those against the local profile store.
+waits for profile operations and runs only those against the local profile store,
+plus dotfiles operations on the registered dotfiles repository once you allow them
+here with ` + "`envmgr agent allow dotfiles`" + ` (` + "`envmgr agent deny dotfiles`" + ` takes it back).
 No port is opened and no command can be executed through it.`,
 		Run: c.runCommand,
 	}
@@ -57,42 +62,7 @@ func (c *commandDefinition) defineSubCommands() {
 		}, c.cmd)
 	}
 	leaf("run", "Connect to the parent and serve its requests (foreground; Ctrl+C stops)", func(cmd *cobra.Command, args []string) error {
-		b, err := loadBinding()
-		if err != nil {
-			return err
-		}
-		return RunLoop(cmd, b)
-	})
-	leaf("status", "Show the parent this machine is bound to and whether it accepts us", func(cmd *cobra.Command, args []string) error {
-		b, err := loadBinding()
-		if err != nil {
-			return err
-		}
-		out := cmd.OutOrStdout()
-		caps := "none"
-		if len(b.Caps) > 0 {
-			caps = strings.Join(b.Caps, ",")
-		}
-		fmt.Fprintf(out, "parent:      %s (%s)\nname:        %s\nrole:        %s\ncaps:        %s\nfingerprint: %s\nenrolled:    %s\n",
-			b.Parent, b.Addr, b.Name, b.Role, caps, b.Fingerprint, b.EnrolledAt.Local().Format("2006-01-02 15:04"))
-		a, err := remote.NewAgent(b, nil, nil)
-		if err != nil {
-			return err
-		}
-		c, cancel := ctx.WithTimeout(ctx.Background(), 10*time.Second)
-		defer cancel()
-		switch _, err := a.Ping(c); {
-		case err == nil:
-			fmt.Fprintln(out, "connected:   yes (credential accepted)")
-		case errors.Is(err, remote.ErrRevoked):
-			fmt.Fprintln(out, "connected:   no (revoked by the parent)")
-		default:
-			fmt.Fprintf(out, "connected:   no (%v)\n", err)
-		}
-		return nil
-	})
-	leaf("leave", "Forget the parent (deletes the local credential; tells the parent best-effort)", func(cmd *cobra.Command, args []string) error {
-		dir, err := remote.AgentDir()
+		dir, err := c.deps.agentDir()
 		if err != nil {
 			return err
 		}
@@ -100,19 +70,104 @@ func (c *commandDefinition) defineSubCommands() {
 		if err != nil {
 			return err
 		}
-		if a, err := remote.NewAgent(b, nil, nil); err == nil {
-			c, cancel := ctx.WithTimeout(ctx.Background(), 5*time.Second)
-			if err := a.Leave(c); err != nil {
-				fmt.Fprintf(cmd.ErrOrStderr(), "could not notify the parent (%v); it can still `envmgr parent revoke %s`\n", err, b.Name)
-			}
-			cancel()
-		}
-		if err := remote.RemoveBinding(dir); err != nil {
-			return err
-		}
-		fmt.Fprintf(cmd.ErrOrStderr(), "left parent %s\n", b.Parent)
-		return nil
+		return runLoopIn(cmd, dir, b)
 	})
+	leaf("status", "Show the parent this machine is bound to, what it may do and whether it accepts us", c.runStatus)
+	leaf("leave", "Forget the parent (deletes the local credential and allowances; tells the parent best-effort)", c.runLeave)
+	c.defineLocalCapCommands()
+}
+
+// runStatus is `envmgr agent status` (stdout). Every field the parent
+// supplied is printed through prompt.Printable: its label, the address, the
+// name it gave this machine and the text of an error it answered.
+func (c *commandDefinition) runStatus(cmd *cobra.Command, args []string) error {
+	dir, err := c.deps.agentDir()
+	if err != nil {
+		return err
+	}
+	b, err := remote.LoadBinding(dir)
+	if err != nil {
+		return err
+	}
+	out := cmd.OutOrStdout()
+	caps := "none"
+	if len(b.Caps) > 0 {
+		caps = strings.Join(b.Caps, ",")
+	}
+	fmt.Fprintf(out, "parent:      %s (%s)\nname:        %s\nrole:        %s\ncaps:        %s\nallowed:     %s\nfingerprint: %s\nenrolled:    %s\n",
+		prompt.Printable(b.Parent), prompt.Printable(b.Addr), prompt.Printable(b.Name), prompt.Printable(string(b.Role)),
+		prompt.Printable(caps), allowedText(b), b.Fingerprint, b.EnrolledAt.Local().Format("2006-01-02 15:04"))
+	a, err := remote.NewAgent(b, nil, nil)
+	if err != nil {
+		return err
+	}
+	pctx, cancel := ctx.WithTimeout(ctx.Background(), 10*time.Second)
+	defer cancel()
+	switch info, err := a.Ping(pctx); {
+	case err == nil:
+		fmt.Fprintln(out, "connected:   yes (credential accepted)")
+		for _, al := range b.Allowed {
+			if !remote.HasCap(info.Caps, al.Cap) {
+				fmt.Fprintf(out, "note:        the parent no longer lists %s; the running agent removes the local allowance at its next check\n", al.Cap)
+			}
+		}
+	case errors.Is(err, remote.ErrRevoked):
+		fmt.Fprintln(out, "connected:   no (revoked by the parent)")
+	default:
+		fmt.Fprintf(out, "connected:   no (%s)\n", prompt.Printable(err.Error()))
+	}
+	return nil
+}
+
+// allowedText lists the local allowances of b with their since, or "none".
+func allowedText(b *remote.Binding) string {
+	if len(b.Allowed) == 0 {
+		return "none"
+	}
+	parts := make([]string, 0, len(b.Allowed))
+	for _, al := range b.Allowed {
+		parts = append(parts, fmt.Sprintf("%s (since %s)", al.Cap, al.Since.Local().Format("2006-01-02 15:04")))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// runLeave is `envmgr agent leave`: tell the parent best-effort, then remove
+// parent.json (and with it the local allowances) under the binding lock.
+// Output goes to stderr, the parent's texts through prompt.Printable.
+func (c *commandDefinition) runLeave(cmd *cobra.Command, args []string) error {
+	stderr := cmd.ErrOrStderr()
+	dir, err := c.deps.agentDir()
+	if err != nil {
+		return err
+	}
+	b, err := remote.LoadBinding(dir)
+	if err != nil {
+		return err
+	}
+	if a, err := remote.NewAgent(b, nil, nil); err == nil {
+		lctx, cancel := ctx.WithTimeout(ctx.Background(), 5*time.Second)
+		if err := a.Leave(lctx); err != nil {
+			fmt.Fprintf(stderr, "could not notify the parent (%s); it can still `envmgr parent revoke %s`\n", prompt.Printable(err.Error()), prompt.Printable(b.Name))
+		}
+		cancel()
+	}
+	if err := remote.RemoveBinding(dir); err != nil {
+		return err
+	}
+	if len(b.Allowed) > 0 {
+		fmt.Fprintf(stderr, "left parent %s; the local allowances (%s) went with the binding\n", quoted(b.Parent), allowedCaps(b))
+		return nil
+	}
+	fmt.Fprintf(stderr, "left parent %s\n", quoted(b.Parent))
+	return nil
+}
+
+func allowedCaps(b *remote.Binding) string {
+	caps := make([]string, 0, len(b.Allowed))
+	for _, al := range b.Allowed {
+		caps = append(caps, al.Cap)
+	}
+	return strings.Join(caps, ", ")
 }
 
 func (c *commandDefinition) defineFlags() {
@@ -120,9 +175,14 @@ func (c *commandDefinition) defineFlags() {
 
 // CreateCommand builds `envmgr agent` and attaches it to parentCommand.
 func CreateCommand(context *context.EnvContext, parentCommand *cobra.Command) *cobra.Command {
+	return newCommand(context, parentCommand, defaultDeps())
+}
+
+func newCommand(context *context.EnvContext, parentCommand *cobra.Command, d deps) *cobra.Command {
 	command := &commandDefinition{
 		context:       context,
 		parentCommand: parentCommand,
+		deps:          d,
 	}
 	return command.createCommandDefinition()
 }
@@ -153,40 +213,85 @@ func runGroup(cmd *cobra.Command, args []string) error {
 	return cmd.Help()
 }
 
-func loadBinding() (*remote.Binding, error) {
-	dir, err := remote.AgentDir()
-	if err != nil {
-		return nil, err
-	}
-	return remote.LoadBinding(dir)
-}
+// Seams of the loop (tests replace them): how the agent runs, and how the
+// loop learns whether this process is privileged.
+var (
+	runAgent         = func(c ctx.Context, a *remote.Agent) error { return a.Run(c) }
+	detectPrivileged = remote.DetectPrivileged
+)
 
 // RunLoop runs the child loop for b in the foreground until Ctrl+C (nil) or
-// until the parent revokes this machine (remote.ErrRevoked).
+// until the parent revokes this machine (remote.ErrRevoked). b is the
+// binding saved in the agent folder (remote.AgentDir), as `envmgr join`
+// leaves it.
 func RunLoop(cmd *cobra.Command, b *remote.Binding) error {
+	dir, err := remote.AgentDir()
+	if err != nil {
+		return err
+	}
+	return runLoopIn(cmd, dir, b)
+}
+
+// runLoopIn is RunLoop for the binding b read from the agent folder dir. The
+// agent's BindingDir is dir: every dotfiles job reads parent.json there
+// again and needs this binding's credential plus the local allowance, and
+// the reconcile narrows the allowances there. Privileged is detected here,
+// at agent start: a privileged agent refuses every dotfiles job.
+//
+// Everything goes to stderr. The parent's texts (its label and the address
+// in the connect line; whatever the agent logs or reports, which can hold an
+// error text the parent answered) are escaped with prompt.Printable.
+func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding) error {
 	stderr := cmd.ErrOrStderr()
 	store, err := profile.NewStore()
 	if err != nil {
 		return err
 	}
-	a, err := remote.NewAgent(b, store, log.New(stderr, "envmgr agent: ", log.LstdFlags))
+	a, err := remote.NewAgent(b, store, log.New(printableLines{w: stderr}, "envmgr agent: ", log.LstdFlags))
 	if err != nil {
 		return err
 	}
-	a.OnState = func(s string) { fmt.Fprintf(stderr, "envmgr agent: %s\n", s) }
+	a.BindingDir = dir
+	a.Privileged = detectPrivileged()
+	a.OnState = func(s string) { fmt.Fprintf(stderr, "envmgr agent: %s\n", prompt.Printable(s)) }
 	base := cmd.Context()
 	if base == nil {
 		base = ctx.Background()
 	}
 	sigCtx, stop := signal.NotifyContext(base, os.Interrupt)
 	defer stop()
-	fmt.Fprintf(stderr, "connecting to parent %s (%s) as %q, role %s; Ctrl+C stops\n", b.Parent, b.Addr, b.Name, b.Role)
+	fmt.Fprintf(stderr, "connecting to parent %s (%s) as %s, role %s; Ctrl+C stops\n", quoted(b.Parent), prompt.Printable(b.Addr), quoted(b.Name), prompt.Printable(string(b.Role)))
 	if remote.HasCap(b.Caps, remote.CapHosts) {
 		fmt.Fprintf(stderr, "this parent may edit the envmgr block of the hosts file %s\n", a.HostsFile)
 	}
-	if err := a.Run(sigCtx); err != nil {
+	if b.Allows(remote.CapDotfiles) {
+		if a.Privileged {
+			fmt.Fprintln(stderr, "dotfiles control is allowed here, but this agent runs as root, elevated or as a service, so it refuses every dotfiles job")
+		} else {
+			fmt.Fprintln(stderr, "this parent may check, pull, link and unlink the registered dotfiles repository (`envmgr agent deny dotfiles` to undo)")
+		}
+	}
+	if err := runAgent(sigCtx, a); err != nil {
 		return err
 	}
 	fmt.Fprintln(stderr, "stopped")
 	return nil
+}
+
+// printableLines escapes each line written to it with prompt.Printable, the
+// newline that ends it kept. The agent's log goes through it: a log line can
+// carry an error text the parent answered.
+type printableLines struct{ w io.Writer }
+
+func (p printableLines) Write(b []byte) (int, error) {
+	s := string(b)
+	nl := strings.HasSuffix(s, "\n")
+	out := prompt.Printable(strings.TrimSuffix(s, "\n"))
+	if nl {
+		out += "\n"
+	}
+	if _, err := io.WriteString(p.w, out); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
