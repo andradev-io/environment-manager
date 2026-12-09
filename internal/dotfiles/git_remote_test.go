@@ -693,33 +693,44 @@ func TestNoHooksDirRules(t *testing.T) {
 }
 
 // A git that does not finish stops at the deadline with ErrGitTimeout,
-// well before git's wait delay.
+// well before git's wait delay. The deadline passes while git runs: the
+// test fires it once the fake git has recorded its call, so it can never
+// pass earlier, during the plan or the dry run before git starts (a fixed
+// 1 s deadline sometimes did). A deadline that passed before git could
+// start gives ErrGitTimeout as well, and git does not run.
 func TestHardenedGitTimeout(t *testing.T) {
 	_, s := fakeRepo(t)
-	fakeGit(t, fakeGitSlow)
-	for name, run := range map[string]func(ctx context.Context) error{
-		"RepoState": func(ctx context.Context) error {
-			_, err := s.RepoState(ctx, "", GitOptions{})
-			return err
-		},
-		"pull": func(ctx context.Context) error {
-			_, err := s.Pull(ctx, "", io.Discard, GitOptions{Hardened: true, NoPrompt: true})
-			return err
-		},
-		"plan id": func(ctx context.Context) error {
-			_, err := s.Link(ctx, LinkOptions{DryRun: true, Copy: true, WantPlanID: true})
-			return err
-		},
-	} {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		start := time.Now()
-		err := run(ctx)
-		cancel()
+	rec := fakeGit(t, fakeGitSlow)
+	for _, name := range []string{"RepoState", "pull", "plan id"} {
+		rec.reset(t)
+		ctx := newFiredCtx()
+		stop := fireWhen(ctx, func() bool { return rec.started(1) })
+		err := hardenedRuns[name](ctx, s)
+		returned := time.Now()
+		firedAt := stop()
+		if firedAt.IsZero() {
+			t.Fatalf("%s: git never ran: %v", name, err)
+		}
 		if !errors.Is(err, ErrGitTimeout) || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if d := time.Since(start); d > gitWaitDelay-time.Second {
-			t.Fatalf("%s took %v", name, d)
+		if d := returned.Sub(firedAt); d > gitWaitDelay/2 {
+			t.Fatalf("%s returned %v after its deadline (git's wait delay is %v)", name, d, gitWaitDelay)
+		}
+		if calls := rec.calls(t); len(calls) != 1 {
+			t.Fatalf("%s: git ran %d times, want once (stopped)", name, len(calls))
+		}
+	}
+	// a deadline that passed before git could start
+	for _, name := range []string{"RepoState", "pull"} {
+		rec.reset(t)
+		ctx := newFiredCtx()
+		ctx.fire()
+		if err := hardenedRuns[name](ctx, s); !errors.Is(err, ErrGitTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s after the deadline: %v", name, err)
+		}
+		if calls := rec.calls(t); len(calls) != 0 {
+			t.Fatalf("%s after the deadline ran git %d times", name, len(calls))
 		}
 	}
 }
