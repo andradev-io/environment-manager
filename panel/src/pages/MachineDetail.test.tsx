@@ -204,8 +204,10 @@ describe('MachineDetail', () => {
 		await screen.findByText('windows')
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
 
-		expect(screen.getByRole('row', { name: /dotfiles/ })).toBeInTheDocument()
-		expect(screen.getAllByRole('button', { name: 'Remove grant' })).toHaveLength(3)
+		const row = screen.getByRole('row', { name: /dotfiles/ })
+		// Each row's button is named after its grant (content.grants.removeLabel).
+		expect(screen.getAllByRole('button', { name: /^Remove grant / })).toHaveLength(3)
+		expect(row).toContainElement(screen.getByRole('button', { name: 'Remove grant dotfiles' }))
 	})
 
 	it('removes the dotfiles grant with a TOTP code', async () => {
@@ -222,8 +224,9 @@ describe('MachineDetail', () => {
 		await screen.findByText('windows')
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
 		const row = screen.getByRole('row', { name: /dotfiles/ })
-		fireEvent.click(within(row).getByRole('button', { name: 'Remove grant' }))
-		const dialog = screen.getByRole('dialog')
+		fireEvent.click(within(row).getByRole('button', { name: 'Remove grant dotfiles' }))
+		const dialog = screen.getByRole('dialog', { name: 'Remove dotfiles grant from winbox' })
+		// Only the dialog's confirm button is named plain 'Remove grant'.
 		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant' }))
 
