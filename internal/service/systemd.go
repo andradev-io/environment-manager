@@ -52,22 +52,37 @@ func systemdUnit(cfg Config) ([]byte, error) {
 }
 
 // systemdCommandLine is the ExecStart value that runs binary with args, one
-// systemd word each.
+// systemd word each: the program path first, then each argument.
 func systemdCommandLine(binary string, args []string) string {
 	words := make([]string, 0, len(args)+1)
-	for _, w := range append([]string{binary}, args...) {
-		words = append(words, systemdWord(w))
+	words = append(words, systemdProgram(binary))
+	for _, a := range args {
+		words = append(words, systemdWord(a))
 	}
 	return strings.Join(words, " ")
 }
 
-// systemdWord writes s as one word of a systemd command line. % and $ are
-// doubled, since systemd expands specifiers and variables inside quotes too.
-// A word that is empty or holds whitespace, a quote, a backslash, a semicolon
-// or a control character goes in double quotes, with a backslash before " and
-// \ and a \xNN escape for a control character.
+// systemdProgram writes path as the first word of a systemd command line, the
+// program to run. % is doubled, since systemd resolves specifiers there as in
+// every word, but $ is not: systemd substitutes no variables in the program
+// path and runs it as written, so a doubled $ would name another file. The
+// quoting is systemdQuote's.
+func systemdProgram(path string) string {
+	return systemdQuote(strings.ReplaceAll(path, "%", "%%"))
+}
+
+// systemdWord writes s as one argument of a systemd command line. % and $ are
+// doubled, since systemd expands specifiers and variables in arguments inside
+// quotes too. The quoting is systemdQuote's.
 func systemdWord(s string) string {
-	s = strings.NewReplacer("%", "%%", "$", "$$").Replace(s)
+	return systemdQuote(strings.NewReplacer("%", "%%", "$", "$$").Replace(s))
+}
+
+// systemdQuote writes s, its % and $ already doubled where needed, as one
+// systemd word. A word that is empty or holds whitespace, a quote, a
+// backslash, a semicolon or a control character goes in double quotes, with a
+// backslash before " and \ and a \xNN escape for a control character.
+func systemdQuote(s string) string {
 	if s != "" && !strings.ContainsFunc(s, systemdSpecial) {
 		return s
 	}

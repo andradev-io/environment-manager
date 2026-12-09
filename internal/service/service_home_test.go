@@ -74,8 +74,9 @@ func TestSystemdUnitWithoutHome(t *testing.T) {
 	}
 }
 
-// systemd expands % specifiers and $ variables even inside quotes and reads
-// C escapes: a path holding them stays one literal word.
+// systemd expands % specifiers and $ variables in arguments even inside
+// quotes and reads C escapes: an argument holding them, such as the --home
+// path, stays one literal word.
 func TestSystemdWordEscapes(t *testing.T) {
 	for in, want := range map[string]string{
 		"/usr/bin/envmgr":  "/usr/bin/envmgr",
@@ -93,6 +94,31 @@ func TestSystemdWordEscapes(t *testing.T) {
 	} {
 		if got := systemdWord(in); got != want {
 			t.Errorf("systemdWord(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+// The program path is the one word where systemd substitutes no variables:
+// it resolves specifiers there and runs the path as written. So a $ in the
+// binary's path stays single, a % is still doubled and a space still quoted,
+// while the arguments after it double both.
+func TestSystemdUnitProgramPath(t *testing.T) {
+	const home = "/srv/$HOME 100%"
+	const args = `parent serve --home "/srv/$$HOME 100%%"`
+	for bin, want := range map[string]string{
+		"/a$b/envmgr":         "/a$b/envmgr",
+		"/opt/${X}/envmgr":    "/opt/${X}/envmgr",
+		"/srv/100%/envmgr":    "/srv/100%%/envmgr",
+		"/opt/env mgr/envmgr": `"/opt/env mgr/envmgr"`,
+		"/opt/$x 50%/envmgr":  `"/opt/$x 50%%/envmgr"`,
+	} {
+		cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: bin, Args: []string{"parent", "serve"}, Home: home}
+		unit, err := systemdUnit(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := systemdExecStart(t, string(unit)); got != want+" "+args {
+			t.Errorf("binary %q: ExecStart=%s, want ExecStart=%s %s", bin, got, want, args)
 		}
 	}
 }
@@ -346,6 +372,43 @@ func TestNewConfig(t *testing.T) {
 	}
 	if _, err := NewConfig("nobody", "/bin/envmgr", "", home, ""); err == nil {
 		t.Error("NewConfig accepted an unknown role")
+	}
+}
+
+// A relative role folder gives an absolute log path in the folder the install
+// ran from: the service starts in another folder, where the relative path
+// would name another file.
+func TestNewConfigMakesARelativeLogPathAbsolute(t *testing.T) {
+	dir := t.TempDir()
+	roleDir := filepath.Join("env mgr", "agent")
+	if err := os.MkdirAll(filepath.Join(dir, roleDir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := NewConfig(RoleAgent, "/bin/envmgr", "", roleDir, ModeTask)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !filepath.IsAbs(cfg.LogFile) {
+		t.Fatalf("LogFile %q is relative, want it absolute", cfg.LogFile)
+	}
+	if want := filepath.Join(wd, roleDir, "service.log"); cfg.LogFile != want {
+		t.Errorf("LogFile %q, want %q", cfg.LogFile, want)
+	}
+	got, err := os.Stat(filepath.Dir(cfg.LogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := os.Stat(filepath.Join(dir, roleDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !os.SameFile(got, want) {
+		t.Errorf("LogFile %q is not in %q", cfg.LogFile, filepath.Join(dir, roleDir))
 	}
 }
 
