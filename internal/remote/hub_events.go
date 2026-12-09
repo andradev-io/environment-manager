@@ -77,8 +77,14 @@ func cleanChildResult(res Result) Result {
 // except those that write nothing: dotfiles.plan and every dry run (hosts or
 // dotfiles.unlink). dotfiles.status is not mutating. (Profile jobs have no dry
 // run: the child ignores the flag there and applies them.) For a dotfiles job
-// whether a run DID change the child is resultChangedChild.
+// whether a run DID change the child is resultChangedChild. A packages job
+// never counts, packages.request included: it changes only the child's
+// request store, nothing is installed without a person at the machine, and
+// its events come from the child's reports (phase F), never from the relay.
 func (j Job) changesChild() bool {
+	if j.IsPackages() {
+		return false
+	}
 	if !j.Mutates() || j.Op == OpDotfilesPlan {
 		return false
 	}
@@ -125,7 +131,14 @@ func (pj *pendingJob) deliver(res Result) {
 // or unlink with a change op, a stopped one included); a status, a plan, a
 // dry run or a no-op pull fire nothing (decision 25). No dotfiles answer can
 // reach profile.changed or hosts.changed.
+//
+// A packages answer fires nothing, a refusal included: the packages.* events
+// come only from the child's reports (phase F, section 9), never from a
+// relay answer, and a failed relay is the caller's answer alone.
 func (h *Hub) emitResultLocked(machine string, job Job, res Result) {
+	if job.IsPackages() {
+		return
+	}
 	if job.IsDotfiles() {
 		if !res.OK {
 			h.emitFailedLocked(machine, job, cleanText(DotfilesErrorText(res.Code), maxEventErrorBytes))
@@ -240,7 +253,10 @@ func (h *Hub) writeUnanswered(pj *pendingJob) {
 // refused (404) and fires nothing. A job that may change the child
 // (changesChild) and that the child was handed may or may not have been
 // applied, and operation.failed says so, unless the hub has stopped; a job
-// that never left the hub, a read, a plan or a dry run reports nothing.
+// that never left the hub, a read, a plan or a dry run reports nothing. A
+// packages job is claimed the same way and reports nothing at all, no event
+// and no log line: whatever the child did reaches the hub as a report (phase
+// F).
 func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	h.mu.Lock()
 	if h.jobs[pj.job.ID] != pj {
@@ -248,6 +264,10 @@ func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 		return <-pj.done, nil
 	}
 	delete(h.jobs, pj.job.ID)
+	if pj.job.IsPackages() {
+		h.mu.Unlock()
+		return Result{}, ErrRelayTimeout
+	}
 	// A stopped hub reports nothing, as writeUnanswered does: panel relays
 	// run on context.Background() and can time out after Close.
 	unanswered := pj.delivered && pj.job.changesChild() && !h.stopped

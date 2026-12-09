@@ -142,10 +142,17 @@ func (w dotWorld) env(k string) string {
 	return ""
 }
 
-// target is an allowed, unprivileged read-write target on w.
+// target is an allowed, unprivileged read-write target on w. Its allowance
+// holds dotfiles only, so a dotfiles job that asked about another cap would be
+// refused.
 func (w dotWorld) target(role Role) Target {
 	svc := w.svc
-	return Target{Store: &profile.Store{Dir: w.envmgr}, Role: role, Allowance: func() (bool, error) { return true, nil }, Dotfiles: &svc}
+	return Target{Store: &profile.Store{Dir: w.envmgr}, Role: role, Allowance: onlyAllows(CapDotfiles), Dotfiles: &svc}
+}
+
+// onlyAllows is a Target.Allowance that allows exactly the cap c.
+func onlyAllows(c string) func(string) (bool, error) {
+	return func(asked string) (bool, error) { return asked == c, nil }
 }
 
 func homeRel(name string) string { return "~" + string(filepath.Separator) + name }
@@ -368,11 +375,15 @@ func TestDotfilesExecRefusalOrder(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
 	rb := recordBackend(t)
 	asked := 0
-	allowances := []func() (bool, error){
+	allowances := []func(string) (bool, error){
 		nil,
-		func() (bool, error) { asked++; return false, nil },
-		func() (bool, error) { asked++; return false, errors.New("parent.json: unexpected end of JSON input") },
-		func() (bool, error) { asked++; return true, errors.New("unreadable") },
+		func(string) (bool, error) { asked++; return false, nil },
+		func(string) (bool, error) {
+			asked++
+			return false, errors.New("parent.json: unexpected end of JSON input")
+		},
+		func(string) (bool, error) { asked++; return true, errors.New("unreadable") },
+		onlyAllows(CapPackages), // an allowance of another cap never passes
 	}
 	for _, j := range dotfilesJobsAll {
 		for i, allow := range allowances {
@@ -427,7 +438,7 @@ func TestDotfilesExecRefusalOrder(t *testing.T) {
 		{Op: "dotfiles.register"},
 	} {
 		tg := w.target(RoleReadWrite)
-		tg.Allowance = func() (bool, error) { asked++; return true, nil }
+		tg.Allowance = func(string) (bool, error) { asked++; return true, nil }
 		if res := ExecuteJobContext(context.Background(), tg, j); res.OK || res.Dotfiles != nil || res.Code == CodeNotGranted {
 			t.Fatalf("invalid %+v: %+v", j, res)
 		}
@@ -436,7 +447,7 @@ func TestDotfilesExecRefusalOrder(t *testing.T) {
 		t.Fatalf("an invalid job consulted the allowance (%d) or the service (%v)", asked-before, rb.took())
 	}
 	// no dotfiles service at all
-	if res := ExecuteJobContext(context.Background(), Target{Role: RoleReadWrite, Allowance: func() (bool, error) { return true, nil }}, Job{Op: OpDotfilesStatus}); res.OK || res.Dotfiles != nil {
+	if res := ExecuteJobContext(context.Background(), Target{Role: RoleReadWrite, Allowance: onlyAllows(CapDotfiles)}, Job{Op: OpDotfilesStatus}); res.OK || res.Dotfiles != nil {
 		t.Fatalf("no service: %+v", res)
 	}
 }

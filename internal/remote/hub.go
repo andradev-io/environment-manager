@@ -13,8 +13,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/webhooks"
 )
+
+// PackagesPlanner is the planner agents use for package requests (admin
+// panel phase F). commands/envmgr/packages_planner.go sets it in an init()
+// to internal/packages/remoteplan's planner, so internal/remote never
+// imports the package code (TestRemoteDoesNotDependOnPackages). nil, as in
+// tests that do not set it, answers every packages job
+// packages_unavailable.
+var PackagesPlanner pkgrequest.Planner
 
 var (
 	// ErrAgentOffline means the child is not connected to the hub right now.
@@ -29,29 +38,68 @@ var (
 	// allowance is absent: the person at the child has not run `envmgr agent
 	// allow dotfiles` (or it was removed since).
 	ErrAgentNoDotfiles = errors.New("dotfiles control was not allowed on this agent (run `envmgr agent allow dotfiles` on it)")
+	// ErrAgentNoPackages means the hub's mirror of the child's packages
+	// allowance is absent: the person at the child has not run `envmgr agent
+	// allow packages` (or it was removed since). packages.cancel never needs
+	// it.
+	ErrAgentNoPackages = errors.New("package requests were not allowed on this agent (run `envmgr agent allow packages` on it)")
 	// ErrAgentBusy means the agent cannot take the job now: its queue is
 	// full, or a dotfiles job runs there (one at a time per machine).
 	ErrAgentBusy = errors.New("agent is busy, try again")
-	// ErrNotDelivered means a dotfiles job waited dotfilesQueueWait without
-	// a poll taking it; the hub withdrew it, so nothing ran on the child.
+	// ErrNotDelivered means a dotfiles or packages job waited
+	// dotfilesQueueWait without a poll taking it; the hub withdrew it, so
+	// nothing ran on the child.
 	ErrNotDelivered = errors.New("the agent did not take the job in time; nothing was changed")
 )
 
-// dotfilesQueueWait is the longest a dotfiles job waits in the queue for a
-// poll to deliver it (a long-poll restart, an inventory upload); its run
-// timeout (relayTimeoutFor) counts from delivery.
+// dotfilesQueueWait is the longest a dotfiles or packages job waits in the
+// queue for a poll to deliver it (a long-poll restart, an inventory upload);
+// its run timeout (relayTimeoutFor) counts from delivery.
 const dotfilesQueueWait = 30 * time.Second
 
 // relayTimeoutFor is how long Relay waits for the answer to job: for a
-// dotfiles job its run timeout, counted from delivery (dotfiles_proto.go,
-// always longer than the child's deadline); for every other job the
-// configured RelayTimeout, counted from enqueue.
+// dotfiles or packages job its run timeout, counted from delivery
+// (dotfiles_proto.go and packagesTimings, always longer than the child's
+// deadline); for every other job the configured RelayTimeout, counted from
+// enqueue.
 func (h *Hub) relayTimeoutFor(job Job) time.Duration {
 	if d := dotfilesRunTimeout(job.Op); d > 0 {
 		return d
 	}
+	if d := packagesRunTimeout(job.Op); d > 0 {
+		return d
+	}
 	return h.cfg.RelayTimeout
 }
+
+// packagesTiming is the time budget of one packages op (phase F, section 4):
+// the child's deadline for the op (its context; planning itself runs later,
+// in the background, under pkgrequest.PlanDeadline) and the hub's run
+// timeout, counted from delivery, at least dotfilesMargin longer.
+type packagesTiming struct {
+	child time.Duration
+	hub   time.Duration
+}
+
+var packagesTimings = map[string]packagesTiming{
+	OpPackagesOptions: {child: 20 * time.Second, hub: 30 * time.Second},
+	OpPackagesRequest: {child: 20 * time.Second, hub: 30 * time.Second},
+	OpPackagesCancel:  {child: 10 * time.Second, hub: 20 * time.Second},
+}
+
+// packagesChildDeadline is the child's deadline for op; 0 for an op that is
+// not a packages op.
+func packagesChildDeadline(op string) time.Duration { return packagesTimings[op].child }
+
+// packagesRunTimeout is the hub's run timeout for op, counted from delivery;
+// 0 for an op that is not a packages op.
+func packagesRunTimeout(op string) time.Duration { return packagesTimings[op].hub }
+
+// twoPhaseRelay reports whether Relay waits for j with two timers
+// (awaitDotfiles): dotfiles and packages jobs wait at most dotfilesQueueWait
+// in the queue, then their run timeout from delivery. Only a dotfiles job
+// also becomes the machine's job in hand (admit).
+func (j Job) twoPhaseRelay() bool { return j.IsDotfiles() || j.IsPackages() }
 
 // HubConfig configures a Hub.
 type HubConfig struct {
@@ -136,8 +184,9 @@ type pendingJob struct {
 	// delivered is set under Hub.mu when a poll hands the job to the child:
 	// from then on the child may have acted on it.
 	delivered bool
-	// deliveredCh is closed when delivered is set (dotfiles jobs only; nil
-	// otherwise): their run timeout counts from delivery.
+	// deliveredCh is closed when delivered is set (dotfiles and packages jobs
+	// only, twoPhaseRelay; nil otherwise): their run timeout counts from
+	// delivery.
 	deliveredCh chan struct{}
 }
 
@@ -455,8 +504,9 @@ func (h *Hub) finish(pj *pendingJob, res Result) {
 // that fails becomes CodeInvalidAnswer. A not_granted answer drops the hub's
 // mirror of the dotfiles allowance, after h.mu is released (the state lock
 // may wait) and before the relay gets the answer. On the answer to any other
-// job a dotfiles block is dropped, so the hub passes on exactly what it
-// accepted before phase E.
+// job a dotfiles block is dropped, and a packages block on the answer to any
+// job that is not a packages job, so the hub passes on exactly what it
+// accepted before phases E and F.
 func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	id := r.PathValue("id")
 	var res Result
@@ -475,6 +525,9 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		res, invalid = checkDotfilesAnswer(job, res)
 	} else {
 		res.Dotfiles = nil
+	}
+	if !job.IsPackages() {
+		res.Packages = nil
 	}
 	h.mu.Lock()
 	pj := h.takeLocked(id, a.Name)
@@ -612,12 +665,12 @@ type capsRequest struct {
 }
 
 // agentCaps records a child's announcement of a child-local allowance
-// (`envmgr agent allow|deny dotfiles`) in the hub's mirror (SetLocalCap). It
-// accepts only LocalCaps: a child can never add an invite grant this way, and
-// nothing else (web, admin loopback, token) can add a cap at all. The
-// enrollment is checked again under the state lock: a machine revoked or
-// re-enrolled under its name since the request was authenticated gets 401
-// and nothing changes. It emits no webhook.
+// (`envmgr agent allow|deny dotfiles|packages`) in the hub's mirror
+// (SetLocalCap). It accepts only LocalCaps: a child can never add an invite
+// grant this way, and nothing else (web, admin loopback, token) can add a cap
+// at all. The enrollment is checked again under the state lock: a machine
+// revoked or re-enrolled under its name since the request was authenticated
+// gets 401 and nothing changes. It emits no webhook.
 func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	var req capsRequest
 	if !decodeBody(w, r, &req) {
@@ -628,7 +681,7 @@ func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		return
 	}
 	if !IsLocalCap(req.Cap) {
-		writeError(w, http.StatusBadRequest, "only a capability the child allows itself (dotfiles) can be set here")
+		writeError(w, http.StatusBadRequest, "only a capability the child allows itself (dotfiles or packages) can be set here")
 		return
 	}
 	err := h.state.SetLocalCap(a, req.Cap, *req.Allowed)
@@ -767,10 +820,11 @@ func (h *Hub) onlineLocked(name string) bool {
 // A machine takes one dotfiles job at a time (decision 18): while one is in
 // hand, every other relay to the machine, dotfiles or not, gets ErrAgentBusy
 // at once and nothing is queued, rather than waiting behind it, timing out
-// at the hub and running on the child later. A dotfiles job has two timers
-// (awaitDotfiles): at most dotfilesQueueWait in the queue (ErrNotDelivered
-// after it: nothing ran), then its run timeout from delivery. Every other
-// job waits RelayTimeout from enqueue.
+// at the hub and running on the child later. A dotfiles or packages job has
+// two timers (twoPhaseRelay, awaitDotfiles): at most dotfilesQueueWait in the
+// queue (ErrNotDelivered after it: nothing ran), then its run timeout from
+// delivery. Every other job waits RelayTimeout from enqueue. A packages job
+// never becomes the job in hand (it is short).
 func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) {
 	if err := job.Validate(); err != nil {
 		return Result{}, err
@@ -793,14 +847,14 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	}
 	job.ID = randomID(16)
 	pj := &pendingJob{job: job, agent: rec.Name, done: make(chan Result, 1)}
-	if job.IsDotfiles() {
+	if job.twoPhaseRelay() {
 		pj.deliveredCh = make(chan struct{})
 	}
 	c, err := h.admit(pj)
 	if err != nil {
 		return Result{}, err
 	}
-	if job.IsDotfiles() {
+	if job.twoPhaseRelay() {
 		return h.awaitDotfiles(ctx, c, pj)
 	}
 	// No deferred abandon: a job the child was handed may outlive a caller
@@ -847,14 +901,16 @@ func (h *Hub) admit(pj *pendingJob) (*agentConn, error) {
 }
 
 // awaitDotfiles waits for the answer to the dotfiles job pj that admit made
-// c's job in hand. First the queue wait: a job no poll took within
-// dotfilesQueueWait is withdrawn (ErrNotDelivered; a poll that finds it
-// later never hands it over, so nothing ran). From delivery on, the run
-// timeout of its op (relayTimeoutFor), always longer than the child's own
-// deadline. The machine stays busy until the job is over: answered,
-// withdrawn, or timed out (timedOut). If ctx ends after delivery, Relay
-// returns at once but the job keeps the machine busy until its answer or
-// its run timeout (drainDotfiles): the child may still be running it.
+// c's job in hand, or to a packages job (twoPhaseRelay; never the job in
+// hand, so endDotfilesJob leaves c alone for it). First the queue wait: a
+// job no poll took within dotfilesQueueWait is withdrawn (ErrNotDelivered; a
+// poll that finds it later never hands it over, so nothing ran). From
+// delivery on, the run timeout of its op (relayTimeoutFor), always longer
+// than the child's own deadline. A dotfiles job keeps the machine busy until
+// it is over: answered, withdrawn, or timed out (timedOut). If ctx ends after
+// delivery, Relay returns at once but the job stays pending until its answer
+// or its run timeout (drainDotfiles; a dotfiles job keeps the machine busy
+// meanwhile): the child may still be running it.
 func (h *Hub) awaitDotfiles(ctx context.Context, c *agentConn, pj *pendingJob) (Result, error) {
 	handedOff := false
 	defer func() {

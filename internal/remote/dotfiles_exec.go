@@ -41,7 +41,7 @@ func executeDotfiles(ctx context.Context, t Target, j Job) Result {
 	if t.Allowance == nil {
 		return dotfilesNotGranted()
 	}
-	if ok, err := t.Allowance(); err != nil || !ok {
+	if ok, err := t.Allowance(CapDotfiles); err != nil || !ok {
 		return dotfilesNotGranted() // a file that cannot be read refuses too
 	}
 	if j.Mutates() && t.Role != RoleReadWrite {

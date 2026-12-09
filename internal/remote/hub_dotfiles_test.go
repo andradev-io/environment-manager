@@ -1341,7 +1341,7 @@ func TestAgentCapsRoute(t *testing.T) {
 	for _, body := range []string{
 		`{"cap":"hosts","allowed":true}`,
 		`{"cap":"inventory","allowed":false}`,
-		`{"cap":"packages","allowed":true}`,
+		`{"cap":"printers","allowed":true}`, // not a capability at all (packages is a local cap since phase F)
 		`{"cap":"","allowed":true}`,
 		`{"cap":"DOTFILES","allowed":true}`,
 		`{"cap":"dotfiles"}`,
@@ -1442,7 +1442,7 @@ func TestSetLocalCap(t *testing.T) {
 		return b
 	}
 	start := read()
-	for _, c := range []string{CapHosts, CapInventory, "", "packages"} {
+	for _, c := range []string{CapHosts, CapInventory, "", "printers"} {
 		for _, allowed := range []bool{true, false} {
 			if err := d.st.SetLocalCap(d.rec, c, allowed); !errors.Is(err, errNotLocalCap) {
 				t.Fatalf("SetLocalCap(%q, %v): %v", c, allowed, err)

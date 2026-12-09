@@ -324,7 +324,9 @@ func DetectPrivileged() bool {
 	return p.Root || p.Elevated
 }
 
-// target is what this agent's jobs run against.
+// target is what this agent's jobs run against. Its Allowance checks the
+// local capability it is asked about, in parent.json read again, for the
+// credential this agent runs with.
 func (a *Agent) target() Target {
 	dir, cred := a.BindingDir, a.b.Credential
 	return Target{
@@ -332,7 +334,7 @@ func (a *Agent) target() Target {
 		Role:       a.b.Role,
 		Caps:       a.b.Caps,
 		HostsFile:  a.HostsFile,
-		Allowance:  func() (bool, error) { return allowedNow(dir, cred, CapDotfiles) },
+		Allowance:  func(c string) (bool, error) { return allowedNow(dir, cred, c) },
 		Privileged: a.Privileged,
 		Dotfiles:   a.dotfiles,
 	}

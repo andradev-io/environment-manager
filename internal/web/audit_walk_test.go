@@ -34,7 +34,8 @@ import (
 //
 // Never audited by design, and walked here so a change that starts auditing
 // them (or stops refusing them before a handler runs) fails:
-//   - the routes in walkNotAudited (login, logout), with the reason;
+//   - the routes in walkNotAudited (login, logout, packages options, and
+//     until F-5 the phase F stubs), with the reason;
 //   - every GET read (reads change nothing);
 //   - the bearer-limited paths: a token on a never-for-tokens route, or
 //     without the route's scope, and a failed bearer authentication are
@@ -47,6 +48,16 @@ import (
 var walkNotAudited = map[string]string{
 	"POST /api/v1/login":  "signing in changes no managed state; failed attempts go to the login limiter and the admin.login_failed webhook event",
 	"POST /api/v1/logout": "signing out ends the caller's own session and changes nothing else",
+	// Phase F (design note section 6, Audit): options reads the machine's
+	// package file groups and catalog names and is never audited. Create,
+	// send and cancel are stubs in the phase F contracts (C0): they answer
+	// 501 and attempt nothing. Work package F-5 audits them (packages.request,
+	// packages.send, packages.cancel) and replaces these three entries with
+	// walk rows (walkCoverage refuses a route that is both).
+	"POST /api/v1/machines/{machine}/packages/options":              "reading a machine's package options changes nothing; never audited (phase F section 6)",
+	"POST /api/v1/machines/{machine}/packages/requests":             "phase F contracts (C0): the stub answers 501 and attempts nothing; F-5 audits it as packages.request",
+	"POST /api/v1/machines/{machine}/packages/requests/{id}/send":   "phase F contracts (C0): the stub answers 501 and attempts nothing; F-5 audits it as packages.send",
+	"POST /api/v1/machines/{machine}/packages/requests/{id}/cancel": "phase F contracts (C0): the stub answers 501 and attempts nothing; F-5 audits it as packages.cancel",
 }
 
 // walkEnv is a parent with two enrolled machines, both read-write and granted

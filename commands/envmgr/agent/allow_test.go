@@ -478,7 +478,7 @@ func TestAllowDenyOnlyLocalCaps(t *testing.T) {
 	p := newFakeParent(t)
 	dir := bound(t, p.binding("hub"))
 	before := bindingBytes(t, dir)
-	for _, c := range []string{"hosts", "inventory", "packages", "Dotfiles", "", "dot\x1b[2Jfiles"} {
+	for _, c := range []string{"hosts", "inventory", "printers", "Packages", "Dotfiles", "", "dot\x1b[2Jfiles"} {
 		for _, verb := range []string{"allow", "deny"} {
 			tty := &fakeTTY{terminal: true, answer: true}
 			_, _, err := run(t, tty.deps(dir), "agent", verb, c)
@@ -710,7 +710,7 @@ func TestStatusListsAllowances(t *testing.T) {
 	if err := json.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	m["allowed"] = append(m["allowed"].([]any), map[string]any{"cap": "packages", "since": since.Format(time.RFC3339)})
+	m["allowed"] = append(m["allowed"].([]any), map[string]any{"cap": "printers", "since": since.Format(time.RFC3339)})
 	raw, _ = json.Marshal(m)
 	if err := os.WriteFile(filepath.Join(dir, "parent.json"), raw, 0o600); err != nil {
 		t.Fatal(err)
@@ -722,7 +722,7 @@ func TestStatusListsAllowances(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantLine := "allowed:     dotfiles (since " + since.Local().Format("2006-01-02 15:04") + ")"
-	if !strings.Contains(out, wantLine) || strings.Contains(out, "packages") || !strings.Contains(out, "connected:   yes") || strings.Contains(out, "no longer lists") {
+	if !strings.Contains(out, wantLine) || strings.Contains(out, "printers") || !strings.Contains(out, "connected:   yes") || strings.Contains(out, "no longer lists") {
 		t.Fatalf("status:\n%s\nwant %q", out, wantLine)
 	}
 	if strings.Contains(out, b.Credential) {

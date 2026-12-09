@@ -297,7 +297,7 @@ func inventoryDetailFor(t Target) func(context.Context) *InventoryDotfilesDetail
 		return nil
 	}
 	return func(ctx context.Context) *InventoryDotfilesDetail {
-		if ok, err := t.Allowance(); err != nil || !ok {
+		if ok, err := t.Allowance(CapDotfiles); err != nil || !ok {
 			return nil
 		}
 		return dotfilesDetail(ctx, svc)

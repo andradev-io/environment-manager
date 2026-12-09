@@ -12,6 +12,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
@@ -65,6 +66,17 @@ const (
 	OpDotfilesPull   = "dotfiles.pull"   // envmgr dotfiles pull, without its link step
 	OpDotfilesLink   = "dotfiles.link"   // envmgr dotfiles link --expect-plan <id> [--copy]
 	OpDotfilesUnlink = "dotfiles.unlink" // envmgr dotfiles unlink [--dry-run]; never --force or --no-restore
+
+	// Package request operations (admin panel phase F) need the child-local
+	// CapPackages allowance, except cancel. They carry names only (groups of
+	// the child's own package file, or built-in catalog names), never a
+	// command, a manager, a package file, a catalog, a repository, a path or
+	// a URL. The agent only plans (the engine with PlanOnly); an install runs
+	// only in `envmgr packages pending approve`, in a terminal on the child.
+	// The answer is Result.Packages.
+	OpPackagesOptions = "packages.options" // the package file's groups and the built-in catalog's names
+	OpPackagesRequest = "packages.request" // store a request; the agent plans it in the background
+	OpPackagesCancel  = "packages.cancel"  // cancel a request that is not running (no grant needed)
 )
 
 // CapHosts is the explicit, off-by-default grant (`parent invite
@@ -81,9 +93,15 @@ const CapInventory = "inventory"
 // invite, enrollment answer or binding's caps can carry it.
 const CapDotfiles = "dotfiles"
 
+// CapPackages lets a parent ask for package installs (the packages.*
+// operations): a child-local allowance like CapDotfiles, given only by
+// `envmgr agent allow packages` on the child and never in ValidCaps. Every
+// install still needs a person at the child to approve it in a terminal.
+const CapPackages = "packages"
+
 // LocalCaps are the capabilities only the child itself can allow (`envmgr
 // agent allow <cap>`); a hub, a panel or a token can never add them.
-var LocalCaps = []string{CapDotfiles}
+var LocalCaps = []string{CapDotfiles, CapPackages}
 
 // IsLocalCap reports whether c is one of LocalCaps.
 func IsLocalCap(c string) bool { return HasCap(LocalCaps, c) }
@@ -124,6 +142,24 @@ const (
 	// CodeInvalidAnswer is set by the hub, never by a child: a dotfiles
 	// answer failed ValidateDotfilesResult.
 	CodeInvalidAnswer = "invalid_answer"
+
+	// Package request result codes (phase F), defined in internal/pkgrequest,
+	// the leaf both sides share; the hub replaces the child's error text
+	// with pkgrequest.ErrorText of the code. A packages job also answers
+	// CodeNotGranted, CodeUnknownOperation, CodeReadOnly, CodePrivileged and
+	// CodePlanTooLarge (the same strings as pkgrequest's).
+	CodeRequestOpen         = pkgrequest.CodeRequestOpen
+	CodeRateLimited         = pkgrequest.CodeRateLimited
+	CodePlannerBusy         = pkgrequest.CodePlannerBusy
+	CodeUnknownGroup        = pkgrequest.CodeUnknownGroup
+	CodeUnknownPackage      = pkgrequest.CodeUnknownPackage
+	CodeNoPackageFile       = pkgrequest.CodeNoPackageFile
+	CodeFileInvalid         = pkgrequest.CodeFileInvalid
+	CodeNeedsReview         = pkgrequest.CodeNeedsReview
+	CodeUnknownRequest      = pkgrequest.CodeUnknownRequest
+	CodeRequestFinal        = pkgrequest.CodeRequestFinal
+	CodeRunning             = pkgrequest.CodeRunning
+	CodePackagesUnavailable = pkgrequest.CodePackagesUnavailable
 )
 
 // ValidCaps reports whether every capability is known.
@@ -182,6 +218,19 @@ type JobArgs struct {
 	// or entry field: a child works only on its registered repository.
 	PlanID string `json:"planId,omitempty"`
 	Copy   bool   `json:"copy,omitempty"`
+
+	// Package requests (phase F). RequestID is the request's id (32
+	// lower-case hex, made by the hub) of packages.request and
+	// packages.cancel. PackageGroups or PackageNames (exactly one) are what
+	// packages.request asks for: names only, each pkgid.ValidName.
+	// RequestedBy is who asked ("admin", or "token:<name>" for a request an
+	// API token drafted), shown escaped to the person who approves. There is
+	// deliberately no manager, package file, catalog, repository, path, URL
+	// or command field: the child plans from its own file and catalog.
+	RequestID     string   `json:"requestId,omitempty"`
+	PackageGroups []string `json:"packageGroups,omitempty"`
+	PackageNames  []string `json:"packageNames,omitempty"`
+	RequestedBy   string   `json:"requestedBy,omitempty"`
 }
 
 // argNames lists the JSON names of the fields of a that carry a value, in
@@ -206,7 +255,16 @@ func (a JobArgs) argNames() []string {
 	add(a.DryRun, "dryRun")
 	add(a.PlanID != "", "planId")
 	add(a.Copy, "copy")
+	add(a.RequestID != "", "requestId")
+	add(a.PackageGroups != nil, "packageGroups")
+	add(a.PackageNames != nil, "packageNames")
+	add(a.RequestedBy != "", "requestedBy")
 	return n
+}
+
+// hasPackagesArgs reports whether a carries any package request argument.
+func (a JobArgs) hasPackagesArgs() bool {
+	return a.RequestID != "" || a.PackageGroups != nil || a.PackageNames != nil || a.RequestedBy != ""
 }
 
 // onlyArgs refuses every argument of op that allowed does not name.
@@ -236,6 +294,11 @@ type Result struct {
 	// also on a plan_changed or stopped refusal. The hub validates it
 	// (ValidateDotfilesResult) before anything else reads it.
 	Dotfiles *DotfilesResult `json:"dotfiles,omitempty"`
+	// Packages is the answer to a packages.* operation (phase F): the
+	// options, or the request's id and state, or, with the unknown_package
+	// refusal, the first requested name the catalog lacks. The hub drops it
+	// from the answer to any other job.
+	Packages *pkgrequest.Answer `json:"packages,omitempty"`
 }
 
 // HostsResult is the answer to a hosts.* operation.
@@ -257,16 +320,22 @@ func (j Job) IsHosts() bool { return strings.HasPrefix(j.Op, "hosts.") }
 // IsDotfiles reports whether the op is a dotfiles.* operation.
 func (j Job) IsDotfiles() bool { return strings.HasPrefix(j.Op, "dotfiles.") }
 
+// IsPackages reports whether the op is a packages.* operation.
+func (j Job) IsPackages() bool { return strings.HasPrefix(j.Op, "packages.") }
+
 // Mutates reports whether the op needs the read-write role: it changes the
 // child's store, hosts file or dotfiles, or is the first step of such a
 // change. It is the role check only (hub ErrAgentReadOnly, child
 // CodeReadOnly); whether a run changed anything is changesChild and
 // resultChangedChild. A hosts dry run, an unlink dry run and dotfiles.plan
-// still count (the hosts dry-run precedent).
+// still count (the hosts dry-run precedent), and so does packages.request (it
+// stores a request that leads to an install); packages.options and
+// packages.cancel do not.
 func (j Job) Mutates() bool {
 	switch j.Op {
 	case OpPut, OpDelete, OpSet, OpUnset, OpHostsAdd, OpHostsRemove, OpHostsGroup, OpHostsApplyProfile, OpHostsUnapply,
-		OpDotfilesPlan, OpDotfilesPull, OpDotfilesLink, OpDotfilesUnlink:
+		OpDotfilesPlan, OpDotfilesPull, OpDotfilesLink, OpDotfilesUnlink,
+		OpPackagesRequest:
 		return true
 	}
 	return false
@@ -284,6 +353,15 @@ func (j Job) Validate() error {
 	needVar := func() error {
 		if !profile.ValidVar(a.Var) {
 			return fmt.Errorf("invalid variable name %q", a.Var)
+		}
+		return nil
+	}
+	needRequestID := func() error {
+		if a.RequestID == "" {
+			return fmt.Errorf("%s needs a request id", j.Op)
+		}
+		if !pkgrequest.ValidRequestID(a.RequestID) {
+			return errors.New("invalid request id")
 		}
 		return nil
 	}
@@ -350,13 +428,13 @@ func (j Job) Validate() error {
 		}
 		// Only the profile name travels: the child applies the entries of its
 		// own profile, never hosts data sent over the network.
-		if a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.PlanID != "" || a.Copy {
+		if a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.PlanID != "" || a.Copy || a.hasPackagesArgs() {
 			return fmt.Errorf("%s takes only a profile name and dryRun (the child uses its own profile)", j.Op)
 		}
 		return nil
 	case OpInventory:
 		// Inventory takes no arguments; it is read-only.
-		if a.Profile != "" || a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.DryRun || a.PlanID != "" || a.Copy {
+		if a.Profile != "" || a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.DryRun || a.PlanID != "" || a.Copy || a.hasPackagesArgs() {
 			return fmt.Errorf("%s takes no arguments", j.Op)
 		}
 		return nil
@@ -384,6 +462,33 @@ func (j Job) Validate() error {
 		return nil
 	case OpDotfilesUnlink:
 		return a.onlyArgs(j.Op, "dryRun")
+	// Package request operations take only the arguments listed per op:
+	// names, a request id and who asked; nothing names a command, a manager,
+	// a package file, a catalog, a repository, a path or a URL.
+	case OpPackagesOptions:
+		return a.onlyArgs(j.Op)
+	case OpPackagesRequest:
+		if err := a.onlyArgs(j.Op, "requestId", "packageGroups", "packageNames", "requestedBy"); err != nil {
+			return err
+		}
+		if err := needRequestID(); err != nil {
+			return err
+		}
+		if err := (pkgrequest.Spec{Groups: a.PackageGroups, Names: a.PackageNames}).Validate(); err != nil {
+			return err
+		}
+		if a.RequestedBy == "" {
+			return fmt.Errorf("%s needs requestedBy", j.Op)
+		}
+		if !pkgrequest.ValidRequestedBy(a.RequestedBy) {
+			return errors.New("invalid requestedBy")
+		}
+		return nil
+	case OpPackagesCancel:
+		if err := a.onlyArgs(j.Op, "requestId"); err != nil {
+			return err
+		}
+		return needRequestID()
 	}
 	return fmt.Errorf("unknown operation %q", j.Op)
 }
@@ -397,19 +502,29 @@ type Target struct {
 	// the network).
 	HostsFile string
 
-	// Allowance reports whether the person at this machine allowed dotfiles
-	// control for the running binding: it re-reads agent/parent.json for
-	// every dotfiles job and needs the running credential plus a dotfiles
-	// entry in its allowances. nil means not allowed: every dotfiles job
-	// answers CodeNotGranted.
-	Allowance func() (bool, error)
+	// Allowance reports whether the person at this machine allowed the
+	// child-local capability cap (one of LocalCaps) for the running binding:
+	// it re-reads agent/parent.json for every job that needs one (dotfiles
+	// jobs ask for CapDotfiles, packages jobs but cancel for CapPackages) and
+	// needs the running credential plus an entry for cap in its allowances,
+	// so an allowance for one cap never passes another. nil means not
+	// allowed: every such job answers CodeNotGranted.
+	Allowance func(cap string) (bool, error)
 	// Privileged is true when the agent runs as root (Unix), elevated or as a
-	// service (Windows): every dotfiles job then answers CodePrivileged.
+	// service (Windows): every dotfiles job, and packages.options and
+	// packages.request, then answer CodePrivileged.
 	Privileged bool
 	// Dotfiles overrides the dotfiles service (tests). nil means
 	// dotfiles.Service{Store: dotfiles.Store{Dir: Store.Dir}}, what `envmgr
 	// dotfiles` builds; its Env is nil, so it reads os.Getenv.
 	Dotfiles *dotfiles.Service
+	// Packages is the agent's package request state (phase F): the planner,
+	// the request store and the single planning slot. nil answers every
+	// packages job CodePackagesUnavailable.
+	Packages *PackagesState
+	// BindingID is the binding id (pkgrequest.BindingIDOf) of the credential
+	// the agent runs with; a stored request records it.
+	BindingID string
 }
 
 // Execute runs an allow-listed profile job against store. Mutations are
@@ -430,9 +545,11 @@ func ExecuteJob(t Target, j Job) Result {
 // lists its name. Dotfiles jobs go to executeDotfiles (dotfiles_exec.go),
 // which runs its own checks in order: the local allowance, the role, the
 // privilege, the registered repository, the limits, then a deadline under
-// ctx. It never touches anything but the profile store, t.HostsFile's
-// managed block and, for a dotfiles job, the registered repository and the
-// destinations of its manifest.
+// ctx. Packages jobs go to executePackages (packages_exec.go), which plans
+// at most and never installs. It never touches anything but the profile
+// store, t.HostsFile's managed block, for a dotfiles job the registered
+// repository and the destinations of its manifest, and for a packages job
+// the request store.
 func ExecuteJobContext(ctx context.Context, t Target, j Job) Result {
 	if ctx == nil {
 		ctx = context.Background()
@@ -442,6 +559,9 @@ func ExecuteJobContext(ctx context.Context, t Target, j Job) Result {
 	}
 	if j.IsDotfiles() {
 		return executeDotfiles(ctx, t, j)
+	}
+	if j.IsPackages() {
+		return executePackages(ctx, t, j)
 	}
 	if j.IsHosts() && !HasCap(t.Caps, CapHosts) {
 		return Result{Error: "hosts editing was not granted to this parent (it needs an invite made with --allow-hosts)", Code: CodeNotGranted}

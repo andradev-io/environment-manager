@@ -165,6 +165,15 @@ func TestRouteRulesDecisions(t *testing.T) {
 		"POST /api/v1/machines/{machine}/dotfiles/pull":   {"dotfiles:write", idemCache},
 		"POST /api/v1/machines/{machine}/dotfiles/unlink": {"dotfiles:write", idemCache},
 		"POST /api/v1/machines/{machine}/dotfiles/link":   {scopeNever, idemCache},
+		// Phase F section 6: options, create and cancel take
+		// packages:request, send is session-only; every write caches; the
+		// lists are reads.
+		"POST /api/v1/machines/{machine}/packages/options":              {"packages:request", idemCache},
+		"POST /api/v1/machines/{machine}/packages/requests":             {"packages:request", idemCache},
+		"POST /api/v1/machines/{machine}/packages/requests/{id}/send":   {scopeNever, idemCache},
+		"POST /api/v1/machines/{machine}/packages/requests/{id}/cancel": {"packages:request", idemCache},
+		"GET /api/v1/machines/{machine}/packages/requests":              {"read", ""},
+		"GET /api/v1/machines/{machine}/packages/requests/{id}":         {"read", ""},
 	}
 	for p, w := range want {
 		if got := apiRouteRules[p]; got != w {

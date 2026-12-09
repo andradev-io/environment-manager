@@ -37,7 +37,7 @@ func TestNewAgentHomeDirAndPrivilege(t *testing.T) {
 
 // inventoryTarget is an inventory-granted target on w with the given
 // allowance.
-func (w dotWorld) inventoryTarget(allow func() (bool, error)) Target {
+func (w dotWorld) inventoryTarget(allow func(string) (bool, error)) Target {
 	tg := w.target(RoleReadOnly)
 	tg.Caps, tg.Allowance = []string{CapInventory}, allow
 	return tg
@@ -57,7 +57,7 @@ func inventoryOf(t *testing.T, tg Target) *InventoryResult {
 // hash.
 func TestInventoryDetailOnlyWhileAllowed(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.other", "os": ["plan9"]}`)
-	yes := func() (bool, error) { return true, nil }
+	yes := onlyAllows(CapDotfiles)
 
 	inv := inventoryOf(t, w.inventoryTarget(yes))
 	if inv.Dotfiles == nil || !inv.Dotfiles.Registered || inv.Dotfiles.Detail == nil {
@@ -80,8 +80,9 @@ func TestInventoryDetailOnlyWhileAllowed(t *testing.T) {
 
 	for name, tg := range map[string]Target{
 		"no allowance check": w.inventoryTarget(nil),
-		"not allowed":        w.inventoryTarget(func() (bool, error) { return false, nil }),
-		"unreadable":         w.inventoryTarget(func() (bool, error) { return true, errors.New("bad parent.json") }),
+		"not allowed":        w.inventoryTarget(func(string) (bool, error) { return false, nil }),
+		"unreadable":         w.inventoryTarget(func(string) (bool, error) { return true, errors.New("bad parent.json") }),
+		"packages only":      w.inventoryTarget(onlyAllows(CapPackages)),
 		"privileged": func() Target {
 			tg := w.inventoryTarget(yes)
 			tg.Privileged = true
@@ -125,13 +126,13 @@ func TestInventoryDetailOnlyWhileAllowed(t *testing.T) {
 // With a git clone the detail names the branch, HEAD and upstream.
 func TestInventoryDetailGit(t *testing.T) {
 	w, _ := gitDotWorld(t)
-	inv := inventoryOf(t, w.inventoryTarget(func() (bool, error) { return true, nil }))
+	inv := inventoryOf(t, w.inventoryTarget(onlyAllows(CapDotfiles)))
 	d := inv.Dotfiles.Detail
 	if d == nil || d.Branch != "main" || len(d.Head) != dotfilesShortHex || d.Upstream != "origin/main" || d.Ahead != 0 || d.Behind != 0 || d.Dirty != 0 || d.NotInPlace != 1 {
 		t.Fatalf("detail: %+v", d)
 	}
 	writeTestFile(t, w.repo+"/.zshrc", "# edited\n")
-	if d := inventoryOf(t, w.inventoryTarget(func() (bool, error) { return true, nil })).Dotfiles.Detail; d == nil || d.Dirty != 1 {
+	if d := inventoryOf(t, w.inventoryTarget(onlyAllows(CapDotfiles))).Dotfiles.Detail; d == nil || d.Dirty != 1 {
 		t.Fatalf("dirty detail: %+v", d)
 	}
 }

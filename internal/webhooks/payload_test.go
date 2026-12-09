@@ -46,13 +46,15 @@ func TestBuildPayloadNamesOnly(t *testing.T) {
 }
 
 // TestPayloadKeysAreTheAllowedOnes (D15): whatever an emit point passes, the
-// payload holds only event, ts, machine, profile, variable, op, error, user
-// and ip.
+// payload holds only event, ts, machine, profile, variable, op, error, user,
+// ip, request and state (phase F).
 func TestPayloadKeysAreTheAllowedOnes(t *testing.T) {
-	fields := map[string]string{"value": "v", "secret": "s", "token": "t", "Machine": "x", "machine ": "y", "payload": "p"}
+	fields := map[string]string{"value": "v", "secret": "s", "token": "t", "Machine": "x", "machine ": "y", "payload": "p", "spec": "git", "packageNames": "git", "plan": "p"}
 	for _, k := range payloadFields {
 		fields[k] = k + "-name"
 	}
+	fields["request"] = strings.Repeat("ab", 16) // request and state must be valid to be kept
+	fields["state"] = "finished"
 	b, err := buildPayload("operation.failed", fields, time.Now())
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +63,7 @@ func TestPayloadKeysAreTheAllowedOnes(t *testing.T) {
 	if err := json.Unmarshal(b, &got); err != nil {
 		t.Fatalf("payload is not an object of strings: %v: %s", err, b)
 	}
-	allowed := map[string]bool{"event": true, "ts": true, "machine": true, "profile": true, "variable": true, "op": true, "error": true, "user": true, "ip": true}
+	allowed := map[string]bool{"event": true, "ts": true, "machine": true, "profile": true, "variable": true, "op": true, "error": true, "user": true, "ip": true, "request": true, "state": true}
 	for k := range got {
 		if !allowed[k] {
 			t.Errorf("payload carries %q: %s", k, b)

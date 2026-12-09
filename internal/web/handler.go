@@ -44,6 +44,7 @@ func newWebStack(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader fun
 	registerTokenRest(routes, h)
 	RegisterWebhookRest(routes, h)
 	registerDotfilesRest(routes, h)
+	registerPackagesRest(routes, h)
 	s := &webStack{api: routes.mux, routes: routes, h: h}
 	s.idem = newIdempotencyCache(func(r *http.Request) idemPolicy { return routePolicy(s.api, r) })
 	s.guard = newBearerGuard(parentDir, logger)
@@ -152,6 +153,9 @@ var apiRouteRules = map[string]routeRule{
 	"DELETE /api/v1/tokens/{name}":                             {scope: scopeNever, idem: idemCache},
 	// Phase E: a real link needs a session and a TOTP re-check.
 	"POST /api/v1/machines/{machine}/dotfiles/link": {scope: scopeNever, idem: idemCache},
+	// Phase F: sending a package request a token drafted needs a session and
+	// a TOTP re-check.
+	"POST /api/v1/machines/{machine}/packages/requests/{id}/send": {scope: scopeNever, idem: idemCache},
 
 	// Reads.
 	"GET /api/v1/machines":                  {scope: "read"},
@@ -186,6 +190,17 @@ var apiRouteRules = map[string]routeRule{
 	"POST /api/v1/machines/{machine}/dotfiles/plan":   {scope: "dotfiles:write", idem: idemCache},
 	"POST /api/v1/machines/{machine}/dotfiles/pull":   {scope: "dotfiles:write", idem: idemCache},
 	"POST /api/v1/machines/{machine}/dotfiles/unlink": {scope: "dotfiles:write", idem: idemCache},
+
+	// Package requests (phase F; the packages allowance still applies on the
+	// hub and the child, and nothing installs without a person approving it
+	// at the machine). Options is POST: it makes the child read its package
+	// file and catalog. A token's create stores a held draft only; send is
+	// session-only (above).
+	"POST /api/v1/machines/{machine}/packages/options":              {scope: "packages:request", idem: idemCache},
+	"POST /api/v1/machines/{machine}/packages/requests":             {scope: "packages:request", idem: idemCache},
+	"POST /api/v1/machines/{machine}/packages/requests/{id}/cancel": {scope: "packages:request", idem: idemCache},
+	"GET /api/v1/machines/{machine}/packages/requests":              {scope: "read"},
+	"GET /api/v1/machines/{machine}/packages/requests/{id}":         {scope: "read"},
 
 	// Webhook administration. Subscription create answers the signing secret
 	// once: a marker only.

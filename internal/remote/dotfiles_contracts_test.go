@@ -220,7 +220,7 @@ func TestReadOnlyRefusalCarriesCode(t *testing.T) {
 // the real executor's refusal order and codes.)
 func TestDotfilesExecutorValidatesFirst(t *testing.T) {
 	calls := 0
-	allow := func() (bool, error) { calls++; return true, nil }
+	allow := func(string) (bool, error) { calls++; return true, nil }
 	for _, tg := range []Target{
 		{Role: RoleReadWrite, Allowance: allow},
 		{Role: RoleReadOnly},
