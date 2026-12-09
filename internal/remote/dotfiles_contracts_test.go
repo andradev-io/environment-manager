@@ -508,10 +508,11 @@ func TestDotfilesEntryInPlace(t *testing.T) {
 	}
 }
 
-// Until E-3 builds the checks, every dotfiles answer is refused.
+// E-3 built the checks (hub_dotfiles_test.go covers them): an answer to an op
+// the checks do not know is still refused.
 func TestValidateDotfilesResultStubFailsClosed(t *testing.T) {
-	if err := ValidateDotfilesResult(OpDotfilesStatus, Result{OK: true, Dotfiles: &DotfilesResult{Registered: true}}); err == nil {
-		t.Fatal("the stub accepted an answer")
+	if err := ValidateDotfilesResult("dotfiles.clone", Result{OK: true, Dotfiles: &DotfilesResult{Registered: true}}); err == nil {
+		t.Fatal("an answer to an unknown op was accepted")
 	}
 	if DotfilesErrorText(CodeLocked) == "" {
 		t.Fatal("no fixed text")

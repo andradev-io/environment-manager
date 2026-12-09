@@ -117,6 +117,13 @@ type agentConn struct {
 	// offlineGen identifies the armed check; a check that fires after it was
 	// cancelled or replaced finds a newer value and does nothing.
 	offlineGen uint64
+
+	// dotfilesJob is the id of the dotfiles job the machine has in hand, ""
+	// when none: one at a time per machine (decision 18). While it is set,
+	// every other relay to the machine gets ErrAgentBusy, the machine counts
+	// as online (a job may run for up to 90 s without a poll) and no
+	// machine.offline is emitted; endDotfilesJob clears it.
+	dotfilesJob string
 }
 
 type pendingJob struct {
@@ -126,6 +133,9 @@ type pendingJob struct {
 	// delivered is set under Hub.mu when a poll hands the job to the child:
 	// from then on the child may have acted on it.
 	delivered bool
+	// deliveredCh is closed when delivered is set (dotfiles jobs only; nil
+	// otherwise): their run timeout counts from delivery.
+	deliveredCh chan struct{}
 }
 
 // NewHub validates cfg and returns a Hub.
@@ -212,6 +222,7 @@ func (h *Hub) PublicHandler() http.Handler {
 	mux.HandleFunc("GET /v1/agent/ping", h.withAgent(h.ping))
 	mux.HandleFunc("POST /v1/agent/leave", h.withAgent(h.leave))
 	mux.HandleFunc("POST /v1/agent/inventory", h.withAgent(h.uploadInventory))
+	mux.HandleFunc("POST /v1/agent/caps", h.withAgent(h.agentCaps))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -397,14 +408,21 @@ func (h *Hub) stillPending(pj *pendingJob) bool {
 }
 
 // markDelivered records that a poll hands pj to the child, unless the job
-// was claimed meanwhile.
+// was claimed meanwhile (a dotfiles job withdrawn after its queue wait is
+// then never handed over, so nothing ran). It starts a dotfiles job's run
+// timeout (deliveredCh).
 func (h *Hub) markDelivered(pj *pendingJob) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.jobs[pj.job.ID] != pj {
 		return false
 	}
-	pj.delivered = true
+	if !pj.delivered {
+		pj.delivered = true
+		if pj.deliveredCh != nil {
+			close(pj.deliveredCh)
+		}
+	}
 	return true
 }
 
@@ -426,6 +444,15 @@ func (h *Hub) finish(pj *pendingJob, res Result) {
 // the answer last, after the events and the log lines, so whoever acts on
 // the relay's return finds both already written; the log is written outside
 // the hub's lock.
+//
+// The answer to a dotfiles job is checked against the job first
+// (checkDotfilesAnswer, outside h.mu: a short hold only reads which job it
+// is) and replaced by what the hub accepted, with the hub's fixed text; one
+// that fails becomes CodeInvalidAnswer. A not_granted answer drops the hub's
+// mirror of the dotfiles allowance, after h.mu is released (the state lock
+// may wait) and before the relay gets the answer. On the answer to any other
+// job a dotfiles block is dropped, so the hub passes on exactly what it
+// accepted before phase E.
 func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	id := r.PathValue("id")
 	var res Result
@@ -434,41 +461,127 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	}
 	dropped := res.Profile != nil && res.Profile.HasSecrets()
 	res = cleanChildResult(res)
+	job, ok := h.pendingJobOf(id, a.Name)
+	if !ok {
+		writeError(w, http.StatusNotFound, "unknown job")
+		return
+	}
+	var invalid error
+	if job.IsDotfiles() {
+		res, invalid = checkDotfilesAnswer(job, res)
+	} else {
+		res.Dotfiles = nil
+	}
 	h.mu.Lock()
 	pj := h.takeLocked(id, a.Name)
 	if pj != nil {
-		if !pj.job.IsDotfiles() {
-			// Only the answer to a dotfiles job may carry a dotfiles block
-			// (checked by ValidateDotfilesResult); on any other it is dropped,
-			// so the hub passes on exactly what it accepted before phase E.
-			res.Dotfiles = nil
-		}
 		h.emitResultLocked(a.Name, pj.job, res)
 	}
 	h.mu.Unlock()
 	if pj == nil {
-		writeError(w, http.StatusNotFound, "unknown job")
+		writeError(w, http.StatusNotFound, "unknown job") // claimed meanwhile
 		return
 	}
-	h.logResult(a.Name, pj.job, res.OK)
+	h.logResult(a.Name, pj.job, res)
+	if invalid != nil {
+		// The error names fields and positions only, never the child's text.
+		h.log.Printf("agent=%s op=%s answered with an invalid dotfiles answer; refused: %v", a.Name, pj.job.Op, invalid)
+	}
 	if dropped {
 		h.log.Printf("agent=%s answered with secret references; dropped", a.Name)
+	}
+	if pj.job.IsDotfiles() && res.Code == CodeNotGranted {
+		h.dropDotfilesMirror(a)
 	}
 	pj.deliver(res)
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// logResult logs one answered job: names and flags only, never a value.
-func (h *Hub) logResult(agent string, job Job, ok bool) {
+// pendingJobOf returns the job id of agent waits for an answer to, without
+// claiming it.
+func (h *Hub) pendingJobOf(id, agent string) (Job, bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	pj := h.jobs[id]
+	if pj == nil || pj.agent != agent {
+		return Job{}, false
+	}
+	return pj.job, true
+}
+
+// dropDotfilesMirror removes the hub's mirror of the dotfiles allowance of a,
+// which answered not_granted: the person at the machine took it back (or
+// never gave it to this enrollment). Never called under h.mu.
+func (h *Hub) dropDotfilesMirror(a AgentRecord) {
+	if err := h.state.SetLocalCap(a, CapDotfiles, false); err != nil {
+		h.log.Printf("agent=%s answered not_granted, but the dotfiles mirror could not be dropped: %v", a.Name, err)
+		return
+	}
+	h.log.Printf("agent=%s answered not_granted: the dotfiles mirror is dropped", a.Name)
+}
+
+// logResult logs one answered job: names and flags only, never a value. A
+// dotfiles line holds what the hub checked: the code, the plan id's first 12
+// hex digits, the mode and counts, never an entry, a path or child text.
+func (h *Hub) logResult(agent string, job Job, res Result) {
+	ok := res.OK
 	switch {
 	case job.Op == OpReveal:
 		// Never log the revealed value; log only metadata.
 		h.log.Printf("agent=%s op=reveal profile=%q variable=%q ok=%v", agent, job.Args.Profile, job.Args.Var, ok)
 	case job.IsHosts():
 		h.log.Printf("agent=%s op=%s profile=%q group=%q hostnames=%v dryRun=%v ok=%v", agent, job.Op, job.Args.Profile, job.Args.Group, job.Args.Hostnames, job.Args.DryRun, ok)
+	case job.IsDotfiles():
+		h.log.Printf("agent=%s op=%s %s", agent, job.Op, dotfilesLogSummary(job, res))
 	default:
 		h.log.Printf("agent=%s op=%s profile=%q ok=%v", agent, job.Op, job.Args.Profile, ok)
 	}
+}
+
+// dotfilesLogSummary sums up a checked dotfiles answer for the hub log.
+func dotfilesLogSummary(job Job, res Result) string {
+	code := res.Code
+	if code == "" {
+		code = "-"
+	}
+	s := fmt.Sprintf("ok=%v code=%s", res.OK, code)
+	d := res.Dotfiles
+	plan, mode := job.Args.PlanID, ""
+	if job.Op == OpDotfilesPlan || job.Op == OpDotfilesLink {
+		mode = dotfilesModeOf(job.Args.Copy)
+	}
+	if d != nil && d.PlanID != "" {
+		plan = d.PlanID
+	}
+	if len(plan) > dotfilesShortHex {
+		plan = plan[:dotfilesShortHex]
+	}
+	if plan != "" {
+		s += " plan=" + plan
+	}
+	if mode != "" {
+		s += " mode=" + mode
+	}
+	if job.Op == OpDotfilesUnlink {
+		s += fmt.Sprintf(" dryRun=%v", job.Args.DryRun)
+	}
+	if d == nil {
+		return s
+	}
+	changed, failed := 0, 0
+	for _, e := range d.Entries {
+		if job.changesChild() && isDotfilesChangeOp(e.Op) {
+			changed++ // a dry-run unlink says "unlinked" too
+		}
+		if e.Failed {
+			failed++
+		}
+	}
+	s += fmt.Sprintf(" entries=%d changed=%d failed=%d", len(d.Entries), changed, failed)
+	if d.Pulled != nil {
+		s += fmt.Sprintf(" from=%s to=%s", d.Pulled.From, d.Pulled.To)
+	}
+	return s
 }
 
 // AgentInfo is what /v1/agent/ping returns to a child.
@@ -481,6 +594,52 @@ type AgentInfo struct {
 
 func (h *Hub) ping(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	writeJSON(w, http.StatusOK, AgentInfo{Name: a.Name, Role: a.Role, Caps: a.Caps, Parent: h.cfg.Label})
+}
+
+// capsRequest is the body of POST /v1/agent/caps: a child announcing that
+// the person at it allowed or took back a child-local capability. Both
+// fields are required.
+type capsRequest struct {
+	Cap     string `json:"cap"`
+	Allowed *bool  `json:"allowed"`
+}
+
+// agentCaps records a child's announcement of a child-local allowance
+// (`envmgr agent allow|deny dotfiles`) in the hub's mirror (SetLocalCap). It
+// accepts only LocalCaps: a child can never add an invite grant this way, and
+// nothing else (web, admin loopback, token) can add a cap at all. The
+// enrollment is checked again under the state lock: a machine revoked or
+// re-enrolled under its name since the request was authenticated gets 401
+// and nothing changes. It emits no webhook.
+func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
+	var req capsRequest
+	if !decodeBody(w, r, &req) {
+		return
+	}
+	if req.Allowed == nil {
+		writeError(w, http.StatusBadRequest, "missing allowed")
+		return
+	}
+	if !IsLocalCap(req.Cap) {
+		writeError(w, http.StatusBadRequest, "only a capability the child allows itself (dotfiles) can be set here")
+		return
+	}
+	err := h.state.SetLocalCap(a, req.Cap, *req.Allowed)
+	switch {
+	case errors.Is(err, ErrUnauthorized):
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	case err != nil:
+		h.log.Printf("agent=%s cap %s: could not record the change: %v", a.Name, req.Cap, err)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	verb := "allowed"
+	if !*req.Allowed {
+		verb = "took back"
+	}
+	h.log.Printf("agent=%s %s %s on the machine", a.Name, verb, req.Cap)
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
@@ -570,15 +729,26 @@ func (h *Hub) Status() ([]AgentStatus, error) {
 	return out, nil
 }
 
+// onlineLocked reports whether name counts as connected: a poll is open, the
+// last one ended inside the grace window, or a dotfiles job is in hand (the
+// child does not poll while it runs one).
 func (h *Hub) onlineLocked(name string) bool {
 	c := h.conns[name]
-	return c != nil && (c.polling > 0 || h.now().Sub(c.lastPoll) < h.cfg.OfflineAfter)
+	return c != nil && (c.dotfilesJob != "" || c.polling > 0 || h.now().Sub(c.lastPoll) < h.cfg.OfflineAfter)
 }
 
 // Relay sends job to the named agent and waits for its answer. A relay that
 // ends without an answer from the child (offline, busy, timeout, cancelled)
-// fires no event, except a timeout of a mutating job the child was already
-// handed (timedOut).
+// fires no event, except a timeout of a job that may change the child and
+// that the child was already handed (timedOut).
+//
+// A machine takes one dotfiles job at a time (decision 18): while one is in
+// hand, every other relay to the machine, dotfiles or not, gets ErrAgentBusy
+// at once and nothing is queued, rather than waiting behind it, timing out
+// at the hub and running on the child later. A dotfiles job has two timers
+// (awaitDotfiles): at most dotfilesQueueWait in the queue (ErrNotDelivered
+// after it: nothing ran), then its run timeout from delivery. Every other
+// job waits RelayTimeout from enqueue.
 func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) {
 	if err := job.Validate(); err != nil {
 		return Result{}, err
@@ -601,20 +771,17 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	}
 	job.ID = randomID(16)
 	pj := &pendingJob{job: job, agent: rec.Name, done: make(chan Result, 1)}
-	h.mu.Lock()
-	if !h.onlineLocked(rec.Name) {
-		h.mu.Unlock()
-		return Result{}, ErrAgentOffline
+	if job.IsDotfiles() {
+		pj.deliveredCh = make(chan struct{})
 	}
-	c := h.conn(rec.Name)
-	h.jobs[job.ID] = pj
-	h.mu.Unlock()
+	c, err := h.admit(pj)
+	if err != nil {
+		return Result{}, err
+	}
+	if job.IsDotfiles() {
+		return h.awaitDotfiles(ctx, c, pj)
+	}
 	defer h.abandon(pj) // no-op once the job was claimed
-	select {
-	case c.queue <- pj:
-	default:
-		return Result{}, ErrAgentBusy
-	}
 	timer := time.NewTimer(h.relayTimeoutFor(job))
 	defer timer.Stop()
 	select {
@@ -625,6 +792,147 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	case <-ctx.Done():
 		return Result{}, ctx.Err()
 	}
+}
+
+// admit queues pj for its machine, all under h.mu: ErrAgentBusy while the
+// machine has a dotfiles job in hand or its queue is full, ErrAgentOffline
+// when it is not connected. A dotfiles job becomes the machine's job in hand
+// (endDotfilesJob ends it).
+func (h *Hub) admit(pj *pendingJob) (*agentConn, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c := h.conns[pj.agent]; c != nil && c.dotfilesJob != "" {
+		return nil, ErrAgentBusy
+	}
+	if !h.onlineLocked(pj.agent) {
+		return nil, ErrAgentOffline
+	}
+	c := h.conn(pj.agent)
+	select {
+	case c.queue <- pj: // a poll that takes it waits for h.mu (stillPending)
+	default:
+		return nil, ErrAgentBusy
+	}
+	h.jobs[pj.job.ID] = pj
+	if pj.job.IsDotfiles() {
+		c.dotfilesJob = pj.job.ID
+	}
+	return c, nil
+}
+
+// awaitDotfiles waits for the answer to the dotfiles job pj that admit made
+// c's job in hand. First the queue wait: a job no poll took within
+// dotfilesQueueWait is withdrawn (ErrNotDelivered; a poll that finds it
+// later never hands it over, so nothing ran). From delivery on, the run
+// timeout of its op (relayTimeoutFor), always longer than the child's own
+// deadline. The machine stays busy until the job is over: answered,
+// withdrawn, or timed out (timedOut). If ctx ends after delivery, Relay
+// returns at once but the job keeps the machine busy until its answer or
+// its run timeout (drainDotfiles): the child may still be running it.
+func (h *Hub) awaitDotfiles(ctx context.Context, c *agentConn, pj *pendingJob) (Result, error) {
+	handedOff := false
+	defer func() {
+		if !handedOff {
+			h.abandon(pj) // no-op once the job was claimed
+			h.endDotfilesJob(c, pj)
+		}
+	}()
+	queued, stopQueue := h.relayTimer(dotfilesQueueWait)
+	select {
+	case res := <-pj.done:
+		stopQueue()
+		return h.dotfilesAnswered(pj, res)
+	case <-pj.deliveredCh:
+		stopQueue()
+	case <-queued:
+		switch h.withdraw(pj) {
+		case jobClaimed:
+			return h.dotfilesAnswered(pj, <-pj.done)
+		case jobWithdrawn:
+			return Result{}, ErrNotDelivered
+		}
+		// Delivered just as the queue wait ended: the run timeout applies.
+	case <-ctx.Done():
+		stopQueue()
+		if h.withdraw(pj) != jobDelivered {
+			return Result{}, ctx.Err()
+		}
+		handedOff = true
+		run, stopRun := h.relayTimer(h.relayTimeoutFor(pj.job))
+		go h.drainDotfiles(c, pj, run, stopRun)
+		return Result{}, ctx.Err()
+	}
+	run, stopRun := h.relayTimer(h.relayTimeoutFor(pj.job))
+	select {
+	case res := <-pj.done:
+		stopRun()
+		return h.dotfilesAnswered(pj, res)
+	case <-run:
+		return h.timedOut(pj)
+	case <-ctx.Done():
+		handedOff = true
+		go h.drainDotfiles(c, pj, run, stopRun)
+		return Result{}, ctx.Err()
+	}
+}
+
+// jobState is what withdraw found.
+type jobState int
+
+const (
+	jobClaimed   jobState = iota // answered meanwhile: the answer is (or will be) in done
+	jobWithdrawn                 // never delivered: claimed by the caller, nothing ran
+	jobDelivered                 // a poll handed it to the child: still pending
+)
+
+// withdraw claims pj unless it was answered or delivered meanwhile.
+func (h *Hub) withdraw(pj *pendingJob) jobState {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	switch {
+	case h.jobs[pj.job.ID] != pj:
+		return jobClaimed
+	case pj.delivered:
+		return jobDelivered
+	}
+	delete(h.jobs, pj.job.ID)
+	return jobWithdrawn
+}
+
+// dotfilesAnswered returns the answer to a dotfiles job. An answer to a job
+// that was never delivered can only come from a poll that refused the child
+// before handing it over (finish): nothing ran, so it is ErrNotDelivered.
+func (h *Hub) dotfilesAnswered(pj *pendingJob, res Result) (Result, error) {
+	h.mu.Lock()
+	delivered := pj.delivered
+	h.mu.Unlock()
+	if !delivered {
+		return Result{}, ErrNotDelivered
+	}
+	return res, nil
+}
+
+// drainDotfiles keeps a delivered dotfiles job, whose relay stopped waiting,
+// as the machine's job in hand until the child answers (the answer still
+// fires its events) or the run timeout ends it (timedOut).
+func (h *Hub) drainDotfiles(c *agentConn, pj *pendingJob, run <-chan struct{}, stopRun func()) {
+	defer h.endDotfilesJob(c, pj)
+	defer stopRun()
+	select {
+	case <-pj.done:
+	case <-run:
+		_, _ = h.timedOut(pj)
+	}
+}
+
+// relayTimer returns a channel closed after d, through HubConfig.afterFunc
+// (tests fire it by hand), and the function that stops it. It is armed even
+// on a stopped hub: a relay always ends.
+func (h *Hub) relayTimer(d time.Duration) (<-chan struct{}, func()) {
+	ch := make(chan struct{})
+	var once sync.Once
+	t := h.cfg.afterFunc(d, func() { once.Do(func() { close(ch) }) })
+	return ch, func() { t.Stop() }
 }
 
 // AdminHandler serves the loopback-only admin API used by the local parent
@@ -645,13 +953,19 @@ func (h *Hub) AdminHandler(adminToken string) http.Handler {
 		if !decodeBody(w, r, &req) {
 			return
 		}
+		if req.Job.IsDotfiles() {
+			// Decision 19: no side door around the panel's TOTP re-check on
+			// link; the loopback relay takes no dotfiles op at all.
+			writeError(w, http.StatusBadRequest, "dotfiles operations are only available from the panel")
+			return
+		}
 		res, err := h.Relay(r.Context(), req.Agent, req.Job)
 		switch {
 		case err == nil:
 			writeJSON(w, http.StatusOK, res)
 		case errors.Is(err, ErrAgentNotFound):
 			writeError(w, http.StatusNotFound, err.Error())
-		case errors.Is(err, ErrAgentOffline):
+		case errors.Is(err, ErrAgentOffline), errors.Is(err, ErrAgentBusy):
 			writeError(w, http.StatusConflict, err.Error())
 		case errors.Is(err, ErrAgentReadOnly), errors.Is(err, ErrAgentNoHosts):
 			writeError(w, http.StatusForbidden, err.Error())

@@ -411,6 +411,55 @@ func (h *HubState) RemoveAgentCap(name, capName string) error {
 	})
 }
 
+// errNotLocalCap refuses SetLocalCap for a capability that is not one of
+// LocalCaps: invite grants are never changed that way.
+var errNotLocalCap = errors.New("not a capability the child allows itself")
+
+// SetLocalCap records in the hub's mirror (agents.json) that the person at
+// the machine of a allowed (allowed true) or took back a child-local
+// capability (LocalCaps only; dotfiles). It is called for the child's own
+// announcement (POST /v1/agent/caps) and, with allowed false, when a
+// dotfiles answer says not_granted. Under the state lock the enrollment is
+// checked again: ErrUnauthorized when a was revoked, or its name enrolled
+// again (another credential), since a was authenticated; nothing changes
+// then. Adding a held cap and removing an absent one change nothing and
+// succeed. The mirror only lets the hub refuse early: the child checks its
+// own record for every job, so a hub that edits agents.json gains nothing.
+func (h *HubState) SetLocalCap(a AgentRecord, capName string, allowed bool) error {
+	if !IsLocalCap(capName) {
+		return fmt.Errorf("%w: %q", errNotLocalCap, capName)
+	}
+	return h.withLock(func() error {
+		agents, err := h.readAgents()
+		if err != nil {
+			return err
+		}
+		for i, cur := range agents {
+			if cur.Name != a.Name {
+				continue
+			}
+			if cur.CredentialHash != a.CredentialHash {
+				return ErrUnauthorized
+			}
+			if HasCap(cur.Caps, capName) == allowed {
+				return nil
+			}
+			caps := make([]string, 0, len(cur.Caps)+1)
+			for _, c := range cur.Caps {
+				if c != capName {
+					caps = append(caps, c)
+				}
+			}
+			if allowed {
+				caps = append(caps, capName)
+			}
+			agents[i].Caps = caps
+			return h.writeAgents(agents)
+		}
+		return ErrUnauthorized
+	})
+}
+
 // Enroll consumes the invite matching secret (single use) and enrolls a new
 // agent, returning its record and credential (shown once, never stored).
 // proposedName is used only when the invite's name was not fixed by the
