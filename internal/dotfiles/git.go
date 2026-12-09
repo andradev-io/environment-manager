@@ -178,8 +178,9 @@ func hardenEnv(env []string, repo string) []string {
 // ErrHooksDirNotEmpty is returned (wrapped) when envmgr's empty git hooks
 // folder, <ENVMGR_HOME>/dotfiles/no-hooks, cannot be used: it holds
 // anything, is not a plain folder (a link or junction), is writable by
-// others, or lies inside the repository. The wrapping message says which.
-// No hardened git run starts then.
+// others, or lies inside the repository (by name or where it really is), or
+// where it or the repository really is cannot be resolved. The wrapping
+// message says which. No hardened git run starts then.
 var ErrHooksDirNotEmpty = errors.New("envmgr's empty git hooks folder cannot be used")
 
 // NoHooksDir is the empty folder, relative to ENVMGR_HOME, that hardened git
@@ -187,7 +188,8 @@ var ErrHooksDirNotEmpty = errors.New("envmgr's empty git hooks folder cannot be 
 var NoHooksDir = filepath.Join("dotfiles", "no-hooks")
 
 // noHooksDir makes (0700) and checks (checkHooksDir) the empty hooks folder
-// of envmgrHome for a hardened run in repo and returns its absolute path.
+// of envmgrHome for a hardened run in repo and returns its absolute path. A
+// folder that would lie inside repo is refused before it is made.
 func noHooksDir(envmgrHome, repo string) (string, error) {
 	if envmgrHome == "" {
 		return "", errors.New("dotfiles: no envmgr home folder for the empty git hooks folder")
@@ -197,6 +199,9 @@ func noHooksDir(envmgrHome, repo string) (string, error) {
 		return "", err
 	}
 	dir := filepath.Join(base, NoHooksDir)
+	if err := hooksOutsideRepo(dir, repo); err != nil {
+		return "", err
+	}
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
@@ -210,7 +215,8 @@ func noHooksDir(envmgrHome, repo string) (string, error) {
 // run in repo, right before git is started with it: dir and its parent must
 // be plain folders (not links or junctions; ENVMGR_HOME itself may be one),
 // dir must hold nothing, neither may be writable by group or others (not on
-// Windows), and dir must not lie inside repo. It creates nothing.
+// Windows), and dir must not lie inside repo (hooksOutsideRepo). It creates
+// nothing.
 func checkHooksDir(dir, repo string) error {
 	for _, p := range []string{filepath.Dir(dir), dir} {
 		fi, err := os.Lstat(p)
@@ -236,10 +242,37 @@ func checkHooksDir(dir, repo string) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return fmt.Errorf("%w: %w", ErrHooksDirNotEmpty, err)
 	}
-	if repo != "" {
-		if r, err := filepath.Abs(repo); err == nil && insidePath(dir, r) {
-			return fmt.Errorf("%w: %s lies inside the repository", ErrHooksDirNotEmpty, dir)
-		}
+	return hooksOutsideRepo(dir, repo)
+}
+
+// hooksOutsideRepo refuses (ErrHooksDirNotEmpty) a hooks folder dir
+// (absolute; it need not exist yet) that lies inside the repository repo ("":
+// none), by name or where both really are (links and junctions resolved,
+// folders compared by identity: resolve, within): ENVMGR_HOME may be a link
+// into the repository, or the repository folder a link to a folder that
+// holds ENVMGR_HOME, and a registration need not have passed CheckRepoDir.
+// Where either cannot be resolved, they cannot be compared: refused too.
+func hooksOutsideRepo(dir, repo string) error {
+	if repo == "" {
+		return nil
+	}
+	r, err := filepath.Abs(repo)
+	if err != nil {
+		return fmt.Errorf("%w: %w", ErrHooksDirNotEmpty, err)
+	}
+	if insidePath(dir, r) {
+		return fmt.Errorf("%w: %s lies inside the repository", ErrHooksDirNotEmpty, dir)
+	}
+	d, err := resolve(dir)
+	if err != nil {
+		return fmt.Errorf("%w: where %s really is cannot be resolved: %w", ErrHooksDirNotEmpty, dir, err)
+	}
+	rs, err := resolve(r)
+	if err != nil {
+		return fmt.Errorf("%w: where the repository folder really is cannot be resolved: %w", ErrHooksDirNotEmpty, err)
+	}
+	if within(d, rs) {
+		return fmt.Errorf("%w: %s really lies inside the repository (through a link or junction)", ErrHooksDirNotEmpty, dir)
 	}
 	return nil
 }
