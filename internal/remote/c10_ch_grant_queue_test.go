@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -171,6 +172,113 @@ func TestC10QueuedRefusalClaimsOnce(t *testing.T) {
 	if got := n.all(); len(got) != 0 {
 		t.Fatalf("events: %+v", got)
 	}
+}
+
+// c10chHoldWithJob takes h.mu as soon as the hub has registered a job and
+// returns that job with h.mu still held: the caller must release it.
+func c10chHoldWithJob(t *testing.T, h *Hub) *pendingJob {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		h.mu.Lock()
+		for _, pj := range h.jobs {
+			return pj // h.mu stays held
+		}
+		h.mu.Unlock()
+		if time.Now().After(deadline) {
+			t.Fatal("the relay never registered its job, or its timer fired before the test held the hub's lock")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// c10chRelayInTimedOut reports whether a relay started by c10chRelay is
+// inside Hub.timedOut: its timer fired and it waits there for h.mu.
+func c10chRelayInTimedOut() bool {
+	buf := make([]byte, 64<<10)
+	for {
+		n := runtime.Stack(buf, true)
+		if n < len(buf) {
+			buf = buf[:n]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		if strings.Contains(g, ".(*Hub).timedOut(") && strings.Contains(g, "c10chRelay") {
+			return true
+		}
+	}
+	return false
+}
+
+// TestC10RelayTimerReturnsTheRefusal (C10 #10): Relay itself, through its
+// timer branch, returns a poll's refusal that claims the job just as
+// RelayTimeout fires. That branch hands what timedOut found (the refusal's
+// empty answer) to answer, which turns it into the refusal; without answer
+// the caller would get an empty answer and no error, which the panel would
+// answer with a 400 carrying no message and audit with an empty error. The
+// test holds the hub's lock from before the timer fires until the relay
+// waits for it inside timedOut, then, still holding it, claims the job as a
+// poll's refuseQueued does, and lets go.
+func TestC10RelayTimerReturnsTheRefusal(t *testing.T) {
+	n := &captureNotifier{}
+	h := newTestHub(t, n, &fakeTimers{}, nil)
+	// Room for the test to hold the lock before the relay's timer fires.
+	h.cfg.RelayTimeout = time.Second
+	enrollAgent(t, h.state, "kid", RoleReadWrite, CapHosts)
+	c := h.pollBegins("kid")
+	h.pollEnds("kid", c) // online, with no poll taking jobs off the queue
+
+	relayed := c10chRelay(context.Background(), h, "kid", Job{Op: OpHostsList})
+	pj := c10chHoldWithJob(t, h)
+	held := true
+	defer func() {
+		if held {
+			h.mu.Unlock()
+		}
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for !c10chRelayInTimedOut() {
+		if time.Now().After(deadline) {
+			t.Fatal("the relay never reached timedOut: its timer did not fire")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// A poll takes the job off the queue and refuses it: what refuseQueued
+	// does, under the lock the test already holds.
+	select {
+	case got := <-c.queue:
+		if got != pj {
+			t.Fatal("the queue held another job")
+		}
+	default:
+		t.Fatal("the job was not in the queue")
+	}
+	if h.jobs[pj.job.ID] != pj || pj.delivered {
+		t.Fatal("the job was claimed or handed over before the refusal")
+	}
+	delete(h.jobs, pj.job.ID)
+	pj.refused = ErrAgentNoHosts
+	pj.deliver(Result{})
+	held = false
+	h.mu.Unlock()
+
+	var out c10chOutcome
+	select {
+	case out = <-relayed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay never ended")
+	}
+	if !errors.Is(out.err, ErrAgentNoHosts) || out.res.OK || out.res.Error != "" || out.res.Code != "" {
+		t.Fatalf("relay whose timer fired as a poll refused its job: %+v %v, want %v", out.res, out.err, ErrAgentNoHosts)
+	}
+	if got := c10chPending(h); got != 0 {
+		t.Fatalf("%d jobs still pending", got)
+	}
+	// timedOut found the job claimed: nothing fires for a job that never
+	// reached the child.
+	wantEvents(t, n, "kid", "machine.online")
 }
 
 // TestC10GrantRemovedWhileQueuedRealChild (C10 #10) is the review's case with
