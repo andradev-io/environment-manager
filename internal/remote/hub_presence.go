@@ -90,16 +90,38 @@ func (h *Hub) armOfflineLocked(name string, c *agentConn) {
 
 // offlineDue runs when a grace window ends. It emits machine.offline only for
 // the check still armed, of a connection the hub still tracks, for a machine
-// that is online and has no open poll.
+// that is online, has no open poll and has no dotfiles job in hand (the child
+// does not poll while it runs one; endDotfilesJob arms the check again when
+// the job is over).
 func (h *Hub) offlineDue(name string, c *agentConn, gen uint64) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.stopped || h.conns[name] != c || c.offlineGen != gen || c.polling != 0 || c.presence != presenceOnline {
+	if h.stopped || h.conns[name] != c || c.offlineGen != gen || c.polling != 0 || c.presence != presenceOnline || c.dotfilesJob != "" {
 		return
 	}
 	c.offline = nil
 	c.presence = presenceOffline
 	h.emit("machine.offline", map[string]string{"machine": name})
+}
+
+// endDotfilesJob ends the dotfiles job id as c's job in hand (answered,
+// withdrawn or timed out), so name takes relays again. It then does what
+// pollEnds does when the last poll ends: the job counts as the last sign of
+// life (lastPoll), and with no open poll the offline check is armed, so a
+// child that died during the job is reported machine.offline once,
+// OfflineAfter after the job ended. A connection forgotten meanwhile
+// (forgetMachine) arms nothing.
+func (h *Hub) endDotfilesJob(name string, c *agentConn, id string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if c.dotfilesJob != id {
+		return
+	}
+	c.dotfilesJob = ""
+	c.lastPoll = h.now()
+	if c.polling == 0 && h.conns[name] == c {
+		h.armOfflineLocked(name, c)
+	}
 }
 
 // forgetMachine drops what the hub keeps in memory about a machine name, so a

@@ -112,7 +112,24 @@ func (pj *pendingJob) deliver(res Result) {
 // set or unset; the name comes from the job (validated), never from the
 // child. The caller holds h.mu and delivers the answer afterwards, so a relay
 // that returns the answer finds its events already emitted.
+//
+// A dotfiles answer, already checked (checkDotfilesAnswer), fires
+// operation.failed {machine, op, error} with the hub's fixed text for its
+// code when it failed, and dotfiles.changed {machine, op} only when it
+// changed something (resultChangedChild: a pull that moved HEAD, a real link
+// or unlink with a change op, a stopped one included); a status, a plan, a
+// dry run or a no-op pull fire nothing (decision 25). No dotfiles answer can
+// reach profile.changed or hosts.changed.
 func (h *Hub) emitResultLocked(machine string, job Job, res Result) {
+	if job.IsDotfiles() {
+		if !res.OK {
+			h.emitFailedLocked(machine, job, cleanText(DotfilesErrorText(res.Code), maxEventErrorBytes))
+		}
+		if resultChangedChild(job, res) {
+			h.emit("dotfiles.changed", map[string]string{"machine": machine, "op": job.Op})
+		}
+		return
+	}
 	if !res.OK {
 		h.emitFailedLocked(machine, job, cleanText(res.Error, maxEventErrorBytes))
 		return
@@ -121,13 +138,13 @@ func (h *Hub) emitResultLocked(machine string, job Job, res Result) {
 		return
 	}
 	fields := jobFields(machine, job)
-	switch job.Op {
-	case OpSet, OpUnset:
+	switch {
+	case job.Op == OpSet, job.Op == OpUnset:
 		fields["variable"] = job.Args.Var
 		h.emit("profile.changed", fields)
-	case OpPut, OpDelete:
+	case job.Op == OpPut, job.Op == OpDelete:
 		h.emit("profile.changed", fields)
-	default: // hosts.*
+	case job.IsHosts():
 		h.emit("hosts.changed", fields)
 	}
 }
@@ -164,13 +181,16 @@ func (h *Hub) abandon(pj *pendingJob) {
 	}
 }
 
-// timedOut ends a relay whose child gave no answer within RelayTimeout. An
-// answer that claimed the job at the last moment is used: only result and
-// finish claim a job besides the relay itself, and both deliver right away,
-// so the wait is short. Otherwise the relay claims the job itself, so a late
-// answer is refused (404) and fires nothing. A mutating job the child was
-// handed may or may not have been applied, and operation.failed says so; a
-// job that never left the hub (or a read) reports nothing.
+// timedOut ends a relay whose child gave no answer within its timeout
+// (RelayTimeout, or a dotfiles job's run timeout from delivery). An answer
+// that claimed the job at the last moment is used: only result and finish
+// claim a job besides the relay itself, and both deliver right away (result
+// after the mirror drop, bounded by the state lock's wait), so the wait is
+// short. Otherwise the relay claims the job itself, so a late answer is
+// refused (404) and fires nothing. A job that may change the child
+// (changesChild) and that the child was handed may or may not have been
+// applied, and operation.failed says so; a job that never left the hub, a
+// read, a plan or a dry run reports nothing.
 func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	h.mu.Lock()
 	if h.jobs[pj.job.ID] != pj {
@@ -178,7 +198,7 @@ func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 		return <-pj.done, nil
 	}
 	delete(h.jobs, pj.job.ID)
-	unanswered := pj.delivered && pj.job.Mutates()
+	unanswered := pj.delivered && pj.job.changesChild()
 	if unanswered {
 		h.emitFailedLocked(pj.agent, pj.job, errNoAnswer)
 	}
