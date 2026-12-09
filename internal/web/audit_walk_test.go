@@ -459,8 +459,10 @@ func walkRows(subID string) []walkRow {
 			walkWrite("push to kid", "/api/v1/fanout/push-template", fan("walk-fleet", push), http.StatusOK),
 			walkWrite("no machine matches", "/api/v1/fanout/push-template", fan("walk-nobody", push), http.StatusOK),
 			walkFailed("offline machine", "/api/v1/fanout/push-template", fan("walk-dozing", push), http.StatusOK),
-			walkQuiet("unknown template", "/api/v1/fanout/push-template", fan("walk-fleet", walkBody{"template": "walk-tpl-ghost"}), http.StatusNotFound),
+			walkFailed("unknown template", "/api/v1/fanout/push-template", fan("walk-fleet", walkBody{"template": "walk-tpl-ghost"}), http.StatusNotFound),
 			walkQuiet("no template", "/api/v1/fanout/push-template", fan("walk-fleet", walkBody{}), http.StatusBadRequest),
+			walkQuiet("unknown template, no tags", "/api/v1/fanout/push-template", walkBody{"template": "walk-tpl-ghost"}, http.StatusBadRequest),
+			walkQuiet("unknown template, invalid tag", "/api/v1/fanout/push-template", fan("-bad", walkBody{"template": "walk-tpl-ghost"}), http.StatusBadRequest),
 		}},
 		{pattern: "POST /api/v1/machines/{machine}/hosts", op: "hosts.add", calls: []walkCall{
 			walkQuiet("dry run", m+"kid/hosts", hostsAdd(true), http.StatusOK),
