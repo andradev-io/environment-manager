@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"sort"
 	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 // Role is what the parent may do on a child.
@@ -167,6 +169,39 @@ func (j Job) Mutates() bool {
 	return false
 }
 
+// CheckVarWrite refuses a variable that a parent may not write on a child,
+// beyond the name rules (profile.ValidVar): a name in envmgr's own ENVMGR_
+// namespace (shell.Reserved, which every local write path refuses too), and a
+// value with a NUL byte, which no shell can carry. Either would be stored and
+// then make `envmgr use` and `run` refuse the whole profile on that machine.
+// The child applies it in Validate; the hub's web handlers call it first to
+// answer 400. The text names the variable, never the value.
+func CheckVarWrite(name, value string) error {
+	if shell.Reserved(name) {
+		return fmt.Errorf("variable %q uses the reserved ENVMGR_ prefix", name)
+	}
+	if strings.IndexByte(value, 0) >= 0 {
+		return fmt.Errorf("value of %q contains a NUL byte", name)
+	}
+	return nil
+}
+
+// checkVarWrites applies CheckVarWrite to every variable of a put, in name
+// order so the refusal names the same variable every time.
+func checkVarWrites(vars map[string]string) error {
+	names := make([]string, 0, len(vars))
+	for k := range vars {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		if err := CheckVarWrite(k, vars[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Validate checks the op against the allow-list and every name.
 func (j Job) Validate() error {
 	a := j.Args
@@ -191,7 +226,10 @@ func (j Job) Validate() error {
 		if err := needProfile(); err != nil {
 			return err
 		}
-		return profile.Profile{Name: a.Profile, Vars: a.Vars, Hosts: a.Hosts}.Validate()
+		if err := (profile.Profile{Name: a.Profile, Vars: a.Vars, Hosts: a.Hosts}).Validate(); err != nil {
+			return err
+		}
+		return checkVarWrites(a.Vars)
 	case OpSet:
 		if err := needProfile(); err != nil {
 			return err
@@ -199,7 +237,10 @@ func (j Job) Validate() error {
 		if a.Value == nil {
 			return errors.New("missing value")
 		}
-		return needVar()
+		if err := needVar(); err != nil {
+			return err
+		}
+		return CheckVarWrite(a.Var, *a.Value)
 	case OpUnset:
 		if err := needProfile(); err != nil {
 			return err
