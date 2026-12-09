@@ -217,11 +217,8 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !res.OK {
-		if res.Code == remote.CodeSecretProfile {
-			revealAudit(h, r, req, profileName, false, "profile has secret references")
-			writeJSONError(w, http.StatusBadRequest, "profile has secret references; values cannot be revealed")
-			return
-		}
+		// The child's own words, a reference refusal included (it also
+		// refuses a profile that exists but cannot be read).
 		out := hdlChildRefusal(res)
 		revealAudit(h, r, req, profileName, false, out.Audit)
 		writeJSONError(w, out.Status, out.Message)

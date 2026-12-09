@@ -68,14 +68,17 @@ func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) rel
 
 // hdlChildRefusal classifies a result the child answered with OK false. The
 // child's text names what it refused; it is bounded like an audit field so
-// a misbehaving child cannot flood the response or the audit log.
+// a misbehaving child cannot flood the response or the audit log. A
+// reference refusal keeps the child's words too: the child refuses a
+// profile that exists but cannot be read with the same code, and the hub's
+// own reference message would send the admin looking for references that
+// do not exist.
 func hdlChildRefusal(res remote.Result) relayOutcome {
-	if res.Code == remote.CodeSecretProfile {
-		return relayOutcome{Code: remote.CodeSecretProfile, Status: http.StatusBadRequest, Message: "profile has secret references; the panel cannot change it (manage it on the machine)", Audit: "profile has secret references"}
-	}
 	text := hdlAuditText(res.Error)
 	o := relayOutcome{Code: "request_error", Status: http.StatusBadRequest, Message: text, Audit: text}
 	switch {
+	case res.Code == remote.CodeSecretProfile:
+		o.Code = remote.CodeSecretProfile
 	case res.Code == remote.CodeNotGranted:
 		o.Code = remote.CodeNotGranted
 		o.Status = http.StatusForbidden
