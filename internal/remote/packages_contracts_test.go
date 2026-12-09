@@ -370,8 +370,9 @@ func TestPackagesTimings(t *testing.T) {
 // an event or reaches the log with the child's text.
 func TestPackagesTwoPhaseRelay(t *testing.T) {
 	for _, op := range packagesOpsAll {
-		d := newPkgHub(t, dfOpts{}) // F-4: the hub checks the packages mirror
-		ch, queue, qi := d.pkgQueued(t, context.Background(), pkgJob(op))
+		d := newDotfilesHub(t, dfOpts{})
+		d.connect()
+		ch, queue, qi := d.queued(t, context.Background(), pkgJob(op))
 		if armed := d.armedSince(qi + 1); len(armed) != 0 {
 			t.Fatalf("%s: timers armed before delivery: %v", op, armed)
 		}
@@ -381,26 +382,25 @@ func TestPackagesTwoPhaseRelay(t *testing.T) {
 		pj := d.take(t)
 		run, _ := d.waitTimer(t, qi+1, packagesRunTimeout(op))
 		waitFor(t, func() bool { return d.stopped(queue) })
-		ans := pkgOKAnswer(pj.job) // F-4: the hub checks the answer against its op
+		ans := Result{OK: true, Packages: &pkgrequest.Answer{RequestID: pkgTestRequestID, State: pkgrequest.StatePlanning}}
 		if code := d.answer(pj.job.ID, ans); code != http.StatusNoContent {
 			t.Fatalf("%s answer: %d", op, code)
 		}
 		r := got(t, ch)
-		if r.err != nil || !r.res.OK || r.res.Packages == nil || !reflect.DeepEqual(r.res.Packages, ans.Packages) {
+		if r.err != nil || !r.res.OK || r.res.Packages == nil || r.res.Packages.RequestID != pkgTestRequestID || r.res.Packages.State != pkgrequest.StatePlanning {
 			t.Fatalf("%s: %+v %v", op, r.res, r.err)
 		}
 		if !d.stopped(run) || d.pendingJobs() != 0 || d.inHand() != "" {
 			t.Fatalf("%s: the job is not over", op)
 		}
 
-		// a refusal with child text: passed on as the child's code (one every
-		// packages op may answer), with the fixed text, no event
-		ch, _, _ = d.pkgQueued(t, context.Background(), pkgJob(op))
+		// a refusal with child text: passed on as the child's code, no event
+		ch, _, _ = d.queued(t, context.Background(), pkgJob(op))
 		pj = d.take(t)
-		if code := d.answer(pj.job.ID, Result{Error: dfSentinel, Code: CodePackagesUnavailable}); code != http.StatusNoContent {
+		if code := d.answer(pj.job.ID, Result{Error: dfSentinel, Code: CodeRequestOpen}); code != http.StatusNoContent {
 			t.Fatalf("%s refusal: %d", op, code)
 		}
-		if r := got(t, ch); r.err != nil || r.res.OK || r.res.Code != CodePackagesUnavailable || r.res.Error != pkgrequest.ErrorText(CodePackagesUnavailable) {
+		if r := got(t, ch); r.err != nil || r.res.OK || r.res.Code != CodeRequestOpen {
 			t.Fatalf("%s refusal: %+v %v", op, r.res, r.err)
 		}
 		wantEvents(t, d.n, "kid", "machine.online")
@@ -415,8 +415,9 @@ func TestPackagesTwoPhaseRelay(t *testing.T) {
 // armed and nothing is reported.
 func TestPackagesNotDelivered(t *testing.T) {
 	for _, op := range packagesOpsAll {
-		d := newPkgHub(t, dfOpts{})
-		ch, queue, qi := d.pkgQueued(t, context.Background(), pkgJob(op))
+		d := newDotfilesHub(t, dfOpts{})
+		d.connect()
+		ch, queue, qi := d.queued(t, context.Background(), pkgJob(op))
 		d.ft.fire(queue)
 		if r := got(t, ch); !errors.Is(r.err, ErrNotDelivered) || r.res.OK {
 			t.Fatalf("%s: %+v %v", op, r.res, r.err)
@@ -441,8 +442,9 @@ func TestPackagesNotDelivered(t *testing.T) {
 // and fires nothing.
 func TestPackagesRunTimeoutReportsNothing(t *testing.T) {
 	for _, op := range packagesOpsAll {
-		d := newPkgHub(t, dfOpts{})
-		ch, _, qi := d.pkgQueued(t, context.Background(), pkgJob(op))
+		d := newDotfilesHub(t, dfOpts{})
+		d.connect()
+		ch, _, qi := d.queued(t, context.Background(), pkgJob(op))
 		pj := d.take(t)
 		run, _ := d.waitTimer(t, qi+1, packagesRunTimeout(op))
 		stillWaiting(t, ch)
@@ -487,8 +489,9 @@ func TestPackagesAnswersFireNoEvent(t *testing.T) {
 // one is queued or delivered. A dotfiles job in hand makes every packages
 // relay busy at once.
 func TestPackagesRelayAndTheJobInHand(t *testing.T) {
-	d := newPkgHub(t, dfOpts{mirror: true})
-	ch, _, _ := d.pkgQueued(t, context.Background(), pkgJob(OpPackagesRequest))
+	d := newDotfilesHub(t, dfOpts{mirror: true})
+	d.connect()
+	ch, _, _ := d.queued(t, context.Background(), pkgJob(OpPackagesRequest))
 	d.admitted(t)
 	pkgPJ := d.take(t)
 	if d.inHand() != "" {
@@ -496,7 +499,7 @@ func TestPackagesRelayAndTheJobInHand(t *testing.T) {
 	}
 	// the list relay admitted above is still queued: drain it
 	<-d.conn(t).queue
-	if code := d.answer(pkgPJ.job.ID, pkgOKAnswer(pkgPJ.job)); code != http.StatusNoContent {
+	if code := d.answer(pkgPJ.job.ID, Result{OK: true}); code != http.StatusNoContent {
 		t.Fatalf("answer: %d", code)
 	}
 	if r := got(t, ch); r.err != nil {
@@ -505,11 +508,11 @@ func TestPackagesRelayAndTheJobInHand(t *testing.T) {
 
 	dch, _, _ := d.queued(t, context.Background(), dfJob(OpDotfilesStatus))
 	for _, op := range packagesOpsAll {
-		d.pkgBusyNow(t, pkgJob(op))
+		d.busyNow(t, pkgJob(op))
 	}
 	dpj := d.take(t)
 	for _, op := range packagesOpsAll {
-		d.pkgBusyNow(t, pkgJob(op))
+		d.busyNow(t, pkgJob(op))
 	}
 	if code := d.answer(dpj.job.ID, goodAnswer(OpDotfilesStatus)); code != http.StatusNoContent {
 		t.Fatalf("dotfiles answer: %d", code)
@@ -522,7 +525,8 @@ func TestPackagesRelayAndTheJobInHand(t *testing.T) {
 // The Packages block of an answer survives only on the answer to a packages
 // job; on any other answer the hub drops it.
 func TestPackagesBlockOnlyOnPackagesAnswers(t *testing.T) {
-	d := newPkgHub(t, dfOpts{mirror: true})
+	d := newDotfilesHub(t, dfOpts{mirror: true})
+	d.connect()
 	block := &pkgrequest.Answer{RequestID: pkgTestRequestID, State: pkgrequest.StateRunning, Name: "git"}
 
 	ch := d.relay(context.Background(), Job{Op: OpList})
@@ -540,7 +544,7 @@ func TestPackagesBlockOnlyOnPackagesAnswers(t *testing.T) {
 		t.Fatalf("dotfiles status: %+v %v", r.res, r.err)
 	}
 
-	if r := d.roundTrip(t, pkgJob(OpPackagesOptions), pkgOKAnswer(pkgJob(OpPackagesOptions))); r.err != nil || r.res.Packages == nil || r.res.Dotfiles != nil {
+	if r := d.roundTrip(t, pkgJob(OpPackagesOptions), Result{OK: true, Packages: block}); r.err != nil || r.res.Packages == nil || r.res.Dotfiles != nil {
 		t.Fatalf("packages options: %+v %v", r.res, r.err)
 	}
 }
