@@ -60,6 +60,9 @@ export const content = {
     noRemovableGrants: 'No removable grants on this machine',
     hostsBlock: 'Managed Hosts Block',
     appliedProfile: (name: string) => `Applied: ${name}`,
+    // A later read of the machine failed: the page keeps the last one.
+    reloadFailed: (message: string) =>
+      `The machine could not be read again (${message}). This page shows it as last read.`,
   },
   profiles: {
     title: 'PROFILES',
