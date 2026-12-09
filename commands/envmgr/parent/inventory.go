@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"text/tabwriter"
 
+	"github.com/andradev-io/environment-manager/internal/profile"
 	agent "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -69,7 +70,14 @@ func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra
 // uploads), so asking it again would find nothing. note is empty for the
 // stored copy; with a live answer it is the line that says why the stored
 // copy was not shown (liveAnswerNote).
+//
+// child must pass the agent name rule (profile.ValidName, as invites and
+// enrollment apply it): it is checked before the hub is asked, so a name
+// such as "evil?x=1" never reaches the admin API.
 func fetchInventory(child string) (inv agent.InventoryResult, note string, err error) {
+	if !profile.ValidName(child) {
+		return inv, "", fmt.Errorf("invalid agent name %q", child)
+	}
 	c, err := newInventoryClient()
 	if err != nil {
 		return inv, "", hubDown(err)
