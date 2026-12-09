@@ -131,10 +131,14 @@ var (
 // ErrTokenRevoked is the refusal of a token that matched a record in
 // Authenticate's lock-free read but was gone from tokens.json when its use
 // was recorded: it was revoked, or revoked and created again, while the
-// request was checked. It wraps ErrTokenInvalid, so a caller that only tests
-// for that refuses it as well; the withAuth middleware tests for it first
-// and does not count it as a failed attempt, since the client presented a
-// token that was valid a moment before (no guess).
+// request was checked, or it expired during the check and another write
+// removed it meanwhile (saveTokens drops expired records on every write, so
+// any create, revoke or lastUsedAt update of another token can prune it).
+// The three cases are reported the same way, under a text that names only
+// the revoke. It wraps ErrTokenInvalid, so a caller that only tests for that
+// refuses it as well; the withAuth middleware tests for it first and does
+// not count it as a failed attempt, since the client presented a token that
+// was valid a moment before (no guess).
 var ErrTokenRevoked = fmt.Errorf("%w: revoked while the request was checked", ErrTokenInvalid)
 
 // ErrTokenNotFound means RevokeToken was asked for an unknown name.
@@ -392,8 +396,10 @@ func loadTokens(parentDir string) ([]TokenRecord, error) {
 }
 
 // saveTokens writes list as tokens.json, dropping expired records on every
-// write (the design note's "cleaned on the next write"). Only tokensTx.save
-// calls it: inside the lock, with a list loaded inside that same lock.
+// write (the design note's "cleaned on the next write"); a token that
+// expires while its own request is checked can be dropped that way, which
+// Authenticate reports as ErrTokenRevoked. Only tokensTx.save calls it:
+// inside the lock, with a list loaded inside that same lock.
 func saveTokens(parentDir string, list []TokenRecord) error {
 	list = filterActive(list, time.Now())
 	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
@@ -706,9 +712,10 @@ func RevokeToken(parentDir, name string) error {
 // with the records whose stored prefix equals its own 12-character prefix
 // (normally one record; none for a guessed token), D7. Unknown and expired
 // tokens return ErrTokenInvalid and ErrTokenExpired; a token revoked while it
-// was checked returns ErrTokenRevoked (touchLastUsed); a read or parse
-// failure returns its own error. On success it records lastUsedAt, best
-// effort and at most once a minute per token (touchLastUsed).
+// was checked, or one that expired meanwhile and was pruned by a concurrent
+// write, returns ErrTokenRevoked (touchLastUsed); a read or parse failure
+// returns its own error. On success it records lastUsedAt, best effort and
+// at most once a minute per token (touchLastUsed).
 func Authenticate(parentDir, bearerToken string) (TokenRecord, error) {
 	if !validBearerToken(bearerToken) {
 		return TokenRecord{}, ErrTokenInvalid
@@ -761,8 +768,9 @@ func lastUsedDue(rec TokenRecord, now time.Time) bool {
 // never holds up the request), re-reads tokens.json under the lock and
 // changes only the record with rec's name and hash, so every other change
 // made since the lock-free read stays. A record that is gone was revoked, or
-// revoked and re-created, during that read: the request is refused with
-// ErrTokenRevoked and nothing is written.
+// revoked and re-created, since that read, or it expired since and another
+// write pruned it (saveTokens drops expired records): either way the request
+// is refused with ErrTokenRevoked and nothing is written.
 func touchLastUsed(parentDir string, rec TokenRecord, now time.Time) (TokenRecord, error) {
 	used := now.UTC()
 	gone := false

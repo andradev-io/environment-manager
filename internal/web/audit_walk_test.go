@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"net/http"
@@ -27,7 +28,9 @@ import (
 // one: none when it is refused before anything was attempted (invalid input,
 // a missing or wrong TOTP code, a dry run that changes nothing), one with
 // result "error" when the attempt itself failed (unknown machine, offline
-// machine, missing object, a child refusal); each call below names which.
+// machine, missing object, a child refusal, a state file the route reads
+// that cannot be read: 500 with the error "internal error"); each call below
+// names which.
 //
 // Never audited by design, and walked here so a change that starts auditing
 // them (or stops refusing them before a handler runs) fails:
@@ -143,6 +146,7 @@ type walkCall struct {
 	lines  int    // audit lines the call adds: 0 or 1
 	op     string // the added line's op ("" = the row's op)
 	result string // the added line's result
+	broken string // a file of the parent directory that holds invalid JSON during the call
 }
 
 // as returns c expecting op on its audit line.
@@ -165,6 +169,40 @@ func walkFailed(what, path string, body walkBody, status int) walkCall {
 // no line.
 func walkQuiet(what, path string, body walkBody, status int) walkCall {
 	return walkCall{what: what, path: path, body: body, status: status}
+}
+
+// walkBroken is a call made while file (in the parent directory) cannot be
+// read: 500 and one "error" line with the error "internal error".
+func walkBroken(what, path string, body walkBody, file string) walkCall {
+	c := walkFailed(what, path, body, http.StatusInternalServerError)
+	c.broken = file
+	return c
+}
+
+// breakFile replaces name in the parent directory with text that is not
+// JSON until the returned function puts the old content back (or removes
+// the file when there was none).
+func (e *walkEnv) breakFile(t *testing.T, name string) func() {
+	t.Helper()
+	path := filepath.Join(e.parent, name)
+	old, err := os.ReadFile(path)
+	missing := errors.Is(err, os.ErrNotExist)
+	if err != nil && !missing {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		t.Helper()
+		restore := func() error { return os.WriteFile(path, old, 0o600) }
+		if missing {
+			restore = func() error { return os.Remove(path) }
+		}
+		if err := restore(); err != nil {
+			t.Fatalf("restore %s: %v", name, err)
+		}
+	}
 }
 
 // walkRow is one state-changing route of apiRouteRules, its audit op and its
@@ -228,6 +266,9 @@ func (e *walkEnv) send(t *testing.T, pattern string, c walkCall) (*httptest.Resp
 	if _, served := e.stack.api.Handler(r); served != pattern {
 		t.Fatalf("%s: %s %s is served by %q, not %q", c.what, method, c.path, served, pattern)
 	}
+	if c.broken != "" {
+		defer e.breakFile(t, c.broken)()
+	}
 	before := len(hdlAuditEntries(t, e.parent))
 	rec := httptest.NewRecorder()
 	e.stack.root.ServeHTTP(rec, r)
@@ -257,6 +298,9 @@ func (e *walkEnv) walk(t *testing.T, row walkRow, c walkCall) {
 	if got := added[0]; got.Op != op || got.Result != c.result || got.Who != "admin" {
 		t.Fatalf("%s: audit line %+v, want op %s, result %s, who admin", c.what, got, op, c.result)
 	}
+	if got := added[0]; c.broken != "" && got.Error != "internal error" {
+		t.Fatalf("%s: audit line %+v, want the error \"internal error\"", c.what, got)
+	}
 }
 
 // walkGuardCalls repeats the request of ok as the middleware refusals that
@@ -265,7 +309,7 @@ func (e *walkEnv) walk(t *testing.T, row walkRow, c walkCall) {
 // otherwise).
 func walkGuardCalls(row walkRow, ok walkCall, allScopes, readOnly string) []walkCall {
 	base := ok
-	base.lines, base.op, base.result = 0, "", ""
+	base.lines, base.op, base.result, base.broken = 0, "", "", ""
 	none, noCSRF, bearer := base, base, base
 	none.what, none.auth, none.status = "no session or token", walkNoAuth, http.StatusUnauthorized
 	noCSRF.what, noCSRF.auth, noCSRF.status = "a session without the CSRF header", walkNoCSRF, http.StatusForbidden
@@ -385,6 +429,7 @@ func walkRows(subID string) []walkRow {
 			walkQuiet("no machine", "/api/v1/tags", walkBody{"tags": []string{"walk-fleet"}}, http.StatusBadRequest),
 			walkQuiet("invalid tag", "/api/v1/tags", walkBody{"machine": "kid", "tags": []string{"-bad"}}, http.StatusBadRequest),
 			walkFailed("unknown machine", "/api/v1/tags", walkBody{"machine": "walk-ghost", "tags": []string{"walk-fleet"}}, http.StatusNotFound),
+			walkBroken("tags.json cannot be read", "/api/v1/tags", walkBody{"machine": "kid", "tags": []string{"walk-fleet"}}, "tags.json"),
 		}},
 		{pattern: "PUT /api/v1/templates/{name}", op: "templates.put", calls: []walkCall{
 			walkWrite("put", "/api/v1/templates/walk-tpl", walkBody{"vars": walkBody{"WALK_T": "v"}}, http.StatusOK),
@@ -392,11 +437,13 @@ func walkRows(subID string) []walkRow {
 			walkFailed("create an existing template", "/api/v1/templates/walk-tpl?create=1", walkBody{"vars": walkBody{"WALK_T": "v"}}, http.StatusConflict).as("templates.create"),
 			walkFailed("keep a value no template holds", "/api/v1/templates/walk-tpl-ghost", walkBody{"vars": walkBody{"WALK_T": nil}}, http.StatusBadRequest),
 			walkQuiet("invalid variable name", "/api/v1/templates/walk-tpl", walkBody{"vars": walkBody{"bad name": "v"}}, http.StatusBadRequest),
+			walkBroken("templates.json cannot be read", "/api/v1/templates/walk-tpl", walkBody{"vars": walkBody{"WALK_T": "v"}}, "templates.json"),
 		}},
 		{pattern: "DELETE /api/v1/templates/{name}", op: "templates.delete", calls: []walkCall{
 			walkWrite("delete", "/api/v1/templates/walk-tpl-del", nil, http.StatusOK),
 			walkFailed("unknown template", "/api/v1/templates/walk-tpl-del", nil, http.StatusNotFound),
 			walkQuiet("invalid template name", "/api/v1/templates/-bad", nil, http.StatusBadRequest),
+			walkBroken("templates.json cannot be read", "/api/v1/templates/walk-tpl", nil, "templates.json"),
 		}},
 		{pattern: "POST /api/v1/tokens", op: "tokens.create", calls: []walkCall{
 			walkWrite("create", "/api/v1/tokens", token("walk-new", "read", walkCode), http.StatusCreated),
@@ -431,15 +478,16 @@ func walkRows(subID string) []walkRow {
 			walkQuiet("invalid profile name", m+"kid/profiles/-bad", nil, http.StatusBadRequest),
 		}},
 		// A fan-out writes one line per machine its tags match: one here, and
-		// one without a machine when none matches. An offline machine is
-		// skipped with an "error" line; a child refusal is answered 200 with
-		// the per-machine result.
+		// one without a machine when none matches or the tags cannot be read.
+		// An offline machine is skipped with an "error" line; a child refusal
+		// is answered 200 with the per-machine result.
 		{pattern: "POST /api/v1/fanout/use", op: "fanout.set", calls: []walkCall{
 			walkWrite("set on kid", "/api/v1/fanout/use", fan("walk-fleet", use), http.StatusOK),
 			walkWrite("no machine matches", "/api/v1/fanout/use", fan("walk-nobody", use), http.StatusOK),
 			walkFailed("offline machine", "/api/v1/fanout/use", fan("walk-dozing", use), http.StatusOK),
 			walkQuiet("no tags", "/api/v1/fanout/use", use, http.StatusBadRequest),
 			walkQuiet("invalid variable name", "/api/v1/fanout/use", fan("walk-fleet", walkBody{"profile": "walk-fan", "variable": "bad name"}), http.StatusBadRequest),
+			walkBroken("tags.json cannot be read", "/api/v1/fanout/use", fan("walk-fleet", use), "tags.json"),
 		}},
 		{pattern: "POST /api/v1/fanout/unset", op: "fanout.unset", calls: []walkCall{
 			walkWrite("unset on kid", "/api/v1/fanout/unset", fan("walk-fleet", unset), http.StatusOK),
@@ -447,6 +495,7 @@ func walkRows(subID string) []walkRow {
 			walkFailed("offline machine", "/api/v1/fanout/unset", fan("walk-dozing", unset), http.StatusOK),
 			walkFailed("unknown profile on kid", "/api/v1/fanout/unset", fan("walk-fleet", walkBody{"profile": "walk-nosuch", "variable": "WALK_A"}), http.StatusOK),
 			walkQuiet("no variable", "/api/v1/fanout/unset", fan("walk-fleet", walkBody{"profile": "walk-fan-unset"}), http.StatusBadRequest),
+			walkBroken("tags.json cannot be read", "/api/v1/fanout/unset", fan("walk-fleet", unset), "tags.json"),
 		}},
 		{pattern: "POST /api/v1/fanout/delete", op: "fanout.delete", calls: []walkCall{
 			walkWrite("delete on kid", "/api/v1/fanout/delete", fan("walk-fleet", del), http.StatusOK),
@@ -454,6 +503,7 @@ func walkRows(subID string) []walkRow {
 			walkFailed("offline machine", "/api/v1/fanout/delete", fan("walk-dozing", del), http.StatusOK),
 			walkFailed("a profile kid no longer has", "/api/v1/fanout/delete", fan("walk-fleet", del), http.StatusOK),
 			walkQuiet("invalid profile name", "/api/v1/fanout/delete", fan("walk-fleet", walkBody{"profile": "-bad"}), http.StatusBadRequest),
+			walkBroken("tags.json cannot be read", "/api/v1/fanout/delete", fan("walk-fleet", del), "tags.json"),
 		}},
 		{pattern: "POST /api/v1/fanout/push-template", op: "fanout.put", calls: []walkCall{
 			walkWrite("push to kid", "/api/v1/fanout/push-template", fan("walk-fleet", push), http.StatusOK),
@@ -463,6 +513,8 @@ func walkRows(subID string) []walkRow {
 			walkQuiet("no template", "/api/v1/fanout/push-template", fan("walk-fleet", walkBody{}), http.StatusBadRequest),
 			walkQuiet("unknown template, no tags", "/api/v1/fanout/push-template", walkBody{"template": "walk-tpl-ghost"}, http.StatusBadRequest),
 			walkQuiet("unknown template, invalid tag", "/api/v1/fanout/push-template", fan("-bad", walkBody{"template": "walk-tpl-ghost"}), http.StatusBadRequest),
+			walkBroken("templates.json cannot be read", "/api/v1/fanout/push-template", fan("walk-fleet", push), "templates.json"),
+			walkBroken("tags.json cannot be read", "/api/v1/fanout/push-template", fan("walk-fleet", push), "tags.json"),
 		}},
 		{pattern: "POST /api/v1/machines/{machine}/hosts", op: "hosts.add", calls: []walkCall{
 			walkQuiet("dry run", m+"kid/hosts", hostsAdd(true), http.StatusOK),
