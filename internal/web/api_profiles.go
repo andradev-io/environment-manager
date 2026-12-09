@@ -156,16 +156,17 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	if !h.hdlTOTPGate(w, r, req.TOTPCode, "totpCode") {
 		return
 	}
+	// Every refusal from here on comes after a spent TOTP code, so it is
+	// audited like a refusal from the child: a reveal attempt that passed the
+	// re-check always leaves a line, a failed inventory read included.
 	// Check profile is not locked (has references) from inventory cache.
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
 		h.log.Printf("reveal: inventory read: %v", err)
+		revealAudit(h, r, req, profileName, false, "internal error")
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	// Every refusal from here on comes after a spent TOTP code, so it is
-	// audited like a refusal from the child: a reveal attempt that passed the
-	// re-check always leaves a line.
 	machInv, ok := invMap[req.Machine]
 	if !ok {
 		// Unknown, or revoked (revoking deletes the stored inventory).
