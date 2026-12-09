@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -170,6 +171,113 @@ func TestLoginLimiterIPResetAfterLockElapsed(t *testing.T) {
 	l.FailIP(ip)
 	if err := l.CheckIP(ip); err != nil {
 		t.Fatalf("expected a fresh window after reset, got %v", err)
+	}
+}
+
+// The lock end is the same for every refused attempt of one lock, so the web
+// login can report a lock once; a new lock has a new end.
+func TestLoginLimiterLockedOutUntilIsStable(t *testing.T) {
+	fakeNow := time.Unix(1_700_000_000, 0)
+	l := NewLoginLimiter()
+	l.now = func() time.Time { return fakeNow }
+	for i := 0; i < accountMaxFailures; i++ {
+		l.FailAccount("admin")
+	}
+	var first, second *ErrLockedOut
+	if !errors.As(l.CheckAccount("admin"), &first) {
+		t.Fatal("expected an account lock")
+	}
+	fakeNow = fakeNow.Add(time.Minute)
+	if !errors.As(l.CheckAccount("admin"), &second) {
+		t.Fatal("expected the lock to hold")
+	}
+	if !first.Until.Equal(second.Until) || first.Until.IsZero() {
+		t.Fatalf("lock end moved within one lock: %v then %v", first.Until, second.Until)
+	}
+	if second.RetryAfter != first.RetryAfter-time.Minute {
+		t.Fatalf("RetryAfter %v, want %v", second.RetryAfter, first.RetryAfter-time.Minute)
+	}
+	for i := 0; i < ipMaxFailures; i++ {
+		l.FailIP("10.1.1.1")
+	}
+	var ipLock *ErrLockedOut
+	if !errors.As(l.CheckIP("10.1.1.1"), &ipLock) || !ipLock.Until.Equal(fakeNow.Add(ipBaseBackoff)) {
+		t.Fatalf("ip lock end %+v, want %v", ipLock, fakeNow.Add(ipBaseBackoff))
+	}
+}
+
+// WindowLimiter: max failures inside the window lock the key for the lock
+// time; failures that fall out of the window do not count; a lock ends.
+func TestWindowLimiterLocksAfterMaxFailuresInWindow(t *testing.T) {
+	fakeNow := time.Unix(1_700_000_000, 0)
+	l := NewWindowLimiter(10, 5*time.Minute, 5*time.Minute)
+	l.now = func() time.Time { return fakeNow }
+	for i := 1; i < 10; i++ {
+		if l.Fail("ip") {
+			t.Fatalf("locked at failure %d, want at 10", i)
+		}
+		if d := l.Check("ip"); d != 0 {
+			t.Fatalf("locked after %d failures: %v", i, d)
+		}
+		fakeNow = fakeNow.Add(time.Second)
+	}
+	if !l.Fail("ip") {
+		t.Fatal("10th failure did not lock")
+	}
+	if d := l.Check("ip"); d != 5*time.Minute {
+		t.Fatalf("lock %v, want 5m", d)
+	}
+	if d := l.Check("other"); d != 0 {
+		t.Fatalf("another key is locked: %v", d)
+	}
+	fakeNow = fakeNow.Add(5*time.Minute + time.Second)
+	if d := l.Check("ip"); d != 0 {
+		t.Fatalf("lock did not end: %v", d)
+	}
+	// After the lock the count starts again.
+	if l.Fail("ip") {
+		t.Fatal("first failure after the lock locked again")
+	}
+}
+
+func TestWindowLimiterForgetsFailuresOutsideTheWindow(t *testing.T) {
+	fakeNow := time.Unix(1_700_000_000, 0)
+	l := NewWindowLimiter(3, time.Minute, time.Hour)
+	l.now = func() time.Time { return fakeNow }
+	l.Fail("ip")
+	l.Fail("ip")
+	fakeNow = fakeNow.Add(time.Minute) // both failures leave the window
+	if l.Fail("ip") {
+		t.Fatal("failures older than the window were counted")
+	}
+	fakeNow = fakeNow.Add(time.Second)
+	l.Fail("ip")
+	if !l.Fail("ip") {
+		t.Fatal("three failures inside the window did not lock")
+	}
+}
+
+// The table stays bounded: idle keys are dropped to make room, and when every
+// key is locked a new key is simply not tracked.
+func TestWindowLimiterTableIsBounded(t *testing.T) {
+	fakeNow := time.Unix(1_700_000_000, 0)
+	l := NewWindowLimiter(1, time.Minute, time.Hour)
+	l.now = func() time.Time { return fakeNow }
+	for i := 0; i < windowLimiterMaxKeys; i++ {
+		l.Fail(fmt.Sprintf("k%d", i)) // max 1: every key locks
+	}
+	if l.Fail("new") {
+		t.Fatal("a new key was tracked although every key is locked")
+	}
+	if len(l.entries) != windowLimiterMaxKeys {
+		t.Fatalf("table holds %d keys, want %d", len(l.entries), windowLimiterMaxKeys)
+	}
+	fakeNow = fakeNow.Add(2 * time.Hour) // every lock ended, nothing in the window
+	if !l.Fail("new") {
+		t.Fatal("new key not tracked after the table emptied")
+	}
+	if len(l.entries) != 1 {
+		t.Fatalf("idle keys were not dropped: %d left", len(l.entries))
 	}
 }
 

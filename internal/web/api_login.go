@@ -2,10 +2,18 @@ package web
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
+	"sync"
+	"time"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
 )
+
+// adminUser is the one panel account: the account key of the login limiter
+// and the user field of admin.login_failed.
+const adminUser = "admin"
 
 type loginRequest struct {
 	Password     string `json:"password"`
@@ -19,12 +27,7 @@ type loginResponse struct {
 
 func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
-	if err := h.limiter.CheckIP(ip); err != nil {
-		writeJSONError(w, http.StatusTooManyRequests, err.Error())
-		return
-	}
-	if err := h.limiter.CheckAccount("admin"); err != nil {
-		writeJSONError(w, http.StatusTooManyRequests, err.Error())
+	if !h.loginAllowed(w, ip) {
 		return
 	}
 	var req loginRequest
@@ -39,10 +42,7 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if req.Password == "" || (req.TOTPCode == "" && req.RecoveryCode == "") {
-		h.limiter.FailIP(ip)
-		h.limiter.FailAccount("admin")
-		h.emitLoginFailed(ip)
-		writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
+		h.failLogin(w, ip)
 		return
 	}
 	creds, err := h.credsLoader()
@@ -53,71 +53,186 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	}
 	ok, err := admin.VerifyPassword(creds.PasswordHash, req.Password)
 	if err != nil || !ok {
-		h.limiter.FailIP(ip)
-		h.limiter.FailAccount("admin")
-		h.emitLoginFailed(ip)
-		writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
+		h.failLogin(w, ip)
 		return
 	}
-	if req.RecoveryCode != "" {
-		consumed, err := admin.ConsumeRecoveryCode(h.parentDir, req.RecoveryCode)
-		if err != nil {
-			h.log.Printf("login: recovery code check error: %v", err)
-			writeJSONError(w, http.StatusInternalServerError, "internal error")
-			return
-		}
-		if !consumed {
-			h.limiter.FailIP(ip)
-			h.limiter.FailAccount("admin")
-			writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
-			return
-		}
-		// Reload to get accurate remaining count after consumption.
-		updated, uerr := h.credsLoader()
-		remaining := 0
-		if uerr == nil {
-			remaining = len(updated.RecoveryCodes)
-		}
-		h.log.Printf("login: recovery code used; %d remaining", remaining)
-	} else {
-		step, err := admin.VerifyCode(creds.TOTPSecret, req.TOTPCode)
-		if err != nil {
-			h.limiter.FailIP(ip)
-			h.limiter.FailAccount("admin")
-			writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
-			return
-		}
-		_ = step // replay tracking happens at reveal time via session.LastTOTPStep
+	step, ok := h.checkSecondFactor(w, ip, creds, req)
+	if !ok {
+		return
 	}
 	h.limiter.SuccessIP(ip)
-	h.limiter.SuccessAccount("admin")
+	h.limiter.SuccessAccount(adminUser)
 	sess, err := h.sessMgr.Create()
 	if err != nil {
 		h.log.Printf("login: session creation failed: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	if step != 0 {
+		// The new session starts with the login's TOTP step used, so the
+		// first TOTP re-check (reveal, hosts apply) cannot take the code that
+		// was just typed to log in.
+		h.sessMgr.ClaimTOTPStep(sess.ID, step)
+	}
 	setSessionCookie(w, sess.ID)
 	setCSRFCookie(w, sess.CSRFToken)
 	writeJSON(w, http.StatusOK, loginResponse{CSRFToken: sess.CSRFToken})
 }
 
-// emitLoginFailed reports one counted login failure through the hub's
-// webhook notifier (phase D admin.login_failed). Nil-safe: a nil hub or
-// notifier drops it. Fields carry the account name and source IP only.
-func (h *apiHandlers) emitLoginFailed(ip string) {
-	h.hub.Emit("admin.login_failed", map[string]string{"user": "admin", "ip": ip})
+// checkSecondFactor verifies the recovery code or the TOTP code after a
+// correct password. It returns the matched TOTP step (0 for a recovery
+// code); on a refusal it has written the response and returns false.
+func (h *apiHandlers) checkSecondFactor(w http.ResponseWriter, ip string, creds *admin.AdminCreds, req loginRequest) (int64, bool) {
+	if req.RecoveryCode == "" {
+		step, err := admin.VerifyCode(creds.TOTPSecret, req.TOTPCode)
+		if err != nil {
+			h.failLogin(w, ip)
+			return 0, false
+		}
+		return step, true
+	}
+	consumed, err := admin.ConsumeRecoveryCode(h.parentDir, req.RecoveryCode)
+	if err != nil {
+		h.log.Printf("login: recovery code check error: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return 0, false
+	}
+	if !consumed {
+		h.failLogin(w, ip)
+		return 0, false
+	}
+	// Reload to get the remaining count after consumption.
+	remaining := 0
+	if updated, err := h.credsLoader(); err == nil {
+		remaining = len(updated.RecoveryCodes)
+	}
+	h.log.Printf("login: recovery code used; %d remaining", remaining)
+	return 0, true
 }
 
+// failLogin records one counted login failure (missing credentials, wrong
+// password, wrong TOTP code, wrong recovery code): both limiters, the
+// admin.login_failed event, and a 401 that does not say which part was wrong.
+func (h *apiHandlers) failLogin(w http.ResponseWriter, ip string) {
+	h.limiter.FailIP(ip)
+	h.limiter.FailAccount(adminUser)
+	h.emitLoginFailed(ip)
+	writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
+}
+
+// loginAllowed refuses an attempt while the client IP or the admin account
+// is locked: 429 with Retry-After. The first refused attempt of each lock is
+// reported as admin.login_failed; later refusals of the same lock are not,
+// so a client hammering a locked login cannot flood the webhook queue and
+// push other events out.
+func (h *apiHandlers) loginAllowed(w http.ResponseWriter, ip string) bool {
+	lockKey := "ip:" + ip
+	err := h.limiter.CheckIP(ip)
+	if err == nil {
+		lockKey = "account:" + adminUser
+		err = h.limiter.CheckAccount(adminUser)
+	}
+	if err == nil {
+		return true
+	}
+	var locked *admin.ErrLockedOut
+	if errors.As(err, &locked) {
+		setRetryAfter(w, locked.RetryAfter)
+		if h.loginLocks.firstRefusal(lockKey, locked.Until, time.Now()) {
+			h.emitLoginFailed(ip)
+		}
+	}
+	writeJSONError(w, http.StatusTooManyRequests, err.Error())
+	return false
+}
+
+// loginLockNoticeMax bounds the remembered locks (one per locked IP).
+const loginLockNoticeMax = 1024
+
+// loginLockNotices remembers, per lock key, the end of the lock last
+// reported. The zero value is ready to use.
+type loginLockNotices struct {
+	mu   sync.Mutex
+	seen map[string]time.Time
+}
+
+// firstRefusal reports whether this is the first refusal of the lock on key
+// that ends at until (the limiter keeps until the same for one lock).
+func (n *loginLockNotices) firstRefusal(key string, until, now time.Time) bool {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if prev, ok := n.seen[key]; ok && prev.Equal(until) {
+		return false
+	}
+	if n.seen == nil {
+		n.seen = map[string]time.Time{}
+	}
+	if len(n.seen) >= loginLockNoticeMax {
+		n.forgetLocked(now)
+	}
+	n.seen[key] = until
+	return true
+}
+
+// forgetLocked drops the locks that ended and, if the table is still full,
+// one more, so it stays bounded.
+func (n *loginLockNotices) forgetLocked(now time.Time) {
+	for k, until := range n.seen {
+		if !until.After(now) {
+			delete(n.seen, k)
+		}
+	}
+	for k := range n.seen {
+		if len(n.seen) < loginLockNoticeMax {
+			return
+		}
+		delete(n.seen, k)
+	}
+}
+
+// emitLoginFailed reports one login failure through the hub's webhook
+// notifier (phase D admin.login_failed). Nil-safe: a nil hub or notifier
+// drops it. Fields carry the account name and source IP only.
+func (h *apiHandlers) emitLoginFailed(ip string) {
+	h.hub.Emit("admin.login_failed", map[string]string{"user": adminUser, "ip": ip})
+}
+
+// errTrailingData marks a request body with more after its JSON value.
+var errTrailingData = errors.New("trailing data after the JSON value")
+
+// decodeJSON reads exactly one JSON value into dst, refusing unknown fields
+// and trailing data. A body over the cap (limitAPIBody) is a 413, any other
+// unreadable body a 400.
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	defer r.Body.Close()
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		writeJSONError(w, http.StatusBadRequest, "invalid request body")
-		return false
+	err := dec.Decode(dst)
+	if err == nil {
+		err = expectEOF(dec)
 	}
-	return true
+	switch {
+	case err == nil:
+		return true
+	case isBodyTooLarge(err):
+		writeJSONError(w, http.StatusRequestEntityTooLarge, bodyTooLargeMessage)
+	default:
+		writeJSONError(w, http.StatusBadRequest, "invalid request body")
+	}
+	return false
+}
+
+// expectEOF reads past the decoded value: only whitespace may follow.
+func expectEOF(dec *json.Decoder) error {
+	var extra json.RawMessage
+	err := dec.Decode(&extra)
+	if err == io.EOF {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return errTrailingData
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

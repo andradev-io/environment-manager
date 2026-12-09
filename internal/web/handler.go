@@ -4,22 +4,58 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
-	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/remote"
 )
 
-// NewHandler returns an http.Handler that routes /api/v1/* to API handlers
-// (with session and CSRF middleware) and everything else to the embedded SPA.
-// parentDir is the ENVMGR_HOME/parent directory used for recovery code
-// consumption and admin-creds.json access.
+// NewHandler returns an http.Handler that routes /api/v1/* to the API
+// handlers and everything else to the embedded SPA. Every /api/v1 request
+// passes, in this order: the body cap (limitAPIBody), authentication
+// (withAuth: an API token and its scope, or a session and its CSRF token),
+// the Idempotency-Key layer, then its route. parentDir is the
+// ENVMGR_HOME/parent directory (recovery codes, tokens, audit log).
 func NewHandler(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func() (*admin.AdminCreds, error), parentDir string, logger *log.Logger) http.Handler {
+	return newWebStack(hub, sessMgr, credsLoader, parentDir, logger).root
+}
+
+// webStack is what NewHandler builds, kept together so tests can reach the
+// registered routes, the idempotency cache and the bearer guard.
+type webStack struct {
+	root   *http.ServeMux // "/" serves the SPA, "/api/v1/" the API
+	api    *http.ServeMux // the /api/v1 routes
+	routes *routeRecorder
+	idem   *idempotencyCache
+	guard  *bearerGuard
+	h      *apiHandlers
+}
+
+func newWebStack(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func() (*admin.AdminCreds, error), parentDir string, logger *log.Logger) *webStack {
 	if logger == nil {
 		logger = log.Default()
 	}
-	api := http.NewServeMux()
 	h := &apiHandlers{hub: hub, sessMgr: sessMgr, credsLoader: credsLoader, parentDir: parentDir, limiter: admin.NewLoginLimiter(), revealLimiter: newRevealLimiter(), log: logger}
+	routes := newRouteRecorder()
+	h.registerCoreRoutes(routes)
+	// These register functions still take *http.ServeMux, so their routes
+	// reach the mux without passing through the recorder. The route-coverage
+	// test also lists them from the package source; once they take a
+	// routeRegistrar (which *http.ServeMux satisfies too), pass routes here.
+	registerPhaseCRest(routes.mux, h)
+	registerTokenRest(routes.mux, h)
+	RegisterWebhookRest(routes.mux, h)
+	s := &webStack{api: routes.mux, routes: routes, h: h}
+	s.idem = newIdempotencyCache(func(r *http.Request) idemPolicy { return routePolicy(s.api, r) })
+	s.guard = newBearerGuard(parentDir, logger)
+	s.root = http.NewServeMux()
+	s.root.Handle("/api/v1/", limitAPIBody(withAuth(s.api, sessMgr, s.idem, s.guard)))
+	s.root.Handle("/", spaHandler())
+	return s
+}
+
+// registerCoreRoutes registers the routes whose handlers live outside the
+// phase C and D register functions.
+func (h *apiHandlers) registerCoreRoutes(api routeRegistrar) {
 	api.HandleFunc("POST /api/v1/login", h.login)
 	api.HandleFunc("POST /api/v1/logout", h.logout)
 	api.HandleFunc("GET /api/v1/machines", h.listMachines)
@@ -41,114 +77,137 @@ func NewHandler(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func
 	api.HandleFunc("POST /api/v1/machines/{machine}/hosts/{group}/enabled", h.hostsSetGroup)
 	// Phase C7: grant removal (remove-only; there is no add-grant endpoint).
 	api.HandleFunc("DELETE /api/v1/machines/{machine}/grants/{cap}", h.removeGrant)
-	// Phase C4-C6: audit log, tags, fan-out and templates (same session+CSRF
-	// middleware applies to everything under /api/v1).
-	registerPhaseCRest(api, h)
-	// Phase D: API token management (session-only, never for tokens) and the
-	// webhook subscription/delivery REST layer.
-	registerTokenRest(api, h)
-	RegisterWebhookRest(api, h)
-	mux := http.NewServeMux()
-	idem := newIdempotencyCache()
-	sessionHandler := idem.handler(sessionRequester(), withSessionAndCSRF(api, sessMgr))
-	mux.Handle("/api/v1/", withAuth(api, sessionHandler, idem, parentDir, logger))
-	mux.Handle("/", spaHandler())
-	return mux
 }
 
-// routeScope is one entry of the token route-scope table. scopeNever
-// marks routes a token may NEVER reach (login/logout, reveal, grant removal,
-// the token endpoints themselves): a bearer request is 403 before the handler.
-type routeScope struct {
-	method string
-	pattern string
-	scope  string
+// routeRegistrar is what registering a route needs from the API mux; both
+// *http.ServeMux and *routeRecorder satisfy it.
+type routeRegistrar interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+}
+
+// routeRecorder registers routes on its mux and remembers every pattern, so
+// a test can list what is registered (http.ServeMux cannot list its
+// patterns).
+type routeRecorder struct {
+	mux      *http.ServeMux
+	patterns []string
+}
+
+func newRouteRecorder() *routeRecorder { return &routeRecorder{mux: http.NewServeMux()} }
+
+// HandleFunc records pattern and registers handler for it.
+func (rr *routeRecorder) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
+	rr.patterns = append(rr.patterns, pattern)
+	rr.mux.HandleFunc(pattern, handler)
 }
 
 // scopeNever marks a route no token may call, whatever scopes it holds.
 const scopeNever = "(never-for-tokens)"
 
-// routeScopes covers EVERY registered /api/v1 route (handler.go,
-// registerPhaseCRest, registerTokenRest, RegisterWebhookRest). Adding an
-// endpoint without an entry here fails the route-coverage test.
-var routeScopes = []routeScope{
-	{"POST", "/api/v1/login", scopeNever},
-	{"POST", "/api/v1/logout", scopeNever},
-	{"GET", "/api/v1/machines", "read"},
-	{"GET", "/api/v1/machines/{name}", "read"},
-	{"GET", "/api/v1/machines/{name}/inventory", "read"},
-	{"GET", "/api/v1/profiles", "read"},
-	{"GET", "/api/v1/profiles/{name}", "read"},
-	{"POST", "/api/v1/profiles/{name}/reveal", scopeNever},
-	{"PUT", "/api/v1/machines/{machine}/profiles/{profile}", "profiles:write"},
-	{"POST", "/api/v1/machines/{machine}/profiles/{profile}/set", "profiles:write"},
-	{"POST", "/api/v1/machines/{machine}/profiles/{profile}/unset", "profiles:write"},
-	{"DELETE", "/api/v1/machines/{machine}/profiles/{profile}", "profiles:write"},
-	{"POST", "/api/v1/machines/{machine}/profiles/{profile}/apply", "hosts:write"},
-	{"POST", "/api/v1/machines/{machine}/hosts/apply", "hosts:write"},
-	{"POST", "/api/v1/machines/{machine}/hosts", "hosts:write"},
-	{"DELETE", "/api/v1/machines/{machine}/hosts/{hostname}", "hosts:write"},
-	{"POST", "/api/v1/machines/{machine}/hosts/{group}/enabled", "hosts:write"},
-	{"DELETE", "/api/v1/machines/{machine}/grants/{cap}", scopeNever},
-	{"GET", "/api/v1/audit", "read"},
-	{"POST", "/api/v1/tags", "profiles:write"},
-	{"GET", "/api/v1/tags", "read"},
-	{"POST", "/api/v1/fanout/use", "profiles:write"},
-	{"POST", "/api/v1/fanout/unset", "profiles:write"},
-	{"POST", "/api/v1/fanout/delete", "profiles:write"},
-	{"POST", "/api/v1/fanout/push-template", "profiles:write"},
-	{"GET", "/api/v1/templates", "read"},
-	{"PUT", "/api/v1/templates/{name}", "profiles:write"},
-	{"DELETE", "/api/v1/templates/{name}", "profiles:write"},
-	{"POST", "/api/v1/tokens", scopeNever},
-	{"GET", "/api/v1/tokens", scopeNever},
-	{"DELETE", "/api/v1/tokens/{name}", scopeNever},
-	{"GET", "/api/v1/webhooks/subscriptions", "webhooks:admin"},
-	{"POST", "/api/v1/webhooks/subscriptions", "webhooks:admin"},
-	{"DELETE", "/api/v1/webhooks/subscriptions/{id}", "webhooks:admin"},
-	{"GET", "/api/v1/webhooks/subscriptions/{id}/deliveries", "webhooks:admin"},
-	{"POST", "/api/v1/webhooks/deliveries/{id}/resend", "webhooks:admin"},
+// idemPolicy is what the Idempotency-Key layer does on a state-changing route
+// (D5). A read route has none (the layer ignores reads).
+type idemPolicy string
+
+const (
+	// idemNone: the key is ignored and nothing is stored.
+	idemNone idemPolicy = "none"
+	// idemMarker: the 2xx body holds a one-time secret, so only a marker is
+	// kept and a replay is refused without it.
+	idemMarker idemPolicy = "marker"
+	// idemCache: a 2xx response is stored and replayed.
+	idemCache idemPolicy = "cache"
+)
+
+// routeRule is one row of the route table: the scope a token needs (or
+// scopeNever) and, for a state-changing route, its idempotency policy.
+type routeRule struct {
+	scope string
+	idem  idemPolicy
 }
 
-// routeScopeFor resolves the required scope for method+path by segment
-// matching: a {name} pattern segment matches any single non-empty segment.
-func routeScopeFor(method, path string) (scope string, ok bool) {
-	for _, rs := range routeScopes {
-		if rs.method != method {
-			continue
-		}
-		if pathSegmentsMatch(rs.pattern, path) {
-			return rs.scope, true
-		}
-	}
-	return "", false
+// apiRouteRules covers every registered /api/v1 route, keyed by its pattern
+// exactly as registered (method included). withAuth and the Idempotency-Key
+// layer look a request's rule up by the pattern the API mux itself matches
+// (routeRuleFor), so no second path matcher can drift from the mux. A route
+// without an entry is closed to tokens (deny by default). The route-coverage
+// test fails when a registered route has no entry, a write has no policy, or
+// an entry has no route.
+var apiRouteRules = map[string]routeRule{
+	// Never for tokens (owner decisions): login and logout; reveal (values,
+	// tied to the session TOTP); grant removal (tokens cannot change
+	// grants); the token endpoints (no admin actions). D11 adds the other
+	// TOTP-gated actions (hosts apply and unapply) and the hub-side tag and
+	// template writes.
+	"POST /api/v1/login":                                       {scope: scopeNever, idem: idemNone},
+	"POST /api/v1/logout":                                      {scope: scopeNever, idem: idemNone},
+	"POST /api/v1/profiles/{name}/reveal":                      {scope: scopeNever, idem: idemNone},
+	"DELETE /api/v1/machines/{machine}/grants/{cap}":           {scope: scopeNever, idem: idemCache},
+	"POST /api/v1/machines/{machine}/profiles/{profile}/apply": {scope: scopeNever, idem: idemCache},
+	"POST /api/v1/machines/{machine}/hosts/apply":              {scope: scopeNever, idem: idemCache},
+	"POST /api/v1/tags":                                        {scope: scopeNever, idem: idemCache},
+	"PUT /api/v1/templates/{name}":                             {scope: scopeNever, idem: idemCache},
+	"DELETE /api/v1/templates/{name}":                          {scope: scopeNever, idem: idemCache},
+	"POST /api/v1/tokens":                                      {scope: scopeNever, idem: idemMarker},
+	"GET /api/v1/tokens":                                       {scope: scopeNever},
+	"DELETE /api/v1/tokens/{name}":                             {scope: scopeNever, idem: idemCache},
+
+	// Reads.
+	"GET /api/v1/machines":                  {scope: "read"},
+	"GET /api/v1/machines/{name}":           {scope: "read"},
+	"GET /api/v1/machines/{name}/inventory": {scope: "read"},
+	"GET /api/v1/profiles":                  {scope: "read"},
+	"GET /api/v1/profiles/{name}":           {scope: "read"},
+	"GET /api/v1/audit":                     {scope: "read"},
+	"GET /api/v1/tags":                      {scope: "read"},
+	"GET /api/v1/templates":                 {scope: "read"},
+
+	// Profile writes, single machine and fan-out (template push included).
+	"PUT /api/v1/machines/{machine}/profiles/{profile}":        {scope: "profiles:write", idem: idemCache},
+	"POST /api/v1/machines/{machine}/profiles/{profile}/set":   {scope: "profiles:write", idem: idemCache},
+	"POST /api/v1/machines/{machine}/profiles/{profile}/unset": {scope: "profiles:write", idem: idemCache},
+	"DELETE /api/v1/machines/{machine}/profiles/{profile}":     {scope: "profiles:write", idem: idemCache},
+	"POST /api/v1/fanout/use":                                  {scope: "profiles:write", idem: idemCache},
+	"POST /api/v1/fanout/unset":                                {scope: "profiles:write", idem: idemCache},
+	"POST /api/v1/fanout/delete":                               {scope: "profiles:write", idem: idemCache},
+	"POST /api/v1/fanout/push-template":                        {scope: "profiles:write", idem: idemCache},
+
+	// Hosts writes (the hosts grant still applies on the hub and the child).
+	"POST /api/v1/machines/{machine}/hosts":                 {scope: "hosts:write", idem: idemCache},
+	"DELETE /api/v1/machines/{machine}/hosts/{hostname}":    {scope: "hosts:write", idem: idemCache},
+	"POST /api/v1/machines/{machine}/hosts/{group}/enabled": {scope: "hosts:write", idem: idemCache},
+
+	// Webhook administration. Subscription create answers the signing secret
+	// once: a marker only.
+	"GET /api/v1/webhooks/subscriptions":                 {scope: "webhooks:admin"},
+	"POST /api/v1/webhooks/subscriptions":                {scope: "webhooks:admin", idem: idemMarker},
+	"DELETE /api/v1/webhooks/subscriptions/{id}":         {scope: "webhooks:admin", idem: idemCache},
+	"GET /api/v1/webhooks/subscriptions/{id}/deliveries": {scope: "webhooks:admin"},
+	"POST /api/v1/webhooks/deliveries/{id}/resend":       {scope: "webhooks:admin", idem: idemCache},
 }
 
-// pathSegmentsMatch reports whether pattern matches path segment by segment
-// (both rooted; {var} segments match any non-empty segment).
-func pathSegmentsMatch(pattern, path string) bool {
-	ps := strings.Split(strings.Trim(pattern, "/"), "/")
-	ss := strings.Split(strings.Trim(path, "/"), "/")
-	if len(ps) != len(ss) {
-		return false
-	}
-	for i, p := range ps {
-		if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
-			if ss[i] == "" {
-				return false
-			}
-			continue
-		}
-		if p != ss[i] {
-			return false
-		}
-	}
-	return true
+// routeRuleFor returns the rule of the route the API mux would serve r with,
+// found through the mux's own match. ok is false when no registered route
+// serves r (the mux answers 404 or 405) or the route has no rule.
+func routeRuleFor(api *http.ServeMux, r *http.Request) (routeRule, bool) {
+	_, pattern := api.Handler(r)
+	rule, ok := apiRouteRules[pattern]
+	return rule, ok
 }
 
-// withSessionAndCSRF wraps the API mux so every request under /api/v1/ except
+// routePolicy is the idempotency policy of the route serving r ("" for a
+// request no route with a rule serves: the layer then stays out of the way).
+func routePolicy(api *http.ServeMux, r *http.Request) idemPolicy {
+	rule, ok := routeRuleFor(api, r)
+	if !ok {
+		return ""
+	}
+	return rule.idem
+}
+
+// withSessionAndCSRF wraps the API so every request under /api/v1/ except
 // POST /api/v1/login requires a valid session, and state-changing methods also
-// require a matching CSRF token.
+// require a matching CSRF token. Its refusals are written before next runs,
+// so they never reach the idempotency layer behind it.
 func withSessionAndCSRF(api http.Handler, sessMgr *admin.SessionManager) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/login" && r.Method == http.MethodPost {
@@ -198,6 +257,9 @@ type apiHandlers struct {
 	limiter       *admin.LoginLimiter
 	revealLimiter *revealLimiter
 	log           *log.Logger
+	// loginLocks remembers which login lock was already reported (the zero
+	// value is ready to use).
+	loginLocks loginLockNotices
 }
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
