@@ -154,6 +154,32 @@ func (h *apiHandlers) dotfilesRelayFailure(machine string, job remote.Job, err e
 	return dotfilesFailure{status: out.Status, code: out.Code, msg: msg}
 }
 
+// dotfilesHubRefused answers, and audits as a failed dotfiles.link, the
+// refusal Hub.Relay would give job from the hub's own record of machine
+// (hdlHubRefusalErr: an unknown machine 404, no dotfiles mirror 403
+// not_granted, a read-only machine 403 read_only, an offline one 409), with
+// the dotfiles texts a relay error gets (dotfilesRelayFailure), and reports
+// whether it refused. A failure to read the hub's state is a 500. The relay
+// checks the machine again.
+func (h *apiHandlers) dotfilesHubRefused(w http.ResponseWriter, r *http.Request, machine string, job remote.Job) bool {
+	refused, err := h.hdlHubRefusalErr(machine, job)
+	if err != nil {
+		// The error text can name a file of the hub's state: it stays out
+		// of the log, like every path.
+		h.log.Printf("dotfiles: machine=%q op=%s: the hub's state could not be read", machine, job.Op)
+		h.dotfilesAudit(r, machine, auditOpDotfilesLink, dotfilesLinkTarget(job, nil), false, "internal error")
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return true
+	}
+	if refused == nil {
+		return false
+	}
+	f := h.dotfilesRelayFailure(machine, job, refused)
+	h.dotfilesAudit(r, machine, auditOpDotfilesLink, dotfilesLinkTarget(job, nil), false, f.msg)
+	writeJSONErrorCode(w, f.status, f.msg, f.code)
+	return true
+}
+
 // dotfilesRelay relays job to machine. It returns the checked answer, and a
 // failure unless the machine answered OK with a dotfiles block. The answer
 // is returned with a failure too: a plan_changed refusal carries the new
@@ -589,6 +615,20 @@ func (h *apiHandlers) dotfilesLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := remote.Job{Op: remote.OpDotfilesLink, Args: remote.JobArgs{PlanID: req.PlanID, Copy: copyMode}}
+	// The code must be given (400), then the hub's own refusals of the
+	// machine come (dotfilesHubRefused), and only then is the code verified
+	// and its step claimed: a link the hub refuses anyway does not spend the
+	// admin's code (C10 #16, as hosts apply and unapply), and a plan gets the
+	// same refusal for the same machine state.
+	if !hdlTOTPCodeGiven(w, r, req.TOTPCode, "totpCode") {
+		// Its answer is out (400, or 403 for an API token), audited as the
+		// re-check failing, as before.
+		h.dotfilesAudit(r, machine, auditOpDotfilesLink, dotfilesLinkTarget(job, nil), false, dotfilesTOTPFailed)
+		return
+	}
+	if h.dotfilesHubRefused(w, r, machine, job) {
+		return
+	}
 	if !h.checkTOTP(w, r, req.TOTPCode) {
 		// Its answer is out (400, 401, 429); the attempt on the most
 		// dangerous dotfiles action is traceable.
