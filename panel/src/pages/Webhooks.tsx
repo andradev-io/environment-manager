@@ -131,10 +131,21 @@ export function Webhooks() {
               <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
                 <Typography variant="h6">{subscription.name}</Typography>
                 <Box sx={{ flex: 1 }} />
-                <Button size="small" variant="outlined" onClick={() => setDeliveriesFor(subscription)}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  aria-label={contentPhaseD.webhooks.deliveriesLabel(subscription.name)}
+                  onClick={() => setDeliveriesFor(subscription)}
+                >
                   {contentPhaseD.webhooks.deliveriesButton}
                 </Button>
-                <Button size="small" variant="outlined" color="error" onClick={() => setDeleteTarget(subscription)}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  aria-label={contentPhaseD.webhooks.deleteLabel(subscription.name)}
+                  onClick={() => setDeleteTarget(subscription)}
+                >
                   {contentPhaseD.webhooks.deleteButton}
                 </Button>
               </Box>
@@ -188,7 +199,7 @@ export function Webhooks() {
               </DialogContent>
               <DialogActions>
                 <Button onClick={closeDialog} variant="contained">
-                  {content.writes.confirmButton}
+                  {contentPhaseD.webhooks.createdCloseButton}
                 </Button>
               </DialogActions>
             </>
@@ -383,6 +394,7 @@ function DeliveriesDialog({ subscription, onClose }: { subscription: Subscriptio
                   <Button
                     size="small"
                     variant="outlined"
+                    aria-label={contentPhaseD.webhooks.sendAgainLabel(summary.event, summary.id)}
                     disabled={sending.has(summary.id)}
                     onClick={() => void handleSendAgain(summary)}
                   >
@@ -402,7 +414,12 @@ function DeliveriesDialog({ subscription, onClose }: { subscription: Subscriptio
       <DialogTitle>{contentPhaseD.webhooks.deliveriesDialogTitle(subscription.name)}</DialogTitle>
       <DialogContent>
         {notice && (
-          <Alert severity={notice.severity} sx={{ mb: 2 }} onClose={() => setNotice(null)}>
+          <Alert
+            severity={notice.severity}
+            sx={{ mb: 2 }}
+            onClose={() => setNotice(null)}
+            closeText={contentPhaseD.webhooks.sendAgainNoticeCloseLabel}
+          >
             {notice.text}
           </Alert>
         )}

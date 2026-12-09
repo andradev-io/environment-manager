@@ -17,16 +17,24 @@ interface SetVariableDialogProps {
   profile: string
   machine: string
   onClose: () => void
-  onApplied?: () => void
+  // onApplied runs once per successful write, with the variable written. A
+  // page closes the dialog here, so the typed value leaves the screen.
+  onApplied?: (variable: string) => void
+  // onSettled runs once per finished write attempt, failed or cancelled
+  // ones included: a failed write (a relay timeout) may still have changed
+  // the value on the machine.
+  onSettled?: () => void
 }
 
-export function SetVariableDialog({ open, profile, machine, onClose, onApplied }: SetVariableDialogProps) {
+export function SetVariableDialog({ open, profile, machine, onClose, onApplied, onSettled }: SetVariableDialogProps) {
   const [variable, setVariable] = useState('')
   const [value, setValue] = useState('')
   const { loading, error, done, run, clear } = useProfileWrite()
 
   const handleSubmit = async () => {
+    // run never throws: it keeps the outcome in loading, error and done.
     await run((signal) => setProfileVariable(profile, machine, variable.trim(), value, signal))
+    onSettled?.()
   }
 
   const handleClose = () => {
@@ -40,7 +48,7 @@ export function SetVariableDialog({ open, profile, machine, onClose, onApplied }
   // that is a side effect and re-triggers on every re-render).
   useEffect(() => {
     if (done && onApplied) {
-      onApplied()
+      onApplied(variable.trim())
     }
   }, [done]) // eslint-disable-line react-hooks/exhaustive-deps
 

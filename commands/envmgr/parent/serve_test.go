@@ -12,10 +12,13 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -277,6 +280,251 @@ func TestServeDeliversHubEventsToCLISubscriptions(t *testing.T) {
 	}
 	if !strings.Contains(serveErr.String(), "shutting down") {
 		t.Errorf("serve output %q", serveErr.String())
+	}
+}
+
+// fakeSignals stands in for the system's signal delivery (signalNotify,
+// signalStop): it keeps the channels registered with the signals each asked
+// for and delivers a signal by hand, as the system does, only to the channels
+// registered for it. No real signal reaches the test process.
+type fakeSignals struct {
+	mu   sync.Mutex
+	regs map[chan<- os.Signal][]os.Signal
+	// onRelease, when set, runs as a channel is released, before the
+	// release takes effect.
+	onRelease func()
+	// registered gets a value for each registration.
+	registered chan struct{}
+}
+
+// fakeSystemSignals makes the commands of this package register their stop
+// signals with a new fakeSignals until the test ends.
+func fakeSystemSignals(t *testing.T) *fakeSignals {
+	t.Helper()
+	f := &fakeSignals{regs: map[chan<- os.Signal][]os.Signal{}, registered: make(chan struct{}, 8)}
+	notify, stop := signalNotify, signalStop
+	signalNotify, signalStop = f.notify, f.stop
+	t.Cleanup(func() { signalNotify, signalStop = notify, stop })
+	return f
+}
+
+func (f *fakeSignals) notify(c chan<- os.Signal, sigs ...os.Signal) {
+	f.mu.Lock()
+	f.regs[c] = append(f.regs[c], sigs...)
+	f.mu.Unlock()
+	select {
+	case f.registered <- struct{}{}:
+	default:
+	}
+}
+
+func (f *fakeSignals) stop(c chan<- os.Signal) {
+	f.mu.Lock()
+	hook := f.onRelease
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
+	f.mu.Lock()
+	delete(f.regs, c)
+	f.mu.Unlock()
+}
+
+// send delivers sig to every channel registered for it, without blocking (a
+// full channel misses it, as with signal.Notify). It reports whether any
+// channel was registered for sig: when none is, the real signal has its
+// default effect, and SIGTERM ends the process on the spot.
+func (f *fakeSignals) send(sig os.Signal) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	caught := false
+	for c, sigs := range f.regs {
+		if !slices.Contains(sigs, sig) {
+			continue
+		}
+		caught = true
+		select {
+		case c <- sig:
+		default:
+		}
+	}
+	return caught
+}
+
+// caught reports whether a channel is registered for sig.
+func (f *fakeSignals) caught(sig os.Signal) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, sigs := range f.regs {
+		if slices.Contains(sigs, sig) {
+			return true
+		}
+	}
+	return false
+}
+
+// addSubscription subscribes url to events with `parent webhook add` and
+// returns the subscription id.
+func addSubscription(t *testing.T, url string, events ...string) string {
+	t.Helper()
+	args := []string{"parent", "webhook", "add", "--name", "ops", "--url", url}
+	for _, e := range events {
+		args = append(args, "--event", e)
+	}
+	_, stderr, err := run(t, args...)
+	if err != nil {
+		t.Fatalf("webhook add: %v (%s)", err, stderr)
+	}
+	idx := strings.Index(stderr, "id wh-")
+	if idx < 0 {
+		t.Fatalf("webhook add output has no id: %q", stderr)
+	}
+	id := stderr[idx+len("id "):]
+	return id[:strings.IndexByte(id, ')')]
+}
+
+// deliveries lists the delivery attempts of subscription id, newest first,
+// with `parent webhook deliveries --json`.
+func deliveries(t *testing.T, id string) []deliveryView {
+	t.Helper()
+	js := mustRun(t, "parent", "webhook", "deliveries", id, "--json")
+	var ds []deliveryView
+	if err := json.Unmarshal([]byte(js), &ds); err != nil {
+		t.Fatalf("deliveries --json %q: %v", js, err)
+	}
+	return ds
+}
+
+// A service stop sends SIGTERM (systemd, launchd; on Windows Go reports a
+// closed console window, a logoff and a shutdown as SIGTERM), and parent serve
+// must take it like Ctrl+C and run its clean stop: the hub closes (admin.json
+// goes) and then the webhook notifier stops, which records a delivery waiting
+// for its retry as failed "hub stopped before the next attempt" instead of
+// leaving it pending. The signals are let go before the hub closes, so a
+// second one ends the process at once. The signal is delivered by hand to the
+// channel serve registered (fakeSignals): the test process gets no real
+// signal. Only loopback listeners on ports the system picks and a temporary
+// home are used.
+func TestServeStopsCleanlyOnSIGTERM(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	dir, err := agent.ParentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sigs := fakeSystemSignals(t)
+	hubUpAtRelease := make(chan bool, 1)
+	sigs.onRelease = func() {
+		_, err := agent.ReadAdminInfo(dir)
+		select {
+		case hubUpAtRelease <- err == nil:
+		default: // released twice: the first answer stands
+		}
+	}
+	built := watchServeNotifier(t)
+
+	// Every attempt fails, so the delivery waits for its retry (10 s after
+	// the first attempt) when the stop comes.
+	recv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer recv.Close()
+
+	serveCtx, stopServe := ctx.WithCancel(ctx.Background())
+	var serveErr syncBuffer
+	done := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		done <- runContext(serveCtx, &serveErr, "parent", "serve", "--addr", "127.0.0.1:0")
+		close(finished)
+	}()
+	// Whatever happens below, serve is stopped and gone before the test ends.
+	t.Cleanup(func() {
+		stopServe()
+		select {
+		case <-finished:
+		case <-time.After(onlineDeadline):
+		}
+	})
+	waitForHub(t, dir, done, &serveErr)
+	var notifier *watchedNotifier
+	select {
+	case notifier = <-built:
+	default:
+		t.Fatal("parent serve did not build the webhook notifier")
+	}
+	select {
+	case <-sigs.registered:
+	case <-time.After(onlineDeadline):
+		t.Fatalf("parent serve never asked for its stop signals\n%s", serveErr.String())
+	}
+
+	id := addSubscription(t, recv.URL+"/hook", "machine.online")
+	startChild(t, joinCode(t, "--name", "kid", "--no-inventory"), filepath.Join(t.TempDir(), "hosts"))
+	// The first attempt is answered 500: the delivery is pending, waiting
+	// for its retry.
+	var waiting deliveryView
+	deadline := time.Now().Add(onlineDeadline)
+	for waiting.ID == "" {
+		if time.Now().After(deadline) {
+			t.Fatalf("no pending machine.online delivery was recorded\n%s", serveErr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+		for _, v := range deliveries(t, id) {
+			if v.Event == "machine.online" && v.Status == webhooks.StatusPending && v.HTTPStatus == http.StatusInternalServerError {
+				waiting = v
+				break
+			}
+		}
+	}
+
+	if !sigs.send(syscall.SIGTERM) {
+		t.Fatalf("parent serve does not catch SIGTERM (it asked for %v): a service stop ends it without its clean stop", stopSignals)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("parent serve: %v\n%s", err, serveErr.String())
+		}
+	case <-time.After(onlineDeadline):
+		t.Fatalf("parent serve did not stop on SIGTERM\n%s", serveErr.String())
+	}
+
+	if !strings.Contains(serveErr.String(), "shutting down") {
+		t.Errorf("serve output %q", serveErr.String())
+	}
+	if _, err := agent.ReadAdminInfo(dir); !errors.Is(err, agent.ErrHubNotRunning) {
+		t.Errorf("admin.json left behind after SIGTERM: %v", err)
+	}
+	select {
+	case closedFirst := <-notifier.closedBefore:
+		if !closedFirst {
+			t.Error("parent serve stopped the webhook notifier before closing the hub")
+		}
+	default:
+		t.Error("parent serve never stopped the webhook notifier")
+	}
+	select {
+	case up := <-hubUpAtRelease:
+		if !up {
+			t.Error("parent serve let go of its stop signals only after the hub closed: a second signal waits for the close")
+		}
+	default:
+		t.Error("parent serve never let go of its stop signals")
+	}
+	if sigs.caught(os.Interrupt) || sigs.caught(syscall.SIGTERM) {
+		t.Error("the stop signals are still caught after parent serve returned")
+	}
+	// The newest record of the waiting delivery is the stop's.
+	var last *deliveryView
+	for _, v := range deliveries(t, id) {
+		if v.ID == waiting.ID {
+			last = &v
+			break
+		}
+	}
+	const stopped = "hub stopped before the next attempt"
+	if last == nil || last.Status != webhooks.StatusFailed || last.Error != stopped || last.HTTPStatus != 0 {
+		t.Errorf("last record of delivery %s: %+v, want %s %q without an HTTP status", waiting.ID, last, webhooks.StatusFailed, stopped)
 	}
 }
 

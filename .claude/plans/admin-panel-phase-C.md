@@ -95,9 +95,9 @@ A write necessarily carries a value (that is its purpose: the parent chooses the
 DELETE /api/v1/machines/{machine}/grants/{cap}   body {"totpCode": "123456"}
 ```
 
-- Owner decision: the panel can only REMOVE a grant (`hosts`, `inventory`), never add one — adding needs the person at the child (`envmgr agent allow ...`) or a re-invite, so a stolen session cannot widen what a machine accepts.
+- Owner decision: the panel can only REMOVE a grant (`hosts`, `inventory`), never add one, so a stolen session cannot widen what a machine accepts. Adding a grant today takes a revoke and a re-invite with the grant (`envmgr parent revoke <agent>`, `envmgr parent invite --name <agent> --allow-hosts`, then `envmgr join <code> --force` on the child). `envmgr agent allow ...` on the child, as first drafted here, does not exist; it is planned in phase E (correction 2026-12-09).
 - The endpoint requires a TOTP re-check (same `VerifyCode` + `ClaimTOTPStep` replay prevention + reveal limiter as reveal) because it reduces what the parent may do on a machine — a hostile session could otherwise blind the admin (drop `inventory` to hide a machine's state).
-- Implementation: read agents.json under the hub state lock, remove the cap from the record, write atomically. The child learns the change on its next poll (credential re-check) / job refusal; no push to the child needed.
+- Implementation: read agents.json under the hub state lock, remove the cap from the record, write atomically (`HubState.RemoveAgentCap`). The hub enforces the removal at once: every agent request and every relay re-reads agents.json, so the capability's jobs are refused and inventory uploads get 403. Removing `inventory` also deletes the stored inventory (phase D fix round). The child is not told: it keeps the grant in its `parent.json` until it is revoked and joins again (correction 2026-12-09; the first draft said the child learns the change on its next poll, which it does not).
 - Adding a grant endpoint does not exist — the open question is settled in code, not just docs.
 
 ## 8. Profile templates (C6)

@@ -163,9 +163,9 @@ describe('api/phasec', () => {
 	})
 
 	it('putTemplate creates with ?create=1 and surfaces the 409 for an existing name', async () => {
-		mockFetchResponse({ error: 'template "dev" already exists' }, 409)
+		mockFetchResponse({ error: 'template already exists' }, 409)
 
-		await expect(putTemplate('dev', { API_URL: 'x' }, { create: true })).rejects.toThrow('template "dev" already exists')
+		await expect(putTemplate('dev', { API_URL: 'x' }, { create: true })).rejects.toThrow('template already exists')
 		expect(fetch).toHaveBeenCalledWith('/api/v1/templates/dev?create=1', expect.objectContaining({ method: 'PUT' }))
 	})
 
@@ -193,8 +193,9 @@ describe('api/phasec', () => {
 	})
 
 	it('surfaces the server error message on failure', async () => {
-		mockFetchResponse({ error: 'invalid tag name' }, 400)
+		const refused = "invalid tag name (use letters, digits, '.', '_' or '-', starting with a letter or digit, at most 64 characters)"
+		mockFetchResponse({ error: refused }, 400)
 
-		await expect(setTags('laptop', ['BAD NAME'])).rejects.toThrow('invalid tag name')
+		await expect(setTags('laptop', ['BAD NAME'])).rejects.toThrow(refused)
 	})
 })

@@ -48,11 +48,15 @@ var (
 	lockWait       = 10 * time.Second
 )
 
-// Errors returned by storage functions.
+// Errors returned by storage functions. ErrNoEvents names every valid event
+// as EventChoices does (the order of Events, the reserved ones marked), as
+// the unknown-event error does, so the caller can correct the request
+// without the docs (Go initialises it after Events and reservedEvents, which
+// it depends on).
 var (
 	ErrNotFound = errors.New("webhooks: not found")
 	ErrBadURL   = errors.New("webhooks: url must be https (plain http only to loopback hosts)")
-	ErrNoEvents = errors.New("webhooks: at least one event is required")
+	ErrNoEvents = errors.New("webhooks: at least one event is required (valid: " + EventChoices() + ")")
 	ErrBadEvent = errors.New("webhooks: unknown event")
 )
 
@@ -209,7 +213,10 @@ func validateEvents(events []string) error {
 	seen := map[string]bool{}
 	for _, e := range events {
 		if !ValidEvent(e) {
-			return fmt.Errorf("%w: %q", ErrBadEvent, e)
+			// Name every valid event, in the order of Events and the
+			// reserved ones marked, so the caller can correct the request
+			// without the docs.
+			return fmt.Errorf("%w: %q (valid: %s)", ErrBadEvent, e, EventChoices())
 		}
 		if seen[e] {
 			return fmt.Errorf("%w: duplicate %q", ErrBadEvent, e)

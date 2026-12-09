@@ -82,12 +82,14 @@ func hdlValidObjectID(id string) bool {
 // 409, with the error's own text (the webhooks package keeps it free of
 // paths and secrets); anything else is a storage fault whose text (it holds
 // the hub's paths) stays in the hub log: logged reports whether the caller
-// must log it.
+// must log it. A 400 is never audited, so its text gets the longer answer
+// bound: the unknown event error lists every valid event and must arrive
+// whole. A 409 text is audited and keeps the audit bound.
 func hdlSubscriptionCreateError(err error) (status int, msg string, logged bool) {
 	switch {
 	case errors.Is(err, webhooks.ErrBadName), errors.Is(err, webhooks.ErrBadURL),
 		errors.Is(err, webhooks.ErrNoEvents), errors.Is(err, webhooks.ErrBadEvent):
-		return http.StatusBadRequest, hdlAuditText(err.Error()), false
+		return http.StatusBadRequest, hdlAnswerText(err.Error()), false
 	case errors.Is(err, webhooks.ErrDuplicateName), errors.Is(err, webhooks.ErrTooMany):
 		return http.StatusConflict, hdlAuditText(err.Error()), false
 	default:

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -115,7 +116,7 @@ func TestRevokeStandsWhenCleanupFails(t *testing.T) {
 	}
 
 	err := e.st.Revoke("m1")
-	if !errors.Is(err, errRevokeLeftovers) {
+	if !errors.Is(err, ErrCleanupIncomplete) {
 		t.Fatalf("revoke with a broken tags file: %v", err)
 	}
 	if _, err := e.st.Agent("m1"); !errors.Is(err, ErrAgentNotFound) {
@@ -223,6 +224,61 @@ func TestRemoveInventoryGrantDropsInventory(t *testing.T) {
 	}
 	if _, inv := storedRecords(t, e.st, "m1"); inv {
 		t.Fatal("an inventory was stored without the grant")
+	}
+}
+
+// TestEnrollNamesTheFileToRepair: an enrollment refused because the records
+// of a revoked machine cannot be checked says which file is broken (the hub
+// logs it), keeps the invite, and goes through once the file is repaired.
+func TestEnrollNamesTheFileToRepair(t *testing.T) {
+	st := NewHubState(t.TempDir())
+	secret, _, err := st.CreateInvite("kid", RoleReadWrite, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{tagsFile, inventoryFile} {
+		path := filepath.Join(st.Dir(), file)
+		if err := os.WriteFile(path, []byte("not json"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.Enroll(secret, ""); err == nil || !strings.Contains(err.Error(), file) {
+			t.Fatalf("enroll with a broken %s: %v", file, err)
+		}
+		if err := os.WriteFile(path, []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, _, err := st.Enroll(secret, ""); err != nil {
+		t.Fatalf("enroll after the repair: %v", err)
+	}
+}
+
+// TestRemoveGrantStandsWhenCleanupFails: removing the inventory grant when the
+// stored inventory cannot be rewritten still removes the grant, and says so
+// with ErrCleanupIncomplete, so a caller reports the removal as made (with a
+// warning), not as a failure. A grant with nothing to clean up is unaffected.
+func TestRemoveGrantStandsWhenCleanupFails(t *testing.T) {
+	e := startHub(t, nil)
+	joinChild(t, e.inviteCaps(t, "m1", RoleReadWrite, CapInventory, CapHosts), "")
+	if err := os.WriteFile(filepath.Join(e.st.Dir(), inventoryFile), []byte("not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.st.RemoveAgentCap("m1", CapHosts); err != nil {
+		t.Fatalf("removing the hosts grant with a broken inventory file: %v", err)
+	}
+	err := e.st.RemoveAgentCap("m1", CapInventory)
+	if !errors.Is(err, ErrCleanupIncomplete) {
+		t.Fatalf("removing the inventory grant with a broken inventory file: %v", err)
+	}
+	a, err := e.st.Agent("m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if HasCap(a.Caps, CapInventory) || HasCap(a.Caps, CapHosts) {
+		t.Fatalf("grants after the removals: %v", a.Caps)
+	}
+	if err := e.st.RemoveAgentCap("m1", CapInventory); !errors.Is(err, ErrCapNotGranted) {
+		t.Fatalf("removing it again: %v", err)
 	}
 }
 

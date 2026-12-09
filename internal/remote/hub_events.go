@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"errors"
 	"strings"
 	"time"
 	"unicode"
@@ -29,10 +30,12 @@ const (
 )
 
 // cleanText makes untrusted text safe to show and store: control and format
-// characters (terminal escapes, bidi overrides) and invalid UTF-8 become
-// spaces, and the result is cut on a character boundary to at most limit
-// bytes, so a child cannot move a terminal cursor, hide text or grow a log
-// or a webhook payload without bound.
+// characters (terminal escapes, bidi overrides), the line and paragraph
+// separators U+2028 and U+2029 (line breaks to some log viewers and
+// terminals) and invalid UTF-8 become spaces, and the result is cut on a
+// character boundary to at most limit bytes, so a child cannot move a
+// terminal cursor, hide text, split a log or audit line or grow a log or a
+// webhook payload without bound.
 func cleanText(s string, limit int) string {
 	if limit <= 0 {
 		return ""
@@ -40,7 +43,7 @@ func cleanText(s string, limit int) string {
 	var b strings.Builder
 	b.Grow(min(len(s), limit))
 	for _, r := range s {
-		if r == utf8.RuneError || unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if r == utf8.RuneError || unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			r = ' '
 		}
 		if b.Len()+utf8.RuneLen(r) > limit {
@@ -87,7 +90,9 @@ func (j Job) changesChild() bool {
 // was already claimed (answered, refused or given up), so every job is
 // answered at most once and only one answer fires events. The caller holds
 // h.mu, and must deliver an answer to the job it took, at the latest right
-// after releasing h.mu (timedOut waits for it).
+// after releasing h.mu (timedOut waits for it). A write whose caller stopped
+// waiting is still pending until its window ends (callerGone), so its answer
+// is taken here as usual; nobody reads that delivery.
 func (h *Hub) takeLocked(id, agent string) *pendingJob {
 	pj := h.jobs[id]
 	if pj == nil || pj.agent != agent {
@@ -170,14 +175,59 @@ func jobFields(machine string, job Job) map[string]string {
 	return fields
 }
 
-// abandon drops pj from the pending set when nobody claimed it yet. It is the
-// claim of a relay that stops waiting (busy queue, cancelled caller); it
-// fires no event.
+// abandon drops pj from the pending set when nobody claimed it yet; it fires
+// no event. A dotfiles relay calls it when it ends (awaitDotfiles), where it
+// is a no-op once the job was claimed. (A busy machine never gets a job
+// registered: admit refuses it first.)
 func (h *Hub) abandon(pj *pendingJob) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.jobs[pj.job.ID] == pj {
 		delete(h.jobs, pj.job.ID)
+	}
+}
+
+// callerGone ends the wait of a relay whose caller stopped waiting (an
+// aborted request), left before its RelayTimeout would have ended. It is for
+// the jobs other than dotfiles ones (awaitDotfiles has drainDotfiles). A job
+// no poll has taken yet is dropped: it never reaches the child. So is a job
+// that changes nothing (a read, a hosts dry run): its late answer is refused
+// (404) and reports nothing. A job that may change the child (changesChild)
+// and that the child was handed may still be applied, so it stays pending
+// for the rest of the window: the child's answer fires its events as if the
+// caller still waited, and when none comes, writeUnanswered reports it like
+// a timeout.
+func (h *Hub) callerGone(pj *pendingJob, left time.Duration) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.jobs[pj.job.ID] != pj {
+		return // answered meanwhile: its events are out
+	}
+	if !pj.delivered || !pj.job.changesChild() || h.stopped {
+		delete(h.jobs, pj.job.ID)
+		return
+	}
+	h.cfg.afterFunc(left, func() { h.writeUnanswered(pj) })
+}
+
+// writeUnanswered closes the window of a write whose caller stopped waiting:
+// unless the child answered meanwhile, the job is dropped and
+// operation.failed says that no answer came, as timedOut does for a caller
+// that waited. A stopped hub drops it silently.
+func (h *Hub) writeUnanswered(pj *pendingJob) {
+	h.mu.Lock()
+	if h.jobs[pj.job.ID] != pj {
+		h.mu.Unlock()
+		return
+	}
+	delete(h.jobs, pj.job.ID)
+	report := !h.stopped
+	if report {
+		h.emitFailedLocked(pj.agent, pj.job, errNoAnswer)
+	}
+	h.mu.Unlock()
+	if report {
+		h.log.Printf("agent=%s op=%s profile=%q: %s", pj.agent, pj.job.Op, pj.job.Args.Profile, errNoAnswer)
 	}
 }
 
@@ -189,8 +239,8 @@ func (h *Hub) abandon(pj *pendingJob) {
 // short. Otherwise the relay claims the job itself, so a late answer is
 // refused (404) and fires nothing. A job that may change the child
 // (changesChild) and that the child was handed may or may not have been
-// applied, and operation.failed says so; a job that never left the hub, a
-// read, a plan or a dry run reports nothing.
+// applied, and operation.failed says so, unless the hub has stopped; a job
+// that never left the hub, a read, a plan or a dry run reports nothing.
 func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	h.mu.Lock()
 	if h.jobs[pj.job.ID] != pj {
@@ -198,7 +248,9 @@ func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 		return <-pj.done, nil
 	}
 	delete(h.jobs, pj.job.ID)
-	unanswered := pj.delivered && pj.job.changesChild()
+	// A stopped hub reports nothing, as writeUnanswered does: panel relays
+	// run on context.Background() and can time out after Close.
+	unanswered := pj.delivered && pj.job.changesChild() && !h.stopped
 	if unanswered {
 		h.emitFailedLocked(pj.agent, pj.job, errNoAnswer)
 	}
@@ -257,14 +309,37 @@ func (h *Hub) inventoryChanged(name string) {
 }
 
 // inventoryTrailing emits the trailing event scheduled by inventoryChanged,
-// unless it was cancelled or the machine was forgotten meanwhile.
+// unless it was cancelled, the machine was forgotten or left meanwhile, or
+// the machine no longer reports its inventory: it was revoked, or its
+// inventory grant was removed (which also drops the stored inventory). A
+// revoke made by the parent CLI and a grant removal made by the panel both
+// reach the hub only through the state files, so they are read here, before
+// h.mu is taken (a file read does not belong under it). When the state
+// cannot be read, the event goes out: the change was made while the machine
+// was enrolled with the grant.
 func (h *Hub) inventoryTrailing(name string, ev *inventoryEvents, gen uint64) {
+	reports := h.reportsInventory(name)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.stopped || h.invEvents[name] != ev || ev.gen != gen || ev.trailing == nil {
 		return
 	}
 	ev.trailing = nil
+	if !reports {
+		delete(h.invEvents, name)
+		return
+	}
 	ev.last = h.now()
 	h.emit("machine.inventory_changed", map[string]string{"machine": name})
+}
+
+// reportsInventory reports whether the state files say that name still
+// reports its inventory: it is enrolled and its record holds the inventory
+// grant. A state that cannot be read counts as yes.
+func (h *Hub) reportsInventory(name string) bool {
+	rec, err := h.state.Agent(name)
+	if err != nil {
+		return !errors.Is(err, ErrAgentNotFound)
+	}
+	return HasCap(rec.Caps, CapInventory)
 }

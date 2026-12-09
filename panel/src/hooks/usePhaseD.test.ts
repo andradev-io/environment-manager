@@ -67,7 +67,8 @@ describe('hooks/usePhaseD', () => {
 		const tokens = [{ name: 'ci', prefix: 'envmgr_ab12cd34', scopes: ['read'], createdAt: '2026-12-01T10:00:00Z', expiresAt: '2027-01-01T00:00:00Z' }]
 		vi.mocked(fetch)
 			.mockResolvedValueOnce(jsonResponse({ tokens }))
-			.mockResolvedValueOnce(jsonResponse({ error: 'hub storage unavailable' }, 500))
+			// The hub answers a failed token list read as 500 "internal error".
+			.mockResolvedValueOnce(jsonResponse({ error: 'internal error' }, 500))
 
 		const { result } = renderHook(() => useTokens())
 		await waitFor(() => {
@@ -78,7 +79,7 @@ describe('hooks/usePhaseD', () => {
 			result.current.refresh()
 		})
 		await waitFor(() => {
-			expect(result.current.error).toBe('hub storage unavailable')
+			expect(result.current.error).toBe('internal error')
 		})
 		expect(result.current.tokens).toEqual(tokens)
 		expect(result.current.loading).toBe(false)

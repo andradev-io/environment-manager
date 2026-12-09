@@ -17,6 +17,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/prompt"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/service"
 	"github.com/andradev-io/environment-manager/types"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -56,12 +57,20 @@ func (c *commandDefinition) defineSubCommands() {
 	// returned is unreachable, and `envmgr agent service install` then fails
 	// as an unknown command of `agent`.
 	createServiceCommand(c.context, c.cmd)
-	leaf := func(use, short string, run func(cmd *cobra.Command, args []string) error) {
-		helpers.CobraHelper.AddCommandToParent(&cobra.Command{
+	leaf := func(use, short string, run func(cmd *cobra.Command, args []string) error) *cobra.Command {
+		command := &cobra.Command{
 			Use: use, Short: short, Args: cobra.NoArgs, SilenceUsage: true, RunE: run,
-		}, c.cmd)
+		}
+		helpers.CobraHelper.AddCommandToParent(command, c.cmd)
+		return command
 	}
-	leaf("run", "Connect to the parent and serve its requests (foreground; Ctrl+C stops)", func(cmd *cobra.Command, args []string) error {
+	var runHome string
+	run := leaf("run", "Connect to the parent and serve its requests (foreground; Ctrl+C stops)", func(cmd *cobra.Command, args []string) error {
+		// First, before anything reads the home: the installed service
+		// passes --home (a Windows task has no environment).
+		if err := service.UseHome(runHome); err != nil {
+			return err
+		}
 		dir, err := c.deps.agentDir()
 		if err != nil {
 			return err
@@ -72,6 +81,7 @@ func (c *commandDefinition) defineSubCommands() {
 		}
 		return runLoopIn(cmd, dir, b)
 	})
+	run.Flags().StringVar(&runHome, service.HomeFlag, "", service.HomeFlagUsage)
 	leaf("status", "Show the parent this machine is bound to, what it may do and whether it accepts us", c.runStatus)
 	leaf("leave", "Forget the parent (deletes the local credential and allowances; tells the parent best-effort)", c.runLeave)
 	c.defineLocalCapCommands()
@@ -220,10 +230,40 @@ var (
 	detectPrivileged = remote.DetectPrivileged
 )
 
-// RunLoop runs the child loop for b in the foreground until Ctrl+C (nil) or
-// until the parent revokes this machine (remote.ErrRevoked). b is the
-// binding saved in the agent folder (remote.AgentDir), as `envmgr join`
-// leaves it.
+// signalNotify and signalStop are signal.Notify and signal.Stop. They are
+// variables only so a test can stand in for the system and deliver a stop
+// signal by hand; production always uses the os/signal functions.
+var (
+	signalNotify = signal.Notify
+	signalStop   = signal.Stop
+)
+
+// stopOnSignals returns a copy of parent that is cancelled when the first of
+// stopSignals (stopsignals_*.go) arrives, and a release function that stops
+// catching them and cancels the copy. Until release runs the signals do not
+// end the process. It is signal.NotifyContext, wired through signalNotify.
+func stopOnSignals(parent ctx.Context) (ctx.Context, func()) {
+	notify, stop := signalNotify, signalStop
+	c, cancel := ctx.WithCancel(parent)
+	ch := make(chan os.Signal, 1)
+	notify(ch, stopSignals...)
+	go func() {
+		select {
+		case <-ch:
+			cancel()
+		case <-c.Done():
+		}
+	}()
+	return c, func() {
+		stop(ch)
+		cancel()
+	}
+}
+
+// RunLoop runs the child loop for b in the foreground. It returns nil once
+// Ctrl+C or a service stop (SIGTERM; stopsignals_*.go) ends it, and
+// remote.ErrRevoked when the parent revokes this machine. b is the binding
+// saved in the agent folder (remote.AgentDir), as `envmgr join` leaves it.
 func RunLoop(cmd *cobra.Command, b *remote.Binding) error {
 	dir, err := remote.AgentDir()
 	if err != nil {
@@ -258,8 +298,8 @@ func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding) error {
 	if base == nil {
 		base = ctx.Background()
 	}
-	sigCtx, stop := signal.NotifyContext(base, os.Interrupt)
-	defer stop()
+	sigCtx, release := stopOnSignals(base)
+	defer release()
 	fmt.Fprintf(stderr, "connecting to parent %s (%s) as %s, role %s; Ctrl+C stops\n", quoted(b.Parent), prompt.Printable(b.Addr), quoted(b.Name), prompt.Printable(string(b.Role)))
 	if remote.HasCap(b.Caps, remote.CapHosts) {
 		fmt.Fprintf(stderr, "this parent may edit the envmgr block of the hosts file %s\n", a.HostsFile)

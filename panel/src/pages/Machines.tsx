@@ -107,6 +107,7 @@ export function Machines() {
                   <Button
                     size="small"
                     variant="outlined"
+                    aria-label={contentPhaseC.tags.tagsLabelFor(machine.name)}
                     disabled={!tagsReady}
                     onClick={() => setTagsTarget(machine.name)}
                   >

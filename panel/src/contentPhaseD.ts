@@ -10,6 +10,7 @@ export const WEBHOOK_EVENTS = [
   'hosts.changed',
   'operation.failed',
   'admin.login_failed',
+  'dotfiles.changed',
 ] as const
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]
@@ -34,6 +35,9 @@ export const contentPhaseD = {
     columnActions: '',
     lastUsedNever: 'never',
     revokeButton: 'Revoke',
+    // Accessible name of a token row's Revoke button: the visible text plus
+    // the token, so each row's button is told apart.
+    revokeLabel: (name: string) => `Revoke token ${name}`,
     revokeConfirmTitle: (name: string) => `Revoke token ${name}`,
     revokeConfirmMessage: (name: string) => `Revoke token ${name}? Requests using it fail immediately. This cannot be undone.`,
     dialogTitle: 'New API token',
@@ -51,6 +55,8 @@ export const contentPhaseD = {
     saveButton: 'Create',
     createdTitle: 'Token created — copy it now',
     createdWarning: 'This token is shown once and never again. Store it somewhere safe before closing this dialog.',
+    // The only way out of the show-once dialog: it closes, it applies nothing.
+    createdCloseButton: 'Done, I have copied it',
     createdError: 'Token creation failed',
     revokeError: 'Token revocation failed',
   },
@@ -67,10 +73,17 @@ export const contentPhaseD = {
     dialogTitle: 'New webhook subscription',
     deleteButton: 'Delete',
     deliveriesButton: 'Deliveries',
+    // Accessible names of a subscription card's Deliveries and Delete
+    // buttons: the visible text plus the subscription, so each card's
+    // buttons are told apart.
+    deliveriesLabel: (name: string) => `Deliveries for ${name}`,
+    deleteLabel: (name: string) => `Delete subscription ${name}`,
     deleteConfirmTitle: (name: string) => `Delete subscription ${name}`,
     deleteConfirmMessage: (name: string) => `Delete subscription ${name}? Its deliveries stop and its signing secret becomes useless. This cannot be undone.`,
     createdTitle: 'Subscription created — copy the signing secret now',
     createdWarning: 'This signing secret is shown once and never again. Receivers use it to verify the X-Envmgr-Signature header.',
+    // The only way out of the show-once dialog: it closes, it applies nothing.
+    createdCloseButton: 'Done, I have copied it',
     deliveriesDialogTitle: (name: string) => `Deliveries for ${name}`,
     deliveriesEmpty: 'No delivery attempts recorded for this subscription yet.',
     columnEvent: 'Event',
@@ -83,10 +96,17 @@ export const contentPhaseD = {
     nextRetry: (time: string) => `next attempt ${time}`,
     resendOf: (id: string) => `sent again from ${id}`,
     sendAgainButton: 'Send again',
+    // Accessible name of a row's Send again button: the visible text plus
+    // the delivery it sends, so the rows' buttons are told apart.
+    sendAgainLabel: (event: string, id: string) => `Send again ${event} delivery ${id}`,
     sendAgainQueued: (id: string) =>
       `Queued as a new delivery${id ? ` (${id})` : ''}. It shows up here after its first attempt; use Refresh to see it.`,
     refreshButton: 'Refresh',
     closeButton: 'Close',
+    // Accessible name of the close button of the Send again notice, which
+    // shows next to the dialog's own Close button: "Close" plus what it
+    // closes.
+    sendAgainNoticeCloseLabel: 'Close send again notice',
     createError: 'Subscription creation failed',
     deleteError: 'Subscription deletion failed',
     deliveriesError: 'Deliveries failed to load',

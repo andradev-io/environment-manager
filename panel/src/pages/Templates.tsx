@@ -49,6 +49,20 @@ function buildVars(rows: readonly VarRow[]): { vars: TemplateVars } | { error: s
   return { vars }
 }
 
+// rowName names a dialog row's Value field and Remove button for assistive
+// technology: the row's variable, its position while the name is empty, and
+// both when an earlier row has the same variable (Save refuses that, and
+// until it is fixed the two rows' controls are still told apart).
+function rowName(rows: readonly VarRow[], index: number): string {
+  const position = contentPhaseC.templates.unnamedRow(index + 1)
+  const variable = rows[index].variable.trim()
+  if (variable === '') {
+    return position
+  }
+  const repeated = rows.slice(0, index).some((row) => row.variable.trim() === variable)
+  return repeated ? contentPhaseC.templates.repeatedRow(variable, position) : variable
+}
+
 interface TemplateDialogState {
   name: string
   isNew: boolean
@@ -163,7 +177,12 @@ export function Templates() {
       </Box>
 
       {deleteError && (
-        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDeleteError(null)}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          onClose={() => setDeleteError(null)}
+          closeText={contentPhaseC.templates.deleteErrorCloseLabel}
+        >
           {deleteError}
         </Alert>
       )}
@@ -178,13 +197,29 @@ export function Templates() {
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
                   <Typography variant="h6">{template.name}</Typography>
                   <Box sx={{ flex: 1 }} />
-                  <Button size="small" variant="outlined" onClick={() => openEdit(template.name, template.varNames)}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    aria-label={contentPhaseC.templates.editLabel(template.name)}
+                    onClick={() => openEdit(template.name, template.varNames)}
+                  >
                     {contentPhaseC.templates.editButton}
                   </Button>
-                  <Button size="small" variant="outlined" onClick={() => openPush(template.name)}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    aria-label={contentPhaseC.templates.pushLabel(template.name)}
+                    onClick={() => openPush(template.name)}
+                  >
                     {contentPhaseC.templates.pushButton}
                   </Button>
-                  <Button size="small" variant="outlined" color="error" onClick={() => void handleDelete(template.name)}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="error"
+                    aria-label={contentPhaseC.templates.deleteLabel(template.name)}
+                    onClick={() => void handleDelete(template.name)}
+                  >
                     {contentPhaseC.templates.deleteButton}
                   </Button>
                 </Box>
@@ -224,47 +259,57 @@ export function Templates() {
               onChange={(e) => setDialog({ ...dialog, name: e.target.value })}
               disabled={saving || !dialog.isNew}
             />
-            {dialog.rows.map((row, index) => (
-              <Box key={index} sx={{ display: 'flex', gap: 1, mt: 1 }}>
-                <TextField
-                  margin="dense"
-                  size="small"
-                  label={contentPhaseC.templates.variableLabel}
-                  value={row.variable}
-                  onChange={(e) => {
-                    const rows = [...dialog.rows]
-                    rows[index] = { ...row, variable: e.target.value }
-                    setDialog({ ...dialog, rows })
-                  }}
-                  disabled={saving || row.stored}
-                  sx={{ flex: 1 }}
-                />
-                <TextField
-                  margin="dense"
-                  size="small"
-                  label={contentPhaseC.templates.valueLabel}
-                  type="password"
-                  autoComplete="off"
-                  placeholder={row.stored ? contentPhaseC.templates.keepPlaceholder : undefined}
-                  value={row.value}
-                  onChange={(e) => {
-                    const rows = [...dialog.rows]
-                    rows[index] = { ...row, value: e.target.value }
-                    setDialog({ ...dialog, rows })
-                  }}
-                  disabled={saving}
-                  sx={{ flex: 1 }}
-                />
-                <Button
-                  size="small"
-                  onClick={() => setDialog({ ...dialog, rows: dialog.rows.filter((_, i) => i !== index) })}
-                  disabled={saving || dialog.rows.length === 1}
-                  sx={{ mt: 1 }}
-                >
-                  {contentPhaseC.templates.removeVariableButton}
-                </Button>
-              </Box>
-            ))}
+            {dialog.rows.map((row, index) => {
+              // The row's name (rowName) names its Value field and Remove
+              // button; the Variable field, which holds that name, goes by
+              // position.
+              const position = contentPhaseC.templates.unnamedRow(index + 1)
+              const name = rowName(dialog.rows, index)
+              return (
+                <Box key={index} sx={{ display: 'flex', gap: 1, mt: 1 }}>
+                  <TextField
+                    margin="dense"
+                    size="small"
+                    label={contentPhaseC.templates.variableLabel}
+                    value={row.variable}
+                    onChange={(e) => {
+                      const rows = [...dialog.rows]
+                      rows[index] = { ...row, variable: e.target.value }
+                      setDialog({ ...dialog, rows })
+                    }}
+                    disabled={saving || row.stored}
+                    slotProps={{ htmlInput: { 'aria-label': contentPhaseC.templates.variableLabelFor(position) } }}
+                    sx={{ flex: 1 }}
+                  />
+                  <TextField
+                    margin="dense"
+                    size="small"
+                    label={contentPhaseC.templates.valueLabel}
+                    type="password"
+                    autoComplete="off"
+                    placeholder={row.stored ? contentPhaseC.templates.keepPlaceholder : undefined}
+                    value={row.value}
+                    onChange={(e) => {
+                      const rows = [...dialog.rows]
+                      rows[index] = { ...row, value: e.target.value }
+                      setDialog({ ...dialog, rows })
+                    }}
+                    disabled={saving}
+                    slotProps={{ htmlInput: { 'aria-label': contentPhaseC.templates.valueLabelFor(name) } }}
+                    sx={{ flex: 1 }}
+                  />
+                  <Button
+                    size="small"
+                    aria-label={contentPhaseC.templates.removeVariableLabel(name)}
+                    onClick={() => setDialog({ ...dialog, rows: dialog.rows.filter((_, i) => i !== index) })}
+                    disabled={saving || dialog.rows.length === 1}
+                    sx={{ mt: 1 }}
+                  >
+                    {contentPhaseC.templates.removeVariableButton}
+                  </Button>
+                </Box>
+              )
+            })}
             <Button
               size="small"
               onClick={() => setDialog({ ...dialog, rows: [...dialog.rows, { variable: '', value: '', stored: false }] })}
@@ -296,7 +341,12 @@ export function Templates() {
       )}
 
       {saved && (
-        <Alert severity="success" sx={{ mt: 2 }} onClose={() => setSaved(false)}>
+        <Alert
+          severity="success"
+          sx={{ mt: 2 }}
+          onClose={() => setSaved(false)}
+          closeText={contentPhaseC.templates.savedNoteCloseLabel}
+        >
           {contentPhaseC.templates.savedNote}
         </Alert>
       )}

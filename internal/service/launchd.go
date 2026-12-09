@@ -31,8 +31,21 @@ func (m *launchdManager) plistPath(name string) string {
 }
 
 func (m *launchdManager) writePlist(cfg Config) error {
-	args := append([]string{cfg.BinaryPath}, cfg.Args...)
-	content := fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
+	dir := filepath.Dir(m.plistPath(cfg.Name))
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		return fmt.Errorf("create LaunchAgents dir: %w", err)
+	}
+	return os.WriteFile(m.plistPath(cfg.Name), []byte(plistContent(cfg)), 0644)
+}
+
+// plistContent is the launchd agent's property list for cfg. The home
+// reaches the service as --home in ProgramArguments, as on the other
+// platforms. Every value is XML-escaped, so a name or path holding & or <
+// keeps the plist valid.
+func plistContent(cfg Config) string {
+	args := append([]string{cfg.BinaryPath}, cfg.command()...)
+	logFile := xmlEscape(cfg.LogFile)
+	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
@@ -45,12 +58,7 @@ func (m *launchdManager) writePlist(cfg Config) error {
     <key>StandardErrorPath</key><string>%s</string>
 </dict>
 </plist>
-`, cfg.Name, arrayXML(args), cfg.LogFile, cfg.LogFile)
-	dir := filepath.Dir(m.plistPath(cfg.Name))
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return fmt.Errorf("create LaunchAgents dir: %w", err)
-	}
-	return os.WriteFile(m.plistPath(cfg.Name), []byte(content), 0644)
+`, xmlEscape(cfg.Name), arrayXML(args), logFile, logFile)
 }
 
 func arrayXML(items []string) string {

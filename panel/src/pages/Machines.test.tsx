@@ -3,13 +3,16 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { Machines } from './Machines'
 import { callsTo, jsonResponse, pending, routeFetch } from '../test-utils/fetchRoutes'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
-// GET /api/v1/machines exactly as the hub writes it: `caps` and `system` are
-// left out when empty (omitempty), as is `lastSeen` for a machine never seen.
-// laptop holds no grant at all, which the panel's own grant removal produces.
+// GET /api/v1/machines exactly as the hub writes it: `caps` is always an
+// array, `[]` for a machine holding no grant; `system` is left out until the
+// machine uploads an inventory and `lastSeen` for a machine never seen
+// (omitempty). laptop holds no grant at all, which the panel's own grant
+// removal produces.
 const machinesBody = {
 	machines: [
-		{ name: 'laptop', role: 'rw', enrolledAt: '2026-12-01T10:00:00Z', lastSeen: '2026-12-08T09:00:00Z', online: true },
+		{ name: 'laptop', role: 'rw', caps: [], enrolledAt: '2026-12-01T10:00:00Z', lastSeen: '2026-12-08T09:00:00Z', online: true },
 		{
 			name: 'desktop',
 			role: 'ro',
@@ -50,6 +53,25 @@ describe('Machines', () => {
 		expect(screen.getByText('inventory')).toBeInTheDocument()
 		expect(screen.getByText('hosts')).toBeInTheDocument()
 		expect(await screen.findByText('work')).toBeInTheDocument()
+		expectUniqueControlNames()
+	})
+
+	it('copes with an older hub that leaves caps out for a machine without grants', async () => {
+		const laptopFromOlderHub: Record<string, unknown> = { ...machinesBody.machines[0] }
+		delete laptopFromOlderHub.caps
+		routeFetch({
+			'GET /api/v1/machines': () => jsonResponse({ machines: [laptopFromOlderHub, machinesBody.machines[1]] }),
+			'GET /api/v1/tags': () => jsonResponse({ tags: {} }),
+		})
+
+		renderMachines()
+
+		expect(await screen.findByText('laptop')).toBeInTheDocument()
+		expect(screen.getByText('desktop')).toBeInTheDocument()
+		// Only desktop's grants show; laptop shows none and nothing broken.
+		expect(screen.getAllByText('inventory')).toHaveLength(1)
+		expect(screen.getAllByText('hosts')).toHaveLength(1)
+		expect(screen.queryByText(/undefined/)).not.toBeInTheDocument()
 	})
 
 	it('keeps tag editing off until the tag list has loaded', async () => {
@@ -61,7 +83,7 @@ describe('Machines', () => {
 		renderMachines()
 		await screen.findByText('laptop')
 
-		const tagButtons = screen.getAllByRole('button', { name: 'Tags' })
+		const tagButtons = screen.getAllByRole('button', { name: /^Tags for / })
 		expect(tagButtons).toHaveLength(2)
 		tagButtons.forEach((button) => expect(button).toBeDisabled())
 	})
@@ -72,24 +94,48 @@ describe('Machines', () => {
 			'GET /api/v1/machines': () => jsonResponse(machinesBody),
 			'GET /api/v1/tags': () => {
 				tagCalls += 1
+				// The hub answers a failed tags read as 500 "internal error".
 				return tagCalls === 1
-					? jsonResponse({ error: 'hub state unavailable' }, 500)
+					? jsonResponse({ error: 'internal error' }, 500)
 					: jsonResponse({ tags: { laptop: ['work', 'prod'] } })
 			},
 		})
 
 		renderMachines()
 
-		expect(await screen.findByText(/Tags could not be loaded \(hub state unavailable\)/)).toBeInTheDocument()
-		screen.getAllByRole('button', { name: 'Tags' }).forEach((button) => expect(button).toBeDisabled())
+		expect(await screen.findByText(/Tags could not be loaded \(internal error\)/)).toBeInTheDocument()
+		screen.getAllByRole('button', { name: /^Tags for / }).forEach((button) => expect(button).toBeDisabled())
 
 		fireEvent.click(screen.getByRole('button', { name: /retry/i }))
 
 		await waitFor(() => {
-			screen.getAllByRole('button', { name: 'Tags' }).forEach((button) => expect(button).toBeEnabled())
+			screen.getAllByRole('button', { name: /^Tags for / }).forEach((button) => expect(button).toBeEnabled())
 		})
 		expect(screen.queryByText(/Tags could not be loaded/)).not.toBeInTheDocument()
 		expect(tagCalls).toBe(2)
+	})
+
+	it('names each Tags button after its machine, keeping the visible text', async () => {
+		routeFetch({
+			'GET /api/v1/machines': () => jsonResponse(machinesBody),
+			'GET /api/v1/tags': () => jsonResponse({ tags: { desktop: ['work'] } }),
+		})
+
+		renderMachines()
+		await screen.findByText('work')
+
+		for (const machine of ['laptop', 'desktop']) {
+			expect(screen.getByRole('button', { name: `Tags for ${machine}` })).toHaveTextContent(/^Tags$/)
+		}
+		await waitFor(() => {
+			expect(screen.getByRole('button', { name: 'Tags for desktop' })).toBeEnabled()
+		})
+
+		// The button opens its own machine's editor, seeded with its tags.
+		fireEvent.click(screen.getByRole('button', { name: 'Tags for desktop' }))
+		const dialog = screen.getByRole('dialog', { name: 'Tags for desktop' })
+		expect(within(dialog).getByText('work')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('seeds the tags editor from the loaded list, so a save keeps the existing tags', async () => {
@@ -102,10 +148,10 @@ describe('Machines', () => {
 		renderMachines()
 		await screen.findByText('prod')
 		await waitFor(() => {
-			expect(screen.getAllByRole('button', { name: 'Tags' })[0]).toBeEnabled()
+			expect(screen.getByRole('button', { name: 'Tags for laptop' })).toBeEnabled()
 		})
 
-		fireEvent.click(screen.getAllByRole('button', { name: 'Tags' })[0])
+		fireEvent.click(screen.getByRole('button', { name: 'Tags for laptop' }))
 		const dialog = screen.getByRole('dialog')
 		fireEvent.change(within(dialog).getByLabelText('New tag'), { target: { value: 'linux' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))

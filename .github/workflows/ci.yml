@@ -28,6 +28,34 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - name: release guard refuses the placeholder panel
+        # The release workflow packages with ENVMGR_REQUIRE_PANEL=1. With the
+        # placeholder page committed in internal/web/dist, scripts/package.sh
+        # must refuse with exit 1 and write no archive. One Linux job is
+        # enough: the guard is shell, the same on every runner.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          if ! grep -q -F "Admin panel UI not built" internal/web/dist/index.html; then
+            echo "::error::internal/web/dist/index.html is not the committed placeholder page"
+            exit 1
+          fi
+          out="$RUNNER_TEMP/guard-off"
+          code=0
+          ENVMGR_REQUIRE_PANEL=1 scripts/package.sh 0.0.0 linux amd64 "$out" 2>"$RUNNER_TEMP/guard-off.err" || code=$?
+          cat "$RUNNER_TEMP/guard-off.err" >&2
+          if [ "$code" -ne 1 ]; then
+            echo "::error::package.sh exited $code with the placeholder panel, want 1"
+            exit 1
+          fi
+          if ! grep -q -F "ENVMGR_REQUIRE_PANEL=1: no admin panel build to embed" "$RUNNER_TEMP/guard-off.err"; then
+            echo "::error::package.sh failed, but not because the panel build is missing"
+            exit 1
+          fi
+          if ls "$out"/envmgr_* >/dev/null 2>&1; then
+            echo "::error::package.sh wrote an archive with the placeholder panel"
+            exit 1
+          fi
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -47,6 +75,30 @@ jobs:
           rm -rf internal/web/dist
           mkdir -p internal/web/dist
           cp -r panel/dist/. internal/web/dist/
+      - name: release guard accepts the embedded panel build
+        # Now that internal/web/dist holds the panel build, the same command
+        # must package: exit 0 and the archive, holding the binary that
+        # embeds the build (package.sh checks that) next to LICENSE and README.
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          out="$RUNNER_TEMP/guard-on"
+          code=0
+          ENVMGR_REQUIRE_PANEL=1 scripts/package.sh 0.0.0 linux amd64 "$out" || code=$?
+          if [ "$code" -ne 0 ]; then
+            echo "::error::package.sh exited $code with the panel build embedded, want 0"
+            exit 1
+          fi
+          archive="$out/envmgr_0.0.0_linux_amd64.tar.gz"
+          if [ ! -s "$archive" ]; then
+            echo "::error::package.sh wrote no $archive"
+            exit 1
+          fi
+          listing="$(tar -tzf "$archive" | LC_ALL=C sort | tr '\n' ' ')"
+          if [ "$listing" != "LICENSE README.md envmgr " ]; then
+            echo "::error::the archive holds: $listing"
+            exit 1
+          fi
       - name: vet
         run: go vet ./...
       - name: test

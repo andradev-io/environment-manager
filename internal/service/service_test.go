@@ -13,7 +13,7 @@ func TestFakeManager_InstallRecordsCall(t *testing.T) {
 		BinaryPath: "/usr/local/bin/envmgr",
 		Args:       []string{"parent", "serve"},
 		LogFile:    "/tmp/envmgr.log",
-		Env:        map[string]string{"ENVMGR_HOME": "/home/user/.envmgr"},
+		Home:       "/home/user/.envmgr",
 	}
 	if err := f.Install(cfg); err != nil {
 		t.Fatalf("Install: %v", err)

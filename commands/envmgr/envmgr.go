@@ -2,7 +2,6 @@ package envmgr
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	"github.com/andradev-io/environment-manager/commands/envmgr/agent"
@@ -32,7 +31,6 @@ import (
 	"github.com/andradev-io/environment-manager/commands/envmgr/use"
 	"github.com/andradev-io/environment-manager/commands/envmgr/version"
 	"github.com/andradev-io/environment-manager/helpers"
-	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/types"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -110,7 +108,12 @@ func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 		Short:            "envmgr manages environment variable profiles per shell session.",
 		Long:             `Activate named profiles of environment variables for the current shell session.`,
 		TraverseChildren: true,
-		Run:              c.runCommand,
+		// main prints every returned error once, through exitcode.Report, so
+		// cobra must not print it too ("Error: ..."). Set on the root, this
+		// covers every subcommand; the usage cobra prints on an error is left
+		// to each command's SilenceUsage, as before.
+		SilenceErrors: true,
+		RunE:          c.runCommand,
 	}
 
 	c.context = createContext()
@@ -151,28 +154,42 @@ func (c *commandDefinition) defineSubCommands() {
 	packagescmd.CreateCommand(c.context, c.cmd)
 }
 
-func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) {
-	if len(args) == 0 {
-		// In a terminal, a bare "envmgr" opens the TUI (stdout may be captured
-		// by eval to activate a profile); otherwise print help.
-		if tui.ShouldLaunch() {
-			// On a fresh machine, with stdout a terminal too, the setup wizard
-			// is offered once (never forced); otherwise nothing changes.
-			if ran, err := setupcmd.OfferOnBareRun(cmd); ran {
-				if err != nil {
-					os.Exit(exitcode.Report(cmd.ErrOrStderr(), err))
-				}
-				return
-			}
-			if err := tui.Run(cmd, ""); err != nil {
-				fmt.Fprintln(cmd.ErrOrStderr(), "Error:", err)
-				os.Exit(1)
-			}
-			return
-		}
-		helpers.CobraHelper.ShowHelp(cmd, &types.CobraHelpOptions{Title: "envmgr"})
-		return
+// What a bare "envmgr" runs: the terminal check, the setup offer and the TUI.
+// Tests replace them.
+var (
+	shouldLaunchTUI = tui.ShouldLaunch
+	offerSetup      = setupcmd.OfferOnBareRun
+	runTUI          = tui.Run
+)
+
+// runCommand is a bare "envmgr" (unknownCommand refuses arguments first). An
+// error of the wizard or the TUI is returned, never printed here: main prints
+// it once and exits with its code (exitcode.Report), as for every command.
+func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error {
+	if len(args) != 0 {
+		return nil
 	}
+	// In a terminal, a bare "envmgr" opens the TUI (stdout may be captured by
+	// eval to activate a profile); otherwise print help.
+	if !shouldLaunchTUI() {
+		helpers.CobraHelper.ShowHelp(cmd, &types.CobraHelpOptions{Title: "envmgr"})
+		return nil
+	}
+	// On a fresh machine, with stdout a terminal too, the setup wizard is
+	// offered once (never forced); otherwise nothing changes.
+	if ran, err := offerSetup(cmd); ran {
+		return quietUsage(cmd, err)
+	}
+	return quietUsage(cmd, runTUI(cmd, ""))
+}
+
+// quietUsage returns err, and when there is one keeps cobra from printing the
+// usage after it: a failed wizard or TUI is no usage mistake.
+func quietUsage(cmd *cobra.Command, err error) error {
+	if err != nil {
+		cmd.SilenceUsage = true
+	}
+	return err
 }
 
 func (c *commandDefinition) defineFlags() {

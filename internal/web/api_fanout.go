@@ -97,31 +97,45 @@ func (h *apiHandlers) machinesForTags(tags []string) ([]string, error) {
 	return out, nil
 }
 
+// hdlFanoutTagsValid answers 400 and reports false unless tags pass the tag
+// checks of every fan-out (runFanout, and a template push before its
+// template is looked up): at least one, at most hdlMaxFanoutTags, each a
+// valid tag name.
+func hdlFanoutTagsValid(w http.ResponseWriter, tags []string) bool {
+	if len(tags) == 0 {
+		writeJSONError(w, http.StatusBadRequest, "at least one tag is required")
+		return false
+	}
+	if err := hdlCheckTags(tags, hdlMaxFanoutTags); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return false
+	}
+	return true
+}
+
 // runFanout relays the job built by jobFor to every machine matching
 // req.Tags, auditing one line per machine as the request's caller (one line
-// with no machine when no machine matched), and answers with the
-// per-machine results. variable is the audit NAME only; the value never
-// reaches this code path's output.
+// with no machine when no machine matched, or when the tags could not be
+// read), and answers with the per-machine results. variable is the audit
+// NAME only; the value never reaches this code path's output.
 func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, req fanoutRequest, op string, variable string, jobFor func(machine string) remote.Job) {
 	if !profile.ValidName(req.Profile) {
 		writeJSONError(w, http.StatusBadRequest, "invalid profile name")
 		return
 	}
-	if len(req.Tags) == 0 {
-		writeJSONError(w, http.StatusBadRequest, "at least one tag is required")
-		return
-	}
-	if err := hdlCheckTags(req.Tags, hdlMaxFanoutTags); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
-		return
-	}
-	machines, err := h.machinesForTags(req.Tags)
-	if err != nil {
-		h.log.Printf("fanout: tags read failed: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal error")
+	if !hdlFanoutTagsValid(w, req.Tags) {
 		return
 	}
 	base := auditEntry{Op: op, Profile: req.Profile, Variable: variable, Tags: req.Tags}
+	machines, err := h.machinesForTags(req.Tags)
+	if err != nil {
+		// An attempt that failed, like a template push whose templates
+		// cannot be read: one line without a machine.
+		h.log.Printf("fanout: tags read failed: %v", err)
+		h.hdlAuditResult(r, &base, false, "internal error")
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
 	if len(machines) == 0 {
 		h.hdlAuditResult(r, &base, true, "")
 	}

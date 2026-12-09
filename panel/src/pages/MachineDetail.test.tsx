@@ -3,16 +3,19 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { MachineDetail } from './MachineDetail'
 import { callsTo, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
-// GET /api/v1/machines/{name} exactly as the hub writes it: `caps` and
-// `inventory` are left out when empty (omitempty); inside an inventory a Go
-// nil slice arrives as null and the distro fields are left out off Linux.
+// GET /api/v1/machines/{name} exactly as the hub writes it: `caps` is always
+// an array, `[]` for a machine holding no grant; `inventory` is left out
+// until the machine uploads one (omitempty); inside an inventory a Go nil
+// slice arrives as null and the distro fields are left out off Linux.
 
 // A machine with no grant and no inventory (invited with --no-inventory, or
 // after its last grant was removed from the panel).
 const bareMachine = {
 	name: 'laptop',
 	role: 'rw',
+	caps: [],
 	enrolledAt: '2026-12-01T10:00:00Z',
 	lastSeen: '2026-12-08T09:00:00Z',
 	online: true,
@@ -95,6 +98,21 @@ describe('MachineDetail', () => {
 		expect(screen.getByText(/No inventory collected yet/)).toBeInTheDocument()
 		expect(screen.getByText(/Hosts editing is not granted/)).toBeInTheDocument()
 
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+		expect(screen.getByText('No removable grants on this machine')).toBeInTheDocument()
+		expectUniqueControlNames()
+	})
+
+	it('copes with an older hub that leaves caps out for a machine without grants', async () => {
+		const fromOlderHub: Record<string, unknown> = { ...bareMachine }
+		delete fromOlderHub.caps
+		routeFetch({ 'GET /api/v1/machines/laptop': () => jsonResponse(fromOlderHub) })
+
+		renderDetail('laptop')
+
+		expect(await screen.findByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		expect(screen.getByText(/Hosts editing is not granted/)).toBeInTheDocument()
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
 		expect(screen.getByText('No removable grants on this machine')).toBeInTheDocument()
 	})
@@ -215,6 +233,82 @@ describe('MachineDetail', () => {
 		expect(callsTo('DELETE /api/v1/machines/winbox/grants/dotfiles')).toEqual([{ totpCode: '123456' }])
 	})
 
+	it('names each hosts form\'s Dry run button and Group field after its form, keeping the visible text', async () => {
+		const hostsAnswer = () => jsonResponse({ ok: true, hosts: { path: '/etc/hosts', changed: false } })
+		routeFetch({
+			'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine),
+			'POST /api/v1/machines/winbox/profiles/dev/apply': hostsAnswer,
+			'POST /api/v1/machines/winbox/hosts/apply': hostsAnswer,
+			'POST /api/v1/machines/winbox/hosts': hostsAnswer,
+			'DELETE /api/v1/machines/winbox/hosts/api.local': hostsAnswer,
+			'POST /api/v1/machines/winbox/hosts/web/enabled': hostsAnswer,
+		})
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+
+		const dryRunApply = screen.getByRole('button', { name: 'Dry run apply' })
+		const dryRunUnapply = screen.getByRole('button', { name: 'Dry run unapply' })
+		expect(dryRunApply).toHaveTextContent(/^Dry run$/)
+		expect(dryRunUnapply).toHaveTextContent(/^Dry run$/)
+		const addGroup = screen.getByRole('textbox', { name: 'Group (add entry)' })
+		const removeGroup = screen.getByRole('textbox', { name: 'Group (remove entry)' })
+		const toggleGroup = screen.getByRole('textbox', { name: 'Group (enable or disable)' })
+		// Each field keeps its visible label.
+		expect(screen.getAllByLabelText('Group')).toEqual([addGroup, removeGroup, toggleGroup])
+
+		// Each control acts in its own form. The forms are off while a write
+		// runs (Dry run unapply needs nothing else), so each step waits for
+		// the last answer.
+		const settled = () => waitFor(() => {
+			expect(dryRunUnapply).toBeEnabled()
+		})
+		fireEvent.change(screen.getByLabelText('Profile'), { target: { value: 'dev' } })
+		fireEvent.click(dryRunApply)
+		await settled()
+		expect(callsTo('POST /api/v1/machines/winbox/profiles/dev/apply')).toEqual([{ totpCode: '', dryRun: true }])
+
+		fireEvent.click(dryRunUnapply)
+		await settled()
+		expect(callsTo('POST /api/v1/machines/winbox/hosts/apply')).toEqual([{ totpCode: '', dryRun: true }])
+
+		fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '10.0.0.5' } })
+		fireEvent.change(screen.getByLabelText('Hostnames (space separated)'), { target: { value: 'api.local' } })
+		fireEvent.change(addGroup, { target: { value: 'api' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Add entry' }))
+		await settled()
+		expect(callsTo('POST /api/v1/machines/winbox/hosts')).toEqual([{ ip: '10.0.0.5', hostnames: ['api.local'], group: 'api' }])
+
+		fireEvent.change(screen.getByLabelText('Hostname'), { target: { value: 'api.local' } })
+		fireEvent.change(removeGroup, { target: { value: 'old' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Remove entry' }))
+		await settled()
+		expect(callsTo('DELETE /api/v1/machines/winbox/hosts/api.local')).toEqual([{ group: 'old', dryRun: false }])
+
+		fireEvent.change(toggleGroup, { target: { value: 'web' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Enable group' }))
+		await settled()
+		expect(callsTo('POST /api/v1/machines/winbox/hosts/web/enabled')).toEqual([{ enable: true, dryRun: false }])
+	})
+
+	it('gives every control on each tab a name of its own, the grant dialog included', async () => {
+		routeFetch({ 'GET /api/v1/machines/devbox': () => jsonResponse(linuxMachine) })
+
+		renderDetail('devbox')
+		await screen.findByText('ubuntu 24.04')
+		expectUniqueControlNames()
+
+		for (const tab of ['Profiles', 'Hosts', 'Dotfiles', 'Packages', 'Grants']) {
+			fireEvent.click(screen.getByRole('tab', { name: tab }))
+			expectUniqueControlNames()
+		}
+
+		fireEvent.click(screen.getByRole('button', { name: 'Remove grant hosts' }))
+		expect(screen.getByRole('dialog')).toBeInTheDocument()
+		expectUniqueControlNames()
+	})
+
 	it('lists a Remove grant action per removable grant', async () => {
 		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine) })
 
@@ -224,17 +318,33 @@ describe('MachineDetail', () => {
 
 		expect(screen.getByRole('row', { name: /inventory/ })).toBeInTheDocument()
 		expect(screen.getByRole('row', { name: /hosts/ })).toBeInTheDocument()
-		expect(screen.getAllByRole('button', { name: 'Remove grant' })).toHaveLength(2)
+		expect(screen.getAllByRole('button', { name: /^Remove grant / })).toHaveLength(2)
 	})
 
-	it('survives removing the last grant: the refreshed machine has no caps field', async () => {
-		// After the removal the hub leaves `caps` out (omitempty).
-		const withoutCaps: Record<string, unknown> = { ...windowsMachine }
-		delete withoutCaps.caps
+	it('names each Remove grant button after its grant, keeping the visible text', async () => {
+		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine) })
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+
+		for (const cap of ['inventory', 'hosts']) {
+			const button = screen.getByRole('button', { name: `Remove grant ${cap}` })
+			expect(screen.getByRole('row', { name: new RegExp(`^${cap} `) })).toContainElement(button)
+			expect(button).toHaveTextContent(/^Remove grant$/)
+		}
+
+		// The button opens the removal of its own grant.
+		fireEvent.click(screen.getByRole('button', { name: 'Remove grant hosts' }))
+		expect(screen.getByRole('dialog', { name: 'Remove hosts grant from winbox' })).toBeInTheDocument()
+	})
+
+	it('survives removing the last grant: the refreshed machine has an empty caps list', async () => {
+		// After the removal the hub sends `"caps": []`.
 		let removed = false
 		routeFetch({
 			'GET /api/v1/machines/winbox': () => jsonResponse(
-				removed ? withoutCaps : { ...windowsMachine, caps: ['inventory'] },
+				{ ...windowsMachine, caps: removed ? [] : ['inventory'] },
 			),
 			'DELETE /api/v1/machines/winbox/grants/inventory': () => {
 				removed = true
@@ -245,7 +355,7 @@ describe('MachineDetail', () => {
 		renderDetail('winbox')
 		await screen.findByText('windows')
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
-		fireEvent.click(screen.getByRole('button', { name: 'Remove grant' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Remove grant inventory' }))
 		const dialog = screen.getByRole('dialog')
 		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant' }))

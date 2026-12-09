@@ -20,24 +20,77 @@ func (m *windowsManager) Install(cfg Config) error {
 }
 
 func (m *windowsManager) installTask(cfg Config) error {
-	args := []string{
-		"/Create", "/TN", cfg.Name,
-		"/TR", fmt.Sprintf(`"%s" %s`, cfg.BinaryPath, strings.Join(cfg.Args, " ")),
-		"/SC", "ONLOGON",
-		"/RL", "LIMITED",
-		"/F",
-	}
-	out, err := exec.Command("schtasks", args...).CombinedOutput()
+	out, err := exec.Command("schtasks", taskCreateArgs(cfg)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("schtasks create: %s (%w)", strings.TrimSpace(string(out)), err)
 	}
 	return nil
 }
 
+// taskCreateArgs are the schtasks arguments that create the scheduled task
+// for cfg. A task carries no environment variables, so the home reaches it as
+// --home in the /TR command line.
+func taskCreateArgs(cfg Config) []string {
+	return []string{
+		"/Create", "/TN", cfg.Name,
+		"/TR", windowsCommandLine(cfg.BinaryPath, cfg.command()),
+		"/SC", "ONLOGON",
+		"/RL", "LIMITED",
+		"/F",
+	}
+}
+
+// serviceCreateArgs are the sc arguments that register the Windows service
+// for cfg; the home reaches it as --home in binPath=, as for the task.
+func serviceCreateArgs(cfg Config) []string {
+	return []string{"create", cfg.Name, "binPath=", windowsCommandLine(cfg.BinaryPath, cfg.command()), "start=", "auto"}
+}
+
+// windowsCommandLine is the command line the task or the service starts:
+// binary in double quotes (a Windows path holds no "), then each argument
+// quoted by windowsArg. exec.Command quotes this whole line once more for
+// schtasks or sc, which store it as given here.
+func windowsCommandLine(binary string, args []string) string {
+	var b strings.Builder
+	b.WriteString(`"` + binary + `"`)
+	for _, a := range args {
+		b.WriteByte(' ')
+		b.WriteString(windowsArg(a))
+	}
+	return b.String()
+}
+
+// windowsArg quotes s as one argument of a Windows command line so that the
+// Microsoft C runtime rules, which Go's os.Args follows, read it back
+// unchanged: an argument that is empty or holds a space, a tab, a quote or a
+// control character goes in double quotes, a " gets a backslash, and the
+// backslashes right before a " or the closing quote are doubled.
+func windowsArg(s string) string {
+	if s != "" && !strings.ContainsFunc(s, func(r rune) bool { return r == ' ' || r == '"' || isControl(r) }) {
+		return s
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	slashes := 0
+	for _, r := range s {
+		switch r {
+		case '\\':
+			slashes++
+		case '"':
+			b.WriteString(strings.Repeat(`\`, slashes+1))
+			slashes = 0
+		default:
+			slashes = 0
+		}
+		b.WriteRune(r)
+	}
+	b.WriteString(strings.Repeat(`\`, slashes))
+	b.WriteByte('"')
+	return b.String()
+}
+
 func (m *windowsManager) installService(cfg Config) error {
-	binPath := fmt.Sprintf(`"%s" %s`, cfg.BinaryPath, strings.Join(cfg.Args, " "))
-	args := []string{"create", cfg.Name, "binPath=", binPath, "start=", "auto"}
-	out, err := exec.Command("sc", args...).CombinedOutput()
+	out, err := exec.Command("sc", serviceCreateArgs(cfg)...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("sc create: %s (%w)", strings.TrimSpace(string(out)), err)
 	}

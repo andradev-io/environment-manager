@@ -199,6 +199,7 @@ Verdicts (`Classify`): apt-get 100 failed (hint `--refresh`); dnf 200 stops dnf;
 - `Attach(spec)`: no session, group, job or hidden window, no context, no limit, never killed; `*os.File` stdin/stdout/stderr are passed unwrapped so the child gets the terminal. A start failure is `ErrStart`; a signal is `ErrSignaled`.
 - Both bound how long output pipes are read after exit (`Spec.WaitDelay`, default 2 s); a pipe held open by a grandchild is closed and reported as `ErrOutputKeptOpen` with the real exit code.
 - `internal/secrets` uses only the moved process tree (`proc.NewTree`, `Track`, `Release`); its interactive reads keep their own run loop and time limit and never use `Attach` (`secrets.md`).
+- Windows: `Track` puts a program in its job object only after it started (Go cannot start it suspended), and Windows refuses a program that has ended by then with `ERROR_ACCESS_DENIED`. `Track` then checks whether the process ended (its exit code, then a zero-time wait on its handle) and goes on without a job, so the program's own exit code is reported; `Kill` and `Release` work without a job. A running program that is refused is still an error. This explains the rare failure "could not put ... under process control: Access is denied" (seen once in a test on a heavily loaded machine), fixed on 2026-12-09 (`0c50a99`).
 
 ### choco's fixed environment and folders
 
@@ -282,7 +283,6 @@ Every script that can install anything calls `ci_guard` first (`lib.sh`): it ref
 - Links: reparse points `os.Readlink` cannot read, custom WSL mounts and a `subst` of a local folder still pass; rooted `\x` link targets are refused.
 - Unattended sudo: `sudo -n -l` runs detached and cannot see a ticket cached for the terminal, so such entries need a person even when sudo would not ask.
 - Windows: the temporary folder above an elevated working folder is the person's (they could rename it away before the program starts); state file owners are not checked.
-- A "child process could not be put under process control: Access is denied" failure (`proc` assigning a query to its job object) was seen once in a test on a heavily loaded Windows machine and was not reproduced in 30 repeats.
 - The phase 5 manual checklist (plan section 1.2: a real sudo prompt, UAC, winget agreements, scoop as a normal user, the TUI install, Ctrl-C during a real install, WSL, arm64, Intel macOS, flatpak polkit, Gpg4win after a new terminal) has not been run.
 - The first release `v1.0.0-beta.1` predates all of this; `v1.0.0-beta.2` is the first with it.
 

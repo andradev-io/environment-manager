@@ -12,6 +12,7 @@ import (
 
 	agent "github.com/andradev-io/environment-manager/internal/admin"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/service"
 	"github.com/andradev-io/environment-manager/internal/webhooks"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -64,15 +65,51 @@ func (s *servedHub) stop() {
 	s.notifier.Stop()
 }
 
-// parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780]
+// signalNotify and signalStop are signal.Notify and signal.Stop. They are
+// variables only so a test can stand in for the system and deliver a stop
+// signal by hand; production always uses the os/signal functions.
+var (
+	signalNotify = signal.Notify
+	signalStop   = signal.Stop
+)
+
+// stopOnSignals returns a copy of parent that is cancelled when the first of
+// stopSignals (stopsignals_*.go) arrives, and a release function that stops
+// catching them and cancels the copy. Until release runs the signals do not
+// end the process. It is signal.NotifyContext, wired through signalNotify.
+func stopOnSignals(parent ctx.Context) (ctx.Context, func()) {
+	notify, stop := signalNotify, signalStop
+	c, cancel := ctx.WithCancel(parent)
+	ch := make(chan os.Signal, 1)
+	notify(ch, stopSignals...)
+	go func() {
+		select {
+		case <-ch:
+			cancel()
+		case <-c.Done():
+		}
+	}()
+	return c, func() {
+		stop(ch)
+		cancel()
+	}
+}
+
+// parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780] [--home <dir>]
 func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
 	var addr string
 	var webEnabled bool
 	var webAddr string
 	var webCert string
 	var webKey string
+	var home string
 	command := newLeaf(parent, "serve", "Run the hub that children connect to (foreground; Ctrl+C stops)", 0,
 		func(cmd *cobra.Command, args []string) error {
+			// First, before anything reads the home: the installed
+			// service passes --home (a Windows task has no environment).
+			if err := service.UseHome(home); err != nil {
+				return err
+			}
 			stderr := cmd.ErrOrStderr()
 			if _, _, err := net.SplitHostPort(addr); err != nil {
 				return fmt.Errorf("invalid --addr %q: %w", addr, err)
@@ -134,14 +171,18 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 			}
 			fmt.Fprintln(stderr, "invite a child with: envmgr parent invite --name <child>")
 
-			// Ctrl+C stops the hub, and so does the end of the command's
-			// context (a test, or an embedding caller).
+			// Ctrl+C or a service stop (SIGTERM; stopsignals_*.go) stops
+			// the hub, and so does the end of the command's context (a
+			// test, or an embedding caller).
 			base := cmd.Context()
 			if base == nil {
 				base = ctx.Background()
 			}
-			sigCtx, stop := signal.NotifyContext(base, os.Interrupt)
-			defer stop()
+			sigCtx, release := stopOnSignals(base)
+			// Deferred after hub.stop, so it runs first: the signals are let
+			// go as the stop begins, and a second one ends the process at
+			// once instead of waiting for the hub to close.
+			defer release()
 			select {
 			case err := <-hub.Done():
 				if errors.Is(err, http.ErrServerClosed) {
@@ -158,5 +199,6 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 	command.Flags().StringVar(&webAddr, "web-addr", "127.0.0.1:7780", "web listener address host:port")
 	command.Flags().StringVar(&webCert, "web-cert", "", "TLS certificate file for the web listener (default: reuse hub identity cert)")
 	command.Flags().StringVar(&webKey, "web-key", "", "TLS private key file for the web listener (required with --web-cert)")
+	command.Flags().StringVar(&home, service.HomeFlag, "", service.HomeFlagUsage)
 	return command
 }

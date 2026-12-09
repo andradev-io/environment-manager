@@ -108,10 +108,12 @@ describe('api/client', () => {
 		})
 
 		it('does not redirect when the login call fails its TOTP check either', async () => {
-			mockFetchResponse({ error: 'invalid TOTP code' }, 401)
+			// The hub answers a wrong login code like a wrong password: it
+			// never says which part was wrong.
+			mockFetchResponse({ error: 'invalid credentials' }, 401)
 			const { location, restore } = stubLocation()
 
-			await expect(login({ password: 'pass', totpCode: '000000' })).rejects.toThrow('invalid TOTP code')
+			await expect(login({ password: 'pass', totpCode: '000000' })).rejects.toThrow('invalid credentials')
 			expect(location.href).toBe('')
 			restore()
 		})
@@ -341,8 +343,8 @@ describe('api/client', () => {
 	})
 
 	it('surfaces the server error message of a failed write', async () => {
-		mockFetchResponse({ error: 'machine laptop is offline' }, 409)
+		mockFetchResponse({ error: 'agent is offline' }, 409)
 
-		await expect(unsetProfileVariable('dev', 'laptop', 'API_URL')).rejects.toThrow('machine laptop is offline')
+		await expect(unsetProfileVariable('dev', 'laptop', 'API_URL')).rejects.toThrow('agent is offline')
 	})
 })

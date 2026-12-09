@@ -304,7 +304,12 @@ func (h *apiHandlers) deleteTemplate(w http.ResponseWriter, r *http.Request) {
 // fanoutPushTemplate handles POST /api/v1/fanout/push-template {tags,
 // template}: pushes the stored vars through the fan-out runner as one put
 // per machine (profile name = template name). Values go to the children
-// only; the response and the audit log never carry them.
+// only; the response and the audit log never carry them. The tags are
+// checked before the template is looked up, as the fan-out runner checks
+// them, so a request refused for its input writes no audit line. An unknown
+// template (404) and templates that cannot be read (500) are attempts that
+// failed: one "error" line without a machine, naming the template and the
+// tags.
 func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request) {
 	var req fanoutRequest
 	if !decodeJSON(w, r, &req) {
@@ -314,14 +319,20 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, "invalid or missing template name")
 		return
 	}
+	if !hdlFanoutTagsValid(w, req.Tags) {
+		return
+	}
+	ae := &auditEntry{Op: "fanout.put", Profile: req.Template, Tags: req.Tags}
 	m, err := templatesFor(h.parentDir).list()
 	if err != nil {
 		h.log.Printf("push-template: %v", err)
+		h.hdlAuditResult(r, ae, false, "internal error")
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	entry, ok := m[req.Template]
 	if !ok {
+		h.hdlAuditResult(r, ae, false, "template not found")
 		writeJSONError(w, http.StatusNotFound, "template not found")
 		return
 	}

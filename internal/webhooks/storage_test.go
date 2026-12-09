@@ -135,6 +135,73 @@ func TestSubscriptionStore(t *testing.T) {
 	}
 }
 
+// An unknown event is refused with ErrBadEvent, and the error names the
+// refused event first, then every valid event in the order of Events, so the
+// CLI and the HTTP API can say what to subscribe instead.
+func TestUnknownEventErrorNamesValidEvents(t *testing.T) {
+	if len(Events) == 0 {
+		t.Fatal("the event vocabulary is empty")
+	}
+	st := NewStore(t.TempDir())
+	_, secret, err := st.AddSubscription("ops", "https://example.com/h", []string{"machine.online", "machine.exploded"})
+	if !errors.Is(err, ErrBadEvent) || secret != "" {
+		t.Fatalf("unknown event: err %v, secret %q", err, secret)
+	}
+	msg := err.Error()
+	if !strings.HasPrefix(msg, `webhooks: unknown event: "machine.exploded"`) {
+		t.Fatalf("the error does not start with the refused event: %q", msg)
+	}
+	last := -1
+	for _, e := range Events {
+		i := strings.Index(msg, e)
+		switch {
+		case i < 0:
+			t.Errorf("the error does not name the valid event %q: %q", e, msg)
+		case i < last:
+			t.Errorf("the error names %q out of the order of Events: %q", e, msg)
+		default:
+			last = i
+		}
+	}
+}
+
+// A subscription without events is refused with ErrNoEvents, whose text
+// names every valid event in the order of Events, like the unknown-event
+// error, so the CLI and the HTTP API say what to subscribe.
+func TestNoEventsErrorNamesValidEvents(t *testing.T) {
+	const prefix = "webhooks: at least one event is required (valid: "
+	dir := t.TempDir()
+	st := NewStore(dir)
+	for _, events := range [][]string{nil, {}} {
+		_, secret, err := st.AddSubscription("ops", "https://example.com/h", events)
+		if !errors.Is(err, ErrNoEvents) || secret != "" {
+			t.Fatalf("events %#v: err %v, secret %q", events, err, secret)
+		}
+		msg := err.Error()
+		list, ok := strings.CutPrefix(msg, prefix)
+		if !ok || !strings.HasSuffix(list, ")") {
+			t.Fatalf("events %#v: error %q, want %q, the valid events and \")\"", events, msg, prefix)
+		}
+		// The emitted events, then the reserved ones after the marker: all of
+		// Events, in order, each in its own part.
+		emitted, reserved, marked := strings.Cut(strings.TrimSuffix(list, ")"), "; not emitted yet: ")
+		if marked != (len(ReservedEvents()) > 0) {
+			t.Fatalf("events %#v: marker present %v with reserved events %v: %q", events, marked, ReservedEvents(), msg)
+		}
+		if got := strings.Split(emitted, ", "); strings.Join(got, "\n") != strings.Join(EmittedEvents(), "\n") {
+			t.Fatalf("events %#v: the error names %q before the marker, want the emitted events in order %q", events, got, EmittedEvents())
+		}
+		if marked {
+			if got := strings.Split(reserved, ", "); strings.Join(got, "\n") != strings.Join(ReservedEvents(), "\n") {
+				t.Fatalf("events %#v: the error names %q after the marker, want the reserved events in order %q", events, got, ReservedEvents())
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, subsFile)); !os.IsNotExist(err) {
+		t.Fatalf("a refused subscription left a file: %v", err)
+	}
+}
+
 // TestValidateSubscriptionName (D8): 1 to 64 characters, the first a letter
 // or digit, the rest letters, digits, '.', '_' or '-'.
 func TestValidateSubscriptionName(t *testing.T) {
