@@ -169,6 +169,20 @@ func hdlWriteTarget(w http.ResponseWriter, r *http.Request) (machine, name strin
 	return machine, name, true
 }
 
+// hdlVarWriteOK answers 400 with remote.CheckVarWrite's text (it names the
+// variable, never the value) and reports false when a parent may not write
+// value to name on a child: a name in envmgr's own ENVMGR_ namespace, or a
+// value with a NUL byte. The child refuses both again in Job.Validate;
+// checking here answers 400 before anything is relayed or audited, like the
+// handlers' other input checks.
+func hdlVarWriteOK(w http.ResponseWriter, name, value string) bool {
+	if err := remote.CheckVarWrite(name, value); err != nil {
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
+		return false
+	}
+	return true
+}
+
 // putProfile handles PUT /api/v1/machines/{machine}/profiles/{profile}.
 // Body: {"vars": {"K": "V", ...}}. Hosts entries cannot come from the
 // panel: an existing profile keeps its own, a new one has none.
@@ -212,6 +226,11 @@ func (h *apiHandlers) putProfile(w http.ResponseWriter, r *http.Request) {
 		}
 		vars[k] = *req.Vars[k]
 	}
+	for _, k := range names {
+		if !hdlVarWriteOK(w, k, vars[k]) {
+			return
+		}
+	}
 	ae := &auditEntry{Machine: machine, Op: "profiles.put", Profile: name}
 	if h.writeRefused(w, r, machine, name, ae) {
 		return
@@ -253,6 +272,9 @@ func (h *apiHandlers) setProfileVariable(w http.ResponseWriter, r *http.Request)
 	}
 	if req.Value == nil {
 		writeJSONError(w, http.StatusBadRequest, "value is required")
+		return
+	}
+	if !hdlVarWriteOK(w, req.Variable, *req.Value) {
 		return
 	}
 	ae := &auditEntry{Machine: machine, Op: "profiles.set", Profile: name, Variable: req.Variable}
