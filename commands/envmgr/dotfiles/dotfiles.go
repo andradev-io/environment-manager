@@ -223,7 +223,9 @@ func (c *commandDefinition) link(cmd *cobra.Command, dryRun, copyMode bool) erro
 }
 
 // linkWith links with opt (Dir is --dir). A dry run with WantPlanID ends
-// with "plan id: <id>"; a stale ExpectPlan prints the new plan (the dry-run
+// with "plan id: <id>"; when only the id could not be computed it ends as
+// usual (exit 0 unless an entry failed) with "plan id: unavailable
+// (<reason>)" on stderr. A stale ExpectPlan prints the new plan (the dry-run
 // actions) and its id, and fails with the service's "the plan changed;
 // review the new plan", nothing written.
 func (c *commandDefinition) linkWith(cmd *cobra.Command, opt idot.LinkOptions) error {
@@ -233,6 +235,13 @@ func (c *commandDefinition) linkWith(cmd *cobra.Command, opt idot.LinkOptions) e
 	}
 	opt.Dir = c.dir
 	res, err := svc.Link(ctx(cmd), opt)
+	var noID *idot.PlanIDError
+	if opt.DryRun && errors.As(err, &noID) && ctx(cmd).Err() == nil {
+		// every entry was looked at: the dry run answers without the id
+		err = report(cmd, res.Actions, nil)
+		fmt.Fprintf(cmd.ErrOrStderr(), "plan id: unavailable (%s)\n", idot.Printable(noID.Err.Error()))
+		return err
+	}
 	err = report(cmd, res.Actions, err)
 	if res.PlanID != "" && (opt.DryRun || errors.Is(err, idot.ErrPlanChanged)) {
 		fmt.Fprintf(cmd.OutOrStdout(), "plan id: %s\n", res.PlanID)

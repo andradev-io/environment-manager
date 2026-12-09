@@ -435,10 +435,20 @@ func (s Service) dryRunID(ctx context.Context, p Plan, copyMode bool) ([]Action,
 	}
 	id, err := s.planID(ctx, p, dry, copyMode, runtime.GOOS)
 	if err != nil {
-		return dry, "", fmt.Errorf("computing the plan id: %w", err)
+		return dry, "", &PlanIDError{Err: err}
 	}
 	return dry, id, nil
 }
+
+// PlanIDError is Link's error when the dry-run pass went over every entry
+// but the plan id could not be computed from it (WantPlanID or ExpectPlan):
+// nothing was written, and a dry run's actions are complete. Err is the
+// cause; errors.Is and errors.As see through it (ErrGitTimeout,
+// ErrGitFailed, ErrHooksDirNotEmpty...).
+type PlanIDError struct{ Err error }
+
+func (e *PlanIDError) Error() string { return "computing the plan id: " + e.Err.Error() }
+func (e *PlanIDError) Unwrap() error { return e.Err }
 
 // clone is a deep copy of a.
 func (a Applied) clone() Applied {
