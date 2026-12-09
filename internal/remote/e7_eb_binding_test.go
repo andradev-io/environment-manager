@@ -1,0 +1,224 @@
+package remote
+
+// Gate E7, package eb: parent.json as a dotfiles job reads it. A read that
+// meets a replace (on Windows the instant of the rename answers "does not
+// exist" or "access denied") waits it out instead of reading "not bound",
+// and a file that cannot be read is answered locked, never not_granted: a
+// not_granted makes the parent drop its mirror of the allowance, and the
+// next reconcile then drops the allowance itself.
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/andradev-io/environment-manager/internal/profile"
+)
+
+// dotfilesAgent is an agent of h on w's machine with the dotfiles allowance
+// recorded in its binding folder (returned).
+func dotfilesAgent(t *testing.T, h *fakeHub, w dotWorld, caps ...string) (*Agent, string) {
+	t.Helper()
+	b := h.binding(caps...)
+	dir := bound(t, b)
+	writeAllowance(t, dir, CapDotfiles, time.Now())
+	a, err := NewAgent(b, &profile.Store{Dir: w.envmgr}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := w.svc
+	a.dotfiles, a.Privileged, a.BindingDir, a.HostsFile = &svc, false, dir, tempHosts(t)
+	return a, dir
+}
+
+// midReplace leaves parent.json in dir missing with a temp file of
+// writeFileAtomic holding its content next to it, as Windows shows a reader
+// the instant of a rename, and renames it into place after a moment. It
+// returns a function that waits for the rename.
+func midReplace(t *testing.T, dir string) func() {
+	t.Helper()
+	path := filepath.Join(dir, bindingFile)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmp := pendingReplace(t, path, raw)
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	renamed := make(chan error, 1)
+	go func() {
+		time.Sleep(30 * time.Millisecond)
+		renamed <- os.Rename(tmp, path)
+	}()
+	return func() {
+		t.Helper()
+		if err := <-renamed; err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// A dotfiles job that reads parent.json while it is being replaced waits for
+// the new file: the allowance counts, the job runs.
+func TestDotfilesAllowanceReadDuringReplace(t *testing.T) {
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	h := newFakeHub(t)
+	a, dir := dotfilesAgent(t, h, w)
+
+	wait := midReplace(t, dir)
+	ok, err := allowedNow(dir, a.b.Credential, CapDotfiles)
+	wait()
+	if !ok || err != nil {
+		t.Fatalf("allowance read during a replace: %v %v", ok, err)
+	}
+
+	wait = midReplace(t, dir)
+	res := ExecuteJobContext(context.Background(), a.target(), Job{Op: OpDotfilesStatus})
+	wait()
+	if !res.OK || res.Dotfiles == nil {
+		t.Fatalf("status during a replace: %+v", res)
+	}
+
+	// A file that is really gone (a leave) is still not bound, at once.
+	if err := os.Remove(filepath.Join(dir, bindingFile)); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if res := ExecuteJobContext(context.Background(), a.target(), Job{Op: OpDotfilesStatus}); res.Code != CodeNotGranted || res.Dotfiles != nil {
+		t.Fatalf("status with no binding: %+v", res)
+	}
+	if d := time.Since(start); d >= stateReadPause*stateReadTries {
+		t.Fatalf("a missing parent.json took %v", d)
+	}
+}
+
+// parent.json that cannot be read (a folder in its place, or text that is
+// not JSON) answers locked, not not_granted, with no block and the fixed
+// text; the job reaches nothing else.
+func TestDotfilesAllowanceUnreadableAnswersLocked(t *testing.T) {
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	h := newFakeHub(t)
+	a, dir := dotfilesAgent(t, h, w)
+	rb := recordBackend(t)
+	path := filepath.Join(dir, bindingFile)
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() Result {
+		t.Helper()
+		h.set(func(h *fakeHub) { h.jobs = append(h.jobs, `{"id":"%ID%","op":"dotfiles.status"}`) })
+		if err := a.once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		var res Result
+		if err := json.Unmarshal(h.results[len(h.results)-1], &res); err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	for name, spoil := range map[string]func(){
+		"a folder": func() {
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"not JSON": func() {
+			if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+	} {
+		spoil()
+		rb.reset()
+		res := run()
+		if res.OK || res.Code != CodeLocked || res.Error != dotfilesTexts[CodeLocked] || res.Dotfiles != nil {
+			t.Fatalf("%s: %+v", name, res)
+		}
+		if calls := rb.took(); len(calls) != 0 {
+			t.Fatalf("%s: the job went on: %v", name, calls)
+		}
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, good, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if res := run(); !res.OK {
+			t.Fatalf("%s, repaired: %+v", name, res)
+		}
+	}
+}
+
+// End to end over a real parent: a dotfiles job that cannot read parent.json
+// is answered locked, the parent keeps its mirror of the allowance, and once
+// the file reads again the next job runs.
+func TestUnreadableBindingKeepsParentMirror(t *testing.T) {
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	e := startHub(t, nil)
+	c := joinChild(t, e.invite(t, "kid", RoleReadWrite), "")
+	if _, err := AllowLocalCap(context.Background(), c.dir, c.binding, CapDotfiles); err != nil {
+		t.Fatal(err)
+	}
+	a, err := NewAgent(c.binding, c.store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := w.svc
+	a.dotfiles, a.Privileged, a.BindingDir, a.MaxBackoff, a.HostsFile = &svc, false, c.dir, 200*time.Millisecond, tempHosts(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	t.Cleanup(func() { cancel(); <-done })
+	waitFor(t, func() bool {
+		st, _ := e.admin.Agents()
+		for _, s := range st {
+			if s.Name == "kid" && s.Online {
+				return true
+			}
+		}
+		return false
+	})
+	relay := func() Result {
+		t.Helper()
+		res, err := e.rh.Hub.Relay(context.Background(), "kid", Job{Op: OpDotfilesStatus})
+		if err != nil {
+			t.Fatalf("relay: %v", err)
+		}
+		return res
+	}
+	if res := relay(); !res.OK {
+		t.Fatalf("status: %+v", res)
+	}
+	path := filepath.Join(c.dir, bindingFile)
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if res := relay(); res.OK || res.Code != CodeLocked {
+		t.Fatalf("status with parent.json unreadable: %+v", res)
+	}
+	if rec, err := e.st.Agent("kid"); err != nil || !HasCap(rec.Caps, CapDotfiles) {
+		t.Fatalf("the parent dropped its mirror: %+v %v", rec.Caps, err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".moved", path); err != nil {
+		t.Fatal(err)
+	}
+	if res := relay(); !res.OK {
+		t.Fatalf("status after the repair: %+v", res)
+	}
+}

@@ -21,7 +21,9 @@ import (
 //  1. j.Validate (ExecuteJobContext ran it: known op, argument allow-list,
 //     plan id form);
 //  2. the local allowance (t.Allowance, re-reading agent/parent.json), else
-//     CodeNotGranted;
+//     CodeNotGranted; a file that cannot be read answers CodeLocked instead
+//     (a not_granted makes the parent drop its mirror of the allowance, and
+//     the next reconcile then removes the allowance itself);
 //  3. the role: an op that Mutates needs RoleReadWrite, else CodeReadOnly;
 //  4. the privilege: t.Privileged answers CodePrivileged;
 //  5. the registered repository only (Dir is always ""), re-checked with
@@ -41,8 +43,15 @@ func executeDotfiles(ctx context.Context, t Target, j Job) Result {
 	if t.Allowance == nil {
 		return dotfilesNotGranted()
 	}
-	if ok, err := t.Allowance(); err != nil || !ok {
-		return dotfilesNotGranted() // a file that cannot be read refuses too
+	ok, err := t.Allowance()
+	if err != nil {
+		// parent.json could not be read (LoadBinding has waited out a
+		// replace): refused, but not as not granted; the person at this
+		// machine took nothing back.
+		return dotfilesFail(CodeLocked, dotfilesTexts[CodeLocked])
+	}
+	if !ok {
+		return dotfilesNotGranted()
 	}
 	if j.Mutates() && t.Role != RoleReadWrite {
 		return readOnlyRefusal()

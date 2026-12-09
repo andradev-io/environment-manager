@@ -361,9 +361,10 @@ var dotfilesJobsAll = []Job{
 }
 
 // The refusals come in order, before the service is asked anything: no
-// allowance (nil, no, unreadable: also for a read-only or privileged child),
-// then the role for every op that Mutates, then the privilege. Validation
-// runs before all of them and consults nothing.
+// allowance (nil or no: not_granted; unreadable: locked, so the parent keeps
+// its mirror; also for a read-only or privileged child), then the role for
+// every op that Mutates, then the privilege. Validation runs before all of
+// them and consults nothing.
 func TestDotfilesExecRefusalOrder(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
 	rb := recordBackend(t)
@@ -376,11 +377,15 @@ func TestDotfilesExecRefusalOrder(t *testing.T) {
 	}
 	for _, j := range dotfilesJobsAll {
 		for i, allow := range allowances {
+			want := CodeNotGranted
+			if i >= 2 {
+				want = CodeLocked
+			}
 			for _, role := range []Role{RoleReadWrite, RoleReadOnly} {
 				tg := w.target(role)
 				tg.Allowance, tg.Privileged = allow, i%2 == 0
 				res := ExecuteJobContext(context.Background(), tg, j)
-				if res.OK || res.Code != CodeNotGranted || res.Dotfiles != nil || res.Error == "" {
+				if res.OK || res.Code != want || res.Dotfiles != nil || res.Error == "" {
 					t.Fatalf("%s allowance %d role %s: %+v", j.Op, i, role, res)
 				}
 			}

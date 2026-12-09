@@ -97,8 +97,14 @@ type Binding struct {
 
 // LoadBinding reads parent.json from dir. Allowances for a capability this
 // envmgr does not know are ignored (a newer envmgr's), not refused.
+//
+// The file is read as readStateFile reads the hub's state files: allow,
+// deny, join and the reconcile replace it (writeFileAtomic), and on Windows
+// a read at the instant of that rename is refused or told that the file does
+// not exist; both are asked again while the replace is under way, so only a
+// file that is really gone reads as ErrNotBound.
 func LoadBinding(dir string) (*Binding, error) {
-	b, err := readBindingFile(filepath.Join(dir, bindingFile))
+	b, err := readStateFile(filepath.Join(dir, bindingFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotBound
 	}
@@ -117,21 +123,6 @@ func LoadBinding(dir string) (*Binding, error) {
 	}
 	bd.Allowed = localAllowances(bd.Allowed)
 	return &bd, nil
-}
-
-// readBindingFile reads parent.json, asking again a few times when the read
-// fails otherwise than "not there": on Windows a reader can meet the file
-// while another process renames a new one into place.
-func readBindingFile(path string) ([]byte, error) {
-	var err error
-	for i := 0; i < 5; i++ {
-		var b []byte
-		if b, err = os.ReadFile(path); err == nil || errors.Is(err, os.ErrNotExist) {
-			return b, err
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return nil, err
 }
 
 // SaveBinding writes parent.json (0600, atomic). A read-modify-write of the
