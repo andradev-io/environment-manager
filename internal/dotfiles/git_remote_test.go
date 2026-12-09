@@ -208,6 +208,17 @@ func (r fakeGitRecorder) calls(t *testing.T) []fakeGitCall {
 	return out
 }
 
+// argvs is what a failure message shows of recorded calls: the arguments of
+// each, never its environment (that holds every variable of this machine; a
+// test that checks a variable names it in its own message).
+func argvs(calls []fakeGitCall) [][]string {
+	out := make([][]string, len(calls))
+	for i, c := range calls {
+		out[i] = c.Args
+	}
+	return out
+}
+
 // reset forgets the calls recorded so far.
 func (r fakeGitRecorder) reset(t *testing.T) {
 	t.Helper()
@@ -379,7 +390,7 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 	}
 	calls := rec.calls(t)
 	if len(calls) != 1 {
-		t.Fatalf("RepoState ran git %d times: %+v", len(calls), calls)
+		t.Fatalf("RepoState ran git %d times: %q", len(calls), argvs(calls))
 	}
 	checkHardenedCall(t, calls[0], hooks, w.repo, statusArgs...)
 	if fi, err := os.Stat(hooks); err != nil || !fi.IsDir() {
@@ -400,7 +411,7 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 		wantPull,
 	}
 	if len(calls) != len(want) {
-		t.Fatalf("hardened pull ran %d git commands: %+v", len(calls), calls)
+		t.Fatalf("hardened pull ran %d git commands: %q", len(calls), argvs(calls))
 	}
 	for i, c := range calls {
 		checkHardenedCall(t, c, hooks, w.repo, want[i]...)
@@ -412,7 +423,7 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	if calls = rec.calls(t); len(calls) != len(want) {
-		t.Fatalf("hardened pull ran %d git commands: %+v", len(calls), calls)
+		t.Fatalf("hardened pull ran %d git commands: %q", len(calls), argvs(calls))
 	}
 	for i, c := range calls {
 		checkHardenedCall(t, c, hooks, w.repo, want[i]...)
@@ -425,7 +436,7 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 	}
 	calls = rec.calls(t)
 	if len(calls) != 1 {
-		t.Fatalf("the plan id ran git %d times: %+v", len(calls), calls)
+		t.Fatalf("the plan id ran git %d times: %q", len(calls), argvs(calls))
 	}
 	checkHardenedCall(t, calls[0], hooks, w.repo, revParseArgs...)
 }
@@ -443,7 +454,7 @@ func TestPlanIDOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("link: %q %v %+v", res.PlanID, err, res.Actions)
 	}
 	if calls := rec.calls(t); len(calls) != 0 {
-		t.Fatalf("a plain Link ran git: %+v", calls)
+		t.Fatalf("a plain Link ran git: %q", argvs(calls))
 	}
 	if _, err := os.Lstat(hooksOf(t, s)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a plain Link made the hooks folder: %v", err)
@@ -452,7 +463,7 @@ func TestPlanIDOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("WantPlanID: %q %v", res.PlanID, err)
 	}
 	if calls := rec.calls(t); len(calls) != 1 || fakeGitCommand(calls[0].Args) != "rev-parse" {
-		t.Fatalf("WantPlanID ran %+v", calls)
+		t.Fatalf("WantPlanID ran %q", argvs(calls))
 	}
 }
 
@@ -476,7 +487,7 @@ func TestHardenedPullGuardsRunNothingMore(t *testing.T) {
 				t.Fatalf("pull: %v, want %v", err, tc.want)
 			}
 			if calls := rec.calls(t); len(calls) != 1 || fakeGitCommand(calls[0].Args) != "status" {
-				t.Fatalf("after the refusal git ran %+v", calls)
+				t.Fatalf("after the refusal git ran %q", argvs(calls))
 			}
 		})
 	}
@@ -489,7 +500,7 @@ func TestHardenedPullGuardsRunNothingMore(t *testing.T) {
 			t.Fatalf("pull: %v", err)
 		}
 		if calls := rec.calls(t); len(calls) != 0 {
-			t.Fatalf("git ran: %+v", calls)
+			t.Fatalf("git ran: %q", argvs(calls))
 		}
 	})
 	t.Run("git missing", func(t *testing.T) {
@@ -516,7 +527,7 @@ func TestHardenedPullGuardsRunNothingMore(t *testing.T) {
 			t.Fatalf("plan id: %v", err)
 		}
 		if calls := rec.calls(t); len(calls) != 0 {
-			t.Fatalf("git ran: %+v", calls)
+			t.Fatalf("git ran: %q", argvs(calls))
 		}
 	})
 }
@@ -577,7 +588,7 @@ func TestHardenedPullConfigRefusals(t *testing.T) {
 			calls := rec.calls(t)
 			tails := append([][]string{{"status", "--porcelain=v2", "--branch", "--untracked-files=no"}}, tc.tails...)
 			if len(calls) != len(tails) {
-				t.Fatalf("git ran %d commands, want %d: %+v", len(calls), len(tails), calls)
+				t.Fatalf("git ran %d commands, want %d: %q", len(calls), len(tails), argvs(calls))
 			}
 			for i, c := range calls {
 				checkHardenedCall(t, c, hooksOf(t, s), w.repo, tails[i]...)
@@ -639,7 +650,7 @@ func TestHardenedGitOutsideServiceRefused(t *testing.T) {
 		t.Fatalf("RepoState of a plain folder: %+v %v", st, err)
 	}
 	if calls := rec.calls(t); len(calls) != 0 {
-		t.Fatalf("git ran: %+v", calls)
+		t.Fatalf("git ran: %q", argvs(calls))
 	}
 }
 
