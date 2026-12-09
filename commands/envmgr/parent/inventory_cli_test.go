@@ -46,6 +46,30 @@ func sameJSON(t *testing.T, what string, got, want any) {
 	}
 }
 
+// liveNote is the line the command writes on stderr, with the table and with
+// --json alike, when the hub had no stored copy and it shows the child's live
+// answer.
+func liveNote(child string) string {
+	return "the hub has no stored inventory for " + strconv.Quote(child) + " yet (it stores only what the child uploads); this is the child's live answer\n"
+}
+
+// wantInventoryJSON fails unless js is valid JSON, inert, and the inventory
+// want.
+func wantInventoryJSON(t *testing.T, js string, want agent.InventoryResult) {
+	t.Helper()
+	if err := inert(js); err != nil {
+		t.Errorf("inventory --json is not inert: %v\n%s", err, js)
+	}
+	if !json.Valid([]byte(js)) {
+		t.Fatalf("inventory --json stdout is not valid JSON:\n%s", js)
+	}
+	var got agent.InventoryResult
+	if err := json.Unmarshal([]byte(js), &got); err != nil {
+		t.Fatalf("inventory --json is not an inventory: %v\n%s", err, js)
+	}
+	sameJSON(t, "inventory --json", got, want)
+}
+
 // wantInventoryTable fails unless the table run printed shows inv's host and
 // profiles, keeps the child's text inert on both streams and shows the
 // crafted profile name quoted.
@@ -65,7 +89,8 @@ func wantInventoryTable(t *testing.T, out, stderr, host string) {
 
 // Without a stored copy the command shows the inventory the child answered
 // through the hub: the hub relays that answer but stores only the child's
-// own uploads, so asking the hub for it again finds nothing.
+// own uploads, so asking the hub for it again finds nothing. Both the table
+// and --json say so on stderr; --json keeps stdout pure JSON.
 func TestInventoryShowsTheLiveAnswerWithoutAStoredCopy(t *testing.T) {
 	startParentHub(t)
 	live := childInventory("live-host")
@@ -76,7 +101,7 @@ func TestInventoryShowsTheLiveAnswerWithoutAStoredCopy(t *testing.T) {
 		t.Fatalf("inventory: %v (%s)", err, stderr)
 	}
 	wantInventoryTable(t, out, stderr, "live-host")
-	if !strings.Contains(stderr, "live answer") {
+	if !strings.Contains(stderr, "live answer") || !strings.Contains(stderr, liveNote("evil")) {
 		t.Errorf("the table does not say it is the child's live answer: %q", stderr)
 	}
 
@@ -84,16 +109,9 @@ func TestInventoryShowsTheLiveAnswerWithoutAStoredCopy(t *testing.T) {
 	if err != nil {
 		t.Fatalf("inventory --json: %v (%s)", err, stderr)
 	}
-	if err := inert(js); err != nil {
-		t.Errorf("inventory --json is not inert: %v\n%s", err, js)
-	}
-	var got agent.InventoryResult
-	if err := json.Unmarshal([]byte(js), &got); err != nil {
-		t.Fatalf("inventory --json is not an inventory: %v\n%s", err, js)
-	}
-	sameJSON(t, "inventory --json", got, live)
-	if stderr != "" {
-		t.Errorf("inventory --json wrote to stderr: %q", stderr)
+	wantInventoryJSON(t, js, live)
+	if stderr != liveNote("evil") {
+		t.Errorf("inventory --json stderr %q, want the live-answer note alone: %q", stderr, liveNote("evil"))
 	}
 }
 
@@ -119,12 +137,14 @@ func TestInventoryPrefersTheStoredCopy(t *testing.T) {
 	if strings.Contains(out, "live-host") || strings.Contains(stderr, "live answer") {
 		t.Errorf("the stored copy was not used:\n%s\n%s", out, stderr)
 	}
-	js := mustRun(t, "parent", "inventory", "evil", "--json")
-	var got agent.InventoryResult
-	if err := json.Unmarshal([]byte(js), &got); err != nil {
-		t.Fatalf("inventory --json is not an inventory: %v\n%s", err, js)
+	js, stderr, err := run(t, "parent", "inventory", "evil", "--json")
+	if err != nil {
+		t.Fatalf("inventory --json: %v (%s)", err, stderr)
 	}
-	sameJSON(t, "inventory --json", got, stored)
+	wantInventoryJSON(t, js, stored)
+	if stderr != "" {
+		t.Errorf("inventory --json of a stored copy wrote to stderr: %q", stderr)
+	}
 }
 
 // A child that does not know the operation (an older envmgr) gets the

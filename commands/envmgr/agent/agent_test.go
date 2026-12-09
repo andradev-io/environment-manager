@@ -27,8 +27,10 @@ func newRoot() *cobra.Command {
 }
 
 // execute runs args against a fresh root and returns stdout, stderr and the
-// error. Only the help and the unknown-subcommand paths are ever run here:
-// never a real service install, uninstall or status query.
+// error. Nothing real runs through it: `agent service install`, `uninstall`
+// and `status` run here only with a service.FakeManager swapped in (see
+// fakeServiceManager), never against a real service; other tests run only the
+// help and unknown-subcommand paths.
 func execute(t *testing.T, args ...string) (string, string, error) {
 	t.Helper()
 	root := newRoot()

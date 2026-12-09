@@ -47,11 +47,13 @@ func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra
 			if err != nil {
 				return err
 			}
+			if live {
+				// On stderr in both modes, so --json keeps stdout pure JSON
+				// and still tells a live answer from a stored copy.
+				fmt.Fprintf(cmd.ErrOrStderr(), "the hub has no stored inventory for %q yet (it stores only what the child uploads); this is the child's live answer\n", child)
+			}
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), inv)
-			}
-			if live {
-				fmt.Fprintf(cmd.ErrOrStderr(), "the hub has no stored inventory for %q yet (it stores only what the child uploads); this is the child's live answer\n", child)
 			}
 			writeInventoryTable(cmd, child, inv)
 			return nil

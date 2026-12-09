@@ -81,6 +81,40 @@ func TestInventoryRelaysOnceAndShowsTheLiveAnswer(t *testing.T) {
 	}
 }
 
+// With --json stdout holds the inventory alone. A live answer carries the
+// same note on stderr as the table, so a script can tell it from a stored
+// copy, which writes nothing on stderr.
+func TestInventoryJSONNotesALiveAnswerOnStderr(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	live := childInventory("live-host")
+	stored := childInventory("stored-host")
+	answer := agent.Result{OK: true, Inventory: &live}
+	for _, tc := range []struct {
+		name   string
+		f      *fakeInventoryClient
+		want   agent.InventoryResult
+		stderr string
+		relays int
+	}{
+		{"stored copy", &fakeInventoryClient{stored: map[string]agent.InventoryResult{"kid": stored}, res: answer}, stored, "", 0},
+		{"live answer", &fakeInventoryClient{res: answer}, live, liveNote("kid"), 1},
+		{"live answer after a failed read", &fakeInventoryClient{getErr: errors.New("internal error"), res: answer}, live, liveNote("kid"), 1},
+	} {
+		useInventoryClient(t, tc.f, nil)
+		js, stderr, err := run(t, "parent", "inventory", "kid", "--json")
+		if err != nil {
+			t.Fatalf("%s: %v (%s)", tc.name, err, stderr)
+		}
+		wantInventoryJSON(t, js, tc.want)
+		if stderr != tc.stderr {
+			t.Errorf("%s: stderr %q, want %q", tc.name, stderr, tc.stderr)
+		}
+		if len(tc.f.jobs) != tc.relays {
+			t.Errorf("%s: relayed %+v, want %d relays", tc.name, tc.f.jobs, tc.relays)
+		}
+	}
+}
+
 // An answer that is not an inventory is an error naming the child; the
 // child's own text cannot break the line or drive the terminal.
 func TestInventoryReportsAChildThatGaveNoInventory(t *testing.T) {
