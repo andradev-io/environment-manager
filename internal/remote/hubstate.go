@@ -436,12 +436,17 @@ var ErrCapNotGranted = errors.New("cap not granted")
 // ErrAgentNotFound for an unknown agent and ErrCapNotGranted when the agent
 // does not hold the cap. The hub enforces the removal from then on: every
 // agent request and every relay re-reads agents.json, so the hub refuses the
-// capability's jobs (ErrAgentNoHosts, ErrAgentNoInventory) and inventory
-// uploads (403) at once, and removing the inventory grant also removes the
-// stored inventory. When that last step fails, the grant is removed all the
-// same and the error wraps ErrCleanupIncomplete. The child is not told: it
-// keeps the grant recorded in its binding (parent.json) and keeps offering
-// it until it is revoked and joins again.
+// capability's jobs (ErrAgentNoHosts, ErrAgentNoInventory, ErrAgentNoDotfiles)
+// and inventory uploads (403) at once, and removing the inventory grant also
+// removes the stored inventory. When that last step fails, the grant is
+// removed all the same and the error wraps ErrCleanupIncomplete. For an
+// invite grant (hosts, inventory) the child is not told: it keeps the grant
+// recorded in its binding (parent.json) and keeps offering it until it is
+// revoked and joins again. Removing the dotfiles mirror (a LocalCaps entry)
+// does reach the child: its next ping lists the caps without dotfiles, and
+// its reconcile (reconcileAllowances) deletes the person's local allowance
+// recorded before that ping, which only `envmgr agent allow dotfiles` on the
+// machine records again.
 func (h *HubState) RemoveAgentCap(name, capName string) error {
 	return h.withLock(func() error {
 		agents, err := h.readAgents()
