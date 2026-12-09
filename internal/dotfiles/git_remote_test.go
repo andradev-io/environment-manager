@@ -208,11 +208,10 @@ func (r fakeGitRecorder) calls(t *testing.T) []fakeGitCall {
 	return out
 }
 
-// argvs is what a failure message shows of recorded calls: the arguments of
-// each, never its environment (that holds every variable of this machine; a
-// test that checks a variable names it in its own message).
 // argvs is the argv of each recorded call as a failure message may show it
-// (shownArgs): never the environment, a local path or a URL.
+// (shownArgs): never the environment (it holds every variable of this
+// machine; a test that checks a variable names it in its own message), a
+// local path or a URL.
 func argvs(calls []fakeGitCall) [][]string {
 	out := make([][]string, len(calls))
 	for i, c := range calls {
@@ -247,6 +246,16 @@ func shownArgs(args []string) []string {
 func namesPlace(s string) bool {
 	return filepath.IsAbs(s) || filepath.VolumeName(s) != "" || strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\`) ||
 		strings.Contains(s, "://") || strings.Contains(s, "@")
+}
+
+// shownActions is what a failure message shows of link actions: the op and
+// the reason of each, never the item's paths, the backup or the error text.
+func shownActions(actions []Action) []string {
+	out := make([]string, len(actions))
+	for i, a := range actions {
+		out[i] = a.Op + "/" + a.Reason
+	}
+	return out
 }
 
 // shownValue is v as a failure message may show it: <path> for a path or a
@@ -523,7 +532,7 @@ func TestPlanIDOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("dry run: %q %v", res.PlanID, err)
 	}
 	if res, err := s.Link(context.Background(), LinkOptions{Copy: true}); err != nil || res.PlanID != "" || res.Failed() != 0 {
-		t.Fatalf("link: %q %v %+v", res.PlanID, err, res.Actions)
+		t.Fatalf("link: %q %v %v", res.PlanID, err, shownActions(res.Actions))
 	}
 	if calls := rec.calls(t); len(calls) != 0 {
 		t.Fatalf("a plain Link ran git: %q", argvs(calls))
@@ -936,7 +945,7 @@ func TestHardenedPullFastForwardsLinkedFiles(t *testing.T) {
 		linked = true
 		res, err := rw.s.Link(context.Background(), LinkOptions{})
 		if err != nil || res.Failed() != 0 {
-			t.Fatalf("link: %v %+v", err, res.Actions)
+			t.Fatalf("link: %v %v", err, shownActions(res.Actions))
 		}
 	}
 	before, err := rw.s.RepoState(context.Background(), "", GitOptions{})
