@@ -492,8 +492,11 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	pj := h.takeLocked(id, a.Name)
 	if pj != nil {
 		h.emitResultLocked(a.Name, pj.job, res)
-		if res.OK && pj.job.changesChild() {
-			h.creditUploadLocked(a.Name) // the child reports its new state next
+		// The child reports its new state next (markDirtyAfter follows the
+		// same rule): a stopped dotfiles run that changed entries earns the
+		// upload, a pull that moved nothing does not.
+		if resultChangedChild(pj.job, res) {
+			h.creditUploadLocked(a.Name)
 		}
 	}
 	h.mu.Unlock()
