@@ -27,10 +27,13 @@ var removableCaps = map[string]bool{
 // Body: {"totpCode": "..."}. The TOTP re-check (same limiter + replay
 // prevention as reveal, session-only) protects against a hostile session
 // blinding the admin by silently dropping a machine's grants. The hub
-// enforces the removal at once (it refuses the capability from then on);
-// the child is not told and keeps its own copy of the grant, which no longer
-// matters because every such job goes through the hub. Every removal
-// attempt that passes the TOTP re-check is audited (D12).
+// enforces the removal at once (it refuses the capability from then on).
+// For hosts and inventory the child is not told and keeps its own copy of
+// the grant, which no longer matters because every such job goes through the
+// hub. For dotfiles the child learns it from the caps of its next ping: its
+// reconcile then deletes the person's local allowance (recorded before that
+// ping), which only `envmgr agent allow dotfiles` on the machine gives back.
+// Every removal attempt that passes the TOTP re-check is audited (D12).
 func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
 	if !hdlValidMachine(w, machine) {

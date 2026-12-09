@@ -259,13 +259,14 @@ func (d *dfHub) roundTrip(t *testing.T, job Job, body any) dfRelayed {
 	return got(t, ch)
 }
 
-// busyNow fails unless a relay of job to kid is refused at once as busy.
+// busyNow fails unless a relay of job to kid is refused at once as busy with
+// a dotfiles job (ErrDotfilesBusy, which is an ErrAgentBusy too).
 func (d *dfHub) busyNow(t *testing.T, job Job) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	if _, err := d.h.Relay(ctx, "kid", job); !errors.Is(err, ErrAgentBusy) {
-		t.Fatalf("%s while a dotfiles job is in hand: %v, want ErrAgentBusy", job.Op, err)
+	if _, err := d.h.Relay(ctx, "kid", job); !errors.Is(err, ErrDotfilesBusy) || !errors.Is(err, ErrAgentBusy) {
+		t.Fatalf("%s while a dotfiles job is in hand: %v, want ErrDotfilesBusy", job.Op, err)
 	}
 }
 
@@ -764,7 +765,7 @@ func TestDotfilesOneJobPerMachine(t *testing.T) {
 	if n := len(d.conn(t).queue); n != 1 || d.pendingJobs() != 1 {
 		t.Fatalf("queue %d, pending %d: a refused job was queued", n, d.pendingJobs())
 	}
-	if code, msg := d.adminRelay(t, Job{Op: OpList}); code != http.StatusConflict || msg != ErrAgentBusy.Error() {
+	if code, msg := d.adminRelay(t, Job{Op: OpList}); code != http.StatusConflict || msg != ErrDotfilesBusy.Error() {
 		t.Fatalf("admin relay while busy: %d %q", code, msg)
 	}
 

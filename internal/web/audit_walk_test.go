@@ -30,7 +30,8 @@ import (
 // result "error" when the attempt itself failed (unknown machine, offline
 // machine, missing object, a child refusal, a state file the route reads
 // that cannot be read: 500 with the error "internal error"); each call below
-// names which.
+// names which. One route differs by design: a dotfiles link audits every
+// failed TOTP re-check too (a missing or wrong code: one "error" line).
 //
 // Never audited by design, and walked here so a change that starts auditing
 // them (or stops refusing them before a handler runs) fails:
@@ -45,15 +46,20 @@ import (
 // walkNotAudited lists the state-changing routes that never write an audit
 // line, and why.
 var walkNotAudited = map[string]string{
-	"POST /api/v1/login":  "signing in changes no managed state; failed attempts go to the login limiter and the admin.login_failed webhook event",
-	"POST /api/v1/logout": "signing out ends the caller's own session and changes nothing else",
+	"POST /api/v1/login":                              "signing in changes no managed state; failed attempts go to the login limiter and the admin.login_failed webhook event",
+	"POST /api/v1/logout":                             "signing out ends the caller's own session and changes nothing else",
+	"POST /api/v1/machines/{machine}/dotfiles/status": "a dotfiles status only reads the machine's repository and links and changes nothing (decision 26: no audit line)",
+	"POST /api/v1/machines/{machine}/dotfiles/plan":   "a dotfiles plan is a dry run of a link that writes nothing (decision 26: no audit line); the link that applies it is audited",
 }
 
 // walkEnv is a parent with two enrolled machines, both read-write and granted
 // hosts and inventory: "kid" executes every relayed job against its own
-// profile store and hosts file; "sleepy" never polls, so it stays offline.
-// The hub's notifier is a dispatcher stand-in that can resend
-// (hdlFakeResender), so a resend can succeed.
+// profile store and hosts file, and answers every dotfiles job with a valid
+// scripted answer (dfAnswer: no repository or home folder is touched), with
+// the hub's mirror of its dotfiles allowance set; "sleepy" never polls, so it
+// stays offline, and has no dotfiles allowance. The hub's notifier is a
+// dispatcher stand-in that can resend (hdlFakeResender), so a resend can
+// succeed.
 type walkEnv struct {
 	stack   *webStack
 	state   *remote.HubState
@@ -92,16 +98,24 @@ func newWalkEnv(t *testing.T) *walkEnv {
 	}
 	cred := enroll("kid")
 	enroll("sleepy")
+	kid, err := state.Agent("kid")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := state.SetLocalCap(kid, remote.CapDotfiles, true); err != nil {
+		t.Fatal(err)
+	}
 	childDir := t.TempDir()
 	store := &profile.Store{Dir: childDir}
 	hostsPath := filepath.Join(childDir, "hosts")
 	if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	dotfilesChild := &dfChild{answer: dfAnswer, arrived: make(chan remote.Job, 64)}
 	startAgent(t, func(ctx context.Context) {
-		runExecutingAgent(ctx, hub.PublicHandler(), cred, remote.Target{
+		dfRunChild(ctx, hub.PublicHandler(), cred, remote.Target{
 			Store: store, Role: remote.RoleReadWrite, Caps: caps, HostsFile: hostsPath,
-		})
+		}, dotfilesChild)
 	})
 	waitOnline(t, hub, "kid")
 	if _, err := admin.InitCreds(state.Dir(), testPassword); err != nil {
@@ -395,6 +409,9 @@ func walkRows(subID string) []walkRow {
 	hook := func(name, url string) walkBody {
 		return walkBody{"name": name, "url": url, "events": []string{"profile.changed"}}
 	}
+	link := func(code string) walkBody {
+		return walkBody{"planId": dfPlanA, "mode": "link", "totpCode": code}
+	}
 	return []walkRow{
 		{pattern: "POST /api/v1/profiles/{name}/reveal", op: "profiles.reveal", calls: []walkCall{
 			walkWrite("reveal", "/api/v1/profiles/walk-reveal/reveal", reveal("kid", "WALK_A", walkCode), http.StatusOK),
@@ -552,6 +569,33 @@ func walkRows(subID string) []walkRow {
 			walkFailed("queue full", "/api/v1/webhooks/deliveries/dl-full00000000/resend", nil, http.StatusServiceUnavailable),
 			walkQuiet("malformed id", "/api/v1/webhooks/deliveries/bad!id/resend", nil, http.StatusNotFound),
 		}},
+		// Dotfiles (phase E): a pull, a link and a real unlink write one line,
+		// a refusal by the hub (unknown machine, no dotfiles allowance) too;
+		// a dry-run unlink and a malformed request write none. A link audits
+		// a missing or wrong TOTP code as well (decision 26).
+		{pattern: "POST /api/v1/machines/{machine}/dotfiles/pull", op: "dotfiles.pull", calls: []walkCall{
+			walkWrite("pull", m+"kid/dotfiles/pull", walkBody{}, http.StatusOK),
+			walkQuiet("invalid machine name", m+"-bad/dotfiles/pull", walkBody{}, http.StatusBadRequest),
+			walkQuiet("a body naming a path", m+"kid/dotfiles/pull", walkBody{"path": "/etc"}, http.StatusBadRequest),
+			walkFailed("unknown machine", m+"walk-ghost/dotfiles/pull", walkBody{}, http.StatusNotFound),
+			walkFailed("no dotfiles allowance", m+"sleepy/dotfiles/pull", walkBody{}, http.StatusForbidden),
+		}},
+		{pattern: "POST /api/v1/machines/{machine}/dotfiles/link", op: "dotfiles.link", calls: []walkCall{
+			walkWrite("link", m+"kid/dotfiles/link", link(walkCode), http.StatusOK),
+			walkFailed("no TOTP code", m+"kid/dotfiles/link", link(""), http.StatusBadRequest),
+			walkFailed("wrong TOTP code", m+"kid/dotfiles/link", link(walkWrongCode), http.StatusUnauthorized),
+			walkQuiet("invalid plan id", m+"kid/dotfiles/link", walkBody{"planId": "walk", "totpCode": walkCode}, http.StatusBadRequest),
+			walkFailed("unknown machine", m+"walk-ghost/dotfiles/link", link(walkCode), http.StatusNotFound),
+			walkFailed("no dotfiles allowance", m+"sleepy/dotfiles/link", link(walkCode), http.StatusForbidden),
+		}},
+		{pattern: "POST /api/v1/machines/{machine}/dotfiles/unlink", op: "dotfiles.unlink", calls: []walkCall{
+			walkQuiet("dry run", m+"kid/dotfiles/unlink", walkBody{"dryRun": true}, http.StatusOK),
+			walkWrite("unlink", m+"kid/dotfiles/unlink", walkBody{"dryRun": false}, http.StatusOK),
+			walkQuiet("no dryRun", m+"kid/dotfiles/unlink", walkBody{}, http.StatusBadRequest),
+			walkFailed("unknown machine", m+"walk-ghost/dotfiles/unlink", walkBody{"dryRun": false}, http.StatusNotFound),
+			walkFailed("no dotfiles allowance", m+"sleepy/dotfiles/unlink", walkBody{"dryRun": false}, http.StatusForbidden),
+			walkQuiet("dry run without an allowance", m+"sleepy/dotfiles/unlink", walkBody{"dryRun": true}, http.StatusForbidden),
+		}},
 	}
 }
 
@@ -602,7 +646,7 @@ func walkCoverage(t *testing.T, e *walkEnv, rows []walkRow) {
 
 func TestAuditWalkEveryStateChangingRoute(t *testing.T) {
 	e := newWalkEnv(t)
-	allScopes := hdlNewToken(t, e.parent, "walk-all", "read", "profiles:write", "hosts:write", "webhooks:admin")
+	allScopes := hdlNewToken(t, e.parent, "walk-all", "read", "profiles:write", "hosts:write", "webhooks:admin", "dotfiles:write")
 	readOnly := hdlNewToken(t, e.parent, "walk-read", "read")
 	rows := walkRows(e.seed(t))
 	walkCoverage(t, e, rows)
@@ -633,6 +677,17 @@ func TestAuditWalkEveryStateChangingRoute(t *testing.T) {
 		e.walk(t, login, walkCall{what: "login", path: "/api/v1/login", auth: walkNoAuth,
 			body: walkBody{"password": testPassword, "totpCode": walkCode}, status: http.StatusOK})
 		e.walk(t, walkRow{pattern: "POST /api/v1/logout"}, walkCall{what: "logout", path: "/api/v1/logout", status: http.StatusNoContent})
+		// A dotfiles status and plan run on the machine and write nothing,
+		// with the session and with a dotfiles:write token alike.
+		dotfilesWriter := hdlNewToken(t, e.parent, "walk-dotfiles", "dotfiles:write")
+		for _, auth := range []walkAuth{walkSession, walkBearer} {
+			e.walk(t, walkRow{pattern: "POST /api/v1/machines/{machine}/dotfiles/status"}, walkCall{
+				what: "dotfiles status", path: "/api/v1/machines/kid/dotfiles/status", body: walkBody{},
+				auth: auth, token: dotfilesWriter, status: http.StatusOK})
+			e.walk(t, walkRow{pattern: "POST /api/v1/machines/{machine}/dotfiles/plan"}, walkCall{
+				what: "dotfiles plan", path: "/api/v1/machines/kid/dotfiles/plan", body: walkBody{"mode": "copy"},
+				auth: auth, token: dotfilesWriter, status: http.StatusOK})
+		}
 		e.walk(t, walkRow{pattern: "POST /api/v1/fanout/use"}, walkCall{
 			what: "failed bearer authentication", path: "/api/v1/fanout/use", auth: walkBearer,
 			token: "envmgr_" + strings.Repeat("0", 64), body: walkBody{"tags": []string{"walk-fleet"}, "profile": "walk-fan", "variable": "WALK_F", "value": "v"},

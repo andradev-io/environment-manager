@@ -9,6 +9,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
@@ -211,14 +213,42 @@ type dfEnv struct {
 	child    *dfChild
 }
 
+// dfCreds is one admin-creds.json for every dotfiles test: InitCreds hashes
+// the password and ten recovery codes, the slow part of dfNewEnv, so it runs
+// once and each env gets its own copy of the file (a test that changes it
+// changes only its copy; sessions and the TOTP replay rule live in each
+// env's own session manager).
+var dfCreds struct {
+	once sync.Once
+	file []byte
+	err  error
+}
+
+// dfWriteCreds writes a copy of dfCreds into dir.
+func dfWriteCreds(t *testing.T, dir string) {
+	t.Helper()
+	dfCreds.once.Do(func() {
+		src := t.TempDir()
+		if _, err := admin.InitCreds(src, testPassword); err != nil {
+			dfCreds.err = err
+			return
+		}
+		dfCreds.file, dfCreds.err = os.ReadFile(filepath.Join(src, "admin-creds.json"))
+	})
+	if dfCreds.err != nil {
+		t.Fatalf("InitCreds: %v", dfCreds.err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "admin-creds.json"), dfCreds.file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // dfNewEnv starts the stack and the child "kid" with role; allowed puts the
 // hub's mirror of the child's dotfiles allowance on its record.
 func dfNewEnv(t *testing.T, role remote.Role, allowed bool) *dfEnv {
 	t.Helper()
 	dir := t.TempDir()
-	if _, err := admin.InitCreds(dir, testPassword); err != nil {
-		t.Fatalf("InitCreds: %v", err)
-	}
+	dfWriteCreds(t, dir)
 	creds, err := admin.LoadCreds(dir)
 	if err != nil {
 		t.Fatal(err)
@@ -277,6 +307,14 @@ func (e *dfEnv) allow(t *testing.T, rec remote.AgentRecord) {
 	if err := e.state.SetLocalCap(rec, remote.CapDotfiles, true); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// events returns a copy of the events the notifier captured so far, read
+// under its lock: the hub may emit while a test looks.
+func (e *dfEnv) events() []coreEvent {
+	e.notifier.mu.Lock()
+	defer e.notifier.mu.Unlock()
+	return append([]coreEvent(nil), e.notifier.events...)
 }
 
 // newSession returns a new admin session: the TOTP replay rule lets each
@@ -935,7 +973,7 @@ func TestDotfilesChildCodesAreAnsweredWithTheHubsText(t *testing.T) {
 		t.Fatalf("%d audit entries for %d refused pulls", n, len(cases))
 	}
 	var payloads strings.Builder
-	for _, ev := range e.notifier.events {
+	for _, ev := range e.events() {
 		fmt.Fprintf(&payloads, "%v\n", ev.fields)
 	}
 	for name, s := range map[string]string{"audit log": hdlAuditRaw(t, e.dir), "web log": e.webLog.String(), "hub log": e.hubLog.String(), "webhooks": payloads.String()} {
@@ -1009,7 +1047,7 @@ func TestDotfilesStoppedLink(t *testing.T) {
 		t.Fatalf("audit entries %+v", entries)
 	}
 	if len(e.notifier.coreNamed("dotfiles.changed")) != 1 || len(e.notifier.coreNamed("operation.failed")) != 1 {
-		t.Fatalf("events %+v", e.notifier.events)
+		t.Fatalf("events %+v", e.events())
 	}
 }
 
@@ -1205,9 +1243,17 @@ func TestDotfilesRelayErrorMapping(t *testing.T) {
 	job := remote.Job{Op: remote.OpDotfilesPull}
 	wrap := func(err error) error { return fmt.Errorf("relay to %q: %w", "kid", err) }
 
-	out := h.hdlRelayErr("kid", job, wrap(remote.ErrAgentBusy))
+	out := h.hdlRelayErr("kid", job, wrap(remote.ErrDotfilesBusy))
 	if out.Status != http.StatusConflict || out.Code != codeBusy || out.Offline || out.Message != remote.DotfilesErrorText(codeBusy) || out.Audit != "busy" {
-		t.Fatalf("busy: %+v", out)
+		t.Fatalf("busy with a dotfiles job: %+v", out)
+	}
+	// A full queue is busy too, with a text that names no dotfiles change.
+	out = h.hdlRelayErr("kid", job, wrap(remote.ErrAgentBusy))
+	if out.Status != http.StatusConflict || out.Code != codeBusy || out.Offline || out.Message != hdlBusyText || out.Audit != "busy" {
+		t.Fatalf("busy with a full queue: %+v", out)
+	}
+	if f := h.dotfilesRelayFailure("kid", job, wrap(remote.ErrAgentBusy)); f.status != http.StatusConflict || f.code != codeBusy || f.msg != hdlBusyText {
+		t.Fatalf("a dotfiles route on a full queue: %+v", f)
 	}
 	out = h.hdlRelayErr("kid", job, wrap(remote.ErrAgentNoDotfiles))
 	if out.Status != http.StatusForbidden || out.Code != remote.CodeNotGranted || out.Message != remote.DotfilesErrorText(remote.CodeNotGranted) || out.Audit != "dotfiles control was not granted" {
@@ -1223,7 +1269,7 @@ func TestDotfilesRelayErrorMapping(t *testing.T) {
 		{remote.ErrAgentOffline, http.StatusConflict, "offline"},
 		{remote.ErrAgentNotFound, http.StatusNotFound, "not_found"},
 		{remote.ErrAgentReadOnly, http.StatusForbidden, remote.CodeReadOnly},
-		{remote.ErrAgentBusy, http.StatusConflict, codeBusy},
+		{remote.ErrDotfilesBusy, http.StatusConflict, codeBusy},
 		{remote.ErrAgentNoDotfiles, http.StatusForbidden, remote.CodeNotGranted},
 	} {
 		f := h.dotfilesRelayFailure("kid", job, wrap(c.err))
