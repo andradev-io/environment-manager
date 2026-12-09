@@ -53,6 +53,16 @@ export function LinkPlanDialog({ open, machine, windows, flow, onMode, onLink, o
   const resultEntries = entriesOf(result)
   const symlinkRefused = [...planEntries, ...resultEntries].some((e) => e.reason === 'symlink_not_permitted')
   const failed = result !== null && typeof result.counts?.failed === 'number' ? result.counts.failed : 0
+  const linkedText = (): string => {
+    const changed = result?.counts?.changed ?? 0
+    const ok = result?.counts?.ok ?? 0
+    const skipped = result?.counts?.skipped ?? 0
+    if (failed === 0) {
+      return t.linked(changed, ok, skipped)
+    }
+    // Never claim the others were done when there were none.
+    return changed + ok + skipped === 0 ? t.linkedNothing(failed) : t.linkedWithFailures(changed, ok, skipped, failed)
+  }
   // A changed plan asks for a new code only when it has something to link.
   const changedText = (flow.changed.size > 0 ? t.changed : t.changedUnlisted) + (canLink ? ` ${t.newCode}` : '')
 
@@ -117,11 +127,7 @@ export function LinkPlanDialog({ open, machine, windows, flow, onMode, onLink, o
 
           {result !== null ? (
             <Box sx={{ display: 'grid', gap: 1 }}>
-              <Alert severity={failed > 0 ? 'warning' : 'success'}>
-                {failed > 0
-                  ? t.linkedWithFailures(failed)
-                  : t.linked(result.counts?.changed ?? 0, result.counts?.ok ?? 0, result.counts?.skipped ?? 0)}
-              </Alert>
+              <Alert severity={failed > 0 ? 'warning' : 'success'}>{linkedText()}</Alert>
               <PlanTable entries={resultEntries} kind="link" />
             </Box>
           ) : (

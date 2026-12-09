@@ -228,8 +228,11 @@ export const contentPhaseE = {
     stale: 'The plan you saw may no longer be current: show the plan again before linking.',
     linked: (changed: number, ok: number, skipped: number) =>
       `Done: ${changed} changed, ${ok} already in place, ${skipped} skipped.`,
-    linkedWithFailures: (failed: number) =>
-      `${plural(failed, 'entry', 'entries')} failed; the others were done. The causes are in the agent log on that machine.`,
+    linkedWithFailures: (changed: number, ok: number, skipped: number, failed: number) =>
+      `Done: ${changed} changed, ${ok} already in place, ${skipped} skipped; ${plural(failed, 'entry', 'entries')} failed. The causes are in the agent log on that machine.`,
+    // Every entry of the link failed: nothing changed, nothing was in place.
+    linkedNothing: (failed: number) =>
+      `Nothing was done: ${plural(failed, 'entry', 'entries')} failed. The causes are in the agent log on that machine.`,
   },
   unlink: {
     title: (machine: string) => `Unlink dotfiles on ${machine}`,

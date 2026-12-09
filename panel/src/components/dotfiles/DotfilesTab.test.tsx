@@ -778,7 +778,9 @@ describe('DotfilesTab plan and link', () => {
 		fireEvent.click(link)
 
 		expect(totp).toHaveValue('')
-		expect(await within(dialog).findByText(/2 entries failed; the others were done/)).toBeInTheDocument()
+		expect(await within(dialog).findByText(
+			'Done: 1 changed, 1 already in place, 0 skipped; 2 entries failed. The causes are in the agent log on that machine.',
+		)).toBeInTheDocument()
 		expect(callsTo(LINK)).toEqual([{ planId: PLAN_A, mode: 'link', totpCode: '123456' }])
 		expect(within(dialog).getByText('Linked')).toBeInTheDocument()
 		expect(within(dialog).getAllByText('Failed')).toHaveLength(2)
@@ -786,6 +788,36 @@ describe('DotfilesTab plan and link', () => {
 		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
 		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
 		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		[
+			'every entry failed',
+			[{ src: 'ssh/config', dest: '~/.ssh/config', target: '~/.ssh/config', op: 'failed', reason: 'changed_since_checked', failed: true }],
+			{ changed: 0, ok: 0, skipped: 0, failed: 1 },
+			'Nothing was done: 1 entry failed. The causes are in the agent log on that machine.',
+		],
+		[
+			'no entry failed',
+			[
+				{ src: 'bash/.bashrc', dest: '~/.bashrc', target: '~/.bashrc', op: 'ok' },
+				{ src: 'git/.gitconfig', dest: '$HOME/.gitconfig', target: '~/.gitconfig', op: 'linked', backup: '.gitconfig.envmgr-bak-20261209-101500' },
+				{ src: 'ssh/config', dest: '~/.ssh/config', target: '~/.ssh/config', op: 'linked' },
+			],
+			{ changed: 2, ok: 1, skipped: 0, failed: 0 },
+			'Done: 2 changed, 1 already in place, 0 skipped.',
+		],
+	])('reports a link where %s by its counts', async (_name, entries, counts, text) => {
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({ ...linkAnswer, entries, counts }),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(text)).toBeInTheDocument()
+		expect(within(dialog).queryByText(/the others were done/)).not.toBeInTheDocument()
 	})
 
 	it('replaces the plan on plan_changed, marks the rows that differ and asks for a new code', async () => {
