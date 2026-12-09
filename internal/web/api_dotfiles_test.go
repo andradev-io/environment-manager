@@ -279,6 +279,14 @@ func (e *dfEnv) allow(t *testing.T, rec remote.AgentRecord) {
 	}
 }
 
+// events returns a copy of the events the notifier captured so far, read
+// under its lock: the hub may emit while a test looks.
+func (e *dfEnv) events() []coreEvent {
+	e.notifier.mu.Lock()
+	defer e.notifier.mu.Unlock()
+	return append([]coreEvent(nil), e.notifier.events...)
+}
+
 // newSession returns a new admin session: the TOTP replay rule lets each
 // session use the current step once.
 func (e *dfEnv) newSession(t *testing.T) *admin.Session {
@@ -935,7 +943,7 @@ func TestDotfilesChildCodesAreAnsweredWithTheHubsText(t *testing.T) {
 		t.Fatalf("%d audit entries for %d refused pulls", n, len(cases))
 	}
 	var payloads strings.Builder
-	for _, ev := range e.notifier.events {
+	for _, ev := range e.events() {
 		fmt.Fprintf(&payloads, "%v\n", ev.fields)
 	}
 	for name, s := range map[string]string{"audit log": hdlAuditRaw(t, e.dir), "web log": e.webLog.String(), "hub log": e.hubLog.String(), "webhooks": payloads.String()} {
@@ -1009,7 +1017,7 @@ func TestDotfilesStoppedLink(t *testing.T) {
 		t.Fatalf("audit entries %+v", entries)
 	}
 	if len(e.notifier.coreNamed("dotfiles.changed")) != 1 || len(e.notifier.coreNamed("operation.failed")) != 1 {
-		t.Fatalf("events %+v", e.notifier.events)
+		t.Fatalf("events %+v", e.events())
 	}
 }
 
