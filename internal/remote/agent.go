@@ -11,11 +11,13 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
@@ -137,8 +139,9 @@ func SaveBinding(dir string, b *Binding) error {
 }
 
 // RemoveBinding deletes parent.json, and with it the local allowances, under
-// the binding lock. It is the last step of a leave, after the parent was
-// told (or could not be): it waits for the lock longer than allow or deny,
+// the binding lock, after it cancelled the open package requests that are
+// not running (cancelled, left). It is the last step of a leave, after the
+// parent was told (or could not be): it waits for the lock longer than allow or deny,
 // and when the lock stays busy it removes nothing and its error (matching
 // ErrBindingBusy) says to run leave again. The error says nothing about the
 // parent; the caller knows whether it was told and says so.
@@ -146,6 +149,11 @@ func RemoveBinding(dir string) error {
 	if _, err := os.Lstat(filepath.Join(dir, bindingFile)); errors.Is(err, os.ErrNotExist) {
 		return ErrNotBound
 	}
+	// The open package requests that are not running end first (left),
+	// under the request-store lock alone: the binding lock is never held
+	// with it. Best effort: the binding goes either way, and the next writer
+	// cancels them (binding_changed).
+	_, _ = cancelOpenIn(dir, pkgrequest.ReasonLeft)
 	unlock, err := lockBinding(dir, bindingLockWaitLong, false)
 	if errors.Is(err, ErrBindingBusy) {
 		return &bindingBusyError{"another envmgr is changing this machine's parent binding, so the local binding was not removed; run `envmgr agent leave` again"}
@@ -267,6 +275,19 @@ type Agent struct {
 	dotfiles *dotfiles.Service
 	// reconcileHook is called between the steps of a reconcile (tests).
 	reconcileHook func(stage string)
+	// packages is the package request state of this agent's jobs (phase F):
+	// NewAgent gives it PackagesPlanner; its request store is the one of
+	// BindingDir (PackagesStore), attached at first use (packagesState),
+	// since BindingDir is set after NewAgent. Tests may set it before Run.
+	packages     *PackagesState
+	packagesOnce sync.Once
+	// packagesBindingID is the binding id (pkgrequest.BindingIDOf) of the
+	// credential this agent runs with: a request it stores records it, and
+	// the report loop sends only records that carry it.
+	packagesBindingID string
+	// packagesReportEvery is the report loop's scan (default
+	// pkgrequest.ReportEvery; tests shorten it).
+	packagesReportEvery time.Duration
 	// lastInventoryHash tracks the last uploaded hash so unchanged
 	// inventories can be skipped.
 	lastInventoryHash string
@@ -300,16 +321,40 @@ func NewAgent(b *Binding, store *profile.Store, logger *log.Logger) (*Agent, err
 		home = store.Dir
 	}
 	return &Agent{
-		b:                b,
-		store:            store,
-		log:              logger,
-		http:             c,
-		MaxBackoff:       60 * time.Second,
-		HostsFile:        hostsFile,
-		HomeDir:          home,
-		Privileged:       DetectPrivileged(),
-		InventoryDirtyCh: make(chan struct{}, 1),
+		b:                 b,
+		store:             store,
+		log:               logger,
+		http:              c,
+		MaxBackoff:        60 * time.Second,
+		HostsFile:         hostsFile,
+		HomeDir:           home,
+		Privileged:        DetectPrivileged(),
+		InventoryDirtyCh:  make(chan struct{}, 1),
+		packages:          NewPackagesState(PackagesPlanner, nil),
+		packagesBindingID: pkgrequest.BindingIDOf(b.Credential),
 	}, nil
+}
+
+// packagesState is the agent's package request state, its request store
+// attached the first time: the store of BindingDir (PackagesStore), so the
+// records, their lock and the run lock live beside parent.json, where
+// `envmgr packages pending` finds them. Without a BindingDir it has no store,
+// and every packages job answers packages_unavailable. Its log is the
+// agent's.
+func (a *Agent) packagesState() *PackagesState {
+	a.packagesOnce.Do(func() {
+		st := a.packages
+		if st == nil {
+			return
+		}
+		if st.store == nil && a.BindingDir != "" {
+			st.store = PackagesStore(a.BindingDir)
+		}
+		if st.logf == nil && a.log != nil {
+			st.logf = a.log.Printf
+		}
+	})
+	return a.packages
 }
 
 // DetectPrivileged reports whether this process runs as root (Unix) or with
@@ -334,6 +379,8 @@ func (a *Agent) target() Target {
 		Allowance:  func(c string) (bool, error) { return allowanceSettled(dir, cred, c) },
 		Privileged: a.Privileged,
 		Dotfiles:   a.dotfiles,
+		Packages:   a.packagesState(),
+		BindingID:  a.packagesBindingID,
 	}
 }
 
@@ -412,6 +459,23 @@ func (a *Agent) Run(ctx context.Context) error {
 	if a.store == nil {
 		return errors.New("remote: agent has no store")
 	}
+	// Package requests (phase F): the agent-start rule, then the report loop
+	// until Run returns; a planning goroutine is cancelled when it does.
+	if st := a.packagesState(); st != nil && st.store != nil {
+		a.packagesAtStart(st)
+		rctx, stopReports := context.WithCancel(ctx)
+		var reports sync.WaitGroup
+		reports.Add(1)
+		go func() {
+			defer reports.Done()
+			a.runPackagesReports(rctx)
+		}()
+		defer func() {
+			stopReports()
+			reports.Wait()
+			st.stop()
+		}()
+	}
 	backoff := time.Second
 	connected := false
 	state := func(s string) {
@@ -467,6 +531,9 @@ func (a *Agent) Run(ctx context.Context) error {
 				backoff = time.Second
 				state("connected")
 				a.reconcileAllowances(start, info)
+				if st := a.packagesState(); st != nil {
+					st.signal() // report what the parent missed
+				}
 				// Upload full inventory on connect when granted.
 				if HasCap(a.b.Caps, CapInventory) {
 					a.uploadInventory(ctx, true)
@@ -508,6 +575,8 @@ func (a *Agent) Run(ctx context.Context) error {
 			return nil
 		}
 		if errors.Is(err, ErrRevoked) {
+			// Nothing may be approved for a parent that revoked this machine.
+			a.packagesCancelOpen(pkgrequest.ReasonRevoked)
 			return ErrRevoked
 		}
 		if errors.Is(err, ErrFingerprintMismatch) {
@@ -601,6 +670,10 @@ func (a *Agent) once(ctx context.Context) error {
 		// One line per dotfiles job: ids, counts and codes, never a path,
 		// an entry name or text the parent sent.
 		a.log.Print(dotfilesJobLine(job, res))
+	case job.IsPackages():
+		// One line per packages job: the op, the request id's prefix, ok, the
+		// state and the code; never a name, a path or text.
+		a.log.Print(packagesJobLine(job, res))
 	default:
 		a.log.Printf("parent op=%s profile=%q ok=%v", job.Op, job.Args.Profile, res.OK)
 	}
