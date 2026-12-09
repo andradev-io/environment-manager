@@ -78,12 +78,13 @@ var (
 
 // Events is the full event vocabulary. dotfiles.changed (phase E) is emitted
 // when a remote pull, link or unlink changed the machine; its payload keys are
-// event, ts, machine and op. packages.* (phase F) become emitted when phase F
-// lands: the hub fires them from a machine's package request reports
-// (requested when the machine has the plan, approved, finished, failed), with
-// the payload keys event, ts, machine, request and state, plus error on
-// packages.failed. Until the hub's report handling emits them they stay
-// reserved (reserved.go): subscriptions may list them, nothing emits them.
+// event, ts, machine and op. packages.* (phase F) are emitted by the hub from
+// the machines' package request reports (internal/remote, hub_packages.go):
+// requested when the machine has the plan waiting for approval, approved when
+// a person at the machine approved it, finished, and failed (failed,
+// rejected, expired, cancelled, plan_changed), each at most once per request,
+// with the payload keys event, ts, machine, request and state, plus error (a
+// fixed text) on packages.failed. No event is reserved today (reserved.go).
 var Events = []string{
 	"machine.online",
 	"machine.offline",
@@ -93,8 +94,7 @@ var Events = []string{
 	"operation.failed",
 	"admin.login_failed",
 	"dotfiles.changed",
-	// Phase F package requests; reserved (accepted in subscriptions only)
-	// until the hub emits them.
+	// Phase F package requests, emitted from the machines' reports.
 	"packages.requested",
 	"packages.approved",
 	"packages.finished",
