@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
@@ -62,12 +62,14 @@ func (h *HubState) readTags() (map[string][]string, error) {
 	return m, nil
 }
 
-// SetTags replaces the tag set of one enrolled machine. Tag names are
-// validated like profile names, at most 8 per machine. The tags of a machine
-// that is not enrolled cannot be set (ErrAgentNotFound). The rewrite keeps
-// only enrolled machines, so it also drops entries an older envmgr left for
+// SetTags replaces the tag set of one enrolled machine. The set is stored
+// sorted and without repeats; tag names are validated like profile names,
+// at most 8 distinct tags per machine. The tags of a machine that is not
+// enrolled cannot be set (ErrAgentNotFound). The rewrite keeps only
+// enrolled machines, so it also drops entries an older envmgr left for
 // revoked ones.
 func (h *HubState) SetTags(machine string, tags []string) error {
+	tags = slices.Compact(slices.Sorted(slices.Values(tags)))
 	if len(tags) > maxTagsPerMachine {
 		return fmt.Errorf("at most %d tags per machine", maxTagsPerMachine)
 	}
@@ -87,9 +89,7 @@ func (h *HubState) SetTags(machine string, tags []string) error {
 		if len(tags) == 0 {
 			delete(all, machine)
 		} else {
-			sorted := append([]string(nil), tags...)
-			sort.Strings(sorted)
-			all[machine] = sorted
+			all[machine] = tags
 		}
 		return writeJSONFile(filepath.Join(h.dir, tagsFile), all)
 	})

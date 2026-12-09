@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -24,7 +25,7 @@ import (
 // audit line stays small.
 const hdlMaxFanoutTags = 16
 
-// hdlMaxMachineTags is the hub's limit on the tag set of one machine
+// hdlMaxMachineTags is the hub's limit on the distinct tags of one machine
 // (remote.HubState.SetTags refuses more); the tags endpoint checks it first
 // so the answer is a safe 400, never the store's error text.
 const hdlMaxMachineTags = 8
@@ -252,10 +253,11 @@ func (h *apiHandlers) fanoutDelete(w http.ResponseWriter, r *http.Request) {
 // sees them. Stored by HubState.SetTags in <parent>/tags.json.
 
 // setMachineTags handles POST /api/v1/tags {machine, tags}: replaces the
-// machine's tag set. Session-only (D11): tags decide where a fan-out lands,
-// so a token cannot redirect one by retagging machines. Validation errors
-// answer 400 with a fixed text; any other store error is logged and
-// answered 500 without its text (it may hold the hub's paths).
+// machine's tag set, stored sorted and without repeats (only the distinct
+// tags count toward the limit). Session-only (D11): tags decide where a
+// fan-out lands, so a token cannot redirect one by retagging machines.
+// Validation errors answer 400 with a fixed text; any other store error is
+// logged and answered 500 without its text (it may hold the hub's paths).
 type setTagsRequest struct {
 	Machine string   `json:"machine"`
 	Tags    []string `json:"tags"`
@@ -276,12 +278,13 @@ func (h *apiHandlers) setMachineTags(w http.ResponseWriter, r *http.Request) {
 	if !hdlValidMachine(w, req.Machine) {
 		return
 	}
-	if err := hdlCheckTags(req.Tags, hdlMaxMachineTags); err != nil {
+	tags := slices.Compact(slices.Sorted(slices.Values(req.Tags)))
+	if err := hdlCheckTags(tags, hdlMaxMachineTags); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	ae := &auditEntry{Machine: req.Machine, Op: "tags.set", Tags: req.Tags}
-	if err := h.hub.State().SetTags(req.Machine, req.Tags); err != nil {
+	ae := &auditEntry{Machine: req.Machine, Op: "tags.set", Tags: tags}
+	if err := h.hub.State().SetTags(req.Machine, tags); err != nil {
 		if errors.Is(err, remote.ErrAgentNotFound) {
 			h.hdlAuditResult(r, ae, false, "machine not found")
 			writeJSONError(w, http.StatusNotFound, "machine not found")
