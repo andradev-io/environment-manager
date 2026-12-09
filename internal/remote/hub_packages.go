@@ -793,20 +793,25 @@ func (h *Hub) PackagesRequest(machine, id string, alive TokenAlive) (PackagesReq
 // The machines' answers (section 4)
 
 // packagesRefusalCodes lists, per op, the codes a machine may refuse it with
-// (section 4): cancel needs no grant and has no role or privilege rule; only
-// a request checks names, the open slot and the rate; only a cancel finds a
-// request unknown, ended or running.
+// (section 4, and what the child executor answers): cancel needs no grant
+// and has no role or privilege rule; only a request checks names, the open
+// slot and the rate; only a cancel finds a request unknown or running.
+// planner_busy is a passing refusal of every op: the planning slot or the
+// options call is taken, the machine's allowance or request store is busy
+// for a moment (an `envmgr agent allow` under way, a store lock held), or
+// options took too long. request_final also answers a request whose id the
+// machine holds under another binding (no state then).
 var packagesRefusalCodes = map[string][]string{
 	OpPackagesOptions: {
-		CodeNotGranted, CodePrivileged, CodePlanTooLarge, CodePackagesUnavailable, CodeUnknownOperation,
+		CodeNotGranted, CodePrivileged, CodePlanTooLarge, CodePlannerBusy, CodePackagesUnavailable, CodeUnknownOperation,
 	},
 	OpPackagesRequest: {
-		CodeRequestOpen, CodeRateLimited, CodePlannerBusy,
+		CodeRequestOpen, CodeRateLimited, CodePlannerBusy, CodeRequestFinal,
 		CodeUnknownGroup, CodeUnknownPackage, CodeNoPackageFile, CodeFileInvalid, CodeNeedsReview, CodePlanTooLarge,
 		CodePackagesUnavailable, CodeNotGranted, CodeUnknownOperation, CodeReadOnly, CodePrivileged,
 	},
 	OpPackagesCancel: {
-		CodeUnknownRequest, CodeRequestFinal, CodeRunning, CodePackagesUnavailable, CodeUnknownOperation,
+		CodeUnknownRequest, CodeRequestFinal, CodeRunning, CodePlannerBusy, CodePackagesUnavailable, CodeUnknownOperation,
 	},
 }
 
@@ -824,9 +829,10 @@ var packagesRefusalCodes = map[string][]string{
 //     and a machine state; cancel the job's request id and cancelled;
 //   - a refusal has a code the op may answer (packagesRefusalCodes) and a
 //     block only with request_final (the request id, if any, the job's, and
-//     a final state) or unknown_package (Name, kept only when it is one of
-//     the job's package names); any other block may name only the job's
-//     request id, and carries no options.
+//     a final state; a cancel's request_final needs the block, a request's
+//     may come without one) or unknown_package (Name, kept only when it is
+//     one of the job's package names); any other block may name only the
+//     job's request id, and carries no options.
 func checkPackagesAnswer(job Job, res Result) (Result, error) {
 	out, err := packagesAnswer(job, res)
 	if err != nil {
@@ -874,7 +880,7 @@ func packagesAnswer(job Job, res Result) (Result, error) {
 	}
 	out := Result{Code: res.Code, Error: pkgrequest.ErrorText(res.Code)}
 	if p == nil {
-		if res.Code == CodeRequestFinal {
+		if res.Code == CodeRequestFinal && job.Op == OpPackagesCancel {
 			return Result{}, invalidPackagesAnswer("request_final names the request's state")
 		}
 		return out, nil

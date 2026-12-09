@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -351,14 +352,15 @@ func (h *HubState) CancelInvite(name string) error {
 // not remove all of the records that go with it: the machine's tags, its
 // stored inventory or its package requests. The change stands: callers
 // report it as made, with a warning, not as a failure.
-var ErrCleanupIncomplete = errors.New("the machine's tags or stored inventory could not all be removed")
+var ErrCleanupIncomplete = errors.New("the machine's tags, stored inventory or package requests could not all be removed")
 
 // Revoke removes an enrolled agent; its credential stops working on its next
 // request. Its tags, stored inventory and package requests go with it, so a
 // machine enrolled later under the same name starts clean. agents.json is
-// written first: a
-// failure to clean the other records never keeps a revoked credential
-// working; it is reported wrapped in ErrCleanupIncomplete.
+// written first: a failure to clean the other records (tags.json,
+// inventory.json or package-requests.json unreadable, of a newer version or
+// not writable) never keeps a revoked credential working; it is reported
+// wrapped in ErrCleanupIncomplete.
 func (h *HubState) Revoke(name string) error {
 	return h.withLock(func() error {
 		agents, err := h.readAgents()
@@ -549,11 +551,13 @@ func (h *HubState) SetLocalCap(a AgentRecord, capName string, allowed bool) erro
 // proposedName is used only when the invite's name was not fixed by the
 // parent. Unknown, used or expired secrets all return ErrUnauthorized.
 //
-// Records a revoked machine left under the name (tags, stored inventory) are
-// removed first, and an enrollment that cannot check them fails closed: while
-// tags.json or inventory.json cannot be read, no machine enrolls (the invite
-// is not spent). Enrolling anyway would hand those records to the new machine
-// once the file is repaired. The error names the file to repair.
+// Records a revoked machine left under the name (tags, stored inventory,
+// package requests) are removed first, and an enrollment that cannot check
+// them fails closed: while tags.json, inventory.json or package-requests.json
+// cannot be read (or the mirror was written by a newer envmgr), no machine
+// enrolls under any name (the invite is not spent). Enrolling anyway would
+// hand those records to the new machine once the file is repaired. The error
+// names the file to repair.
 func (h *HubState) Enroll(secret, proposedName string) (AgentRecord, string, error) {
 	var rec AgentRecord
 	var cred string
@@ -591,8 +595,8 @@ func (h *HubState) Enroll(secret, proposedName string) (AgentRecord, string, err
 				return fmt.Errorf("%w: %q", ErrNameTaken, name)
 			}
 		}
-		// The name is free, so any tags or inventory stored under it belong
-		// to a machine revoked earlier (by an envmgr that left them behind):
+		// The name is free, so any tags, inventory or package requests
+		// stored under it belong to a machine revoked earlier (by an envmgr that left them behind):
 		// they never pass to the new machine. Refused before the invite is
 		// spent if they cannot be removed.
 		if err := h.dropMachineRecordsLocked(name); err != nil {
@@ -860,7 +864,9 @@ func enrollmentOf(a AgentRecord) string {
 
 // readPackagesMirror reads package-requests.json: a missing file is an empty
 // mirror; a file that does not decode strictly, or of a newer version, is an
-// error (the hub then answers 503 and writes nothing).
+// error (the hub then answers 503 and writes nothing). A null machine entry
+// reads as an empty one and a null record is dropped, so no caller meets a
+// nil pointer in a damaged file.
 func (h *HubState) readPackagesMirror() (*pkgMirror, error) {
 	b, err := readStateFile(filepath.Join(h.dir, packagesMirrorFile))
 	if errors.Is(err, os.ErrNotExist) {
@@ -890,7 +896,9 @@ func (h *HubState) readPackagesMirror() (*pkgMirror, error) {
 	for name, pm := range m.Machines {
 		if pm == nil {
 			m.Machines[name] = &pkgMachine{}
+			continue
 		}
+		pm.Records = slices.DeleteFunc(pm.Records, func(r *pkgRecord) bool { return r == nil })
 	}
 	return &m, nil
 }

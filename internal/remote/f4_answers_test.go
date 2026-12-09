@@ -171,6 +171,46 @@ func TestF4CheckPackagesAnswerRefuses(t *testing.T) {
 	}
 }
 
+// The passing refusals of the child executor (F-3) pass the hub's check on
+// every path, with the fixed text in place of the child's: planner_busy for
+// options (an allowance check under way, options busy or too slow), for a
+// request (the slot taken) and for a cancel (the request store busy);
+// request_final for a request whose id the machine holds under another
+// binding, without a block. None is an invalid answer (502).
+func TestF4ChildPassingRefusals(t *testing.T) {
+	d := newPkgHub(t, dfOpts{})
+	for _, op := range []string{OpPackagesOptions, OpPackagesCancel} {
+		job := Job{Op: op}
+		if op == OpPackagesCancel {
+			job.Args.RequestID = f4ReqID
+		}
+		r := d.roundTrip(t, job, Result{Code: CodePlannerBusy, Error: f4Sentinel})
+		if r.err != nil || r.res.OK || r.res.Code != CodePlannerBusy || r.res.Error != pkgrequest.ErrorText(CodePlannerBusy) || r.res.Packages != nil {
+			t.Fatalf("%s planner_busy: %+v %v", op, r.res, r.err)
+		}
+	}
+	for _, code := range []string{CodePlannerBusy, CodeRequestFinal} {
+		s, _ := d.sendAnswered(t, groups("base"), func(Job) Result { return Result{Code: code, Error: f4Sentinel} })
+		if s.err != nil || s.res.OK || s.res.Code != code || s.res.Error != pkgrequest.ErrorText(code) || s.res.Packages != nil {
+			t.Fatalf("request %s: %+v %+v %v", code, s.view, s.res, s.err)
+		}
+		if len(d.mirrorRecords(t)) != 0 {
+			t.Fatalf("request %s: the record stayed", code)
+		}
+	}
+	// a request's request_final may also name the request and a final state
+	s, _ := d.sendAnswered(t, groups("base"), func(j Job) Result {
+		return Result{Code: CodeRequestFinal, Packages: &pkgrequest.Answer{RequestID: j.Args.RequestID, State: pkgrequest.StateFinished}}
+	})
+	if s.err != nil || s.res.Code != CodeRequestFinal || s.res.Packages == nil || s.res.Packages.State != pkgrequest.StateFinished {
+		t.Fatalf("request request_final with its state: %+v %v", s.res, s.err)
+	}
+	if strings.Contains(d.logs.String(), "invalid packages answer") {
+		t.Fatalf("a passing refusal was logged as invalid:\n%s", d.logs.String())
+	}
+	d.noPkgChildText(t, f4Sentinel)
+}
+
 // An invalid answer reaches the relay as ErrPackagesInvalidAnswer (502
 // invalid_answer: PackagesErrorCode), never with the child's text; the log
 // names fields only.
