@@ -6,11 +6,8 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"os"
-	"path/filepath"
 	"slices"
 	"sort"
-	"sync"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/remote"
@@ -19,38 +16,28 @@ import (
 // Profile templates (phase C6): stored on the parent at
 // <parentDir>/templates.json {name: {"vars": {...}}} 0600, atomic writes.
 // Values live only on the parent disk; the API never echoes them back (GET
-// returns variable NAMES only, PUT answers ok-only). The store lives here as
-// a small templateStore: templates.json is written only by the panel (the
-// CLI never touches it), so a process mutex plus atomic replace is enough;
-// it does not need the hub state lock, which guards files the CLI also
-// writes. Creating, changing and deleting a template is session-only (D11);
-// pushing one stays open to profiles:write tokens.
-
-const templatesFile = "templates.json"
+// returns variable NAMES only, PUT answers ok-only). templates.json is
+// written only by the panel (the CLI never touches it), but two hubs can
+// serve the panel from one home for a while, so it is changed under the hub
+// state lock and replaced like the other hub state files
+// (remote.HubState.UpdateTemplatesFile). Creating, changing and deleting a
+// template is session-only (D11); pushing one stays open to profiles:write
+// tokens.
 
 type templateEntry struct {
 	Vars map[string]string `json:"vars"`
 }
 
-// templateStore reads and writes templates.json. One per parent directory.
+// templateStore reads and writes templates.json in the hub directory of st.
 type templateStore struct {
-	dir string
-	mu  sync.Mutex
+	st *remote.HubState
 }
 
-func newTemplateStore(dir string) *templateStore { return &templateStore{dir: dir} }
-
-func (t *templateStore) path() string { return filepath.Join(t.dir, templatesFile) }
-
-// listLocked returns the stored templates (values included; callers strip
-// them before answering). Callers hold t.mu.
-func (t *templateStore) listLocked() (map[string]templateEntry, error) {
-	b, err := os.ReadFile(t.path())
-	if errors.Is(err, os.ErrNotExist) {
+// hdlParseTemplates decodes templates.json's content (nil when there is
+// none). The values are included; callers strip them before answering.
+func hdlParseTemplates(b []byte) (map[string]templateEntry, error) {
+	if b == nil {
 		return map[string]templateEntry{}, nil
-	}
-	if err != nil {
-		return nil, err
 	}
 	var m map[string]templateEntry
 	if err := json.Unmarshal(b, &m); err != nil {
@@ -64,18 +51,28 @@ func (t *templateStore) listLocked() (map[string]templateEntry, error) {
 
 // list returns the stored templates.
 func (t *templateStore) list() (map[string]templateEntry, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return t.listLocked()
+	b, err := t.st.ReadTemplatesFile()
+	if err != nil {
+		return nil, err
+	}
+	return hdlParseTemplates(b)
 }
 
-// writeLocked stores m atomically. Callers hold t.mu.
-func (t *templateStore) writeLocked(m map[string]templateEntry) error {
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFileAtomic(t.path(), b)
+// update runs change on the stored templates under the hub state lock and,
+// when change reports that it changed them, stores the result. An error
+// from change is returned and nothing is written.
+func (t *templateStore) update(change func(m map[string]templateEntry) (bool, error)) error {
+	return t.st.UpdateTemplatesFile(func(old []byte) ([]byte, error) {
+		m, err := hdlParseTemplates(old)
+		if err != nil {
+			return nil, err
+		}
+		changed, err := change(m)
+		if err != nil || !changed {
+			return nil, err
+		}
+		return json.MarshalIndent(m, "", "  ")
+	})
 }
 
 // Errors of hdlPut; their text is safe to answer with (names only).
@@ -105,107 +102,66 @@ func hdlCheckVars(vars map[string]string) error {
 	return nil
 }
 
-// hdlPut stores template name with the given variables, read under the
-// store's lock so a concurrent write cannot slip between the read and the
-// write. A nil value keeps the value stored for that variable (the panel
-// never sees template values, so it sends null for the ones it leaves
-// alone); a variable left out of vars is removed. With create, an existing
-// template is refused (errHdlTemplateExists); without it the template is
-// created or replaced. A nil value needs an existing template
+// hdlPut stores template name with the given variables, read and written
+// under the hub state lock so a concurrent write cannot slip between the
+// read and the write. A nil value keeps the value stored for that variable
+// (the panel never sees template values, so it sends null for the ones it
+// leaves alone); a variable left out of vars is removed. With create, an
+// existing template is refused (errHdlTemplateExists); without it the
+// template is created or replaced. A nil value needs an existing template
 // (errHdlTemplateNotFound) holding that variable
 // (errHdlTemplateNoStoredValue). Every variable to be stored must pass
 // remote.CheckVarWrite (*hdlVarRefusedError otherwise).
 func (t *templateStore) hdlPut(name string, vars map[string]*string, create bool) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	m, err := t.listLocked()
-	if err != nil {
-		return err
-	}
-	cur, exists := m[name]
-	if create && exists {
-		return errHdlTemplateExists
-	}
-	keys := make([]string, 0, len(vars))
-	for k := range vars {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys) // a deterministic error names the first missing variable
-	next := make(map[string]string, len(vars))
-	for _, k := range keys {
-		if v := vars[k]; v != nil {
-			next[k] = *v
-			continue
+	return t.update(func(m map[string]templateEntry) (bool, error) {
+		cur, exists := m[name]
+		if create && exists {
+			return false, errHdlTemplateExists
 		}
-		if !exists {
-			return errHdlTemplateNotFound
+		keys := make([]string, 0, len(vars))
+		for k := range vars {
+			keys = append(keys, k)
 		}
-		old, ok := cur.Vars[k]
-		if !ok {
-			return fmt.Errorf("variable %s has %w", k, errHdlTemplateNoStoredValue)
+		sort.Strings(keys) // a deterministic error names the first missing variable
+		next := make(map[string]string, len(vars))
+		for _, k := range keys {
+			if v := vars[k]; v != nil {
+				next[k] = *v
+				continue
+			}
+			if !exists {
+				return false, errHdlTemplateNotFound
+			}
+			old, ok := cur.Vars[k]
+			if !ok {
+				return false, fmt.Errorf("variable %s has %w", k, errHdlTemplateNoStoredValue)
+			}
+			next[k] = old
 		}
-		next[k] = old
-	}
-	if err := hdlCheckVars(next); err != nil {
-		return &hdlVarRefusedError{err: err}
-	}
-	m[name] = templateEntry{Vars: next}
-	return t.writeLocked(m)
+		if err := hdlCheckVars(next); err != nil {
+			return false, &hdlVarRefusedError{err: err}
+		}
+		m[name] = templateEntry{Vars: next}
+		return true, nil
+	})
 }
 
 // delete removes one template; ok is false when it does not exist.
-func (t *templateStore) delete(name string) (bool, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	m, err := t.listLocked()
-	if err != nil {
-		return false, err
-	}
-	if _, ok := m[name]; !ok {
-		return false, nil
-	}
-	delete(m, name)
-	return true, t.writeLocked(m)
+func (t *templateStore) delete(name string) (ok bool, err error) {
+	err = t.update(func(m map[string]templateEntry) (bool, error) {
+		if _, ok = m[name]; ok {
+			delete(m, name)
+		}
+		return ok, nil
+	})
+	return ok, err
 }
 
-// templatesFor returns the shared store for a parent directory.
-var (
-	templateMu     sync.Mutex
-	templateStores = map[string]*templateStore{}
-)
-
+// templatesFor returns the template store of a parent (hub) directory. Its
+// writes are serialized by the hub state lock of that directory, which also
+// holds between processes, so a store needs no state of its own.
 func templatesFor(dir string) *templateStore {
-	templateMu.Lock()
-	defer templateMu.Unlock()
-	t, ok := templateStores[dir]
-	if !ok {
-		t = newTemplateStore(dir)
-		templateStores[dir] = t
-	}
-	return t
-}
-
-// writeFileAtomic writes data to path atomically: a 0600 temp file in the
-// same directory, renamed over the target.
-func writeFileAtomic(path string, data []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-"+filepath.Base(path)+"-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Chmod(0o600); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(name, path)
+	return &templateStore{st: remote.NewHubState(dir)}
 }
 
 // listTemplates handles GET /api/v1/templates: names + variable NAMES only
