@@ -443,7 +443,7 @@ func TestF3AgentStart(t *testing.T) {
 	y.add(t, f3Rec(held, y.bid(), pkgrequest.StateRunning, "", now))
 	release := holdRunLock(t, y.dir)
 	stop := y.run(t)
-	waitFor(t, func() bool { return y.st.startDone })
+	waitFor(t, y.st.startDone.Load)
 	if r := y.rec(t, held); r.State != pkgrequest.StateRunning {
 		t.Fatalf("running with a held run lock: %s/%s", r.State, r.Reason)
 	}
@@ -501,9 +501,10 @@ func TestF3StuckRunningStopsWithinOneScan(t *testing.T) {
 }
 
 // Revocation and leave (section 3): on ErrRevoked the agent cancels open
-// records (revoked); `agent leave` (RemoveBinding) cancels them (left)
-// before it removes the binding, with the binding lock not held meanwhile; a
-// running record is left in both cases.
+// records (revoked); `agent leave` (RemoveBinding) cancels them (left) once
+// it removed the binding and released the binding lock, and a leave that
+// could not take the lock removes and cancels nothing; a running record is
+// left in both cases.
 func TestF3RevokedAndLeft(t *testing.T) {
 	h, x := f3Bound(t)
 	now := time.Now()
@@ -527,12 +528,23 @@ func TestF3RevokedAndLeft(t *testing.T) {
 	waiting2, running2 := f3NewID(), f3NewID()
 	y.add(t, f3Rec(waiting2, y.bid(), pkgrequest.StateAwaitingApproval, "", now), f3Rec(running2, y.bid(), pkgrequest.StateRunning, "", now))
 	holdRunLock(t, y.dir)
-	// with the binding lock held elsewhere, the requests are still cancelled
-	// (the store write never takes the binding lock) and the binding stays
+	// with the binding lock held elsewhere, the binding stays and so do its
+	// requests: a machine still bound keeps what its parent asked
 	shortLockWaits(t)
 	unlock := holdBindingLock(t, y.dir)
+	before := fiStoreBytes(t, y.dir)
 	if err := RemoveBinding(y.dir); !errors.Is(err, ErrBindingBusy) {
 		t.Fatalf("RemoveBinding with the lock held: %v", err)
+	}
+	if !bytes.Equal(fiStoreBytes(t, y.dir), before) {
+		t.Fatal("a leave that removed nothing changed the requests")
+	}
+	unlock()
+	if err := RemoveBinding(y.dir); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadBinding(y.dir); err != ErrNotBound {
+		t.Fatalf("the binding stayed: %v", err)
 	}
 	recs := y.records(t)
 	if r := recs[recordIndex(recs, waiting2)]; r.State != pkgrequest.StateCancelled || r.Reason != pkgrequest.ReasonLeft {
@@ -541,12 +553,24 @@ func TestF3RevokedAndLeft(t *testing.T) {
 	if r := recs[recordIndex(recs, running2)]; r.State != pkgrequest.StateRunning {
 		t.Fatalf("leave stopped a running record: %s", r.State)
 	}
-	unlock()
-	if err := RemoveBinding(y.dir); err != nil {
+
+	// a join right after the leave, before its cancel: the new binding's
+	// request is not touched, the old one ends binding_changed
+	_, v := f3Bound(t)
+	oldWaiting := f3NewID()
+	v.add(t, f3Rec(oldWaiting, v.bid(), pkgrequest.StateAwaitingApproval, "", now))
+	nb := fiBinding()
+	fiSaveBinding(t, v.dir, nb)
+	newWaiting := f3NewID()
+	v.add(t, f3Rec(newWaiting, pkgrequest.BindingIDOf(nb.Credential), pkgrequest.StateAwaitingApproval, "", now))
+	if _, err := cancelLeft(v.dir, v.bid()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadBinding(y.dir); err != ErrNotBound {
-		t.Fatalf("the binding stayed: %v", err)
+	if r := v.rec(t, newWaiting); r.State != pkgrequest.StateAwaitingApproval {
+		t.Fatalf("a leave's cancel closed the new binding's request: %s/%s", r.State, r.Reason)
+	}
+	if r := v.rec(t, oldWaiting); r.State != pkgrequest.StateCancelled || r.Reason != pkgrequest.ReasonBindingChanged {
+		t.Fatalf("the old binding's request: %s/%s", r.State, r.Reason)
 	}
 	// a leave without a store makes none
 	_, z := f3Bound(t)
@@ -685,32 +709,21 @@ func TestF3AgentEndToEnd(t *testing.T) {
 	}
 }
 
-// Group 7 on the child: what the planner keeps (command lines, environment
-// and notes holding this machine's home folder) and its error texts never
-// reach a job's answer, a report or the agent's log.
+// Group 7 on the child: the planner's error texts, which name this
+// machine's home folder and an installer's path, never reach a job's answer,
+// a report or the agent's log. The plan's own command lines, environment and
+// notes cannot reach this package at all: pkgrequest.Plan has no field for
+// them (names, ids, statuses and counts only), so that half of group 7 is the
+// type's and remoteplan's (F-2), not this test's.
 func TestF3NoChildTextLeaves(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("ENVMGR_HOME", home)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	h, x := f3Bound(t)
-	// the planner's own steps, as the engine would hold them
-	type step struct {
-		argv  []string
-		env   []string
-		notes string
-	}
-	steps := []step{{
-		argv:  []string{filepath.Join(home, "bin", "winget.exe"), "install", "--id", "Git.Git"},
-		env:   []string{"HOME=" + home, "PATH=" + filepath.Join(home, "bin")},
-		notes: "installs into " + filepath.Join(home, "AppData"),
-	}}
+	installer := filepath.Join(home, "bin", "winget.exe")
 	x.planner.plan = func(context.Context, pkgrequest.Spec) (pkgrequest.Plan, error) {
-		p := pkgrequest.Plan{PlanID: f3PlanID, Steps: pkgrequest.PlanSteps{Install: len(steps)}}
-		for range steps {
-			p.Items = append(p.Items, pkgrequest.PlanItem{Name: "git", Status: pkgrequest.StatusInstall, Manager: "winget", ID: "Git.Git"})
-		}
-		return p, nil
+		return f3Plan(), nil
 	}
 	okID, badID := f3NewID(), f3NewID()
 	h.set(func(h *f3Hub) {
@@ -731,7 +744,7 @@ func TestF3NoChildTextLeaves(t *testing.T) {
 	})
 	x.planner.check = nil
 	x.planner.plan = func(context.Context, pkgrequest.Spec) (pkgrequest.Plan, error) {
-		return pkgrequest.Plan{}, &os.PathError{Op: "exec", Path: steps[0].argv[0], Err: os.ErrNotExist}
+		return pkgrequest.Plan{}, &os.PathError{Op: "exec", Path: installer, Err: os.ErrNotExist}
 	}
 	h.set(func(h *f3Hub) { h.jobs = append(h.jobs, f3Request(badID)) })
 	waitFor(t, func() bool {

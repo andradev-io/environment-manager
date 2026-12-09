@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/pkgid"
@@ -29,13 +30,21 @@ import (
 
 // packagesSyncBudget bounds the synchronous part of a packages job: the
 // planner's Options and Check (no process; they read the package file and
-// the built-in catalog) must answer within it, counted from the job's start,
-// or the job answers planner_busy while the call ends on its own. With the
-// two store lock waits of a request (pkgrequest.StoreLockWait each) the job
-// stays well under the hub's OfflineAfter (10 s by default): while a job
-// runs the child does not poll, and the hub must not take it for offline. The
-// planning itself runs later, in the background slot. A var for tests.
+// the built-in catalog) must answer within it, counted from the job's start
+// (the allowance's wait and the first store write included), or the job
+// answers planner_busy while the call ends on its own. A request whose budget
+// is spent when Check answered is answered planner_busy too, before its
+// second store write, so only that write's lock wait (pkgrequest.StoreLockWait)
+// can come after the budget: a job takes at most about packagesSyncBudget +
+// StoreLockWait (6 s; the allowance's wait plus the first write's lock wait,
+// allowSettleWait + StoreLockWait, is less), well under the hub's OfflineAfter
+// (10 s by default): while a job runs the child does not poll, and the hub
+// must not take it for offline. The planning itself runs later, in the
+// background slot. A var for tests.
 var packagesSyncBudget = 4 * time.Second
+
+// packagesElapsed is time.Since, the job's spent budget (a var for tests).
+var packagesElapsed = time.Since
 
 // PackagesState is what an agent keeps for package requests across jobs
 // (admin panel phase F, section 4): the planner (PackagesPlanner when the
@@ -58,8 +67,9 @@ type PackagesState struct {
 
 	// kick wakes the report loop after a write of this agent (buffered 1).
 	kick chan struct{}
-	// startDone is set once the agent-start pass (packagesAtStart) has run.
-	startDone bool
+	// startDone is set once the agent-start pass (packagesAtStart) has run
+	// (atomic: Run and its report goroutine both run that pass).
+	startDone atomic.Bool
 }
 
 // planningSlot is the one planning goroutine of an agent: the request it
@@ -382,6 +392,14 @@ func (st *PackagesState) request(ctx context.Context, t Target, j Job, start tim
 	if err != nil {
 		st.release(slot)
 		return checkRefusal(ctx, err, spec)
+	}
+	// the budget spent (a slow allowance or first write, a Check that
+	// answered at its deadline): no second write, whose lock wait would come
+	// on top of it
+	if packagesElapsed(start) >= packagesSyncBudget {
+		st.release(slot)
+		dotfilesLogf(ctx, "packages request=%s answered %s: the check took too long", id[:8], CodePlannerBusy)
+		return packagesRefusal(CodePlannerBusy, nil)
 	}
 	// step 4: store it (the step 2 rules again, under the same lock)
 	rec := pkgrequest.Record{ID: id, BindingID: t.BindingID, Rev: 1, State: pkgrequest.StatePlanning, Spec: spec, RequestedBy: j.Args.RequestedBy}

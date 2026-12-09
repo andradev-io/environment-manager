@@ -139,21 +139,17 @@ func SaveBinding(dir string, b *Binding) error {
 }
 
 // RemoveBinding deletes parent.json, and with it the local allowances, under
-// the binding lock, after it cancelled the open package requests that are
-// not running (cancelled, left). It is the last step of a leave, after the
-// parent was told (or could not be): it waits for the lock longer than allow or deny,
-// and when the lock stays busy it removes nothing and its error (matching
-// ErrBindingBusy) says to run leave again. The error says nothing about the
-// parent; the caller knows whether it was told and says so.
+// the binding lock, then cancels the open package requests of that binding
+// that are not running (cancelled, left). It is the last step of a leave,
+// after the parent was told (or could not be): it waits for the lock longer
+// than allow or deny, and when the lock stays busy it removes nothing,
+// cancels nothing, and its error (matching ErrBindingBusy) says to run leave
+// again. The error says nothing about the parent; the caller knows whether it
+// was told and says so.
 func RemoveBinding(dir string) error {
 	if _, err := os.Lstat(filepath.Join(dir, bindingFile)); errors.Is(err, os.ErrNotExist) {
 		return ErrNotBound
 	}
-	// The open package requests that are not running end first (left),
-	// under the request-store lock alone: the binding lock is never held
-	// with it. Best effort: the binding goes either way, and the next writer
-	// cancels them (binding_changed).
-	_, _ = cancelOpenIn(dir, pkgrequest.ReasonLeft)
 	unlock, err := lockBinding(dir, bindingLockWaitLong, false)
 	if errors.Is(err, ErrBindingBusy) {
 		return &bindingBusyError{"another envmgr is changing this machine's parent binding, so the local binding was not removed; run `envmgr agent leave` again"}
@@ -161,12 +157,23 @@ func RemoveBinding(dir string) error {
 	if err != nil {
 		return err
 	}
-	defer unlock()
+	// the binding that leaves (CurrentBindingID takes no lock); "" when it
+	// cannot be read, and its records end binding_changed at the next write
+	bid, _ := CurrentBindingID(dir)
 	err = os.Remove(filepath.Join(dir, bindingFile))
+	unlock()
 	if errors.Is(err, os.ErrNotExist) {
 		return ErrNotBound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// The open package requests of the binding that left end now (left),
+	// under the request-store lock alone: the binding lock was released.
+	// Best effort: when this write fails, the next writer cancels them
+	// (binding_changed).
+	_, _ = cancelLeft(dir, bid)
+	return nil
 }
 
 // Join enrolls this machine with the parent described by code and saves the
