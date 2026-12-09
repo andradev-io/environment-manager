@@ -395,6 +395,10 @@ func TestDotfilesChanged(t *testing.T) {
 		{"unlink kept only", Job{Op: OpDotfilesUnlink}, Result{OK: true, Dotfiles: &DotfilesResult{Entries: entries("kept")}}, false},
 		{"pull moved", Job{Op: OpDotfilesPull}, Result{OK: true, Dotfiles: &DotfilesResult{Pulled: &DotfilesPulled{From: "3f2a9c1d0e4b", To: "9b1c0d2e3f4a"}}}, true},
 		{"pull up to date", Job{Op: OpDotfilesPull}, Result{OK: true, Dotfiles: &DotfilesResult{Pulled: &DotfilesPulled{From: "3f2a9c1d0e4b", To: "3f2a9c1d0e4b"}}}, false},
+		{"pull ran, state unread", Job{Op: OpDotfilesPull}, Result{Code: CodeStopped, Dotfiles: &DotfilesResult{Registered: true}}, true},
+		{"pull stopped before git", Job{Op: OpDotfilesPull}, Result{Code: CodeStopped}, false},
+		{"pull stopped, up to date", Job{Op: OpDotfilesPull}, Result{Code: CodeStopped, Dotfiles: &DotfilesResult{Registered: true, Pulled: &DotfilesPulled{From: "3f2a9c1d0e4b", To: "3f2a9c1d0e4b"}}}, false},
+		{"pull failed with a block", Job{Op: OpDotfilesPull}, Result{Code: CodeGitFailed, Dotfiles: &DotfilesResult{Registered: true}}, false},
 		// other jobs keep the D rule
 		{"set ok", Job{Op: OpSet}, Result{OK: true}, true},
 		{"set refused", Job{Op: OpSet}, Result{Code: CodeReadOnly}, false},

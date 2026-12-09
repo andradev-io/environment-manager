@@ -465,8 +465,10 @@ func (x *dotfilesRun) pull() Result {
 	}
 	// The pull went through: a failed read of the state after it must not
 	// report the pull failed (HEAD may have moved). It is asked once more
-	// while the deadline allows; failing again, the answer is stopped (the
-	// outcome is not known here), never a failure.
+	// while the deadline allows; failing again, the answer is stopped with a
+	// block and no Pulled (the outcome is not known here), never a failure.
+	// resultChangedChild counts that answer as a change, so the hub fires
+	// dotfiles.changed and the inventory is uploaded again.
 	after, err := x.b.RepoState(x.ctx, "", opt)
 	if err != nil && x.ctx.Err() == nil {
 		dotfilesLogf(x.ctx, "dotfiles pull: the repository state after the pull could not be read; asking again")

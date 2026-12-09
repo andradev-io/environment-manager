@@ -121,10 +121,11 @@ func (pj *pendingJob) deliver(res Result) {
 // A dotfiles answer, already checked (checkDotfilesAnswer), fires
 // operation.failed {machine, op, error} with the hub's fixed text for its
 // code when it failed, and dotfiles.changed {machine, op} only when it
-// changed something (resultChangedChild: a pull that moved HEAD, a real link
-// or unlink with a change op, a stopped one included); a status, a plan, a
-// dry run or a no-op pull fire nothing (decision 25). No dotfiles answer can
-// reach profile.changed or hosts.changed.
+// changed something (resultChangedChild: a pull that moved HEAD, a stopped
+// pull whose state after git could not be read, a real link or unlink with a
+// change op, a stopped one included); a status, a plan, a dry run or a no-op
+// pull fire nothing (decision 25). No dotfiles answer can reach
+// profile.changed or hosts.changed.
 func (h *Hub) emitResultLocked(machine string, job Job, res Result) {
 	if job.IsDotfiles() {
 		if !res.OK {

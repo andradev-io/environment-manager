@@ -267,14 +267,20 @@ func (r *DotfilesResult) Changed() bool {
 // changed: for a dotfiles job, job.changesChild() and res.Dotfiles.Changed(),
 // for an OK answer and for a stopped one (a run the deadline cut may have
 // changed entries); for any other job, an OK answer to a job that
-// changesChild. The hub's events (emitResultLocked) and the child's dirty
-// flag (markDirtyAfter) use it.
+// changesChild. A stopped pull that carries a block without Pulled also
+// counts: git's pull went through but the state after it could not be read,
+// so HEAD may have moved (a pull stopped before git ran carries no block).
+// The hub's events (emitResultLocked) and the child's dirty flag
+// (markDirtyAfter) use it.
 func resultChangedChild(job Job, res Result) bool {
 	if !job.IsDotfiles() {
 		return res.OK && job.changesChild()
 	}
 	if !job.changesChild() || (!res.OK && res.Code != CodeStopped) {
 		return false
+	}
+	if job.Op == OpDotfilesPull && res.Code == CodeStopped && res.Dotfiles != nil && res.Dotfiles.Pulled == nil {
+		return true
 	}
 	return res.Dotfiles.Changed()
 }

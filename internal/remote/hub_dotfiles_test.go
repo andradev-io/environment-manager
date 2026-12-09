@@ -1265,6 +1265,8 @@ func TestDotfilesEvents(t *testing.T) {
 		{"plan", dfJob(OpDotfilesPlan), goodAnswer(OpDotfilesPlan), "", false},
 		{"pull moved", dfJob(OpDotfilesPull), goodAnswer(OpDotfilesPull), "", true},
 		{"pull up to date", dfJob(OpDotfilesPull), noopPull, "", false},
+		{"pull ran, state unread", dfJob(OpDotfilesPull), Result{Code: CodeStopped, Dotfiles: &DotfilesResult{Registered: true}}, CodeStopped, true},
+		{"pull stopped before git", dfJob(OpDotfilesPull), Result{Code: CodeStopped}, CodeStopped, false},
 		{"link changed", dfJob(OpDotfilesLink), goodAnswer(OpDotfilesLink), "", true},
 		{"link nothing to do", dfJob(OpDotfilesLink), nothingLinked, "", false},
 		{"link stopped after a change", dfJob(OpDotfilesLink), Result{Code: CodeStopped, Dotfiles: stoppedCopy}, CodeStopped, true},

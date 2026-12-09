@@ -582,6 +582,11 @@ func (h *apiHandlers) dotfilesPull(w http.ResponseWriter, r *http.Request) {
 	res, f := h.dotfilesRelay(machine, job)
 	if f != nil {
 		h.dotfilesAudit(r, machine, auditOpDotfilesPull, dotfilesPullTarget(res.Dotfiles), false, f.msg)
+		if res.Dotfiles != nil && res.Dotfiles.Pulled == nil {
+			// A stopped pull whose state after git could not be read: its
+			// outcome is not known, so no result (and no "changed": false).
+			res.Dotfiles = nil
+		}
 		writeDotfilesFailure(w, machine, job, *f, res, func(d *remote.DotfilesResult) any { return dotfilesPullOut(machine, d) })
 		return
 	}
