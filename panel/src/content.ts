@@ -73,12 +73,17 @@ export const content = {
   },
   writes: {
     setButton: 'Set variable',
+    // Accessible names of a machine's Set variable and Delete profile
+    // buttons: the visible text plus the machine, so each machine's buttons
+    // are told apart.
+    setLabel: (machine: string) => `Set variable on ${machine}`,
     setDialogTitle: (machine: string) => `Set variable on ${machine}`,
     variableLabel: 'Variable',
     valueLabel: 'Value',
     unsetButton: 'Unset',
     unsetLabel: (variable: string, machine: string) => `Unset ${variable} on ${machine}`,
     deleteButton: 'Delete profile',
+    deleteLabel: (machine: string) => `Delete profile on ${machine}`,
     confirmDelete: (machine: string) => `Delete this profile on ${machine}? The profile is removed from that machine.`,
     confirmButton: 'Apply',
     cancelButton: 'Cancel',
@@ -102,6 +107,9 @@ export const content = {
   },
   grants: {
     removeButton: 'Remove grant',
+    // Accessible name of a grant row's Remove grant button: the visible text
+    // plus the grant, so each row's button is told apart.
+    removeLabel: (cap: string) => `Remove grant ${cap}`,
     removeDialogTitle: (machine: string, cap: string) => `Remove ${cap} grant from ${machine}`,
     removeWarning: 'This reduces what the parent may do on the machine. The machine keeps working; the grant is gone until it is granted again at the machine. Adding a grant back requires the machine\'s owner — it cannot be done from the panel.',
   },

@@ -81,7 +81,7 @@ describe('Machines', () => {
 		renderMachines()
 		await screen.findByText('laptop')
 
-		const tagButtons = screen.getAllByRole('button', { name: 'Tags' })
+		const tagButtons = screen.getAllByRole('button', { name: /^Tags for / })
 		expect(tagButtons).toHaveLength(2)
 		tagButtons.forEach((button) => expect(button).toBeDisabled())
 	})
@@ -102,15 +102,37 @@ describe('Machines', () => {
 		renderMachines()
 
 		expect(await screen.findByText(/Tags could not be loaded \(internal error\)/)).toBeInTheDocument()
-		screen.getAllByRole('button', { name: 'Tags' }).forEach((button) => expect(button).toBeDisabled())
+		screen.getAllByRole('button', { name: /^Tags for / }).forEach((button) => expect(button).toBeDisabled())
 
 		fireEvent.click(screen.getByRole('button', { name: /retry/i }))
 
 		await waitFor(() => {
-			screen.getAllByRole('button', { name: 'Tags' }).forEach((button) => expect(button).toBeEnabled())
+			screen.getAllByRole('button', { name: /^Tags for / }).forEach((button) => expect(button).toBeEnabled())
 		})
 		expect(screen.queryByText(/Tags could not be loaded/)).not.toBeInTheDocument()
 		expect(tagCalls).toBe(2)
+	})
+
+	it('names each Tags button after its machine, keeping the visible text', async () => {
+		routeFetch({
+			'GET /api/v1/machines': () => jsonResponse(machinesBody),
+			'GET /api/v1/tags': () => jsonResponse({ tags: { desktop: ['work'] } }),
+		})
+
+		renderMachines()
+		await screen.findByText('work')
+
+		for (const machine of ['laptop', 'desktop']) {
+			expect(screen.getByRole('button', { name: `Tags for ${machine}` })).toHaveTextContent(/^Tags$/)
+		}
+		await waitFor(() => {
+			expect(screen.getByRole('button', { name: 'Tags for desktop' })).toBeEnabled()
+		})
+
+		// The button opens its own machine's editor, seeded with its tags.
+		fireEvent.click(screen.getByRole('button', { name: 'Tags for desktop' }))
+		const dialog = screen.getByRole('dialog', { name: 'Tags for desktop' })
+		expect(within(dialog).getByText('work')).toBeInTheDocument()
 	})
 
 	it('seeds the tags editor from the loaded list, so a save keeps the existing tags', async () => {
@@ -123,10 +145,10 @@ describe('Machines', () => {
 		renderMachines()
 		await screen.findByText('prod')
 		await waitFor(() => {
-			expect(screen.getAllByRole('button', { name: 'Tags' })[0]).toBeEnabled()
+			expect(screen.getByRole('button', { name: 'Tags for laptop' })).toBeEnabled()
 		})
 
-		fireEvent.click(screen.getAllByRole('button', { name: 'Tags' })[0])
+		fireEvent.click(screen.getByRole('button', { name: 'Tags for laptop' }))
 		const dialog = screen.getByRole('dialog')
 		fireEvent.change(within(dialog).getByLabelText('New tag'), { target: { value: 'linux' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Add' }))

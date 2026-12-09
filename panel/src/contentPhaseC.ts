@@ -35,6 +35,12 @@ export const contentPhaseC = {
     deleteButton: 'Delete',
     editButton: 'Edit',
     pushButton: 'Push to tags',
+    // Accessible names of a template card's Edit, Push to tags and Delete
+    // buttons: the visible text plus the template, so each card's buttons
+    // are told apart.
+    editLabel: (name: string) => `Edit template ${name}`,
+    pushLabel: (name: string) => `Push to tags from template ${name}`,
+    deleteLabel: (name: string) => `Delete template ${name}`,
     deleteConfirm: (name: string) => `Delete template ${name}? The stored values are removed with it.`,
     dialogTitleNew: 'New template',
     dialogTitleEdit: (name: string) => `Edit ${name} (values are never shown again)`,
@@ -47,6 +53,10 @@ export const contentPhaseC = {
     // the visible text plus the row's variable (or its position while the
     // name is still empty), so each row's controls are told apart.
     valueLabelFor: (row: string) => `Value for ${row}`,
+    // The row's Variable field holds the row's name itself, so it goes by
+    // the row's position (unnamedRow): a name that changed with every
+    // keystroke would tell nothing.
+    variableLabelFor: (row: string) => `Variable for ${row}`,
     removeVariableLabel: (row: string) => `Remove ${row}`,
     unnamedRow: (position: number) => `row ${position}`,
     saveButton: 'Save',
@@ -66,6 +76,9 @@ export const contentPhaseC = {
   tags: {
     editorTitle: (machine: string) => `Tags for ${machine}`,
     tagsLabel: 'Tags',
+    // Accessible name of a machine card's Tags button: the visible text plus
+    // the machine, so each card's button is told apart.
+    tagsLabelFor: (machine: string) => `Tags for ${machine}`,
     newTagLabel: 'New tag',
     addButton: 'Add',
     removeButton: 'Remove',

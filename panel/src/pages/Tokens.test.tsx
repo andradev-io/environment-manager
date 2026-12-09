@@ -355,6 +355,35 @@ describe('Tokens', () => {
 		})
 	})
 
+	it('names each Revoke button after its token, keeping the visible text', async () => {
+		const deployBot: TokenInfo = {
+			name: 'deploy-bot',
+			prefix: 'envmgr_ef56ab78',
+			scopes: ['read'],
+			createdAt: '2026-12-02T10:00:00Z',
+			expiresAt: '2027-01-01T10:00:00Z',
+		}
+		mockUseTokens({ tokens: [...tokens, deployBot] })
+
+		render(<Tokens />)
+
+		for (const name of ['ci-token', 'deploy-bot']) {
+			const button = screen.getByRole('button', { name: `Revoke token ${name}` })
+			expect(screen.getByRole('row', { name: new RegExp(`^${name} `) })).toContainElement(button)
+			expect(button).toHaveTextContent(/^Revoke$/)
+		}
+
+		// The button revokes its own token.
+		fireEvent.click(screen.getByRole('button', { name: 'Revoke token deploy-bot' }))
+		expect(screen.getByText(/Revoke token deploy-bot\?/)).toBeInTheDocument()
+		vi.mocked(api.revokeToken).mockResolvedValueOnce({ ok: true })
+		fireEvent.click(screen.getByRole('button', { name: /^revoke$/i }))
+
+		await waitFor(() => {
+			expect(vi.mocked(api.revokeToken)).toHaveBeenCalledWith('deploy-bot')
+		})
+	})
+
 	it('shows an error when revocation fails', async () => {
 		mockUseTokens()
 		// The token was revoked elsewhere in the meantime.

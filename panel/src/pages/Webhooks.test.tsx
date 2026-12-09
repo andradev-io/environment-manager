@@ -238,6 +238,44 @@ describe('Webhooks', () => {
 		})
 	})
 
+	it('names each subscription\'s Deliveries and Delete buttons after the subscription, keeping the visible text', async () => {
+		const deployHook: Subscription = {
+			id: 'sub-2',
+			name: 'deploy-hook',
+			url: 'https://deploy.example.com/hook',
+			events: ['hosts.changed'],
+			createdAt: '2026-12-02T10:00:00Z',
+			hasSecret: true,
+		}
+		mockUseSubscriptions({ subscriptions: [...subscriptions, deployHook] })
+		mockUseDeliveries()
+
+		render(<Webhooks />)
+
+		for (const name of ['ci-hook', 'deploy-hook']) {
+			expect(screen.getByRole('button', { name: `Deliveries for ${name}` })).toHaveTextContent(/^Deliveries$/)
+			expect(screen.getByRole('button', { name: `Delete subscription ${name}` })).toHaveTextContent(/^Delete$/)
+		}
+
+		// Each button acts on its own subscription.
+		fireEvent.click(screen.getByRole('button', { name: 'Deliveries for deploy-hook' }))
+		expect(screen.getByRole('dialog', { name: 'Deliveries for deploy-hook' })).toBeInTheDocument()
+		expect(vi.mocked(useDeliveries)).toHaveBeenLastCalledWith('sub-2')
+		fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: 'Delete subscription deploy-hook' }))
+		expect(screen.getByText(/Delete subscription deploy-hook\?/)).toBeInTheDocument()
+		vi.mocked(api.deleteSubscription).mockResolvedValueOnce({ ok: true })
+		fireEvent.click(screen.getByRole('button', { name: /^delete$/i }))
+
+		await waitFor(() => {
+			expect(vi.mocked(api.deleteSubscription)).toHaveBeenCalledWith('sub-2')
+		})
+	})
+
 	it('shows one row per delivery (not per attempt) with unique keys', () => {
 		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 		mockUseSubscriptions()

@@ -154,6 +154,61 @@ describe('ProfileDetail', () => {
 		expect(screen.queryByText(/sk-test-123/)).not.toBeInTheDocument()
 	})
 
+	it('drops revealed values after a successful set, and reloads the profile', async () => {
+		renderDetail({
+			'POST /api/v1/profiles/dev/reveal': () => jsonResponse({ value: 'sk-test-123' }),
+			'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ ok: true }),
+		})
+		await screen.findByText('API_KEY')
+		await reveal('API_KEY', 'sk-test-123')
+		expect(screen.getByText(/sk-test-123/)).toBeInTheDocument()
+		expect(callsTo('GET /api/v1/profiles/dev')).toHaveLength(1)
+
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'API_KEY' } })
+		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'sk-rotated' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+
+		// The value just changed: the revealed one is stale, so it is dropped
+		// and the profile read again.
+		await waitFor(() => {
+			expect(screen.queryByText(/sk-test-123/)).not.toBeInTheDocument()
+		})
+		expect(callsTo('POST /api/v1/machines/laptop/profiles/dev/set')).toEqual([{ variable: 'API_KEY', value: 'sk-rotated' }])
+		await waitFor(() => {
+			expect(callsTo('GET /api/v1/profiles/dev')).toHaveLength(2)
+		})
+		expect(screen.getAllByText(/••••••••/)).toHaveLength(2)
+	})
+
+	it('names each machine\'s Set variable and Delete profile buttons after the machine, keeping the visible text', async () => {
+		renderDetail({ 'DELETE /api/v1/machines/old-box/profiles/dev': () => jsonResponse({ ok: true }) })
+		await screen.findByText('old-box')
+
+		for (const machine of ['laptop', 'old-box']) {
+			expect(screen.getByRole('button', { name: `Set variable on ${machine}` })).toHaveTextContent(/^Set variable$/)
+			expect(screen.getByRole('button', { name: `Delete profile on ${machine}` })).toHaveTextContent(/^Delete profile$/)
+		}
+
+		// Each button acts on its own machine.
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on old-box' }))
+		expect(screen.getByRole('dialog', { name: 'Set variable on old-box' })).toBeInTheDocument()
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: 'Delete profile on old-box' }))
+		const confirm = screen.getByRole('dialog')
+		expect(within(confirm).getByText(/Delete this profile on old-box\?/)).toBeInTheDocument()
+		fireEvent.click(within(confirm).getByRole('button', { name: 'Delete profile' }))
+
+		await waitFor(() => {
+			expect(callsTo('DELETE /api/v1/machines/old-box/profiles/dev')).toHaveLength(1)
+		})
+	})
+
 	it('drops revealed values after a failed set too, and reloads the profile', async () => {
 		renderDetail({
 			'POST /api/v1/profiles/dev/reveal': () => jsonResponse({ value: 'sk-test-123' }),
@@ -163,7 +218,7 @@ describe('ProfileDetail', () => {
 		await reveal('API_KEY', 'sk-test-123')
 		expect(screen.getByText(/sk-test-123/)).toBeInTheDocument()
 
-		fireEvent.click(screen.getAllByRole('button', { name: 'Set variable' })[0])
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
 		const dialog = screen.getByRole('dialog')
 		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'API_KEY' } })
 		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'sk-rotated' } })
