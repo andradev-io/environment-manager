@@ -22,6 +22,12 @@ export const contentPhaseC = {
     columnOp: 'Operation',
     columnProfile: 'Profile',
     columnVariable: 'Variable',
+    // The Details column names what an entry acted on besides the machine,
+    // profile and variable, one labelled line each.
+    columnDetails: 'Details',
+    detailTarget: 'Target',
+    detailGroup: 'Group',
+    detailTags: 'Tags',
     columnResult: 'Result',
     resultOk: 'ok',
     resultError: 'error',

@@ -17,6 +17,7 @@ import {
 import { contentPhaseC } from '../contentPhaseC'
 import { useAudit } from '../hooks/usePhaseC'
 import { exportAuditJsonl } from '../api/phasec'
+import type { AuditEntry } from '../api/phasec'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
@@ -35,6 +36,29 @@ function downloadText(text: string, fileName: string, type: string) {
   anchor.click()
   document.body.removeChild(anchor)
   URL.revokeObjectURL(url)
+}
+
+// AuditDetails shows what an entry acted on besides its machine, profile and
+// variable, one labelled line each: the target (a grant, token, template,
+// webhook subscription or delivery, or a hosts entry's hostnames), the hosts
+// group and the tags. The hub writes names there, never a value.
+function AuditDetails({ entry }: { entry: AuditEntry }) {
+  const lines: [string, string][] = []
+  if (entry.target) {
+    lines.push([contentPhaseC.audit.detailTarget, entry.target])
+  }
+  if (entry.group) {
+    lines.push([contentPhaseC.audit.detailGroup, entry.group])
+  }
+  if (entry.tags && entry.tags.length > 0) {
+    lines.push([contentPhaseC.audit.detailTags, entry.tags.join(', ')])
+  }
+  return lines.map(([label, text]) => (
+    <Typography key={label} variant="body2" sx={{ display: 'block', wordBreak: 'break-all' }}>
+      <Box component="span" sx={{ color: 'text.secondary' }}>{label}: </Box>
+      <Box component="span" sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{text}</Box>
+    </Typography>
+  ))
 }
 
 export function Audit() {
@@ -139,6 +163,7 @@ export function Audit() {
               <TableCell>{contentPhaseC.audit.columnOp}</TableCell>
               <TableCell>{contentPhaseC.audit.columnProfile}</TableCell>
               <TableCell>{contentPhaseC.audit.columnVariable}</TableCell>
+              <TableCell>{contentPhaseC.audit.columnDetails}</TableCell>
               <TableCell>{contentPhaseC.audit.columnResult}</TableCell>
             </TableRow>
           </TableHead>
@@ -151,6 +176,9 @@ export function Audit() {
                 <TableCell sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{entry.op}</TableCell>
                 <TableCell>{entry.profile ?? ''}</TableCell>
                 <TableCell sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{entry.variable ?? ''}</TableCell>
+                <TableCell>
+                  <AuditDetails entry={entry} />
+                </TableCell>
                 <TableCell>
                   {entry.result === 'ok' ? (
                     <Chip
