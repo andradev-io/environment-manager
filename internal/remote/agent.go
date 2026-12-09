@@ -133,16 +133,17 @@ func SaveBinding(dir string, b *Binding) error {
 
 // RemoveBinding deletes parent.json, and with it the local allowances, under
 // the binding lock. It is the last step of a leave, after the parent was
-// told: it waits for the lock longer than allow or deny, and when the lock
-// stays busy it removes nothing and its error (matching ErrBindingBusy) says
-// to run leave again.
+// told (or could not be): it waits for the lock longer than allow or deny,
+// and when the lock stays busy it removes nothing and its error (matching
+// ErrBindingBusy) says to run leave again. The error says nothing about the
+// parent; the caller knows whether it was told and says so.
 func RemoveBinding(dir string) error {
 	if _, err := os.Lstat(filepath.Join(dir, bindingFile)); errors.Is(err, os.ErrNotExist) {
 		return ErrNotBound
 	}
 	unlock, err := lockBinding(dir, bindingLockWaitLong, false)
 	if errors.Is(err, ErrBindingBusy) {
-		return &bindingBusyError{"the parent was told; run `envmgr agent leave` again to remove the local binding"}
+		return &bindingBusyError{"another envmgr is changing this machine's parent binding, so the local binding was not removed; run `envmgr agent leave` again"}
 	}
 	if err != nil {
 		return err

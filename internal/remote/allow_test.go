@@ -734,10 +734,12 @@ func TestJoinLeaveUnderBindingLock(t *testing.T) {
 	c := joinChild(t, e.invite(t, "kid", RoleReadWrite), "")
 	writeAllowance(t, c.dir, CapDotfiles, time.Now())
 
-	// leave with the lock held: nothing removed
+	// leave with the lock held: nothing removed; the error says to leave
+	// again and nothing about the parent (the command says whether it was
+	// told)
 	unlock := holdBindingLock(t, c.dir)
 	err := RemoveBinding(c.dir)
-	if !errors.Is(err, ErrBindingBusy) || !strings.Contains(err.Error(), "leave") {
+	if !errors.Is(err, ErrBindingBusy) || !strings.Contains(err.Error(), "leave") || strings.Contains(err.Error(), "parent was told") {
 		t.Fatalf("leave with the lock held: %v", err)
 	}
 	if !loadBound(t, c.dir).Allows(CapDotfiles) {
