@@ -189,6 +189,9 @@ type bearerGuard struct {
 	parentDir string
 	limiter   *admin.WindowLimiter
 	log       *log.Logger
+	// check is admin.Authenticate; tests replace it to reach an outcome they
+	// cannot time, such as a token revoked during its own check.
+	check func(parentDir, presented string) (admin.TokenRecord, error)
 }
 
 func newBearerGuard(parentDir string, logger *log.Logger) *bearerGuard {
@@ -196,6 +199,7 @@ func newBearerGuard(parentDir string, logger *log.Logger) *bearerGuard {
 		parentDir: parentDir,
 		limiter:   admin.NewWindowLimiter(bearerMaxFailures, bearerFailWindow, bearerLockout),
 		log:       logger,
+		check:     admin.Authenticate,
 	}
 }
 
@@ -203,8 +207,10 @@ func newBearerGuard(parentDir string, logger *log.Logger) *bearerGuard {
 // writes the response itself and reports false: 429 with Retry-After while
 // the client IP is locked (checked first, so a locked client costs no bcrypt
 // work), 401 for an unknown, malformed or expired token (counted against the
-// IP; the body does not say which), 500 when the token store cannot be read
-// (not counted: the client did nothing wrong).
+// IP; the body does not say which), 401 for a token revoked while this
+// request was checked (not counted: it was valid a moment before, so it is
+// no guess), 500 when the token store cannot be read (not counted: the
+// client did nothing wrong).
 func (g *bearerGuard) authenticate(w http.ResponseWriter, r *http.Request, presented string) (admin.TokenRecord, bool) {
 	ip := clientIP(r)
 	if wait := g.limiter.Check(ip); wait > 0 {
@@ -212,10 +218,13 @@ func (g *bearerGuard) authenticate(w http.ResponseWriter, r *http.Request, prese
 		writeJSONError(w, http.StatusTooManyRequests, bearerLockedMessage)
 		return admin.TokenRecord{}, false
 	}
-	rec, err := admin.Authenticate(g.parentDir, presented)
+	rec, err := g.check(g.parentDir, presented)
 	switch {
 	case err == nil:
 		return rec, true
+	case errors.Is(err, admin.ErrTokenRevoked): // before ErrTokenInvalid, which it wraps
+		g.log.Printf("web: token from %s was revoked while its request was checked (token prefix %q)", ip, tokenLogPrefix(presented))
+		writeJSONError(w, http.StatusUnauthorized, "unauthenticated")
 	case errors.Is(err, admin.ErrTokenInvalid), errors.Is(err, admin.ErrTokenExpired):
 		g.fail(ip, presented)
 		writeJSONError(w, http.StatusUnauthorized, "unauthenticated")
