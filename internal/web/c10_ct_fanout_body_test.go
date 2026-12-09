@@ -1,7 +1,11 @@
 package web
 
 import (
+	"fmt"
+	"maps"
 	"net/http"
+	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -39,7 +43,8 @@ func c10ctFanoutEnv(t *testing.T) *phaseCEnv {
 // c10ctSeeded is the value kid's profile dev starts with.
 const c10ctSeeded = "c10ct-seeded-value"
 
-// c10ctKidVars returns kid's profile dev (nil when it does not exist).
+// c10ctKidVars returns the variables of kid's profile name (nil when the
+// profile does not exist). Failure messages name variables, never values.
 func c10ctKidVars(t *testing.T, e *phaseCEnv, name string) map[string]string {
 	t.Helper()
 	p, err := e.stores["kid"].Get(name)
@@ -55,14 +60,27 @@ func c10ctKidVars(t *testing.T, e *phaseCEnv, name string) map[string]string {
 	return p.Vars
 }
 
+// c10ctNames returns the variable names of vars, sorted, for a failure
+// message that must not show the values.
+func c10ctNames(vars map[string]string) []string {
+	return slices.Sorted(maps.Keys(vars))
+}
+
+// c10ctAnswer describes an answer for a failure message: its status and its
+// error text (a fan-out or template answer never holds a value).
+func c10ctAnswer(t *testing.T, rec *httptest.ResponseRecorder) string {
+	t.Helper()
+	return fmt.Sprintf("%d %q", rec.Code, hdlErrorText(t, rec))
+}
+
 // c10ctRefused sends body to path and fails unless the answer is 400 with
 // exactly the error text want and nothing was audited.
 func c10ctRefused(t *testing.T, e *phaseCEnv, what, path string, body map[string]any, want string) {
 	t.Helper()
 	before := len(hdlAuditEntries(t, e.parent))
 	rec := e.req(t, http.MethodPost, path, authFull, body)
-	if rec.Code != http.StatusBadRequest || rec.Body.String() != `{"error":"`+want+`"}`+"\n" {
-		t.Fatalf("%s: %d %s, want 400 %q", what, rec.Code, rec.Body.String(), want)
+	if rec.Code != http.StatusBadRequest || hdlErrorText(t, rec) != want || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("%s: %s, want 400 %q", what, c10ctAnswer(t, rec), want)
 	}
 	if added := hdlAuditEntries(t, e.parent)[before:]; len(added) != 0 {
 		t.Fatalf("%s: a refused request was audited: %+v", what, added)
@@ -81,18 +99,39 @@ func TestC10FanoutUseNeedsAValue(t *testing.T) {
 		withNull[k] = v
 	}
 	c10ctRefused(t, e, "a null value", "/api/v1/fanout/use", withNull, "value is required")
-	if got := c10ctKidVars(t, e, "dev")["A"]; got != c10ctSeeded {
-		t.Fatalf("a refused fan-out set changed kid's value to %q", got)
+	if c10ctKidVars(t, e, "dev")["A"] != c10ctSeeded {
+		t.Fatal("a refused fan-out set changed kid's variable A")
 	}
 	empty := map[string]any{"value": ""}
 	for k, v := range base {
 		empty[k] = v
 	}
 	if rec := e.req(t, http.MethodPost, "/api/v1/fanout/use", authFull, empty); rec.Code != http.StatusOK {
-		t.Fatalf("an explicit empty value: %d %s", rec.Code, rec.Body.String())
+		t.Fatalf("an explicit empty value: %s", c10ctAnswer(t, rec))
 	}
 	if vars := c10ctKidVars(t, e, "dev"); vars == nil || vars["A"] != "" {
-		t.Fatalf("an explicit empty value was not written: %v", vars)
+		t.Fatal("an explicit empty value was not written to kid's variable A")
+	}
+}
+
+// #2: a fan-out set refuses, before any relay, a variable a parent may not
+// write (remote.CheckVarWrite): a name in envmgr's ENVMGR_ namespace, in
+// any case, or a value with a NUL byte. The 400 names the variable, never
+// the value, and is not audited. Before, every machine refused the job in
+// the relay and the fan-out answered 200 with a relay_error per machine.
+func TestC10FanoutUseRefusesReservedNamesAndNUL(t *testing.T) {
+	e := c10ctFanoutEnv(t)
+	cases := []struct{ variable, value, want string }{
+		{"ENVMGR_HOME", "elsewhere", `variable "ENVMGR_HOME" uses the reserved ENVMGR_ prefix`},
+		{"envmgr_pinned", "dev", `variable "envmgr_pinned" uses the reserved ENVMGR_ prefix`},
+		{"A", "a\x00b", `value of "A" contains a NUL byte`},
+	}
+	for _, c := range cases {
+		c10ctRefused(t, e, c.variable, "/api/v1/fanout/use",
+			map[string]any{"tags": []string{"fleet"}, "profile": "dev", "variable": c.variable, "value": c.value}, c.want)
+	}
+	if vars := c10ctKidVars(t, e, "dev"); len(vars) != 1 || vars["A"] != c10ctSeeded {
+		t.Fatalf("kid's profile dev changed (variables %v)", c10ctNames(vars))
 	}
 }
 
@@ -125,10 +164,10 @@ func TestC10FanoutRoutesRefuseOtherOpsFields(t *testing.T) {
 		c10ctRefused(t, e, c.path+" with another op's field", c.path, c.body, "invalid request body")
 	}
 	if vars := c10ctKidVars(t, e, "dev"); vars["A"] != c10ctSeeded || len(vars) != 1 {
-		t.Fatalf("kid's profile dev changed: %v", vars)
+		t.Fatalf("kid's profile dev changed (variables %v)", c10ctNames(vars))
 	}
-	if vars := c10ctKidVars(t, e, "base"); vars != nil {
-		t.Fatalf("the template reached kid: %v", vars)
+	if c10ctKidVars(t, e, "base") != nil {
+		t.Fatal("the template reached kid")
 	}
 	c10ctNoTemplateValue(t, e.parent)
 }

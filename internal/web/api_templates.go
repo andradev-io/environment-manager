@@ -4,9 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"sync"
 
@@ -83,6 +85,26 @@ var (
 	errHdlTemplateNoStoredValue = errors.New("no stored value to keep")
 )
 
+// hdlVarRefusedError is a variable of the template a save would store that
+// remote.CheckVarWrite refuses: a value kept with null from a template
+// stored before saves checked their variables. Its text is CheckVarWrite's,
+// which names the variable, never the value.
+type hdlVarRefusedError struct{ err error }
+
+func (e *hdlVarRefusedError) Error() string { return e.err.Error() }
+
+// hdlCheckVars applies remote.CheckVarWrite to every variable a template
+// save would store or a push would write, in name order so that a refusal
+// always names the same variable.
+func hdlCheckVars(vars map[string]string) error {
+	for _, k := range slices.Sorted(maps.Keys(vars)) {
+		if err := remote.CheckVarWrite(k, vars[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // hdlPut stores template name with the given variables, read under the
 // store's lock so a concurrent write cannot slip between the read and the
 // write. A nil value keeps the value stored for that variable (the panel
@@ -91,7 +113,8 @@ var (
 // template is refused (errHdlTemplateExists); without it the template is
 // created or replaced. A nil value needs an existing template
 // (errHdlTemplateNotFound) holding that variable
-// (errHdlTemplateNoStoredValue).
+// (errHdlTemplateNoStoredValue). Every variable to be stored must pass
+// remote.CheckVarWrite (*hdlVarRefusedError otherwise).
 func (t *templateStore) hdlPut(name string, vars map[string]*string, create bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -122,6 +145,9 @@ func (t *templateStore) hdlPut(name string, vars map[string]*string, create bool
 			return fmt.Errorf("variable %s has %w", k, errHdlTemplateNoStoredValue)
 		}
 		next[k] = old
+	}
+	if err := hdlCheckVars(next); err != nil {
+		return &hdlVarRefusedError{err: err}
 	}
 	m[name] = templateEntry{Vars: next}
 	return t.writeLocked(m)
@@ -230,8 +256,12 @@ type hdlTemplateBody struct {
 // {"vars": {"NAME": "value" | null}}. The variables sent become the
 // template's variables; null keeps the stored value (400 when the template
 // or that variable does not exist); with ?create=1 an existing template is
-// refused with 409. The response is ok-only; values are never echoed back,
-// logged or audited.
+// refused with 409. A variable no parent may write (remote.CheckVarWrite:
+// the ENVMGR_ namespace, a NUL byte in the value) is refused with 400 and
+// its text, which names the variable: before the store is read when it is
+// in the request (not audited), after it when it is a stored value kept
+// with null (audited). The response is ok-only; values are never echoed
+// back, logged or audited.
 func (h *apiHandlers) putTemplate(w http.ResponseWriter, r *http.Request) {
 	if !hdlSessionOnly(w, r) {
 		return
@@ -251,12 +281,23 @@ func (h *apiHandlers) putTemplate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	for _, k := range slices.Sorted(maps.Keys(req.Vars)) {
+		value := "" // a value kept with null is checked once it is read
+		if v := req.Vars[k]; v != nil {
+			value = *v
+		}
+		if err := remote.CheckVarWrite(k, value); err != nil {
+			writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
+			return
+		}
+	}
 	create := r.URL.Query().Get("create") == "1"
 	ae := &auditEntry{Op: "templates.put", Target: name}
 	if create {
 		ae.Op = "templates.create"
 	}
 	err := templatesFor(h.parentDir).hdlPut(name, req.Vars, create)
+	var refused *hdlVarRefusedError
 	switch {
 	case err == nil:
 		h.hdlAuditResult(r, ae, true, "")
@@ -264,7 +305,7 @@ func (h *apiHandlers) putTemplate(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, errHdlTemplateExists):
 		h.hdlAuditResult(r, ae, false, err.Error())
 		writeJSONError(w, http.StatusConflict, err.Error())
-	case errors.Is(err, errHdlTemplateNotFound), errors.Is(err, errHdlTemplateNoStoredValue):
+	case errors.Is(err, errHdlTemplateNotFound), errors.Is(err, errHdlTemplateNoStoredValue), errors.As(err, &refused):
 		h.hdlAuditResult(r, ae, false, err.Error())
 		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 	default:
@@ -314,9 +355,11 @@ type fanoutPushRequest struct {
 // only; the response and the audit log never carry them. The tags are
 // checked before the template is looked up, as the fan-out runner checks
 // them, so a request refused for its input writes no audit line. An unknown
-// template (404) and templates that cannot be read (500) are attempts that
-// failed: one "error" line without a machine, naming the template and the
-// tags.
+// template (404), templates that cannot be read (500) and a stored variable
+// no parent may write (400 with remote.CheckVarWrite's text, which names
+// the variable; stored before saves checked it, and every child would
+// refuse it) are attempts that failed: one "error" line without a machine,
+// naming the template and the tags.
 func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request) {
 	var req fanoutPushRequest
 	if !decodeJSON(w, r, &req) {
@@ -341,6 +384,11 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		h.hdlAuditResult(r, ae, false, "template not found")
 		writeJSONError(w, http.StatusNotFound, "template not found")
+		return
+	}
+	if err := hdlCheckVars(entry.Vars); err != nil {
+		h.hdlAuditResult(r, ae, false, err.Error())
+		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 		return
 	}
 	vars := entry.Vars

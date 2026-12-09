@@ -195,7 +195,10 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []s
 // fanoutUse handles POST /api/v1/fanout/use {tags, profile, variable,
 // value}: the same set job the single-machine write builds, per machine.
 // A missing or null value is refused (400 "value is required"); an empty
-// string is a value.
+// string is a value. A variable no parent may write (remote.CheckVarWrite:
+// the ENVMGR_ namespace, a NUL byte in the value) is refused with its text,
+// which names the variable, never the value, before any relay: every child
+// would refuse it.
 func (h *apiHandlers) fanoutUse(w http.ResponseWriter, r *http.Request) {
 	var req fanoutUseRequest
 	if !decodeJSON(w, r, &req) {
@@ -210,6 +213,10 @@ func (h *apiHandlers) fanoutUse(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	value := *req.Value
+	if err := remote.CheckVarWrite(req.Variable, value); err != nil {
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
+		return
+	}
 	h.runFanout(w, r, req.Tags, req.Profile, "fanout.set", req.Variable, func(string) remote.Job {
 		return remote.Job{Op: remote.OpSet, Args: remote.JobArgs{Profile: req.Profile, Var: req.Variable, Value: &value}}
 	})
