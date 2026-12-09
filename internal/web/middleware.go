@@ -27,6 +27,9 @@ type contextKey string
 const (
 	sessionContextKey contextKey = "session"
 	tokenContextKey   contextKey = "token"
+	// idemSignalContextKey holds the *idemSignal of a request the
+	// idempotency layer runs with a reserved key (idemDoNotKeep).
+	idemSignalContextKey contextKey = "idempotency-signal"
 )
 
 // validateSession extracts the session cookie, validates it via SessionManager,
@@ -207,10 +210,12 @@ func newBearerGuard(parentDir string, logger *log.Logger) *bearerGuard {
 // writes the response itself and reports false: 429 with Retry-After while
 // the client IP is locked (checked first, so a locked client costs no bcrypt
 // work), 401 for an unknown, malformed or expired token (counted against the
-// IP; the body does not say which), 401 for a token revoked while this
-// request was checked (not counted: it was valid a moment before, so it is
-// no guess), 500 when the token store cannot be read (not counted: the
-// client did nothing wrong).
+// IP; the body does not say which), 401 for a token found gone from the
+// store while this request was checked, because it was revoked or because
+// it expired meanwhile and another write dropped it (admin.ErrTokenRevoked;
+// not counted: it was valid a moment before, so it is no guess), 500 when
+// the token store cannot be read (not counted: the client did nothing
+// wrong).
 func (g *bearerGuard) authenticate(w http.ResponseWriter, r *http.Request, presented string) (admin.TokenRecord, bool) {
 	ip := clientIP(r)
 	if wait := g.limiter.Check(ip); wait > 0 {
@@ -223,7 +228,7 @@ func (g *bearerGuard) authenticate(w http.ResponseWriter, r *http.Request, prese
 	case err == nil:
 		return rec, true
 	case errors.Is(err, admin.ErrTokenRevoked): // before ErrTokenInvalid, which it wraps
-		g.log.Printf("web: token from %s was revoked while its request was checked (token prefix %q)", ip, tokenLogPrefix(presented))
+		g.log.Printf("web: token from %s was revoked, or expired and was dropped, while its request was checked (token prefix %q)", ip, tokenLogPrefix(presented))
 		writeJSONError(w, http.StatusUnauthorized, "unauthenticated")
 	case errors.Is(err, admin.ErrTokenInvalid), errors.Is(err, admin.ErrTokenExpired):
 		g.fail(ip, presented)
@@ -584,27 +589,46 @@ func (e *idemEntry) outcome(fp [sha256.Size]byte) (idemEntry, reserveOutcome) {
 	return idemEntry{status: e.status, contentType: e.contentType, cacheControl: e.cacheControl, body: e.body}, reserveReplay
 }
 
+// idemSignal is what a handler tells the idempotency layer about the
+// response it writes; the layer reads it once the handler has returned.
+type idemSignal struct {
+	noKeep bool // set by idemDoNotKeep
+}
+
+// idemDoNotKeep tells the idempotency layer not to keep the 2xx response the
+// handler writes for r, so a retry with the same Idempotency-Key runs the
+// request again instead of replaying it. It is for a 2xx answer that reports
+// in its body that nothing was done, such as a fan-out where no machine took
+// the change. It must be called before the handler returns; for a request
+// the layer does not run with a key it does nothing.
+func idemDoNotKeep(r *http.Request) {
+	if s, ok := r.Context().Value(idemSignalContextKey).(*idemSignal); ok {
+		s.noKeep = true
+	}
+}
+
 // run serves the request that holds the reservation and records its outcome.
 // If the handler panics, the reservation is freed and the panic goes on, so
 // the key does not stay "in progress" forever.
 func (c *idempotencyCache) run(w http.ResponseWriter, r *http.Request, next http.Handler, policy idemPolicy, id idemKey) {
 	cw := &captureWriter{ResponseWriter: w, keepBody: policy == idemCache, limit: c.maxBody}
+	sig := &idemSignal{}
 	finished := false
 	defer func() {
 		if !finished {
 			c.release(id)
 		}
 	}()
-	next.ServeHTTP(cw, r)
-	c.finish(id, policy, cw)
+	next.ServeHTTP(cw, r.WithContext(context.WithValue(r.Context(), idemSignalContextKey, sig)))
+	c.finish(id, policy, cw, sig.noKeep)
 	finished = true
 }
 
 // finish keeps a 2xx response (D2): whole for idemCache, as a marker for
 // idemMarker, whose body held a one-time secret (D5). Anything else frees the
-// key so a retry runs again: a non-2xx response, or a body too big to keep
-// (D6).
-func (c *idempotencyCache) finish(id idemKey, policy idemPolicy, cw *captureWriter) {
+// key so a retry runs again: a non-2xx response, a body too big to keep
+// (D6), or a 2xx response its handler marked with idemDoNotKeep (noKeep).
+func (c *idempotencyCache) finish(id idemKey, policy idemPolicy, cw *captureWriter, noKeep bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e := c.entries[id]
@@ -612,7 +636,7 @@ func (c *idempotencyCache) finish(id idemKey, policy idemPolicy, cw *captureWrit
 		return
 	}
 	status := cw.finalStatus()
-	if status < 200 || status > 299 || (policy == idemCache && cw.overflow) {
+	if noKeep || status < 200 || status > 299 || (policy == idemCache && cw.overflow) {
 		delete(c.entries, id)
 		return
 	}
