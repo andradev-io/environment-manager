@@ -61,8 +61,10 @@ const maxExpiryDays = 366
 const lastUsedEvery = time.Minute
 
 // Scopes: read covers every GET; the write scopes map to the phase C writes
-// (profiles:write), hosts endpoints (hosts:write), phase E dotfiles (reserved),
-// phase F package requests (reserved) and webhook administration.
+// (profiles:write), hosts endpoints (hosts:write), the phase E dotfiles
+// routes (dotfiles:write: status, plan, pull and unlink; a real link is
+// session-only and never takes a token), phase F package requests (reserved)
+// and webhook administration.
 var ValidScopes = map[string]bool{
 	"read":             true,
 	"profiles:write":   true,

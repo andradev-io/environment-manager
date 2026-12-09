@@ -157,6 +157,14 @@ func TestRouteRulesDecisions(t *testing.T) {
 		"POST /api/v1/fanout/push-template":                        {"profiles:write", idemCache},
 		"GET /api/v1/templates":                                    {"read", ""},
 		"GET /api/v1/tags":                                         {"read", ""},
+		// Phase E decisions 5, 12, 13 and 14: status and plan are POST under
+		// dotfiles:write, pull and unlink take dotfiles:write, link is
+		// session-only; every one caches.
+		"POST /api/v1/machines/{machine}/dotfiles/status": {"dotfiles:write", idemCache},
+		"POST /api/v1/machines/{machine}/dotfiles/plan":   {"dotfiles:write", idemCache},
+		"POST /api/v1/machines/{machine}/dotfiles/pull":   {"dotfiles:write", idemCache},
+		"POST /api/v1/machines/{machine}/dotfiles/unlink": {"dotfiles:write", idemCache},
+		"POST /api/v1/machines/{machine}/dotfiles/link":   {scopeNever, idemCache},
 	}
 	for p, w := range want {
 		if got := apiRouteRules[p]; got != w {

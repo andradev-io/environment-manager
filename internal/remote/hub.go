@@ -25,7 +25,33 @@ var (
 	ErrAgentReadOnly = errors.New("agent was enrolled read-only; mutations are refused")
 	// ErrAgentNoHosts means the child was not enrolled with the hosts grant.
 	ErrAgentNoHosts = errors.New("agent was not granted hosts editing (revoke it and re-invite with --allow-hosts)")
+	// ErrAgentNoDotfiles means the hub's mirror of the child's dotfiles
+	// allowance is absent: the person at the child has not run `envmgr agent
+	// allow dotfiles` (or it was removed since).
+	ErrAgentNoDotfiles = errors.New("dotfiles control was not allowed on this agent (run `envmgr agent allow dotfiles` on it)")
+	// ErrAgentBusy means the agent cannot take the job now: its queue is
+	// full, or a dotfiles job runs there (one at a time per machine).
+	ErrAgentBusy = errors.New("agent is busy, try again")
+	// ErrNotDelivered means a dotfiles job waited dotfilesQueueWait without
+	// a poll taking it; the hub withdrew it, so nothing ran on the child.
+	ErrNotDelivered = errors.New("the agent did not take the job in time; nothing was changed")
 )
+
+// dotfilesQueueWait is the longest a dotfiles job waits in the queue for a
+// poll to deliver it (a long-poll restart, an inventory upload); its run
+// timeout (relayTimeoutFor) counts from delivery.
+const dotfilesQueueWait = 30 * time.Second
+
+// relayTimeoutFor is how long Relay waits for the answer to job: for a
+// dotfiles job its run timeout, counted from delivery (dotfiles_proto.go,
+// always longer than the child's deadline); for every other job the
+// configured RelayTimeout, counted from enqueue.
+func (h *Hub) relayTimeoutFor(job Job) time.Duration {
+	if d := dotfilesRunTimeout(job.Op); d > 0 {
+		return d
+	}
+	return h.cfg.RelayTimeout
+}
 
 // HubConfig configures a Hub.
 type HubConfig struct {
@@ -411,6 +437,12 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	h.mu.Lock()
 	pj := h.takeLocked(id, a.Name)
 	if pj != nil {
+		if !pj.job.IsDotfiles() {
+			// Only the answer to a dotfiles job may carry a dotfiles block
+			// (checked by ValidateDotfilesResult); on any other it is dropped,
+			// so the hub passes on exactly what it accepted before phase E.
+			res.Dotfiles = nil
+		}
 		h.emitResultLocked(a.Name, pj.job, res)
 	}
 	h.mu.Unlock()
@@ -561,6 +593,9 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	if job.Op == OpInventory && !HasCap(rec.Caps, CapInventory) {
 		return Result{}, ErrAgentNoInventory
 	}
+	if job.IsDotfiles() && !HasCap(rec.Caps, CapDotfiles) {
+		return Result{}, ErrAgentNoDotfiles
+	}
 	if job.Mutates() && rec.Role != RoleReadWrite {
 		return Result{}, ErrAgentReadOnly
 	}
@@ -578,9 +613,9 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	select {
 	case c.queue <- pj:
 	default:
-		return Result{}, errors.New("agent is busy, try again")
+		return Result{}, ErrAgentBusy
 	}
-	timer := time.NewTimer(h.cfg.RelayTimeout)
+	timer := time.NewTimer(h.relayTimeoutFor(job))
 	defer timer.Stop()
 	select {
 	case res := <-pj.done:

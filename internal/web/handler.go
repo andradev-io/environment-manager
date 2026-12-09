@@ -43,6 +43,7 @@ func newWebStack(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader fun
 	registerPhaseCRest(routes, h)
 	registerTokenRest(routes, h)
 	RegisterWebhookRest(routes, h)
+	registerDotfilesRest(routes, h)
 	s := &webStack{api: routes.mux, routes: routes, h: h}
 	s.idem = newIdempotencyCache(func(r *http.Request) idemPolicy { return routePolicy(s.api, r) })
 	s.guard = newBearerGuard(parentDir, logger)
@@ -149,6 +150,8 @@ var apiRouteRules = map[string]routeRule{
 	"POST /api/v1/tokens":                                      {scope: scopeNever, idem: idemMarker},
 	"GET /api/v1/tokens":                                       {scope: scopeNever},
 	"DELETE /api/v1/tokens/{name}":                             {scope: scopeNever, idem: idemCache},
+	// Phase E: a real link needs a session and a TOTP re-check.
+	"POST /api/v1/machines/{machine}/dotfiles/link": {scope: scopeNever, idem: idemCache},
 
 	// Reads.
 	"GET /api/v1/machines":                  {scope: "read"},
@@ -174,6 +177,15 @@ var apiRouteRules = map[string]routeRule{
 	"POST /api/v1/machines/{machine}/hosts":                 {scope: "hosts:write", idem: idemCache},
 	"DELETE /api/v1/machines/{machine}/hosts/{hostname}":    {scope: "hosts:write", idem: idemCache},
 	"POST /api/v1/machines/{machine}/hosts/{group}/enabled": {scope: "hosts:write", idem: idemCache},
+
+	// Dotfiles (phase E; the dotfiles allowance still applies on the hub and
+	// the child). Status and plan are POST: they make the child run git and
+	// walk its home folder, which a read token must not trigger. Link is
+	// session-only (above).
+	"POST /api/v1/machines/{machine}/dotfiles/status": {scope: "dotfiles:write", idem: idemCache},
+	"POST /api/v1/machines/{machine}/dotfiles/plan":   {scope: "dotfiles:write", idem: idemCache},
+	"POST /api/v1/machines/{machine}/dotfiles/pull":   {scope: "dotfiles:write", idem: idemCache},
+	"POST /api/v1/machines/{machine}/dotfiles/unlink": {scope: "dotfiles:write", idem: idemCache},
 
 	// Webhook administration. Subscription create answers the signing secret
 	// once: a marker only.

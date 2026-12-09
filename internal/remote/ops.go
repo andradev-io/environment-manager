@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"strings"
 
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -53,6 +55,16 @@ const (
 	// no secret references. Reference profiles refuse entirely. The value is
 	// returned in Result.Value and must never be logged.
 	OpReveal = "reveal"
+
+	// Dotfiles operations (admin panel phase E) need the child-local
+	// CapDotfiles allowance. They act only on the child's registered
+	// repository: the protocol carries no path, URL, repository, branch or
+	// entry. Each mirrors one local command; the answer is Result.Dotfiles.
+	OpDotfilesStatus = "dotfiles.status" // envmgr dotfiles status
+	OpDotfilesPlan   = "dotfiles.plan"   // envmgr dotfiles link --dry-run [--copy]: the plan and its id
+	OpDotfilesPull   = "dotfiles.pull"   // envmgr dotfiles pull, without its link step
+	OpDotfilesLink   = "dotfiles.link"   // envmgr dotfiles link --expect-plan <id> [--copy]
+	OpDotfilesUnlink = "dotfiles.unlink" // envmgr dotfiles unlink [--dry-run]; never --force or --no-restore
 )
 
 // CapHosts is the explicit, off-by-default grant (`parent invite
@@ -62,6 +74,19 @@ const CapHosts = "hosts"
 // CapInventory is the grant that allows a parent to request or receive
 // inventory from a child. It is on by default for new invites.
 const CapInventory = "inventory"
+
+// CapDotfiles lets a parent run the dotfiles operations. It is a child-local
+// allowance: only `envmgr agent allow dotfiles`, run by the person at the
+// child, gives it (the hub keeps a mirror). It is never in ValidCaps, so no
+// invite, enrollment answer or binding's caps can carry it.
+const CapDotfiles = "dotfiles"
+
+// LocalCaps are the capabilities only the child itself can allow (`envmgr
+// agent allow <cap>`); a hub, a panel or a token can never add them.
+var LocalCaps = []string{CapDotfiles}
+
+// IsLocalCap reports whether c is one of LocalCaps.
+func IsLocalCap(c string) bool { return HasCap(LocalCaps, c) }
 
 // Error codes carried in Result.Code.
 const (
@@ -73,6 +98,32 @@ const (
 	// CodeUnknownOperation marks a result from an older child that does not
 	// recognise the requested operation.
 	CodeUnknownOperation = "unknown_operation"
+	// CodeReadOnly is the child's role refusal: it is read-only for its
+	// parent (every operation that Mutates).
+	CodeReadOnly = "read_only"
+
+	// Dotfiles result codes (phase E). The child answers them; the hub
+	// replaces the child's error text with its own fixed text per code.
+	CodeNoRepository     = "no_repository"       // no repository is registered
+	CodeRepoRefused      = "repo_refused"        // the registered folder breaks a safety rule (CheckRepoDir)
+	CodeManifestInvalid  = "manifest_invalid"    // .dotfiles.config.json is missing or invalid
+	CodePlanChanged      = "plan_changed"        // dotfiles.link: the plan id no longer matches; the new plan is in the result
+	CodePlanTooLarge     = "plan_too_large"      // over the result limits (dotfiles_proto.go)
+	CodeLocked           = "locked"              // the dotfiles lock is held (dotfiles.ErrLocked)
+	CodePrivileged       = "privileged"          // the agent runs as root, elevated or as a service
+	CodeRepoDirty        = "repo_dirty"          // pull: tracked files have local changes
+	CodeNotGit           = "not_git"             // pull: the folder is not a git work tree
+	CodeNoUpstream       = "no_upstream"         // pull: the branch has no upstream
+	CodeGitMissing       = "git_missing"         // git is not installed
+	CodeGitFailed        = "git_failed"          // git failed (its output stays in the agent log)
+	CodeGitTimeout       = "git_timeout"         // git did not finish in time
+	CodeRemoteRefused    = "remote_refused"      // a remote uses a git remote helper ("<name>::")
+	CodeHooksDirNotEmpty = "hooks_dir_not_empty" // envmgr's empty no-hooks folder is not empty
+	CodeStopped          = "stopped"             // the deadline stopped a link or unlink part-way; partial entries in the result
+
+	// CodeInvalidAnswer is set by the hub, never by a child: a dotfiles
+	// answer failed ValidateDotfilesResult.
+	CodeInvalidAnswer = "invalid_answer"
 )
 
 // ValidCaps reports whether every capability is known.
@@ -122,8 +173,50 @@ type JobArgs struct {
 	Hostnames []string `json:"hostnames,omitempty"` // hosts.add (1-32), hosts.remove (exactly 1)
 	Group     string   `json:"group,omitempty"`     // hosts.add/remove (optional), hosts.group
 	Enable    *bool    `json:"enable,omitempty"`    // hosts.group
-	DryRun    bool     `json:"dryRun,omitempty"`    // hosts mutations: return the diff, write nothing
+	DryRun    bool     `json:"dryRun,omitempty"`    // hosts mutations and dotfiles.unlink: report, write nothing
 	// hosts.apply-profile uses only Profile (and DryRun).
+
+	// PlanID is the plan id dotfiles.link applies (64 lower-case hex, from a
+	// dotfiles.plan answer). Copy picks copy mode for dotfiles.plan and
+	// dotfiles.link. There is deliberately no path, URL, repository, branch
+	// or entry field: a child works only on its registered repository.
+	PlanID string `json:"planId,omitempty"`
+	Copy   bool   `json:"copy,omitempty"`
+}
+
+// argNames lists the JSON names of the fields of a that carry a value, in
+// field order. It covers every field (a test checks it), so an op that takes
+// no argument can refuse every other one through onlyArgs.
+func (a JobArgs) argNames() []string {
+	var n []string
+	add := func(set bool, name string) {
+		if set {
+			n = append(n, name)
+		}
+	}
+	add(a.Profile != "", "profile")
+	add(a.Var != "", "var")
+	add(a.Value != nil, "value")
+	add(a.Vars != nil, "vars")
+	add(a.Hosts != nil, "hosts")
+	add(a.IP != "", "ip")
+	add(a.Hostnames != nil, "hostnames")
+	add(a.Group != "", "group")
+	add(a.Enable != nil, "enable")
+	add(a.DryRun, "dryRun")
+	add(a.PlanID != "", "planId")
+	add(a.Copy, "copy")
+	return n
+}
+
+// onlyArgs refuses every argument of op that allowed does not name.
+func (a JobArgs) onlyArgs(op string, allowed ...string) error {
+	for _, name := range a.argNames() {
+		if !slices.Contains(allowed, name) {
+			return fmt.Errorf("%s takes no %s", op, name)
+		}
+	}
+	return nil
 }
 
 // Result is a child's answer to a Job.
@@ -139,6 +232,10 @@ type Result struct {
 	// Value carries the plain text of a revealed variable (OpReveal only).
 	// It must never be logged or cached server-side.
 	Value string `json:"value,omitempty"`
+	// Dotfiles is the answer to a dotfiles.* operation (dotfiles_proto.go),
+	// also on a plan_changed or stopped refusal. The hub validates it
+	// (ValidateDotfilesResult) before anything else reads it.
+	Dotfiles *DotfilesResult `json:"dotfiles,omitempty"`
 }
 
 // HostsResult is the answer to a hosts.* operation.
@@ -157,11 +254,19 @@ type HostsResult struct {
 // IsHosts reports whether the op is a hosts.* operation.
 func (j Job) IsHosts() bool { return strings.HasPrefix(j.Op, "hosts.") }
 
-// Mutates reports whether the op changes the child's store or hosts file.
-// A hosts dry run still counts: it needs the same rights as the real change.
+// IsDotfiles reports whether the op is a dotfiles.* operation.
+func (j Job) IsDotfiles() bool { return strings.HasPrefix(j.Op, "dotfiles.") }
+
+// Mutates reports whether the op needs the read-write role: it changes the
+// child's store, hosts file or dotfiles, or is the first step of such a
+// change. It is the role check only (hub ErrAgentReadOnly, child
+// CodeReadOnly); whether a run changed anything is changesChild and
+// resultChangedChild. A hosts dry run, an unlink dry run and dotfiles.plan
+// still count (the hosts dry-run precedent).
 func (j Job) Mutates() bool {
 	switch j.Op {
-	case OpPut, OpDelete, OpSet, OpUnset, OpHostsAdd, OpHostsRemove, OpHostsGroup, OpHostsApplyProfile, OpHostsUnapply:
+	case OpPut, OpDelete, OpSet, OpUnset, OpHostsAdd, OpHostsRemove, OpHostsGroup, OpHostsApplyProfile, OpHostsUnapply,
+		OpDotfilesPlan, OpDotfilesPull, OpDotfilesLink, OpDotfilesUnlink:
 		return true
 	}
 	return false
@@ -245,13 +350,13 @@ func (j Job) Validate() error {
 		}
 		// Only the profile name travels: the child applies the entries of its
 		// own profile, never hosts data sent over the network.
-		if a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil {
+		if a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.PlanID != "" || a.Copy {
 			return fmt.Errorf("%s takes only a profile name and dryRun (the child uses its own profile)", j.Op)
 		}
 		return nil
 	case OpInventory:
 		// Inventory takes no arguments; it is read-only.
-		if a.Profile != "" || a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.DryRun {
+		if a.Profile != "" || a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.DryRun || a.PlanID != "" || a.Copy {
 			return fmt.Errorf("%s takes no arguments", j.Op)
 		}
 		return nil
@@ -260,6 +365,25 @@ func (j Job) Validate() error {
 			return err
 		}
 		return needVar()
+	// Dotfiles operations take only the arguments listed per op; nothing
+	// names a path, a URL, a repository, a branch or an entry.
+	case OpDotfilesStatus, OpDotfilesPull:
+		return a.onlyArgs(j.Op)
+	case OpDotfilesPlan:
+		return a.onlyArgs(j.Op, "copy")
+	case OpDotfilesLink:
+		if err := a.onlyArgs(j.Op, "planId", "copy"); err != nil {
+			return err
+		}
+		if a.PlanID == "" {
+			return fmt.Errorf("%s needs a plan id", j.Op)
+		}
+		if !dotfiles.ValidPlanID(a.PlanID) {
+			return errors.New("invalid plan id")
+		}
+		return nil
+	case OpDotfilesUnlink:
+		return a.onlyArgs(j.Op, "dryRun")
 	}
 	return fmt.Errorf("unknown operation %q", j.Op)
 }
@@ -272,6 +396,20 @@ type Target struct {
 	// HostsFile is the child's own hosts file, resolved locally (never from
 	// the network).
 	HostsFile string
+
+	// Allowance reports whether the person at this machine allowed dotfiles
+	// control for the running binding: it re-reads agent/parent.json for
+	// every dotfiles job and needs the running credential plus a dotfiles
+	// entry in its allowances. nil means not allowed: every dotfiles job
+	// answers CodeNotGranted.
+	Allowance func() (bool, error)
+	// Privileged is true when the agent runs as root (Unix), elevated or as a
+	// service (Windows): every dotfiles job then answers CodePrivileged.
+	Privileged bool
+	// Dotfiles overrides the dotfiles service (tests). nil means
+	// dotfiles.Service{Store: dotfiles.Store{Dir: Store.Dir}}, what `envmgr
+	// dotfiles` builds; its Env is nil, so it reads os.Getenv.
+	Dotfiles *dotfiles.Service
 }
 
 // Execute runs an allow-listed profile job against store. Mutations are
@@ -280,21 +418,36 @@ func Execute(store *profile.Store, role Role, j Job) Result {
 	return ExecuteJob(Target{Store: store, Role: role}, j)
 }
 
-// ExecuteJob runs an allow-listed job against t. Mutations are refused when
-// the role is not rw; hosts jobs also need the CapHosts grant. Every job that
-// names a profile with secret references (or one that exists but cannot be
-// read) is refused with CodeSecretProfile; list still lists its name. It
-// never touches anything but the profile store and t.HostsFile's managed
-// block.
+// ExecuteJob is ExecuteJobContext with context.Background().
 func ExecuteJob(t Target, j Job) Result {
+	return ExecuteJobContext(context.Background(), t, j)
+}
+
+// ExecuteJobContext runs an allow-listed job against t. Mutations are refused
+// when the role is not rw (CodeReadOnly); hosts jobs also need the CapHosts
+// grant. Every job that names a profile with secret references (or one that
+// exists but cannot be read) is refused with CodeSecretProfile; list still
+// lists its name. Dotfiles jobs go to executeDotfiles (dotfiles_exec.go),
+// which runs its own checks in order: the local allowance, the role, the
+// privilege, the registered repository, the limits, then a deadline under
+// ctx. It never touches anything but the profile store, t.HostsFile's
+// managed block and, for a dotfiles job, the registered repository and the
+// destinations of its manifest.
+func ExecuteJobContext(ctx context.Context, t Target, j Job) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := j.Validate(); err != nil {
 		return Result{Error: err.Error()}
+	}
+	if j.IsDotfiles() {
+		return executeDotfiles(ctx, t, j)
 	}
 	if j.IsHosts() && !HasCap(t.Caps, CapHosts) {
 		return Result{Error: "hosts editing was not granted to this parent (it needs an invite made with --allow-hosts)", Code: CodeNotGranted}
 	}
 	if j.Mutates() && t.Role != RoleReadWrite {
-		return Result{Error: "this child is read-only for its parent"}
+		return readOnlyRefusal()
 	}
 	if j.Op == OpHostsApplyProfile || j.Op == OpHostsUnapply {
 		return executeApplyProfile(t, j)
@@ -307,7 +460,7 @@ func ExecuteJob(t Target, j Job) Result {
 		if t.Store != nil {
 			homeDir = t.Store.Dir
 		}
-		return executeInventory(context.Background(), t, homeDir)
+		return executeInventory(ctx, t, homeDir)
 	}
 	if j.Op == OpReveal {
 		return executeReveal(t, j.Args.Profile, j.Args.Var)
@@ -328,6 +481,11 @@ func ExecuteJob(t Target, j Job) Result {
 	return underSecretGuard(t.Store, j.Args.Profile, func(l profile.Locked) Result {
 		return executeProfileMutation(l, j)
 	})
+}
+
+// readOnlyRefusal is the child's role refusal, for every op that Mutates.
+func readOnlyRefusal() Result {
+	return Result{Error: "this child is read-only for its parent", Code: CodeReadOnly}
 }
 
 func profileFail(err error) Result {

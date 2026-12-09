@@ -217,7 +217,29 @@ type Action struct {
 	Backup string
 	Note   string // why an entry was left alone (not a failure)
 	Err    error
+	// Reason is a closed code (the Reason* constants) for a failed, refused
+	// or kept entry, set beside Err or Note. It adds no message and changes no
+	// behaviour; a parent's panel explains an entry only by state, op and
+	// reason, never by the Err or Note text, which stays on this machine. ""
+	// means no reason was given (sent to a parent as ReasonOther).
+	Reason string
 }
+
+// Reasons of Action.Reason (admin panel phase E). Every value is one of
+// these; a parent refuses an answer with any other (the list a parent
+// accepts is in internal/remote/dotfiles_proto.go).
+const (
+	ReasonSymlinkNotPermitted = "symlink_not_permitted" // the system refused to create a symlink (Windows without Developer Mode)
+	ReasonChangedSinceChecked = "changed_since_checked" // the entry changed between the plan and the write
+	ReasonParentChanged       = "parent_changed"        // a parent folder now leads somewhere else
+	ReasonRefused             = "refused"               // a safety rule refused the destination or the source
+	ReasonNotInRepository     = "not_in_repository"     // the source is not in the repository
+	ReasonNotMadeByEnvmgr     = "not_made_by_envmgr"    // what is at the destination is not something envmgr made
+	ReasonChangedSinceLinked  = "changed_since_linked"  // no longer the link or copy envmgr made
+	ReasonCopyKept            = "copy_kept"             // a copy is kept (it may have been edited)
+	ReasonNothingToUndo       = "nothing_to_undo"       // an interrupted link left nothing to undo
+	ReasonOther               = "other"                 // anything else (the cause stays in the log)
+)
 
 // Apply makes every applicable entry point at the repository. Whatever is in
 // the way is moved to a timestamped backup first. Errors are per entry; the

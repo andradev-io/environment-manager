@@ -265,12 +265,24 @@ type LinkOptions struct {
 	// Only, when set, picks the entries to act on; the others get no action
 	// (they stay in Result.Plan.Items). It sees each entry as planned.
 	Only func(Item) bool
+	// ExpectPlan, when set, applies the plan only when its plan id (planid.go)
+	// is this one: under the lock Link plans, makes the dry-run pass, computes
+	// the id and compares; on a mismatch nothing is written and the error
+	// wraps ErrPlanChanged, with the new plan, its dry-run actions and its id
+	// in the result. It cannot be used with DryRun.
+	ExpectPlan string
+	// WantPlanID computes LinkResult.PlanID (`envmgr dotfiles link --dry-run`,
+	// the remote plan). A plain Link computes no id and runs no extra git.
+	WantPlanID bool
 }
 
 // LinkResult is the plan Link made and what it did.
 type LinkResult struct {
 	Plan    Plan
 	Actions []Action
+	// PlanID is the plan id of Plan (64 lower-case hex), set only when
+	// WantPlanID or ExpectPlan asked for it.
+	PlanID string
 }
 
 // Failed counts the actions that failed.
@@ -289,6 +301,12 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 	}
 	if err := ctx.Err(); err != nil {
 		return LinkResult{}, err
+	}
+	if opt.ExpectPlan != "" && opt.DryRun {
+		return LinkResult{}, errors.New("dotfiles: ExpectPlan cannot be used with DryRun")
+	}
+	if opt.ExpectPlan != "" || opt.WantPlanID {
+		return LinkResult{}, errPlanIDNotImplemented // no lock taken, nothing written
 	}
 	if !opt.DryRun {
 		unlock, err := s.Store.Lock()

@@ -28,11 +28,97 @@ type GitOptions struct {
 	// run ssh, runs ssh in batch mode, so a passphrase or host key question
 	// fails instead of waiting. A time limit is the caller's context.
 	NoPrompt bool
+	// Hardened is for the remote pull and RepoState (admin panel phase E):
+	// every git invocation of the call carries command-line overrides (-c
+	// core.hooksPath=<ENVMGR_HOME>/dotfiles/no-hooks, core.fsmonitor=false,
+	// submodule.recurse=false, fetch.recurseSubmodules=false, core.askPass=),
+	// and Env should come from RemoteGitEnv. The local pull and clone leave it
+	// off.
+	//
+	// Until the hardening is built (phase E, E-1) a call with Hardened set is
+	// refused before git starts.
+	Hardened bool
 }
 
 // gitWaitDelay bounds the wait for git's output after a cancelled context has
 // killed git (a helper such as ssh may still hold the output open).
 const gitWaitDelay = 10 * time.Second
+
+// GitWaitDelay is gitWaitDelay for callers that budget a deadline around a
+// git run (the remote pull's deadline is its time limit plus this).
+const GitWaitDelay = gitWaitDelay
+
+// errHardenedNotImplemented refuses GitOptions.Hardened until it is built.
+var errHardenedNotImplemented = errors.New("dotfiles: hardened git runs are not implemented in this build")
+
+// remoteGitDrop are the variables RemoteGitEnv removes: inherited
+// configuration given through the environment (git reads it with the highest
+// precedence after the command line) and variables that point git at another
+// repository, index or object store.
+var remoteGitDrop = []string{
+	"GIT_CONFIG_PARAMETERS",
+	"GIT_CONFIG_COUNT",
+	"GIT_DIR",
+	"GIT_WORK_TREE",
+	"GIT_INDEX_FILE",
+	"GIT_OBJECT_DIRECTORY",
+	"GIT_ALTERNATE_OBJECT_DIRECTORIES",
+}
+
+// remoteGitDropPrefix are prefixes of variables RemoteGitEnv removes
+// (GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>).
+var remoteGitDropPrefix = []string{"GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
+
+// remoteGitSet are the variables RemoteGitEnv sets, replacing inherited
+// values: only https, ssh and file transports (this also closes an insteadOf
+// rewrite to ext::), no optional locks (a status takes no index.lock), and no
+// program that asks for a password.
+var remoteGitSet = [][2]string{
+	{"GIT_ALLOW_PROTOCOL", "https:ssh:file"},
+	{"GIT_OPTIONAL_LOCKS", "0"},
+	{"GIT_ASKPASS", ""},
+	{"SSH_ASKPASS", ""},
+	{"SSH_ASKPASS_REQUIRE", "never"},
+	{"GCM_INTERACTIVE", "never"},
+}
+
+// RemoteGitEnv returns env for git runs started by a parent (the remote pull,
+// RepoState): it removes GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT, every
+// GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>, GIT_DIR, GIT_WORK_TREE,
+// GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_ALTERNATE_OBJECT_DIRECTORIES
+// (names compared without case, on every system: removing more is safe), and
+// sets GIT_ALLOW_PROTOCOL=https:ssh:file, GIT_OPTIONAL_LOCKS=0, GIT_ASKPASS=,
+// SSH_ASKPASS=, SSH_ASKPASS_REQUIRE=never and GCM_INTERACTIVE=never. Every
+// other entry is kept in order. env is not changed.
+func RemoteGitEnv(env []string) []string {
+	out := make([]string, 0, len(env)+len(remoteGitSet))
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if dropRemoteGitVar(k) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	for _, kv := range remoteGitSet {
+		out = setEnv(out, kv[0], kv[1])
+	}
+	return out
+}
+
+func dropRemoteGitVar(name string) bool {
+	u := strings.ToUpper(name)
+	for _, d := range remoteGitDrop {
+		if u == d {
+			return true
+		}
+	}
+	for _, p := range remoteGitDropPrefix {
+		if strings.HasPrefix(u, p) {
+			return true
+		}
+	}
+	return false
+}
 
 // remoteHelper matches git's "<transport>::<address>" form (ext::, fd::, any
 // helper), which can run a command or wait on a file descriptor. It is the
@@ -79,6 +165,9 @@ func Pull(ctx context.Context, dir string, out io.Writer, opt GitOptions) error 
 
 // pull is Pull with more sources to redact (the registered clone source).
 func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, sources ...string) error {
+	if opt.Hardened {
+		return errHardenedNotImplemented // before any git query runs
+	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -144,6 +233,9 @@ func gitEnviron(opt GitOptions) []string {
 // opt.Stdin (git and ssh ask their questions on the terminal itself, not on
 // these streams, so prompting is unchanged).
 func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, sources []string, args ...string) error {
+	if opt.Hardened {
+		return errHardenedNotImplemented
+	}
 	if _, err := exec.LookPath("git"); err != nil {
 		return errors.New("git is not installed or not in PATH")
 	}

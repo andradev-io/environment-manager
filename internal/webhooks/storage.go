@@ -72,8 +72,10 @@ var (
 	errURLTooLong     = refinedError{fmt.Sprintf("webhooks: url is too long (at most %d bytes)", maxURLBytes), ErrBadURL}
 )
 
-// Events is the full event vocabulary. dotfiles.changed and packages.* are
-// reserved: subscriptions may list them, but nothing emits them yet.
+// Events is the full event vocabulary. packages.* are reserved: subscriptions
+// may list them, but nothing emits them yet. dotfiles.changed (phase E) is
+// emitted when a remote pull, link or unlink changed the machine; its payload
+// keys are event, ts, machine and op.
 var Events = []string{
 	"machine.online",
 	"machine.offline",
@@ -82,8 +84,8 @@ var Events = []string{
 	"hosts.changed",
 	"operation.failed",
 	"admin.login_failed",
-	// Reserved for later phases; accepted in subscriptions only.
 	"dotfiles.changed",
+	// Reserved for later phases; accepted in subscriptions only.
 	"packages.requested",
 	"packages.approved",
 	"packages.finished",

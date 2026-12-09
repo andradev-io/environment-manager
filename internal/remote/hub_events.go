@@ -70,11 +70,16 @@ func cleanChildResult(res Result) Result {
 	return res
 }
 
-// changesChild reports whether a successful run of j changed the child: a
-// mutating job, except a hosts dry run, which writes nothing. (Profile jobs
-// have no dry run: the child ignores the flag there and applies them.)
+// changesChild reports whether j may change the child: a mutating job,
+// except those that write nothing: dotfiles.plan and every dry run (hosts or
+// dotfiles.unlink). dotfiles.status is not mutating. (Profile jobs have no dry
+// run: the child ignores the flag there and applies them.) For a dotfiles job
+// whether a run DID change the child is resultChangedChild.
 func (j Job) changesChild() bool {
-	return j.Mutates() && !(j.IsHosts() && j.Args.DryRun)
+	if !j.Mutates() || j.Op == OpDotfilesPlan {
+		return false
+	}
+	return !(j.Args.DryRun && (j.IsHosts() || j.Op == OpDotfilesUnlink))
 }
 
 // takeLocked claims job id for its own agent: it leaves the pending set at
