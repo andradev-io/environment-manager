@@ -1,8 +1,18 @@
 package pkgrequest
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"time"
+
+	"github.com/andradev-io/environment-manager/internal/filelock"
 )
 
 // The child's request store lives in the agent folder (remote.AgentDir),
@@ -18,8 +28,10 @@ const (
 )
 
 var (
-	// ErrNotImplemented is the answer of the store, ValidateReport and
-	// Transition until work package F-1 builds them (phase F contracts).
+	// ErrNotImplemented was the answer of the store, ValidateReport and
+	// Transition in the phase F contracts (C0), before work package F-1 built
+	// them. Nothing returns it any more; it stays while the C0 stub test
+	// names it.
 	ErrNotImplemented = errors.New("pkgrequest: not implemented yet (admin panel phase F, work package F-1)")
 	// ErrNotFound: the store has no request with that id.
 	ErrNotFound = errors.New("no such package request on this machine")
@@ -27,6 +39,17 @@ var (
 	ErrStoreBusy = errors.New("another envmgr is changing the package requests on this machine; try again")
 	// ErrNewerStore: the store file has a version above StoreVersion.
 	ErrNewerStore = errors.New("this request store was written by a newer envmgr")
+	// ErrStoreMalformed: the store file is not a store of StoreVersion (not
+	// strict JSON of its form, an unknown key, no or a lower version, or a
+	// record that breaks a rule of this package). Nothing reads past it and
+	// no writer changes it.
+	ErrStoreMalformed = errors.New("this machine's package request store is damaged; remove package-requests.json from the agent folder to start over")
+	// ErrInvalidChange: what an Update function returned breaks a rule of the
+	// store (a record that is not valid, a move Transition refuses, a change
+	// of what a record reports without a higher rev, a change of a final
+	// record or of a record's binding, spec, requester or times, a dropped open
+	// record); nothing was written.
+	ErrInvalidChange = errors.New("the package request store refused a change")
 )
 
 // Store is the child's request store (section 11). The agent, `envmgr
@@ -37,29 +60,77 @@ var (
 // binding lock and the store lock are never held together, and a holder of
 // the store lock only ever probes the run lock (one non-blocking TryLock,
 // released at once).
+//
+// Its errors are fixed texts without a path (the cause stays reachable with
+// errors.Is and errors.As), so a caller may log them.
 type Store struct {
 	// Dir is the agent folder: the files above live in it.
 	Dir string
 	// BindingID returns the binding id (BindingIDOf) of the machine's current
 	// binding, "" when it has none. The sweep cancels (binding_changed) every
 	// record that is not running and whose binding id differs; an error makes
-	// the writer fail with nothing written.
+	// the writer fail with nothing written. Update calls it once, before it
+	// takes the store lock, so BindingID may take the binding lock: the two
+	// are never held together.
 	BindingID func() (string, error)
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
+
+	// hooks is nil outside this package's tests.
+	hooks *storeHooks
 }
+
+// storeHooks lets this package's tests watch the lock order and break the
+// atomic write.
+type storeHooks struct {
+	locked   func()                                       // runs right after the store lock is taken
+	probe    func(path string) (unlock func(), err error) // replaces filelock.TryLock in the run-lock probe
+	rename   func(oldpath, newpath string) error          // replaces os.Rename in the atomic write
+	lockWait time.Duration                                // replaces StoreLockWait when not zero
+}
+
+// storeDoc is the store file: the version, then the records oldest first.
+type storeDoc struct {
+	Version  int      `json:"version"`
+	Requests []Record `json:"requests"`
+}
+
+// storeError is a failure of the store's files: a fixed text without a path
+// (the cause is Unwrap's).
+type storeError struct {
+	text string
+	err  error
+}
+
+func (e *storeError) Error() string { return e.text }
+func (e *storeError) Unwrap() error { return e.err }
+
+var errNoDir = errors.New("pkgrequest: the request store has no folder")
 
 // List returns every record, oldest first, as stored: it runs no sweep and
 // writes nothing (the TUI and the tray show a record past ExpiresAt as
 // expired without writing). A missing file is an empty store.
 func (s *Store) List() ([]Record, error) {
-	return nil, ErrNotImplemented
+	if s.Dir == "" {
+		return nil, errNoDir
+	}
+	recs, _, err := s.read()
+	return recs, err
 }
 
 // Get returns the record with id (a full request id), or ErrNotFound. Like
 // List it runs no sweep and writes nothing.
 func (s *Store) Get(id string) (Record, error) {
-	return Record{}, ErrNotImplemented
+	recs, err := s.List()
+	if err != nil {
+		return Record{}, err
+	}
+	for _, r := range recs {
+		if r.ID == id {
+			return r, nil
+		}
+	}
+	return Record{}, ErrNotFound
 }
 
 // Update is every write: under the store lock (retried for StoreLockWait,
@@ -68,13 +139,533 @@ func (s *Store) Get(id string) (Record, error) {
 // time to fn, applies the retention (every open record, final records for
 // FinalRetention and at most MaxFinalRecords) to what fn returns, and writes
 // it. When fn returns an error, nothing is written and Update returns it.
+//
+// fn gets copies: changing them changes nothing until Update writes what fn
+// returns. Before it writes, Update checks what fn returned against the
+// swept records (ErrInvalidChange, nothing written): every record valid
+// (Report passes ValidateReport, a binding id, a valid spec and requester,
+// its times and revisions); every change of state or reason one that
+// Transition allows; a higher Rev whenever what the record reports changed;
+// a final record, the binding id, spec, requester, ReceivedAt and ExpiresAt,
+// a stored plan, PlannedRev and ApprovedAt never changed; no open record
+// dropped. A new record (a new id) may be in any state. The records are
+// written oldest first (ReceivedAt), and only when they changed, so the
+// file's time and size move only with its content.
+//
+// BindingID is called once, before the store lock is taken. A missing agent
+// folder is an empty store: Update then creates the folder (0700) only when
+// fn returns a record.
 func (s *Store) Update(fn func(recs []Record, now time.Time) ([]Record, error)) error {
-	return ErrNotImplemented
+	switch {
+	case s.Dir == "":
+		return errNoDir
+	case s.BindingID == nil:
+		return errors.New("pkgrequest: the request store has no binding source")
+	case fn == nil:
+		return errors.New("pkgrequest: Update needs a function")
+	}
+	// The binding id first, with no lock held: BindingID may take the
+	// binding lock, which is never held together with the store lock.
+	bid, err := s.BindingID()
+	if err != nil {
+		return err
+	}
+	if bid != "" && !ValidBindingID(bid) {
+		return errors.New("pkgrequest: the binding id is not 16 lower-case hex digits")
+	}
+	fi, err := os.Stat(s.Dir)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return s.updateMissingDir(fn)
+	case err != nil:
+		return &storeError{"the agent folder cannot be read", err}
+	case !fi.IsDir():
+		return &storeError{"the agent folder is not a folder", nil}
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if s.hooks != nil && s.hooks.locked != nil {
+		s.hooks.locked()
+	}
+	recs, before, err := s.read()
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	swept := s.sweep(recs, bid, now)
+	out, err := fn(cloneRecords(swept), now)
+	if err != nil {
+		return err
+	}
+	if out, err = settle(swept, out, now); err != nil {
+		return err
+	}
+	return s.save(out, before)
+}
+
+// updateMissingDir is Update without an agent folder: no file, no records,
+// nothing to sweep and no lock file. fn runs once on no records; when it
+// returns some, the folder is made and the records are written under the
+// store lock, unless another writer made the store meanwhile (ErrStoreBusy,
+// nothing written).
+func (s *Store) updateMissingDir(fn func(recs []Record, now time.Time) ([]Record, error)) error {
+	now := s.now()
+	out, err := fn(nil, now)
+	if err != nil {
+		return err
+	}
+	if out, err = settle(nil, out, now); err != nil || len(out) == 0 {
+		return err
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return &storeError{"the agent folder cannot be made", err}
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if s.hooks != nil && s.hooks.locked != nil {
+		s.hooks.locked()
+	}
+	if _, err := os.Lstat(filepath.Join(s.Dir, StoreFile)); !errors.Is(err, fs.ErrNotExist) {
+		return ErrStoreBusy
+	}
+	return s.save(out, nil)
 }
 
 // CancelOpen cancels, with reason (grant_removed, revoked or left), every
 // open record that is not running, through Update, and returns how many it
-// cancelled. A running record is never stopped from here.
+// cancelled (records the sweep closed first are not counted). A running
+// record is never stopped from here. Any other reason is refused with
+// nothing written.
 func (s *Store) CancelOpen(reason string) (int, error) {
-	return 0, ErrNotImplemented
+	switch reason {
+	case ReasonGrantRemoved, ReasonRevoked, ReasonLeft:
+	default:
+		return 0, errors.New("pkgrequest: CancelOpen takes grant_removed, revoked or left")
+	}
+	n := 0
+	err := s.Update(func(recs []Record, now time.Time) ([]Record, error) {
+		n = 0
+		for i := range recs {
+			if recs[i].State == StatePlanning || recs[i].State == StateAwaitingApproval {
+				closeRecord(&recs[i], StateCancelled, reason, now)
+				n++
+			}
+		}
+		return recs, nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+func (s *Store) now() time.Time {
+	if s.Now != nil {
+		return s.Now().UTC()
+	}
+	return time.Now().UTC()
+}
+
+// lock takes the store lock, retried for StoreLockWait.
+func (s *Store) lock() (unlock func(), err error) {
+	wait := StoreLockWait
+	if s.hooks != nil && s.hooks.lockWait != 0 {
+		wait = s.hooks.lockWait
+	}
+	unlock, err = filelock.TryLockFor(filepath.Join(s.Dir, StoreLockFile), wait)
+	if errors.Is(err, filelock.ErrBusy) {
+		return nil, ErrStoreBusy
+	}
+	if err != nil {
+		return nil, &storeError{"the package request store cannot be locked", err}
+	}
+	return unlock, nil
+}
+
+// read returns the records of the store file (nil for a missing file) and
+// the file's bytes (nil for a missing file).
+func (s *Store) read() ([]Record, []byte, error) {
+	b, err := readFileRetry(filepath.Join(s.Dir, StoreFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, nil
+	}
+	if err != nil {
+		return nil, nil, &storeError{"the package request store cannot be read", err}
+	}
+	recs, err := decodeStore(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	return recs, b, nil
+}
+
+// decodeStore decodes a store file strictly: the version first (a higher one
+// is ErrNewerStore, whatever else the file holds; json.Unmarshal also refuses
+// anything after the document), then the document with no unknown key, then
+// every record's rules.
+func decodeStore(b []byte) ([]Record, error) {
+	var head struct {
+		Version int `json:"version"`
+	}
+	if err := json.Unmarshal(b, &head); err != nil {
+		return nil, malformed("it is not one JSON store document")
+	}
+	if head.Version > StoreVersion {
+		return nil, ErrNewerStore
+	}
+	if head.Version != StoreVersion {
+		return nil, malformed("it has no version 1")
+	}
+	var doc storeDoc
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&doc); err != nil {
+		return nil, malformed("it has an unknown key or a value of the wrong type")
+	}
+	seen := make(map[string]bool, len(doc.Requests))
+	for i, r := range doc.Requests {
+		if err := checkRecord(r); err != nil {
+			return nil, malformed(fmt.Sprintf("record %d: %v", i, err))
+		}
+		if seen[r.ID] {
+			return nil, malformed(fmt.Sprintf("record %d repeats an id", i))
+		}
+		seen[r.ID] = true
+	}
+	return doc.Requests, nil
+}
+
+func malformed(why string) error { return fmt.Errorf("%w (%s)", ErrStoreMalformed, why) }
+
+// sweep applies the rules of section 3 that every writer runs first, in
+// order, to copies of recs: lazy expiry (planning and awaiting_approval at
+// or past ExpiresAt become expired; a running record never expires); the
+// binding check (planning and awaiting_approval of another binding, or of
+// any when there is no binding, become cancelled, binding_changed); the
+// run-lock probe (when a record is running, one non-blocking TryLock of the
+// run lock, released at once: when it could be taken, the approving process
+// ended without a result and every running record becomes failed,
+// stopped_unknown; a busy lock or any other error leaves them running). Each
+// change raises the record's rev and sets FinishedAt.
+func (s *Store) sweep(recs []Record, bid string, now time.Time) []Record {
+	out := cloneRecords(recs)
+	for i := range out {
+		if r := &out[i]; waiting(r.State) && !now.Before(r.ExpiresAt) {
+			closeRecord(r, StateExpired, "", now)
+		}
+	}
+	for i := range out {
+		// with no binding (bid ""), no record matches: every record has a
+		// binding id
+		if r := &out[i]; waiting(r.State) && r.BindingID != bid {
+			closeRecord(r, StateCancelled, ReasonBindingChanged, now)
+		}
+	}
+	if !slices.ContainsFunc(out, func(r Record) bool { return r.State == StateRunning }) || !s.runLockFree() {
+		return out
+	}
+	for i := range out {
+		if out[i].State == StateRunning {
+			closeRecord(&out[i], StateFailed, ReasonStoppedUnknown, now)
+		}
+	}
+	return out
+}
+
+// waiting reports whether a record in state is open and not running: the
+// states the sweep may expire or cancel.
+func waiting(state string) bool { return state == StatePlanning || state == StateAwaitingApproval }
+
+// runLockFree probes the run lock once without waiting and releases it at
+// once. Only a lock it could take counts as free.
+func (s *Store) runLockFree() bool {
+	probe := filelock.TryLock
+	if s.hooks != nil && s.hooks.probe != nil {
+		probe = s.hooks.probe
+	}
+	unlock, err := probe(filepath.Join(s.Dir, RunLockFile))
+	if err != nil {
+		return false
+	}
+	unlock()
+	return true
+}
+
+// closeRecord moves r to a final state with reason at now.
+func closeRecord(r *Record, state, reason string, now time.Time) {
+	r.State, r.Reason = state, reason
+	r.Rev++
+	r.FinishedAt = now
+}
+
+// settle checks what a writer returned (out) against the swept records
+// (before), then applies the retention and the order.
+func settle(before, out []Record, now time.Time) ([]Record, error) {
+	at := make(map[string]int, len(out))
+	for i, r := range out {
+		if err := checkRecord(r); err != nil {
+			return nil, refused(i, err)
+		}
+		if _, dup := at[r.ID]; dup {
+			return nil, refused(i, errors.New("its id is already in the store"))
+		}
+		at[r.ID] = i
+	}
+	for _, old := range before {
+		i, kept := at[old.ID]
+		switch {
+		case !kept && IsOpen(old.State):
+			return nil, fmt.Errorf("%w: an open request (%s) cannot be removed", ErrInvalidChange, old.State)
+		case kept:
+			if err := checkChange(old, out[i]); err != nil {
+				return nil, refused(i, err)
+			}
+		}
+	}
+	out = retain(out, now)
+	slices.SortStableFunc(out, func(a, b Record) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+	return out, nil
+}
+
+func refused(i int, err error) error {
+	return fmt.Errorf("%w: record %d: %w", ErrInvalidChange, i, err)
+}
+
+// checkRecord checks one record on its own: what it reports (checkReport),
+// its binding id, revisions, plan bookkeeping, spec, requester and times.
+func checkRecord(r Record) error {
+	switch {
+	case !ValidBindingID(r.BindingID):
+		return errors.New("bindingId is not a binding id")
+	case r.Rev < 1:
+		return errors.New("rev must be 1 or more")
+	case r.ReportedRev < 0 || r.ReportedRev > r.Rev:
+		return errors.New("reportedRev must be from 0 to rev")
+	case r.PlannedRev < 0 || r.PlannedRev > r.Rev:
+		return errors.New("plannedRev must be from 0 to rev")
+	case (r.Plan != nil) != (r.PlannedRev > 0):
+		return errors.New("plannedRev is set exactly when the record has a plan")
+	case r.Spec.Validate() != nil:
+		return errors.New("spec is not a valid request")
+	case !ValidRequestedBy(r.RequestedBy):
+		return errors.New("requestedBy is not admin or token:<name>")
+	case r.ReceivedAt.IsZero() || r.ExpiresAt.IsZero():
+		return errors.New("receivedAt and expiresAt are required")
+	}
+	return checkReport(r.Report())
+}
+
+// checkChange checks what a writer did to a record that was in the store
+// (old, after the sweep): the record as it is now (rec).
+func checkChange(old, rec Record) error {
+	switch {
+	case rec.BindingID != old.BindingID || !slices.Equal(rec.Spec.Groups, old.Spec.Groups) || !slices.Equal(rec.Spec.Names, old.Spec.Names) ||
+		rec.RequestedBy != old.RequestedBy || !rec.ReceivedAt.Equal(old.ReceivedAt) || !rec.ExpiresAt.Equal(old.ExpiresAt):
+		return errors.New("its binding id, spec, requester, receivedAt and expiresAt are fixed when it is stored")
+	case rec.Rev < old.Rev || rec.ReportedRev < old.ReportedRev:
+		return errors.New("rev and reportedRev never go back")
+	}
+	if IsFinal(old.State) {
+		a, b := old, rec
+		a.ReportedRev, a.ReportRefused = 0, false
+		b.ReportedRev, b.ReportRefused = 0, false
+		if !bytes.Equal(canonical(a), canonical(b)) {
+			return fmt.Errorf("it is %s, a final state: only reportedRev and reportRefused may change", old.State)
+		}
+		return nil
+	}
+	if rec.State != old.State || rec.Reason != old.Reason {
+		if err := Transition(old.State, rec.State, rec.Reason); err != nil {
+			return err
+		}
+	}
+	switch {
+	case old.Plan != nil && !bytes.Equal(planJSON(old.Plan), planJSON(rec.Plan)):
+		return errors.New("its plan never changes once stored")
+	case old.PlannedRev != 0 && rec.PlannedRev != old.PlannedRev:
+		return errors.New("its plannedRev never changes once set")
+	case !old.ApprovedAt.IsZero() && !rec.ApprovedAt.Equal(old.ApprovedAt):
+		return errors.New("its approvedAt never changes once set")
+	}
+	was, is := old.Report(), rec.Report()
+	was.Rev, is.Rev = 0, 0
+	if rec.Rev == old.Rev && !bytes.Equal(reportJSON(was), reportJSON(is)) {
+		return errors.New("what it reports changed, so its rev must grow")
+	}
+	return nil
+}
+
+// canonical is r's JSON with every time in UTC, for comparing records.
+func canonical(r Record) []byte {
+	for _, t := range []*time.Time{&r.ReceivedAt, &r.ExpiresAt, &r.PlannedAt, &r.ApprovedAt, &r.FinishedAt} {
+		*t = t.UTC()
+	}
+	b, _ := json.Marshal(r)
+	return b
+}
+
+func planJSON(p *Plan) []byte {
+	b, _ := json.Marshal(p)
+	return b
+}
+
+func reportJSON(r Report) []byte {
+	b, _ := json.Marshal(r)
+	return b
+}
+
+// retain keeps every open record and the final ones that ended (FinishedAt,
+// else ReceivedAt) at most FinalRetention ago, the newest MaxFinalRecords of
+// those.
+func retain(recs []Record, now time.Time) []Record {
+	type final struct {
+		i     int
+		ended time.Time
+	}
+	var finals []final
+	for i, r := range recs {
+		if IsOpen(r.State) {
+			continue
+		}
+		ended := r.FinishedAt
+		if ended.IsZero() {
+			ended = r.ReceivedAt
+		}
+		if now.Sub(ended) <= FinalRetention {
+			finals = append(finals, final{i, ended})
+		}
+	}
+	slices.SortStableFunc(finals, func(a, b final) int { return b.ended.Compare(a.ended) })
+	keep := make(map[int]bool, len(finals))
+	for _, f := range finals[:min(len(finals), MaxFinalRecords)] {
+		keep[f.i] = true
+	}
+	out := make([]Record, 0, len(recs))
+	for i, r := range recs {
+		if IsOpen(r.State) || keep[i] {
+			out = append(out, r)
+		}
+	}
+	return out
+}
+
+// save writes recs when they differ from before, the bytes read (nil: no
+// file). With no file and no record it writes nothing.
+func (s *Store) save(recs []Record, before []byte) error {
+	if before == nil && len(recs) == 0 {
+		return nil
+	}
+	if recs == nil {
+		recs = []Record{}
+	}
+	b, err := json.MarshalIndent(storeDoc{Version: StoreVersion, Requests: recs}, "", "  ")
+	if err != nil {
+		return &storeError{"the package request store cannot be written", err}
+	}
+	b = append(b, '\n')
+	if bytes.Equal(b, before) {
+		return nil
+	}
+	rename := os.Rename
+	if s.hooks != nil && s.hooks.rename != nil {
+		rename = s.hooks.rename
+	}
+	if err := writeFileAtomic(filepath.Join(s.Dir, StoreFile), b, rename); err != nil {
+		return &storeError{"the package request store cannot be written", err}
+	}
+	return nil
+}
+
+// cloneRecords copies recs deeply enough that changing a copy (its spec
+// lists, plan or result) leaves recs as they are.
+func cloneRecords(recs []Record) []Record {
+	if recs == nil {
+		return nil
+	}
+	out := make([]Record, len(recs))
+	for i, r := range recs {
+		r.Spec = Spec{Groups: slices.Clone(r.Spec.Groups), Names: slices.Clone(r.Spec.Names)}
+		if r.Plan != nil {
+			p := *r.Plan
+			p.Items = slices.Clone(p.Items)
+			r.Plan = &p
+		}
+		if r.Result != nil {
+			res := *r.Result
+			res.Items = slices.Clone(res.Items)
+			r.Result = &res
+		}
+		out[i] = r
+	}
+	return out
+}
+
+// How the store retries on Windows, where a reader holding the file open
+// can make a rename, or a read during a rename, fail for a moment (as
+// selected.WriteFileAtomic does; that package is not imported: pkgrequest
+// stays a leaf, decision 43).
+const (
+	renameRetries    = 20
+	renameRetryEvery = 25 * time.Millisecond
+	readRetries      = 20
+	readRetryEvery   = 10 * time.Millisecond
+)
+
+// writeFileAtomic writes data to a temp file in path's folder (0600), syncs
+// it, and renames it over path, so a reader sees the old content or the new,
+// never a part. A failed write leaves path as it was and removes the temp
+// file.
+func writeFileAtomic(path string, data []byte, rename func(oldpath, newpath string) error) error {
+	f, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	fail := func(err error) error {
+		f.Close()
+		os.Remove(tmp)
+		return err
+	}
+	if err := f.Chmod(0o600); err != nil && runtime.GOOS != "windows" {
+		return fail(err)
+	}
+	if _, err := f.Write(data); err != nil {
+		return fail(err)
+	}
+	if err := f.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	for i := 0; ; i++ {
+		err = rename(tmp, path)
+		if err == nil || i >= renameRetries || runtime.GOOS != "windows" {
+			break
+		}
+		time.Sleep(renameRetryEvery)
+	}
+	if err != nil {
+		os.Remove(tmp)
+	}
+	return err
+}
+
+// readFileRetry reads path, asking again for a moment on Windows when the
+// read fails otherwise than "not there".
+func readFileRetry(path string) ([]byte, error) {
+	for i := 0; ; i++ {
+		b, err := os.ReadFile(path)
+		if err == nil || errors.Is(err, fs.ErrNotExist) || i >= readRetries || runtime.GOOS != "windows" {
+			return b, err
+		}
+		time.Sleep(readRetryEvery)
+	}
 }
