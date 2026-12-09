@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -20,7 +21,8 @@ import (
 // a small templateStore: templates.json is written only by the panel (the
 // CLI never touches it), so a process mutex plus atomic replace is enough;
 // it does not need the hub state lock, which guards files the CLI also
-// writes.
+// writes. Creating, changing and deleting a template is session-only (D11);
+// pushing one stays open to profiles:write tokens.
 
 const templatesFile = "templates.json"
 
@@ -65,20 +67,64 @@ func (t *templateStore) list() (map[string]templateEntry, error) {
 	return t.listLocked()
 }
 
-// put replaces one template (create or overwrite) atomically.
-func (t *templateStore) put(name string, entry templateEntry) error {
+// writeLocked stores m atomically. Callers hold t.mu.
+func (t *templateStore) writeLocked(m map[string]templateEntry) error {
+	b, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(t.path(), b)
+}
+
+// Errors of hdlPut; their text is safe to answer with (names only).
+var (
+	errHdlTemplateExists        = errors.New("template already exists")
+	errHdlTemplateNotFound      = errors.New("template not found (a null value keeps a stored value, so it needs an existing template)")
+	errHdlTemplateNoStoredValue = errors.New("no stored value to keep")
+)
+
+// hdlPut stores template name with the given variables, read under the
+// store's lock so a concurrent write cannot slip between the read and the
+// write. A nil value keeps the value stored for that variable (the panel
+// never sees template values, so it sends null for the ones it leaves
+// alone); a variable left out of vars is removed. With create, an existing
+// template is refused (errHdlTemplateExists); without it the template is
+// created or replaced. A nil value needs an existing template
+// (errHdlTemplateNotFound) holding that variable
+// (errHdlTemplateNoStoredValue).
+func (t *templateStore) hdlPut(name string, vars map[string]*string, create bool) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	m, err := t.listLocked()
 	if err != nil {
 		return err
 	}
-	m[name] = entry
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return err
+	cur, exists := m[name]
+	if create && exists {
+		return errHdlTemplateExists
 	}
-	return writeFileAtomic(t.path(), b)
+	keys := make([]string, 0, len(vars))
+	for k := range vars {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys) // a deterministic error names the first missing variable
+	next := make(map[string]string, len(vars))
+	for _, k := range keys {
+		if v := vars[k]; v != nil {
+			next[k] = *v
+			continue
+		}
+		if !exists {
+			return errHdlTemplateNotFound
+		}
+		old, ok := cur.Vars[k]
+		if !ok {
+			return fmt.Errorf("variable %s has %w", k, errHdlTemplateNoStoredValue)
+		}
+		next[k] = old
+	}
+	m[name] = templateEntry{Vars: next}
+	return t.writeLocked(m)
 }
 
 // delete removes one template; ok is false when it does not exist.
@@ -93,11 +139,7 @@ func (t *templateStore) delete(name string) (bool, error) {
 		return false, nil
 	}
 	delete(m, name)
-	b, err := json.MarshalIndent(m, "", "  ")
-	if err != nil {
-		return false, err
-	}
-	return true, writeFileAtomic(t.path(), b)
+	return true, t.writeLocked(m)
 }
 
 // templatesFor returns the shared store for a parent directory.
@@ -171,24 +213,37 @@ func (h *apiHandlers) listTemplates(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, templatesResponse{Templates: out})
 }
 
+// putTemplateRequest is the body of PUT /api/v1/templates/{name} for a
+// client that sends every value. The handler reads the same JSON through
+// hdlTemplateBody, where a variable may also be null to keep its stored
+// value.
 type putTemplateRequest struct {
 	Vars map[string]string `json:"vars"`
 }
 
-// putTemplate handles PUT /api/v1/templates/{name} {vars}. The response is
-// ok-only; the values are never echoed back.
+// hdlTemplateBody is putTemplateRequest with nullable values.
+type hdlTemplateBody struct {
+	Vars map[string]*string `json:"vars"`
+}
+
+// putTemplate handles PUT /api/v1/templates/{name}[?create=1] {vars}:
+// {"vars": {"NAME": "value" | null}}. The variables sent become the
+// template's variables; null keeps the stored value (400 when the template
+// or that variable does not exist); with ?create=1 an existing template is
+// refused with 409. The response is ok-only; values are never echoed back,
+// logged or audited.
 func (h *apiHandlers) putTemplate(w http.ResponseWriter, r *http.Request) {
+	if !hdlSessionOnly(w, r) {
+		return
+	}
 	name := r.PathValue("name")
-	if name == "" || !profile.ValidName(name) {
+	if !profile.ValidName(name) {
 		writeJSONError(w, http.StatusBadRequest, "invalid template name")
 		return
 	}
-	var req putTemplateRequest
+	var req hdlTemplateBody
 	if !decodeJSON(w, r, &req) {
 		return
-	}
-	if req.Vars == nil {
-		req.Vars = map[string]string{}
 	}
 	for k := range req.Vars {
 		if !profile.ValidVar(k) {
@@ -196,31 +251,53 @@ func (h *apiHandlers) putTemplate(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if err := templatesFor(h.parentDir).put(name, templateEntry{Vars: req.Vars}); err != nil {
-		h.log.Printf("template put: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal error")
-		return
+	create := r.URL.Query().Get("create") == "1"
+	ae := &auditEntry{Op: "templates.put", Target: name}
+	if create {
+		ae.Op = "templates.create"
 	}
-	writeJSON(w, http.StatusOK, writeResponse{OK: true})
+	err := templatesFor(h.parentDir).hdlPut(name, req.Vars, create)
+	switch {
+	case err == nil:
+		h.hdlAuditResult(r, ae, true, "")
+		writeJSON(w, http.StatusOK, writeResponse{OK: true})
+	case errors.Is(err, errHdlTemplateExists):
+		h.hdlAuditResult(r, ae, false, err.Error())
+		writeJSONError(w, http.StatusConflict, err.Error())
+	case errors.Is(err, errHdlTemplateNotFound), errors.Is(err, errHdlTemplateNoStoredValue):
+		h.hdlAuditResult(r, ae, false, err.Error())
+		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+	default:
+		h.log.Printf("template put %q: %v", name, err)
+		h.hdlAuditResult(r, ae, false, "internal error")
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+	}
 }
 
-// deleteTemplate handles DELETE /api/v1/templates/{name}.
+// deleteTemplate handles DELETE /api/v1/templates/{name}. Session-only (D11).
 func (h *apiHandlers) deleteTemplate(w http.ResponseWriter, r *http.Request) {
+	if !hdlSessionOnly(w, r) {
+		return
+	}
 	name := r.PathValue("name")
-	if name == "" || !profile.ValidName(name) {
+	if !profile.ValidName(name) {
 		writeJSONError(w, http.StatusBadRequest, "invalid template name")
 		return
 	}
+	ae := &auditEntry{Op: "templates.delete", Target: name}
 	removed, err := templatesFor(h.parentDir).delete(name)
 	if err != nil {
-		h.log.Printf("template delete: %v", err)
+		h.log.Printf("template delete %q: %v", name, err)
+		h.hdlAuditResult(r, ae, false, "internal error")
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
 	if !removed {
+		h.hdlAuditResult(r, ae, false, "template not found")
 		writeJSONError(w, http.StatusNotFound, "template not found")
 		return
 	}
+	h.hdlAuditResult(r, ae, true, "")
 	writeJSON(w, http.StatusOK, writeResponse{OK: true})
 }
 
@@ -233,7 +310,7 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Template == "" || !profile.ValidName(req.Template) {
+	if !profile.ValidName(req.Template) {
 		writeJSONError(w, http.StatusBadRequest, "invalid or missing template name")
 		return
 	}
@@ -250,7 +327,7 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 	}
 	vars := entry.Vars
 	req.Profile = req.Template
-	h.runFanout(w, req, "fanout.put", "", func(machine string) remote.Job {
+	h.runFanout(w, r, req, "fanout.put", "", func(machine string) remote.Job {
 		return remote.Job{Op: remote.OpPut, Args: remote.JobArgs{Profile: req.Template, Vars: vars}}
 	})
 }

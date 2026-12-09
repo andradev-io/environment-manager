@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"strconv"
 )
@@ -21,12 +22,19 @@ func registerPhaseCRest(api *http.ServeMux, h *apiHandlers) {
 	api.HandleFunc("DELETE /api/v1/templates/{name}", h.deleteTemplate)
 }
 
-// listAudit handles GET /api/v1/audit?limit=&before=. Read-only; entries are
-// names and results, never values (an audit entry never carries one).
+// auditResponse is one page of the audit log: entries newest first, and
+// next, the before cursor of the next older page (omitted when nothing
+// older is left).
 type auditResponse struct {
 	Entries []auditEntry `json:"entries"`
+	Next    string       `json:"next,omitempty"`
 }
 
+// listAudit handles GET /api/v1/audit?limit=&before=. Read-only; entries are
+// names and results, never values (an audit entry never carries one). They
+// come from the current file and then the rotated files, so paging with
+// next reaches every retained entry; a malformed cursor, or one into a file
+// that rotation has since deleted, answers 400.
 func (h *apiHandlers) listAudit(w http.ResponseWriter, r *http.Request) {
 	limit := 200
 	if s := r.URL.Query().Get("limit"); s != "" {
@@ -37,17 +45,15 @@ func (h *apiHandlers) listAudit(w http.ResponseWriter, r *http.Request) {
 		}
 		limit = n
 	}
-	// before is accepted for forward pagination compatibility; the current
-	// file serves newest-first from its end.
-	_ = r.URL.Query().Get("before")
-	entries, err := readAuditLines(auditFor(h.parentDir).path, limit)
+	entries, next, err := auditFor(h.parentDir).hdlPage(r.URL.Query().Get("before"), limit)
+	if errors.Is(err, errHdlBadCursor) {
+		writeJSONError(w, http.StatusBadRequest, errHdlBadCursor.Error())
+		return
+	}
 	if err != nil {
 		h.log.Printf("audit read: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if entries == nil {
-		entries = []auditEntry{}
-	}
-	writeJSON(w, http.StatusOK, auditResponse{Entries: entries})
+	writeJSON(w, http.StatusOK, auditResponse{Entries: entries, Next: next})
 }
