@@ -4,7 +4,10 @@ package dotfiles
 
 import (
 	gocontext "context"
+	"errors"
 	"fmt"
+	"io"
+	"time"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	idot "github.com/andradev-io/environment-manager/internal/dotfiles"
@@ -42,10 +45,20 @@ section of the repository's .dotfiles.config.json (other keys are ignored):
 
   envmgr dotfiles clone <source> [dest]   git clone (default dest ~/dotfiles) and register it
   envmgr dotfiles register <dir>          use a repository you already have
-  envmgr dotfiles status [--check]        what is linked, missing or in the way
+  envmgr dotfiles status [--check]        what is linked, missing or in the way, and the git state
   envmgr dotfiles link [--dry-run|--copy] link everything (backs up what is in the way)
+  envmgr dotfiles link --expect-plan <id> apply only the plan a dry run showed
   envmgr dotfiles unlink [--dry-run]      remove only what envmgr created
   envmgr dotfiles pull                    git pull --ff-only, then link
+
+status also shows the repository's branch, its upstream with the commits
+ahead and behind as of the last fetch (status never fetches), and how many
+tracked files have local changes, read with one read-only git status that
+runs no hooks and takes no lock. link --dry-run ends with the plan's id;
+link --expect-plan <id> applies only that plan, and when anything it covers
+changed (the manifest, the commit, what is at a destination, the record, in
+--copy mode the sources) it writes nothing, prints the new plan and its id,
+and fails with "the plan changed; review the new plan".
 
 A file already at a destination is never deleted: it is moved to
 <dest>.envmgr-bak-<timestamp>, and unlink puts it back. A destination that is
@@ -144,6 +157,7 @@ func (c *commandDefinition) defineSubCommands() {
 		}
 		out := cmd.OutOrStdout()
 		fmt.Fprintf(out, "repository: %s\n", idot.Printable(p.Repo))
+		writeRepoState(ctx(cmd), out, svc, p.Repo)
 		bad := idot.WriteItems(out, p.Items)
 		if check && bad > 0 {
 			cmd.SilenceErrors = true
@@ -154,11 +168,23 @@ func (c *commandDefinition) defineSubCommands() {
 	status.Flags().BoolVar(&check, "check", false, "exit 1 when any entry is not in place")
 
 	var dryRun, copyMode bool
+	var expectPlan string
 	link := leaf(c.cmd, "link", "link every entry of the manifest", cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
-		return c.link(cmd, dryRun, copyMode)
+		opt := idot.LinkOptions{DryRun: dryRun, Copy: copyMode, WantPlanID: dryRun}
+		if cmd.Flags().Changed("expect-plan") {
+			if dryRun {
+				return errors.New("--expect-plan cannot be used with --dry-run: a dry run prints the plan id to expect")
+			}
+			if !idot.ValidPlanID(expectPlan) {
+				return errors.New("--expect-plan: not a plan id (the 64 lower-case hex digits `envmgr dotfiles link --dry-run` prints)")
+			}
+			opt.ExpectPlan = expectPlan
+		}
+		return c.linkWith(cmd, opt)
 	})
-	link.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen, change nothing")
+	link.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen and the plan id, change nothing")
 	link.Flags().BoolVar(&copyMode, "copy", false, "copy instead of symlink (for Windows without symlink rights)")
+	link.Flags().StringVar(&expectPlan, "expect-plan", "", "apply only the plan with this id (from --dry-run); write nothing if it changed")
 
 	var uDry, noRestore, force bool
 	unlink := leaf(c.cmd, "unlink", "remove what envmgr linked and restore the backups", cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
@@ -193,12 +219,72 @@ func (c *commandDefinition) defineSubCommands() {
 // each entry, so an interrupted run can be completed by the next link or
 // undone by unlink, and holds the dotfiles lock while it writes.
 func (c *commandDefinition) link(cmd *cobra.Command, dryRun, copyMode bool) error {
+	return c.linkWith(cmd, idot.LinkOptions{DryRun: dryRun, Copy: copyMode})
+}
+
+// linkWith links with opt (Dir is --dir). A dry run with WantPlanID ends
+// with "plan id: <id>"; a stale ExpectPlan prints the new plan (the dry-run
+// actions) and its id, and fails with the service's "the plan changed;
+// review the new plan", nothing written.
+func (c *commandDefinition) linkWith(cmd *cobra.Command, opt idot.LinkOptions) error {
 	svc, err := c.service()
 	if err != nil {
 		return err
 	}
-	res, err := svc.Link(ctx(cmd), idot.LinkOptions{Dir: c.dir, DryRun: dryRun, Copy: copyMode})
-	return report(cmd, res.Actions, err)
+	opt.Dir = c.dir
+	res, err := svc.Link(ctx(cmd), opt)
+	err = report(cmd, res.Actions, err)
+	if res.PlanID != "" && (opt.DryRun || errors.Is(err, idot.ErrPlanChanged)) {
+		fmt.Fprintf(cmd.OutOrStdout(), "plan id: %s\n", res.PlanID)
+	}
+	return err
+}
+
+// repoStateTimeout bounds the git status of `dotfiles status`.
+const repoStateTimeout = 10 * time.Second
+
+// writeRepoState prints the repository's git state under its "repository:"
+// line. It never fails status: what git could not tell is printed instead.
+// Every text from the repository goes through Printable.
+func writeRepoState(parent gocontext.Context, out io.Writer, svc idot.Service, repo string) {
+	x, cancel := gocontext.WithTimeout(parent, repoStateTimeout)
+	defer cancel()
+	st, err := svc.RepoState(x, repo, idot.GitOptions{})
+	switch {
+	case errors.Is(err, idot.ErrGitMissing):
+		fmt.Fprintln(out, "git:        not installed or not in PATH, so no repository state")
+		return
+	case errors.Is(err, idot.ErrGitTimeout):
+		fmt.Fprintf(out, "git:        could not read the repository state: git did not answer within %s\n", repoStateTimeout)
+		return
+	case err != nil:
+		fmt.Fprintf(out, "git:        could not read the repository state: %s\n", idot.Printable(err.Error()))
+		return
+	case !st.Git:
+		fmt.Fprintln(out, "git:        not a git work tree")
+		return
+	}
+	if st.Head == "" {
+		fmt.Fprintf(out, "branch:     %s (no commit yet)\n", idot.Printable(st.Branch))
+	} else {
+		fmt.Fprintf(out, "branch:     %s at %s\n", idot.Printable(st.Branch), st.Head)
+	}
+	switch {
+	case st.Upstream == "":
+		fmt.Fprintln(out, "upstream:   none")
+	case st.Ahead == 0 && st.Behind == 0:
+		fmt.Fprintf(out, "upstream:   %s, up to date as of the last fetch\n", idot.Printable(st.Upstream))
+	default:
+		fmt.Fprintf(out, "upstream:   %s, %d ahead and %d behind since the last fetch\n", idot.Printable(st.Upstream), st.Ahead, st.Behind)
+	}
+	switch st.Dirty {
+	case 0:
+		fmt.Fprintln(out, "changes:    none to tracked files")
+	case 1:
+		fmt.Fprintln(out, "changes:    1 tracked file changed")
+	default:
+		fmt.Fprintf(out, "changes:    %d tracked files changed\n", st.Dirty)
+	}
 }
 
 // report prints one line per action and fails when any entry failed; runErr

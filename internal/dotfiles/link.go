@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -241,6 +242,60 @@ const (
 	ReasonOther               = "other"                 // anything else (the cause stays in the log)
 )
 
+// reasonedError is err with the Action.Reason it gives; its message is err's
+// and errors.Is and errors.As see through it.
+type reasonedError struct {
+	reason string
+	err    error
+}
+
+func (e *reasonedError) Error() string { return e.err.Error() }
+func (e *reasonedError) Unwrap() error { return e.err }
+
+// withReason gives err a reason (nil stays nil).
+func withReason(reason string, err error) error {
+	if err == nil {
+		return nil
+	}
+	return &reasonedError{reason, err}
+}
+
+// reasonOf is the reason err was given, else def.
+func reasonOf(err error, def string) string {
+	var r *reasonedError
+	if errors.As(err, &r) {
+		return r.reason
+	}
+	return def
+}
+
+// stateReason is the reason for an entry left in state st.
+func stateReason(st State) string {
+	switch st {
+	case StateRefused:
+		return ReasonRefused
+	case StateSrcGone:
+		return ReasonNotInRepository
+	}
+	return ReasonOther
+}
+
+// symlinkReason is the reason for a failed os.Symlink: the system refused
+// to make the link (Windows without Developer Mode or an elevated shell,
+// ERROR_PRIVILEGE_NOT_HELD; elsewhere a permission error, also a file
+// system that has no symlinks), else other.
+func symlinkReason(err error) string {
+	var errno syscall.Errno
+	if errors.Is(err, fs.ErrPermission) || errors.As(err, &errno) && runtime.GOOS == "windows" && errno == errPrivilegeNotHeld {
+		return ReasonSymlinkNotPermitted
+	}
+	return ReasonOther
+}
+
+// errPrivilegeNotHeld is ERROR_PRIVILEGE_NOT_HELD, what Windows answers a
+// symlink made without the right.
+const errPrivilegeNotHeld = syscall.Errno(1314)
+
 // Apply makes every applicable entry point at the repository. Whatever is in
 // the way is moved to a timestamped backup first. Errors are per entry; the
 // rest go on. Each entry is checked again right before it is written, and the
@@ -263,9 +318,11 @@ func Apply(items []Item, applied *Applied, opt Options) []Action {
 		case StateSrcGone:
 			a.Op = "failed"
 			a.Err = fmt.Errorf("%s is not in the repository", it.Link.Src)
+			a.Reason = ReasonNotInRepository
 		case StateRefused:
 			a.Op = "failed"
 			a.Err = fmt.Errorf("refused: %s", it.Detail)
+			a.Reason = ReasonRefused
 		case StateOK, StateCopied:
 			a.Op = "ok"
 		default:
@@ -293,14 +350,16 @@ func (l *linker) save() error {
 	return l.opt.Save(*l.applied)
 }
 
+// fail is a failed action; its reason is the one err was given (withReason),
+// else other.
 func fail(it Item, backup string, err error) Action {
-	return Action{Item: it, Op: "failed", Backup: backup, Err: err}
+	return Action{Item: it, Op: "failed", Backup: backup, Err: err, Reason: reasonOf(err, ReasonOther)}
 }
 
 func (l *linker) place(it Item) Action {
 	g := l.opt.Guard
 	if g.Home == "" {
-		return fail(it, "", errors.New("no guard given: refusing to write"))
+		return fail(it, "", withReason(ReasonRefused, errors.New("no guard given: refusing to write")))
 	}
 	mode, op := "symlink", "linked"
 	if l.opt.Copy {
@@ -314,7 +373,7 @@ func (l *linker) place(it Item) Action {
 		previewed := it.Real
 		if i := l.applied.find(it.Dest); i >= 0 && l.applied.Links[i].Intent != nil {
 			if r := l.applied.Links[i].Intent.Real; r != "" && !samePath(r, it.Real) {
-				return fail(it, "", fmt.Errorf("a parent folder now leads to %s, not to %s as when the link started; leaving it alone", it.Real, r))
+				return fail(it, "", withReason(ReasonParentChanged, fmt.Errorf("a parent folder now leads to %s, not to %s as when the link started; leaving it alone", it.Real, r)))
 			}
 			rec, keep, n, err := settle(g, l.applied.Links[i], false)
 			if err != nil {
@@ -332,25 +391,25 @@ func (l *linker) place(it Item) Action {
 		}
 		g.examine(&it, *l.applied)
 		if !samePath(it.Real, previewed) {
-			return Action{Item: it, Op: "failed", Note: note, Err: fmt.Errorf("changed since it was checked: now leads to %s", it.Real)}
+			return Action{Item: it, Op: "failed", Note: note, Err: fmt.Errorf("changed since it was checked: now leads to %s", it.Real), Reason: ReasonParentChanged}
 		}
 		switch it.State {
 		case StateOK, StateCopied:
 			return Action{Item: it, Op: "completed", Note: note}
 		case StateMissing, StateConflict, StateWrongLink:
 		default:
-			return Action{Item: it, Op: "failed", Note: note, Err: fmt.Errorf("after the interrupted link it is %s: %s", it.State, it.Detail)}
+			return Action{Item: it, Op: "failed", Note: note, Err: fmt.Errorf("after the interrupted link it is %s: %s", it.State, it.Detail), Reason: stateReason(it.State)}
 		}
 	} else if !l.opt.DryRun {
 		cur := it
 		g.examine(&cur, *l.applied)
 		if cur.State != it.State || !samePath(cur.Real, it.Real) {
-			return fail(it, "", fmt.Errorf("changed since it was checked: now %s %s%s", cur.State, cur.Real, paren(cur.Detail)))
+			return fail(it, "", withReason(ReasonChangedSinceChecked, fmt.Errorf("changed since it was checked: now %s %s%s", cur.State, cur.Real, paren(cur.Detail))))
 		}
 	}
 	if l.opt.Copy {
 		if err := g.checkTree(it.Src); err != nil {
-			return fail(it, "", fmt.Errorf("refused: %w", err))
+			return fail(it, "", withReason(ReasonRefused, fmt.Errorf("refused: %w", err)))
 		}
 	}
 	var backup string
@@ -422,6 +481,7 @@ func (l *linker) place(it Item) Action {
 	}
 	if err := l.save(); err != nil {
 		a.Err = fmt.Errorf("%s, but saving the record failed (the next link completes it): %w", op, err)
+		a.Reason = ReasonOther
 	}
 	return a
 }
@@ -440,21 +500,22 @@ func (l *linker) create(it Item, tmp string) (sum string, err error) {
 	}
 	loc, _, err := g.where(it.Dest)
 	if err != nil {
-		return "", fmt.Errorf("refused: %w", err)
+		return "", withReason(ReasonRefused, fmt.Errorf("refused: %w", err))
 	}
 	if !samePath(loc.String(), it.Real) {
-		return "", fmt.Errorf("refused: %s now leads to %s", it.Dest, loc)
+		return "", withReason(ReasonParentChanged, fmt.Errorf("refused: %s now leads to %s", it.Dest, loc))
 	}
 	if exists(it.Dest) {
-		return "", fmt.Errorf("%s appeared while linking", it.Dest)
+		return "", withReason(ReasonChangedSinceChecked, fmt.Errorf("%s appeared while linking", it.Dest))
 	}
 	if tmp == "" {
 		err = os.Symlink(it.Src, it.Dest)
+		reason := symlinkReason(err)
 		if err != nil && runtime.GOOS == "windows" {
 			err = fmt.Errorf("%w (Windows needs Developer Mode or an elevated shell to create symlinks; or use --copy)", err)
 		}
 		if err != nil {
-			return "", err
+			return "", withReason(reason, err)
 		}
 		return "", l.opt.at("place")
 	}
@@ -474,7 +535,7 @@ func (l *linker) create(it Item, tmp string) (sum string, err error) {
 		return "", err
 	}
 	if exists(it.Dest) {
-		return "", fmt.Errorf("%s appeared while copying", it.Dest)
+		return "", withReason(ReasonChangedSinceChecked, fmt.Errorf("%s appeared while copying", it.Dest))
 	}
 	if err := os.Rename(tmp, it.Dest); err != nil {
 		return "", err
@@ -505,24 +566,26 @@ func (l *linker) undo(it Item, prev AppliedLink, had bool, backup, tmp string, c
 		return fail(it, "", cause)
 	}
 	_ = l.save() // the intent keeps the backup path
-	return fail(it, backup, fmt.Errorf("%v; putting the original back failed (%v): it is at %s", cause, restoreErr, backup))
+	a := fail(it, backup, fmt.Errorf("%v; putting the original back failed (%v): it is at %s", cause, restoreErr, backup))
+	a.Reason = reasonOf(cause, ReasonOther)
+	return a
 }
 
 // restoreInto renames backup to dest when backup is a name envmgr gives a
 // backup of dest, dest is free, allowed, and still where it was.
 func restoreInto(g Guard, backup, dest, real string) error {
 	if !ownBackup(dest, backup) {
-		return fmt.Errorf("refused: %s is not a backup name envmgr makes for %s", backup, dest)
+		return withReason(ReasonRefused, fmt.Errorf("refused: %s is not a backup name envmgr makes for %s", backup, dest))
 	}
 	if exists(dest) {
-		return fmt.Errorf("%s is in the way", dest)
+		return withReason(ReasonChangedSinceChecked, fmt.Errorf("%s is in the way", dest))
 	}
 	loc, _, err := g.where(dest)
 	if err != nil {
-		return fmt.Errorf("refused: %w", err)
+		return withReason(ReasonRefused, fmt.Errorf("refused: %w", err))
 	}
 	if real != "" && !samePath(loc.String(), real) {
-		return fmt.Errorf("%s now leads to %s", dest, loc)
+		return withReason(ReasonParentChanged, fmt.Errorf("%s now leads to %s", dest, loc))
 	}
 	return os.Rename(backup, dest)
 }
@@ -685,14 +748,14 @@ func Unlink(applied *Applied, restore, force bool, opt Options) []Action {
 		if rec.Intent != nil {
 			settled, keep, note, err := settle(opt.Guard, rec, opt.DryRun)
 			if err != nil {
-				acts = append(acts, Action{Item: Item{Src: rec.Intent.Src, Dest: rec.Dest}, Op: "kept", Err: err})
+				acts = append(acts, Action{Item: Item{Src: rec.Intent.Src, Dest: rec.Dest}, Op: "kept", Err: err, Reason: ReasonOther})
 				continue
 			}
 			if !keep {
 				if !opt.DryRun {
 					applied.drop(rec.Dest)
 				}
-				acts = append(acts, Action{Item: Item{Src: rec.Intent.Src, Dest: rec.Dest}, Op: "gone", Note: joinNotes("an interrupted link left nothing to undo", note)})
+				acts = append(acts, Action{Item: Item{Src: rec.Intent.Src, Dest: rec.Dest}, Op: "gone", Note: joinNotes("an interrupted link left nothing to undo", note), Reason: ReasonNothingToUndo})
 				continue
 			}
 			rec = settled
@@ -713,7 +776,7 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 	a := Action{Item: Item{Src: rec.Src, Dest: rec.Dest, Real: rec.Real}, Backup: rec.Backup}
 	g := opt.Guard
 	if g.Home == "" {
-		a.Op, a.Err = "kept", errors.New("no guard given: refusing to remove")
+		a.Op, a.Err, a.Reason = "kept", errors.New("no guard given: refusing to remove"), ReasonRefused
 		return a
 	}
 	loc, located, err := g.where(rec.Dest)
@@ -721,15 +784,15 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 		a.Item.Real = loc.String()
 	}
 	if err != nil {
-		a.Op, a.Err = "kept", fmt.Errorf("refused: %w; remove it yourself if you want it gone", err)
+		a.Op, a.Err, a.Reason = "kept", fmt.Errorf("refused: %w; remove it yourself if you want it gone", err), ReasonRefused
 		return a
 	}
 	if restore && rec.Backup != "" && !ownBackup(rec.Dest, rec.Backup) {
-		a.Op, a.Err = "kept", fmt.Errorf("refused: the record names %s as the backup, which is not a name envmgr makes for this destination", rec.Backup)
+		a.Op, a.Err, a.Reason = "kept", fmt.Errorf("refused: the record names %s as the backup, which is not a name envmgr makes for this destination", rec.Backup), ReasonRefused
 		return a
 	}
 	if rec.Real != "" && !samePath(loc.String(), rec.Real) {
-		a.Op, a.Note = "kept", "a parent folder now leads to "+loc.String()+"; leaving it alone"
+		a.Op, a.Note, a.Reason = "kept", "a parent folder now leads to "+loc.String()+"; leaving it alone", ReasonParentChanged
 		return a
 	}
 	fi, err := lstat(rec.Dest)
@@ -739,17 +802,17 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 	case errors.Is(err, os.ErrNotExist):
 		a.Op = "gone"
 	case err != nil:
-		a.Op, a.Err = "kept", err
+		a.Op, a.Err, a.Reason = "kept", err, ReasonOther
 	case rec.Src == "":
-		a.Op, a.Note = "kept", "envmgr did not make what is there; leaving it alone"
+		a.Op, a.Note, a.Reason = "kept", "envmgr did not make what is there; leaving it alone", ReasonNotMadeByEnvmgr
 	case rec.Mode == "symlink" && !isLink:
-		a.Op, a.Note = "kept", "no longer a link; leaving it alone"
+		a.Op, a.Note, a.Reason = "kept", "no longer a link; leaving it alone", ReasonChangedSinceLinked
 	case rec.Mode == "symlink" && !linksTo(rec.Dest, rec.Src):
-		a.Op, a.Note = "kept", "now points elsewhere; leaving it alone"
+		a.Op, a.Note, a.Reason = "kept", "now points elsewhere; leaving it alone", ReasonChangedSinceLinked
 	case rec.Mode == "copy" && (isLink || isJunction):
-		a.Op, a.Note = "kept", "is now a link or junction, not the copy envmgr made; leaving it alone"
+		a.Op, a.Note, a.Reason = "kept", "is now a link or junction, not the copy envmgr made; leaving it alone", ReasonChangedSinceLinked
 	case rec.Mode == "copy" && !force:
-		a.Op, a.Note = "kept", "is a copy and may have been edited; use --force to remove it"
+		a.Op, a.Note, a.Reason = "kept", "is a copy and may have been edited; use --force to remove it", ReasonCopyKept
 	default:
 		a.Op = "unlinked"
 		if !opt.DryRun {
@@ -759,7 +822,7 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 				err = os.RemoveAll(rec.Dest)
 			}
 			if err != nil {
-				a.Op, a.Err = "kept", err
+				a.Op, a.Err, a.Reason = "kept", err, ReasonOther
 			}
 		}
 	}
@@ -770,9 +833,9 @@ func unlinkOne(applied *Applied, rec AppliedLink, restore, force bool, opt Optio
 		if opt.DryRun {
 			a.Op += "+would-restore"
 		} else if err := opt.at("unlink-restore"); err != nil {
-			a.Err = fmt.Errorf("restoring %s: %w", rec.Backup, err)
+			a.Err, a.Reason = fmt.Errorf("restoring %s: %w", rec.Backup, err), ReasonOther
 		} else if err := restoreInto(g, rec.Backup, rec.Dest, a.Item.Real); err != nil {
-			a.Err = fmt.Errorf("restoring %s: %w", rec.Backup, err)
+			a.Err, a.Reason = fmt.Errorf("restoring %s: %w", rec.Backup, err), reasonOf(err, ReasonOther)
 		} else {
 			a.Op += "+restored"
 		}

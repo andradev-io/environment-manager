@@ -1,9 +1,7 @@
 package dotfiles
 
 import (
-	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -94,51 +92,6 @@ func TestRemoteGitEnv(t *testing.T) {
 	}
 	if got := RemoteGitEnv(nil); len(got) != 6 {
 		t.Fatalf("RemoteGitEnv(nil) = %v, want only the six fixed variables", got)
-	}
-}
-
-// Until E-1 builds plan ids, a Link that asks for one is refused before the
-// lock and before any write; ExpectPlan with DryRun is always refused.
-func TestLinkPlanIDStubRefuses(t *testing.T) {
-	dir := t.TempDir()
-	s := Service{Store: Store{Dir: dir}, Home: t.TempDir(), RealHome: t.TempDir()}
-	id := strings.Repeat("a", 64)
-	for _, opt := range []LinkOptions{
-		{ExpectPlan: id},
-		{ExpectPlan: id, DryRun: true},
-		{WantPlanID: true, DryRun: true},
-		{WantPlanID: true},
-	} {
-		res, err := s.Link(context.Background(), opt)
-		if err == nil || res.PlanID != "" || len(res.Actions) != 0 {
-			t.Fatalf("%+v: res %+v err %v, want a refusal", opt, res, err)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(dir, LockFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the refused Link touched the lock file: %v", err)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("the refused Link wrote into ENVMGR_HOME: %v %v", entries, err)
-	}
-}
-
-// Until E-1 builds the hardening, a hardened git call is refused before git
-// runs (no query, no clone folder).
-func TestHardenedGitStubRefuses(t *testing.T) {
-	repo := t.TempDir()
-	if err := Pull(context.Background(), repo, io.Discard, GitOptions{Hardened: true}); !errors.Is(err, errHardenedNotImplemented) {
-		t.Fatalf("hardened Pull: %v", err)
-	}
-	dest := filepath.Join(t.TempDir(), "clone")
-	if err := Clone(context.Background(), "https://example.invalid/r.git", dest, io.Discard, GitOptions{Hardened: true}); !errors.Is(err, errHardenedNotImplemented) {
-		t.Fatalf("hardened Clone: %v", err)
-	}
-	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the refused clone made its folder: %v", err)
-	}
-	if _, err := (Service{Store: Store{Dir: t.TempDir()}}).RepoState(context.Background(), repo, GitOptions{}); err == nil {
-		t.Fatal("the RepoState stub answered without an error")
 	}
 }
 
