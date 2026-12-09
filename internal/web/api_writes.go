@@ -58,6 +58,10 @@ func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) rel
 		return relayOutcome{Code: "read_only", Status: http.StatusForbidden, Message: remote.ErrAgentReadOnly.Error(), Audit: audit}
 	case errors.Is(err, remote.ErrAgentNoHosts):
 		return relayOutcome{Code: remote.CodeNotGranted, Status: http.StatusForbidden, Message: remote.ErrAgentNoHosts.Error(), Audit: audit}
+	case errors.Is(err, remote.ErrRelayNoAnswer):
+		// The child was handed the change and did not answer in time: it
+		// may have been applied (C10 #7).
+		return relayOutcome{Code: "timeout", Status: http.StatusGatewayTimeout, Message: "agent did not answer in time; the change may have been applied", Audit: audit}
 	case errors.Is(err, remote.ErrRelayTimeout):
 		return relayOutcome{Code: "timeout", Status: http.StatusGatewayTimeout, Message: "agent did not answer in time", Audit: audit}
 	default:
