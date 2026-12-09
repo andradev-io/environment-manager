@@ -213,7 +213,8 @@ func (h *Hub) writeUnanswered(pj *pendingJob) {
 // itself, so a late answer is refused (404) and fires nothing. A mutating
 // job the child was handed may or may not have been applied, and
 // operation.failed says so; a job that never left the hub (or a read)
-// reports nothing.
+// reports nothing. The error is ErrRelayNoAnswer for a change the child was
+// handed (not a dry run), else ErrRelayTimeout.
 func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	h.mu.Lock()
 	if h.jobs[pj.job.ID] != pj {
@@ -227,9 +228,13 @@ func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	if unanswered {
 		h.emitFailedLocked(pj.agent, pj.job, errNoAnswer)
 	}
+	mayHaveLanded := pj.delivered && pj.job.Mutates() && !pj.job.Args.DryRun
 	h.mu.Unlock()
 	if unanswered {
 		h.log.Printf("agent=%s op=%s profile=%q: %s", pj.agent, pj.job.Op, pj.job.Args.Profile, errNoAnswer)
+	}
+	if mayHaveLanded {
+		return Result{}, ErrRelayNoAnswer
 	}
 	return Result{}, ErrRelayTimeout
 }
