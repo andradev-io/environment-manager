@@ -285,7 +285,7 @@ describe('ProfileDetail', () => {
 		expect(screen.getByRole('alert')).toHaveTextContent('API_KEY set on laptop.')
 		expectUniqueControlNames()
 
-		fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Close write notice' }))
 		expect(screen.queryByText('API_KEY set on laptop.')).not.toBeInTheDocument()
 	})
 
@@ -539,6 +539,110 @@ describe('ProfileDetail', () => {
 		})
 		expect(screen.queryByRole('button', { name: 'Unset API_KEY on laptop' })).not.toBeInTheDocument()
 		expect(callsTo('POST /api/v1/machines/laptop/profiles/dev/unset')).toEqual([{ variable: 'API_KEY' }, { variable: 'EMPTY_VAR' }])
+	})
+
+	it('names the close buttons of a write error and a write notice apart when both show', async () => {
+		// Two unsets at once: one fails, the other works.
+		const first = deferred()
+		const second = deferred()
+		renderDetail({
+			'POST /api/v1/machines/laptop/profiles/dev/unset': (init) => (JSON.parse(init?.body as string).variable === 'API_KEY'
+				? first.handler(init)
+				: second.handler(init)),
+		})
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on laptop' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Unset EMPTY_VAR on laptop' }))
+		await act(async () => {
+			first.answer(jsonResponse({ error: 'agent is offline' }, 409))
+		})
+		await act(async () => {
+			second.answer(jsonResponse({ ok: true }))
+		})
+
+		// The error of one write stays next to the notice of the other.
+		expect(screen.getByText('agent is offline')).toBeInTheDocument()
+		expect(screen.getByText('EMPTY_VAR unset on laptop.')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Close write error' })).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Close write notice' })).toBeInTheDocument()
+		expectUniqueControlNames()
+
+		// Each closes its own message.
+		fireEvent.click(screen.getByRole('button', { name: 'Close write error' }))
+		expect(screen.queryByText('agent is offline')).not.toBeInTheDocument()
+		expect(screen.getByText('EMPTY_VAR unset on laptop.')).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('button', { name: 'Close write notice' }))
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+	})
+
+	it('keeps an error that arrives while the Set variable dialog is open next to the set notice', async () => {
+		const unset = deferred()
+		renderDetail({
+			'POST /api/v1/machines/laptop/profiles/dev/unset': unset.handler,
+			'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ ok: true }),
+		})
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on laptop' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog')
+		await act(async () => {
+			unset.answer(jsonResponse({ error: 'agent is offline' }, 409))
+		})
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'NEW_VAR' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+
+		expect(await screen.findByText('NEW_VAR set on laptop.')).toBeInTheDocument()
+		expect(screen.getByText('agent is offline')).toBeInTheDocument()
+	})
+
+	it('takes the last write\'s message off the page when the Set variable dialog opens', async () => {
+		renderDetail({
+			'POST /api/v1/machines/laptop/profiles/dev/unset': () => jsonResponse({ error: 'agent is offline' }, 409),
+		})
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on laptop' }))
+		expect(await screen.findByText('agent is offline')).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		expect(screen.queryByText('agent is offline')).not.toBeInTheDocument()
+
+		// Cancelling the dialog does not bring it back.
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+	})
+
+	it('takes the last write\'s message off when a delete is confirmed, not before, and closes the confirmation after its answer', async () => {
+		renderDetail({
+			'POST /api/v1/machines/laptop/profiles/dev/unset': () => jsonResponse({ ok: true }),
+			'DELETE /api/v1/machines/old-box/profiles/dev': () => jsonResponse({ error: 'agent did not answer in time' }, 504),
+		})
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Unset EMPTY_VAR on laptop' }))
+		expect(await screen.findByText('EMPTY_VAR unset on laptop.')).toBeInTheDocument()
+
+		// Opening and cancelling the confirmation starts no write.
+		fireEvent.click(screen.getByRole('button', { name: 'Delete profile on old-box' }))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+		expect(screen.getByText('EMPTY_VAR unset on laptop.')).toBeInTheDocument()
+
+		// Confirming clears it; the failed delete's error replaces it and the
+		// confirmation closes.
+		fireEvent.click(screen.getByRole('button', { name: 'Delete profile on old-box' }))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete profile' }))
+		expect(screen.queryByText('EMPTY_VAR unset on laptop.')).not.toBeInTheDocument()
+		expect(await screen.findByText('agent did not answer in time')).toBeInTheDocument()
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+		expect(screen.getAllByRole('alert')).toHaveLength(1)
+		// The machine whose delete failed stays, as the hub reads it.
+		expect(screen.getByRole('heading', { name: 'old-box' })).toBeInTheDocument()
 	})
 
 	it('masks a revealed value again after a while', async () => {

@@ -106,12 +106,12 @@ export function ProfileDetail() {
 
   // handleSetApplied closes the Set variable dialog after a successful write,
   // so the typed value leaves the page, shows the variable on its machine and
-  // says what was set. The reload comes from handleSetSettled, which follows
-  // every attempt.
+  // says what was set. An error that showed up while the dialog was open
+  // (from an unset started before it) stays. The reload comes from
+  // handleSetSettled, which follows every attempt.
   const handleSetApplied = (machine: string, variable: string) => {
     setSetTarget(null)
     noteWrite({ kind: 'set', profile: profile.name, machine, variable })
-    setWriteError(null)
     setWriteNotice(content.writes.setApplied(variable, machine))
   }
 
@@ -181,14 +181,26 @@ export function ProfileDetail() {
         </Alert>
       )}
 
+      {/* Two writes at once (unsets on two variables) can leave an error
+          and a notice together: their close buttons have names of their own. */}
       {writeError && (
-        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setWriteError(null)}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          onClose={() => setWriteError(null)}
+          closeText={content.writes.errorCloseLabel}
+        >
           {writeError}
         </Alert>
       )}
 
       {writeNotice && (
-        <Alert severity="success" sx={{ mb: 2 }} onClose={() => setWriteNotice(null)}>
+        <Alert
+          severity="success"
+          sx={{ mb: 2 }}
+          onClose={() => setWriteNotice(null)}
+          closeText={content.writes.noticeCloseLabel}
+        >
           {writeNotice}
         </Alert>
       )}

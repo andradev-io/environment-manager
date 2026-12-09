@@ -85,6 +85,10 @@ export const content = {
     setApplied: (variable: string, machine: string) => `${variable} set on ${machine}.`,
     unsetApplied: (variable: string, machine: string) => `${variable} unset on ${machine}.`,
     deleteApplied: (profile: string, machine: string) => `Profile ${profile} deleted on ${machine}.`,
+    // Accessible names (and tooltips) of the close buttons of the page's
+    // write error and write notice, which can show together.
+    errorCloseLabel: 'Close write error',
+    noticeCloseLabel: 'Close write notice',
     variableLabel: 'Variable',
     valueLabel: 'Value',
     unsetButton: 'Unset',
