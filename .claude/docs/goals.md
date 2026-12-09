@@ -27,7 +27,7 @@ One machine (the **parent**) controls the profiles of other machines (its **chil
 ### Open questions
 
 - Fan-out commands across many children.
-- Owner request (2026-12-05): a web admin panel and API with webhooks on the parent hub, with inventory, remote dotfiles and package requests. Phase A (service install, inventory) is built on branch `phase-a`; remaining phases B–F are planned in `../plans/admin-panel.md`.
+- Owner request (2026-12-05): a web admin panel and API with webhooks on the parent hub, with inventory, remote dotfiles and package requests. Phases A–C (service install, inventory, the read-only panel, profile and hosts writes, audit, tags, templates) are on `main`; phase D (API tokens, idempotency, signed webhooks) is on branch `phase-d`, and phases E (remote dotfiles) and F (package requests) are planned or in progress in `../plans/admin-panel.md`.
 
 ## 3. Dotfiles
 
