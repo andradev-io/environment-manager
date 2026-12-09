@@ -58,6 +58,21 @@ function refusalBanner(code: string | null): DotfilesBanner | undefined {
   return REFUSAL_BANNERS[code]
 }
 
+// nextLastCode is the code the tab keeps (lastCode) after a dotfiles call:
+// none after a success; a lasting refusal until a call succeeds or another
+// lasting refusal replaces it, since a later failure that says nothing about
+// it (busy, offline, a timeout, no answer) does not lift it; otherwise the
+// code of the new failure.
+export function nextLastCode(prev: string | null, next: { ok: true } | { ok: false; code: string | null }): string | null {
+  if (next.ok) {
+    return null
+  }
+  if (refusalBanner(prev) !== undefined && refusalBanner(next.code) === undefined) {
+    return prev
+  }
+  return next.code
+}
+
 // dotfilesTabView decides the banner and the actions, in this order:
 //  1. without the dotfiles grant: no actions, and the allow hint, or "update
 //     envmgr" when the machine's envmgr is older than MIN_DOTFILES_VERSION

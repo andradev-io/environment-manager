@@ -18,7 +18,7 @@ import { PlanTable } from './PlanTable'
 import { PullDialog } from './PullDialog'
 import { RepoFacts } from './RepoFacts'
 import { UnlinkDialog } from './UnlinkDialog'
-import { dotfilesTabView } from './tabView'
+import { dotfilesTabView, nextLastCode } from './tabView'
 import type { DotfilesBanner, DotfilesTabView } from './tabView'
 
 interface DotfilesTabProps {
@@ -157,7 +157,7 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
     if (outcome === null) {
       return
     }
-    setLastCode(outcome.ok ? null : outcome.failure.code)
+    setLastCode((prev) => nextLastCode(prev, outcome.ok ? outcome : { ok: false, code: outcome.failure.code }))
     // Something may have changed on the machine: a change, or a real write
     // whose effect is unknown. A refusal or a failed read changed nothing.
     const mayHaveChanged = outcome.ok ? outcome.changed : outcome.mayHaveChanged

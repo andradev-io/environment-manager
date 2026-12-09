@@ -229,6 +229,61 @@ describe('DotfilesTab banners', () => {
 		expect(button('Show plan / Link')).toBeEnabled()
 	})
 
+	// A lasting refusal holds until a call succeeds: a later failure that
+	// says nothing about it (busy, offline, a timeout, no answer) leaves it.
+	it.each([
+		['busy', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409)],
+		['locked', () => jsonResponse(errorAnswer('another dotfiles operation is running there', 'locked'), 409)],
+		['offline', () => jsonResponse(errorAnswer('agent is offline', 'offline'), 409)],
+		['timeout', () => jsonResponse(errorAnswer('agent did not answer in time', 'timeout'), 504)],
+		['not_delivered', () => jsonResponse(errorAnswer('the machine did not take the job in time', 'not_delivered'), 504)],
+		['no answer', () => {
+			throw new TypeError('Failed to fetch')
+		}],
+	])('keeps a lasting refusal when a later status fails with %s', async (_name, later) => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return calls === 1 ? jsonResponse(errorAnswer('the agent runs privileged', 'privileged'), 409) : later()
+			},
+		})
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+
+		fireEvent.click(button('Check status'))
+		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(2))
+		await waitFor(() => expect(button('Check status')).toBeEnabled())
+
+		expect(screen.getByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		for (const name of ['Pull', 'Show plan / Link', 'Unlink']) {
+			expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+		}
+	})
+
+	it('replaces a lasting refusal with a newer lasting refusal', async () => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return calls === 1
+					? jsonResponse(errorAnswer('the agent runs privileged', 'privileged'), 409)
+					: jsonResponse(errorAnswer('the registered folder breaks a safety rule', 'repo_refused'), 409)
+			},
+		})
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findByText(/register another there with `envmgr dotfiles register`/)).toBeInTheDocument()
+		expect(screen.queryByText(/Remote hosts editing needs exactly that/)).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Pull' })).not.toBeInTheDocument()
+	})
+
 	it('clears a refusal banner when a later status succeeds', async () => {
 		let privileged = true
 		routeFetch({

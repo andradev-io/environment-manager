@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dotfilesTabView } from './tabView'
+import { dotfilesTabView, nextLastCode } from './tabView'
 import type { DotfilesTabInput } from './tabView'
 
 const ready: DotfilesTabInput = {
@@ -69,5 +69,32 @@ describe('dotfilesTabView', () => {
 		for (const code of ['repo_dirty', 'plan_changed', 'git_failed', 'toString', '__proto__', 'constructor']) {
 			expect(dotfilesTabView({ ...ready, lastCode: code }), code).toMatchObject({ banner: null, actions: 'all' })
 		}
+	})
+})
+
+describe('nextLastCode', () => {
+	const lasting = ['not_granted', 'unknown_operation', 'privileged', 'no_repository', 'repo_refused', 'read_only', 'not_implemented']
+
+	it('forgets every code after a success', () => {
+		for (const prev of [null, 'busy', ...lasting]) {
+			expect(nextLastCode(prev, { ok: true }), String(prev)).toBeNull()
+		}
+	})
+
+	it('keeps a lasting refusal through failures that say nothing about it', () => {
+		for (const prev of lasting) {
+			for (const code of ['busy', 'locked', 'offline', 'timeout', 'stopped', 'not_delivered', 'git_failed', 'plan_changed', '__proto__', null]) {
+				expect(nextLastCode(prev, { ok: false, code }), `${prev} then ${String(code)}`).toBe(prev)
+			}
+		}
+	})
+
+	it('takes a newer lasting refusal, and any code after a passing one', () => {
+		expect(nextLastCode('privileged', { ok: false, code: 'repo_refused' })).toBe('repo_refused')
+		expect(nextLastCode('not_granted', { ok: false, code: 'unknown_operation' })).toBe('unknown_operation')
+		expect(nextLastCode(null, { ok: false, code: 'busy' })).toBe('busy')
+		expect(nextLastCode('busy', { ok: false, code: 'offline' })).toBe('offline')
+		expect(nextLastCode('busy', { ok: false, code: null })).toBeNull()
+		expect(nextLastCode('locked', { ok: false, code: 'privileged' })).toBe('privileged')
 	})
 })
