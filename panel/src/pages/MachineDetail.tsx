@@ -22,6 +22,7 @@ import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { RemoveGrantDialog } from '../components/common/RemoveGrantDialog'
+import { DotfilesTab } from '../components/dotfiles/DotfilesTab'
 import {
   applyProfileHosts,
   hostsAdd,
@@ -235,10 +236,15 @@ function HostsSummary({ inventory }: { inventory: InventoryResult | null }) {
   )
 }
 
+// The grants the panel can remove (the hub's removableCaps). Dotfiles
+// control is allowed by the person at the machine (`envmgr agent allow
+// dotfiles`); the panel can take it away, never give it.
+const REMOVABLE_CAPS: readonly string[] = ['hosts', 'inventory', 'dotfiles']
+
 // GrantsTab: a Remove grant action per granted cap (phase C7, remove-only).
 function GrantsTab({ machine, caps, onChanged }: { machine: string; caps: string[]; onChanged: () => void }) {
   const [dialogCap, setDialogCap] = useState<string | null>(null)
-  const removable = caps.filter((c) => c === 'hosts' || c === 'inventory')
+  const removable = caps.filter((c) => REMOVABLE_CAPS.includes(c))
   return (
     <Box sx={{ py: 2 }}>
       {removable.length === 0 ? (
@@ -292,7 +298,7 @@ export function MachineDetail() {
 
   // Both may be missing: caps from an older hub when the machine holds no
   // grant, the inventory until the machine uploads one (or without the
-  // inventory grant). Hosts and Grants work without an inventory.
+  // inventory grant). Hosts, Dotfiles and Grants work without an inventory.
   const caps = machine.caps ?? []
   const inventory = machine.inventory ?? null
 
@@ -336,21 +342,17 @@ export function MachineDetail() {
         </Box>
       )}
 
+      {/* Keyed by machine: another machine's page starts with a clean tab. */}
       {tab === 3 && (
-        !inventory ? (
-          <NoInventory />
-        ) : inventory.dotfiles ? (
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 1, py: 2 }}>
-            <Typography variant="body2" color="text.secondary">Registered</Typography>
-            <Typography variant="body2">{inventory.dotfiles.registered ? '✓' : ''}</Typography>
-            <Typography variant="body2" color="text.secondary">Links OK</Typography>
-            <Typography variant="body2">{inventory.dotfiles.linksOk}</Typography>
-            <Typography variant="body2" color="text.secondary">Links broken</Typography>
-            <Typography variant="body2">{inventory.dotfiles.linksBroken}</Typography>
-          </Box>
-        ) : (
-          <EmptyState message={content.machineDetail.notConfigured} />
-        )
+        <DotfilesTab
+          key={machine.name}
+          machine={machine.name}
+          online={machine.online}
+          role={machine.role}
+          caps={caps}
+          inventory={inventory}
+          onChanged={refresh}
+        />
       )}
 
       {tab === 4 && (

@@ -137,6 +137,82 @@ describe('MachineDetail', () => {
 
 		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
 		expect(screen.getByText('4')).toBeInTheDocument()
+		// No dotfiles grant, and an envmgr older than MIN_DOTFILES_VERSION.
+		expect(screen.getByText(/Update envmgr on this machine: it reports envmgr 1\.0\.0-beta\.5/)).toBeInTheDocument()
+		expect(screen.queryByText('envmgr agent allow dotfiles')).not.toBeInTheDocument()
+	})
+
+	it('shows the Dotfiles tab without an inventory: the allow hint follows the grant', async () => {
+		routeFetch({ 'GET /api/v1/machines/laptop': () => jsonResponse(bareMachine) })
+
+		renderDetail('laptop')
+		await screen.findByRole('heading', { name: 'laptop' })
+		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
+
+		expect(screen.getByText(/No inventory collected yet: the summary appears/)).toBeInTheDocument()
+		expect(screen.getByText('envmgr agent allow dotfiles')).toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument()
+	})
+
+	it('reloads the machine when a dotfiles answer says the grant is gone', async () => {
+		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.6' } } }
+		let revoked = false
+		routeFetch({
+			'GET /api/v1/machines/devbox': () => jsonResponse(revoked ? { ...granted, caps: ['inventory'] } : granted),
+			'POST /api/v1/machines/devbox/dotfiles/status': () => {
+				revoked = true
+				return jsonResponse({ error: 'dotfiles control was not granted', code: 'not_granted' }, 403)
+			},
+		})
+
+		renderDetail('devbox')
+		await screen.findByText('ubuntu 24.04')
+		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Check status' }))
+
+		await waitFor(() => {
+			expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(2)
+		})
+		await waitFor(() => {
+			expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument()
+		})
+		expect(screen.getByText('envmgr agent allow dotfiles')).toBeInTheDocument()
+	})
+
+	it('lists dotfiles among the removable grants', async () => {
+		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse({ ...windowsMachine, caps: ['inventory', 'hosts', 'dotfiles'] }) })
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+
+		expect(screen.getByRole('row', { name: /dotfiles/ })).toBeInTheDocument()
+		expect(screen.getAllByRole('button', { name: 'Remove grant' })).toHaveLength(3)
+	})
+
+	it('removes the dotfiles grant with a TOTP code', async () => {
+		let removed = false
+		routeFetch({
+			'GET /api/v1/machines/winbox': () => jsonResponse({ ...windowsMachine, caps: removed ? ['inventory'] : ['inventory', 'dotfiles'] }),
+			'DELETE /api/v1/machines/winbox/grants/dotfiles': () => {
+				removed = true
+				return jsonResponse({ ok: true })
+			},
+		})
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+		const row = screen.getByRole('row', { name: /dotfiles/ })
+		fireEvent.click(within(row).getByRole('button', { name: 'Remove grant' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant' }))
+
+		await waitFor(() => {
+			expect(screen.queryByRole('row', { name: /dotfiles/ })).not.toBeInTheDocument()
+		})
+		expect(callsTo('DELETE /api/v1/machines/winbox/grants/dotfiles')).toEqual([{ totpCode: '123456' }])
 	})
 
 	it('lists a Remove grant action per removable grant', async () => {
