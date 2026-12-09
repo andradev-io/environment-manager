@@ -272,6 +272,14 @@ func (j Job) Validate() error {
 		if !hosts.ValidGroup(a.Group) {
 			return fmt.Errorf("invalid group name %q", a.Group)
 		}
+		// A profile group ("profile:<name>") is written only by hosts apply
+		// and unapply, which a parent reaches through apply-profile and
+		// unapply alone (session-only behind a TOTP re-check in the panel):
+		// switching it off or on here would bypass them. The refusal is the
+		// one every other edit of such a group gets (hosts.CheckGroup).
+		if _, err := hosts.CheckGroup(a.Group); err != nil {
+			return err
+		}
 		if a.Enable == nil {
 			return errors.New("missing enable/disable")
 		}

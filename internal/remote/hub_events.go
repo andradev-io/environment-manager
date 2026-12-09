@@ -206,12 +206,15 @@ func (h *Hub) writeUnanswered(pj *pendingJob) {
 }
 
 // timedOut ends a relay whose child gave no answer within RelayTimeout. An
-// answer that claimed the job at the last moment is used: only result and
-// finish claim a job besides the relay itself, and both deliver right away,
-// so the wait is short. Otherwise the relay claims the job itself, so a late
-// answer is refused (404) and fires nothing. A mutating job the child was
-// handed may or may not have been applied, and operation.failed says so; a
-// job that never left the hub (or a read) reports nothing.
+// answer that claimed the job at the last moment is used: only result,
+// finish and refuseQueued claim a job besides the relay itself, and each
+// delivers right away (result right after it releases h.mu, the other two
+// under it), so the wait is short. Otherwise the relay claims the job
+// itself, so a late answer is refused (404) and fires nothing. A mutating
+// job the child was handed may or may not have been applied, and
+// operation.failed says so; a job that never left the hub (or a read)
+// reports nothing. The error is ErrRelayNoAnswer for a change the child was
+// handed (not a dry run), else ErrRelayTimeout.
 func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	h.mu.Lock()
 	if h.jobs[pj.job.ID] != pj {
@@ -225,9 +228,13 @@ func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	if unanswered {
 		h.emitFailedLocked(pj.agent, pj.job, errNoAnswer)
 	}
+	mayHaveLanded := pj.delivered && pj.job.Mutates() && !pj.job.Args.DryRun
 	h.mu.Unlock()
 	if unanswered {
 		h.log.Printf("agent=%s op=%s profile=%q: %s", pj.agent, pj.job.Op, pj.job.Args.Profile, errNoAnswer)
+	}
+	if mayHaveLanded {
+		return Result{}, ErrRelayNoAnswer
 	}
 	return Result{}, ErrRelayTimeout
 }

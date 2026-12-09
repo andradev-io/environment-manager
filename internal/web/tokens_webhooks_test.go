@@ -247,8 +247,8 @@ func TestTokenHashingNoLeak(t *testing.T) {
 	if !strings.Contains(body, `"prefix"`) {
 		t.Fatal("listing lacks prefix")
 	}
-	// The first session has claimed the current TOTP step; a fresh one may
-	// use it again (replay protection is per session).
+	// The create above used its TOTP step for the admin account: the
+	// duplicate needs the code of a later step (e.code), in any session.
 	e.freshSession(t)
 	rec = hdlDo(t, e.handler, http.MethodPost, "/api/v1/tokens", e.sess, "",
 		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d", "totp": e.code(t)})

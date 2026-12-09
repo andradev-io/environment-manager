@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/hosts"
@@ -66,12 +67,19 @@ func hdlTOTPCodeGiven(w http.ResponseWriter, r *http.Request, code, field string
 	return true
 }
 
+// totpNow is the clock TOTP codes are verified against, at login and in
+// every re-check (hdlTOTPGate). Tests move it ahead to verify a code of a
+// later step without waiting: the admin account accepts each step once.
+var totpNow = time.Now
+
 // hdlTOTPGate is the TOTP re-check behind every dangerous session action
 // (reveal, hosts apply/unapply, grant removal, token create): session-only,
-// rate-limited per session and client IP, verified with admin.VerifyCode
-// and replay-protected by ClaimTOTPStep BEFORE any work. field names the
-// body field in the "is required" answer. On failure the response is
-// already written and it returns false.
+// rate-limited per session and client IP, verified with admin.VerifyCodeAt
+// and replay-protected by ClaimTOTPStep BEFORE any work: a step already
+// accepted for the admin account, by a login or a re-check in any session,
+// is refused like a wrong code (401). field names the body field in the
+// "is required" answer. On failure the response is already written and it
+// returns false.
 //
 // A request without a session (an API token) is refused before the limiter
 // is consulted or charged: a token can never lock the admin out of these
@@ -93,7 +101,7 @@ func (h *apiHandlers) hdlTOTPGate(w http.ResponseWriter, r *http.Request, code, 
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return false
 	}
-	step, err := admin.VerifyCode(creds.TOTPSecret, code)
+	step, err := admin.VerifyCodeAt(creds.TOTPSecret, code, totpNow())
 	if err != nil || !h.sessMgr.ClaimTOTPStep(sess.ID, step) {
 		failReveal(h, sess, ip, w)
 		return false
@@ -109,42 +117,53 @@ func (h *apiHandlers) checkTOTP(w http.ResponseWriter, r *http.Request, code str
 	return h.hdlTOTPGate(w, r, code, "totpCode")
 }
 
-// hdlAgentRefusal returns the error Hub.Relay would refuse job with because
-// of the machine's record alone, checked in the relay's order: unknown
-// machine (or an unreadable agents.json), no hosts grant for a hosts job, a
-// read-only role for a change. It returns nil when the record allows job;
-// the relay checks the record again, and whether the machine is online.
-func hdlAgentRefusal(state *remote.HubState, machine string, job remote.Job) error {
-	rec, err := state.Agent(machine)
-	if err != nil {
-		return err
+// hdlHostsChecks runs the hub's checks of a hosts apply or unapply before
+// it is relayed, for the dry run and the real write alike, and reports
+// whether the request may go on. For the real write the code must be given
+// first (400). Then come the hub's own refusals of the machine (an unknown
+// machine 404, no hosts grant 403, a read-only machine 403, an offline one
+// 409) and, for an apply, a profile the cached inventory marks as holding
+// secret references (400; writeRefused), answered and audited (as ae) like
+// the relay's; the relay checks the machine again. Only then is the real
+// write's code verified and its step claimed (hdlTOTPGate). So a request
+// the hub refuses anyway does not spend the admin's code, and a dry run and
+// the real write get the same refusal for the same machine state. A wrong
+// code is refused (401, 429) and not audited.
+func (h *apiHandlers) hdlHostsChecks(w http.ResponseWriter, r *http.Request, machine string, job remote.Job, ae *auditEntry, code string) bool {
+	if !job.Args.DryRun && !hdlTOTPCodeGiven(w, r, code, "totpCode") {
+		return false
 	}
-	if job.IsHosts() && !remote.HasCap(rec.Caps, remote.CapHosts) {
-		return remote.ErrAgentNoHosts
+	refused := false
+	if job.Op == remote.OpHostsApplyProfile {
+		refused = h.writeRefused(w, r, machine, job.Args.Profile, ae)
+	} else {
+		refused = h.hdlHubRefused(w, r, machine, job, ae)
 	}
-	if job.Mutates() && rec.Role != remote.RoleReadWrite {
-		return remote.ErrAgentReadOnly
+	if refused {
+		return false
 	}
-	return nil
+	return job.Args.DryRun || h.checkTOTP(w, r, code)
 }
 
-// hdlHostsTOTP is the TOTP re-check of a real hosts apply or unapply. The
-// code must be given (400), then the hub's own refusals of the machine come
-// (hdlAgentRefusal: answered and audited like the relay's, as ae), and only
-// then is the code verified and its step claimed (hdlTOTPGate). So a request
-// the hub refuses anyway does not spend the admin's code; a wrong code is
-// refused (401, 429) and not audited. It reports whether the write may go on.
-func (h *apiHandlers) hdlHostsTOTP(w http.ResponseWriter, r *http.Request, machine string, job remote.Job, ae *auditEntry, code string) bool {
-	if !hdlTOTPCodeGiven(w, r, code, "totpCode") {
+// hdlHubRefused answers, and audits as ae, the refusal Hub.Relay would give
+// job from the hub's own record of machine (hdlHubRefusal), and reports
+// whether it refused. A failure to read the hub's state is a 500.
+func (h *apiHandlers) hdlHubRefused(w http.ResponseWriter, r *http.Request, machine string, job remote.Job, ae *auditEntry) bool {
+	out, err := h.hdlHubRefusal(machine, job)
+	if err != nil {
+		// The error text can name a file of the hub's state: it stays out
+		// of the log, like every path.
+		h.log.Printf("hosts: machine=%q op=%s: the hub's state could not be read", machine, job.Op)
+		h.hdlAuditResult(r, ae, false, "internal error")
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return true
+	}
+	if out == nil {
 		return false
 	}
-	if err := hdlAgentRefusal(h.hub.State(), machine, job); err != nil {
-		out := h.hdlRelayErr(machine, job, err)
-		h.hdlAuditResult(r, ae, false, out.Audit)
-		writeJSONError(w, out.Status, out.Message)
-		return false
-	}
-	return h.checkTOTP(w, r, code)
+	h.hdlAuditResult(r, ae, false, out.Audit)
+	writeJSONError(w, out.Status, out.Message)
+	return true
 }
 
 // hdlCriticalNameRefusal is the hub's answer to a hosts add of a name the
@@ -223,8 +242,9 @@ type hostsDryRunRequest struct {
 // Body: {"totpCode": "...", "dryRun": false}. The child applies the hosts
 // entries of ITS OWN profile; only the name travels. Requires the hosts
 // grant (hub and child), an admin session (D11) and, for the real write, a
-// TOTP re-check (hdlHostsTOTP: an unknown machine, a missing hosts grant or
-// a read-only machine is refused before the code is spent).
+// TOTP re-check (hdlHostsChecks: every refusal the hub can tell, including
+// an offline machine and a profile the inventory marks as holding secret
+// references, comes before the code is spent).
 func (h *apiHandlers) applyProfileHosts(w http.ResponseWriter, r *http.Request) {
 	if !hdlSessionOnly(w, r) {
 		return
@@ -244,12 +264,10 @@ func (h *apiHandlers) applyProfileHosts(w http.ResponseWriter, r *http.Request) 
 	}
 	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.apply-profile", Profile: name})
 	job := remote.Job{Op: remote.OpHostsApplyProfile, Args: remote.JobArgs{Profile: name, DryRun: req.DryRun}}
-	if !req.DryRun && !h.hdlHostsTOTP(w, r, machine, job, ae, req.TOTPCode) {
-		return
-	}
-	// Hub-side fast rejection: a profile the inventory marks as holding
-	// secret references is refused before relaying (the child refuses again).
-	if h.writeRefused(w, r, machine, name, ae) {
+	// Hub-side fast rejection, before the code is spent: a profile the
+	// inventory marks as holding secret references is refused before
+	// relaying (the child refuses again).
+	if !h.hdlHostsChecks(w, r, machine, job, ae, req.TOTPCode) {
 		return
 	}
 	h.log.Printf("hosts: machine=%q op=hosts.apply-profile profile=%q dryRun=%v", machine, name, req.DryRun)
@@ -260,7 +278,7 @@ func (h *apiHandlers) applyProfileHosts(w http.ResponseWriter, r *http.Request) 
 // unapply operation: it removes the applied profile's group). Body:
 // {"totpCode": "...", "dryRun": false}. Takes no profile: the child removes
 // whatever its hosts-applied state records. Session-only (D11); the real
-// write re-asks TOTP like apply (hdlHostsTOTP).
+// write re-asks TOTP like apply (hdlHostsChecks).
 func (h *apiHandlers) hostsUnapply(w http.ResponseWriter, r *http.Request) {
 	if !hdlSessionOnly(w, r) {
 		return
@@ -275,7 +293,7 @@ func (h *apiHandlers) hostsUnapply(w http.ResponseWriter, r *http.Request) {
 	}
 	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.unapply"})
 	job := remote.Job{Op: remote.OpHostsUnapply, Args: remote.JobArgs{DryRun: req.DryRun}}
-	if !req.DryRun && !h.hdlHostsTOTP(w, r, machine, job, ae, req.TOTPCode) {
+	if !h.hdlHostsChecks(w, r, machine, job, ae, req.TOTPCode) {
 		return
 	}
 	h.log.Printf("hosts: machine=%q op=hosts.unapply dryRun=%v", machine, req.DryRun)
