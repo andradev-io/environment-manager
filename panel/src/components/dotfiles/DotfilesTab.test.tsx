@@ -218,15 +218,59 @@ describe('DotfilesTab banners', () => {
 		expect(screen.queryByRole('button', { name: 'Show plan / Link' })).not.toBeInTheDocument()
 	})
 
-	it('says try again while the machine is busy and keeps the actions', async () => {
-		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409) })
+	it.each([
+		['busy', 'the machine is busy with a dotfiles change; try again'],
+		['locked', 'another dotfiles operation is running there'],
+	])('says try again once while the machine is %s and keeps the actions', async (code, hubText) => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer(hubText, code), 409) })
 		renderTab()
 
 		fireEvent.click(button('Check status'))
 
-		expect(await screen.findAllByText(/Another dotfiles change or operation is running there; try again/)).toHaveLength(2)
+		// The banner says it; the status failure does not say it again.
+		expect(await screen.findAllByText(/Another dotfiles change or operation is running there; try again/)).toHaveLength(1)
+		expect(screen.getAllByRole('alert')).toHaveLength(1)
 		expect(button('Pull')).toBeEnabled()
 		expect(button('Show plan / Link')).toBeEnabled()
+	})
+
+	// The failure's own line is left out: the banner explains the refusal
+	// (for not_implemented the banner is that very line).
+	it.each([
+		['privileged', 409, 'The agent there runs as root, elevated or as a service; dotfiles control is off (hosts editing needs that mode).', 0],
+		['not_implemented', 501, 'This parent does not serve remote dotfiles yet; update envmgr on the parent.', 1],
+		['no_repository', 409, 'No dotfiles repository is registered there.', 0],
+		['read_only', 403, 'This machine is read-only for this parent.', 0],
+	])('shows a lasting refusal (%s) once, in its banner', async (code, httpStatus, failureLine, copies) => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('the hub text', code), httpStatus) })
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(1))
+		await waitFor(() => expect(button('Check status')).toBeEnabled())
+		expect(screen.getAllByRole('alert')).toHaveLength(1)
+		expect(screen.queryAllByText(failureLine)).toHaveLength(copies)
+	})
+
+	it('still shows a later failure that the banner does not say', async () => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return calls === 1
+					? jsonResponse(errorAnswer('the agent runs privileged', 'privileged'), 409)
+					: jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409)
+			},
+		})
+		renderTab()
+		fireEvent.click(button('Check status'))
+		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findAllByText('Another dotfiles change or operation is running there; try again.')).toHaveLength(1)
+		expect(screen.getByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
 	})
 
 	// A lasting refusal holds until a call succeeds: a later failure that

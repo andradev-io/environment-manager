@@ -18,7 +18,7 @@ import { PlanTable } from './PlanTable'
 import { PullDialog } from './PullDialog'
 import { RepoFacts } from './RepoFacts'
 import { UnlinkDialog } from './UnlinkDialog'
-import { dotfilesTabView, nextLastCode } from './tabView'
+import { dotfilesTabView, failureInBanner, nextLastCode } from './tabView'
 import type { DotfilesBanner, DotfilesTabView } from './tabView'
 
 interface DotfilesTabProps {
@@ -226,7 +226,10 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
         </Box>
       )}
 
-      {status.failure && <Alert severity="error">{failureText(status.failure)}</Alert>}
+      {/* A failure the banner already says (busy, locked, offline, a lasting refusal) is said once, there. */}
+      {status.failure && !failureInBanner(view, status.failure.code) && (
+        <Alert severity="error">{failureText(status.failure)}</Alert>
+      )}
 
       {status.status !== null && (
         <Paper variant="outlined" sx={{ p: 2, display: 'grid', gap: 1.5 }}>

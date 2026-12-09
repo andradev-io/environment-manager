@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { dotfilesTabView, nextLastCode } from './tabView'
+import { dotfilesTabView, failureInBanner, nextLastCode } from './tabView'
 import type { DotfilesTabInput } from './tabView'
 
 const ready: DotfilesTabInput = {
@@ -69,6 +69,28 @@ describe('dotfilesTabView', () => {
 		for (const code of ['repo_dirty', 'plan_changed', 'git_failed', 'toString', '__proto__', 'constructor']) {
 			expect(dotfilesTabView({ ...ready, lastCode: code }), code).toMatchObject({ banner: null, actions: 'all' })
 		}
+	})
+})
+
+describe('failureInBanner', () => {
+	it('is true only when the banner shown says what the failure says', () => {
+		expect(failureInBanner(dotfilesTabView({ ...ready, lastCode: 'busy' }), 'busy')).toBe(true)
+		expect(failureInBanner(dotfilesTabView({ ...ready, lastCode: 'locked' }), 'locked')).toBe(true)
+		expect(failureInBanner(dotfilesTabView({ ...ready, lastCode: 'privileged' }), 'privileged')).toBe(true)
+		expect(failureInBanner(dotfilesTabView({ ...ready, lastCode: 'not_implemented' }), 'not_implemented')).toBe(true)
+		expect(failureInBanner(dotfilesTabView({ ...ready, role: 'ro' }), 'read_only')).toBe(true)
+		expect(failureInBanner(dotfilesTabView({ ...ready, online: false, lastCode: 'offline' }), 'offline')).toBe(true)
+	})
+
+	it('is false when the banner says something else or nothing', () => {
+		// A lasting refusal stays in the banner: a later busy is its own news.
+		expect(failureInBanner(dotfilesTabView({ ...ready, lastCode: 'privileged' }), 'busy')).toBe(false)
+		// Online again: no offline banner, so the failure says it.
+		expect(failureInBanner(dotfilesTabView({ ...ready, lastCode: 'offline' }), 'offline')).toBe(false)
+		expect(failureInBanner(dotfilesTabView(ready), 'repo_dirty')).toBe(false)
+		expect(failureInBanner(dotfilesTabView(ready), 'busy')).toBe(false)
+		expect(failureInBanner(dotfilesTabView(ready), null)).toBe(false)
+		expect(failureInBanner(dotfilesTabView({ ...ready, lastCode: '__proto__' }), '__proto__')).toBe(false)
 	})
 })
 
