@@ -460,8 +460,8 @@ func TestFiPackagesStoreWiring(t *testing.T) {
 }
 
 // Through the store: a request of the current binding stays open; while
-// parent.json cannot be read or is malformed every write fails with nothing
-// written and the request stays open (never cancelled as a binding change);
+// parent.json cannot be read or is malformed every write fails with the
+// store's fixed pkgrequest.ErrBindingUnreadable and nothing written and the request stays open (never cancelled as a binding change);
 // a join --force to another parent, or a leave, cancels it (binding_changed)
 // at the next write.
 func TestFiPackagesStoreSweepsByBinding(t *testing.T) {
@@ -485,7 +485,7 @@ func TestFiPackagesStoreSweepsByBinding(t *testing.T) {
 		raw := fiStoreBytes(t, dir)
 		fiUnreadableBinding(t, dir)
 		err = fiNoop(s)
-		if text := fiPathFree(t, change+": unreadable", err, dir); text != fiUnreadableText {
+		if text := fiPathFree(t, change+": unreadable", err, dir); text != pkgrequest.ErrBindingUnreadable.Error() || !errors.Is(err, pkgrequest.ErrBindingUnreadable) {
 			t.Fatalf("%s: unreadable: %q", change, text)
 		}
 		if fiState(t, s) != "planning/" || !bytes.Equal(raw, fiStoreBytes(t, dir)) {
@@ -493,7 +493,7 @@ func TestFiPackagesStoreSweepsByBinding(t *testing.T) {
 		}
 		fiWriteBindingFile(t, dir, []byte(`{"parent":`))
 		err = fiNoop(s)
-		if text := fiPathFree(t, change+": malformed", err, dir); text != fiMalformedText {
+		if text := fiPathFree(t, change+": malformed", err, dir); text != pkgrequest.ErrBindingUnreadable.Error() || !errors.Is(err, pkgrequest.ErrBindingUnreadable) {
 			t.Fatalf("%s: malformed: %q", change, text)
 		}
 		if fiState(t, s) != "planning/" || !bytes.Equal(raw, fiStoreBytes(t, dir)) {
