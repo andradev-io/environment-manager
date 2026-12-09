@@ -280,13 +280,25 @@ func stateReason(st State) string {
 	return ReasonOther
 }
 
-// symlinkReason is the reason for a failed os.Symlink: the system refused
-// to make the link (Windows without Developer Mode or an elevated shell,
-// ERROR_PRIVILEGE_NOT_HELD; elsewhere a permission error, also a file
-// system that has no symlinks), else other.
-func symlinkReason(err error) string {
+// symlinkReason is the reason for a failed os.Symlink: the system does not
+// let this user make symlinks (Windows without Developer Mode or an
+// elevated shell: ERROR_PRIVILEGE_NOT_HELD; elsewhere EPERM, also a file
+// system that has no symlinks), else other. A folder the user may not write
+// to (EACCES, ERROR_ACCESS_DENIED) is other: a symlink is not what is
+// refused there.
+func symlinkReason(err error) string { return symlinkReasonOn(runtime.GOOS, err) }
+
+// symlinkReasonOn is symlinkReason for the system goos.
+func symlinkReasonOn(goos string, err error) string {
 	var errno syscall.Errno
-	if errors.Is(err, fs.ErrPermission) || errors.As(err, &errno) && runtime.GOOS == "windows" && errno == errPrivilegeNotHeld {
+	if !errors.As(err, &errno) {
+		return ReasonOther
+	}
+	notPermitted := syscall.EPERM
+	if goos == "windows" {
+		notPermitted = errPrivilegeNotHeld
+	}
+	if errno == notPermitted {
 		return ReasonSymlinkNotPermitted
 	}
 	return ReasonOther
@@ -511,7 +523,7 @@ func (l *linker) create(it Item, tmp string) (sum string, err error) {
 	if tmp == "" {
 		err = os.Symlink(it.Src, it.Dest)
 		reason := symlinkReason(err)
-		if err != nil && runtime.GOOS == "windows" {
+		if err != nil && reason == ReasonSymlinkNotPermitted && runtime.GOOS == "windows" {
 			err = fmt.Errorf("%w (Windows needs Developer Mode or an elevated shell to create symlinks; or use --copy)", err)
 		}
 		if err != nil {
