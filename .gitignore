@@ -418,3 +418,6 @@ site/public/media/
 # The NuGet rule above must not hide the package install checks either
 !scripts/ci/packages/
 !scripts/ci/packages/**
+
+# Agent worktrees (local only)
+.claude/worktrees/
