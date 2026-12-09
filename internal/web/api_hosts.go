@@ -302,19 +302,20 @@ func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	// Validate with the rules the child applies, in its order, so input the
 	// child always refuses answers 400 here instead of surfacing later as a
-	// relay failure.
+	// relay failure. These 400 answers are not audited, so their text gets
+	// the answer bound (hdlAnswerText), not the audit bound.
 	if _, err := hosts.ParseIP(req.IP); err != nil {
-		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
 		return
 	}
 	names, err := hosts.NormalizeHostnames(req.Hostnames)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
 		return
 	}
 	group, err := hosts.CheckGroup(req.Group)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
 		return
 	}
 	for _, n := range names {
@@ -351,7 +352,7 @@ func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := hosts.ValidHostname(hostname); err != nil {
-		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
 		return
 	}
 	if req.Group != "" && !hdlUserGroup(w, req.Group) {
