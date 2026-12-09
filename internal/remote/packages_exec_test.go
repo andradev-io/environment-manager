@@ -714,11 +714,17 @@ func TestF3PlanningSlot(t *testing.T) {
 	mu.Lock()
 	clock = clock.Add(pkgrequest.Expiry)
 	mu.Unlock()
-	wantCode(t, "a write after the expiry", e2.run(f3Cancel(f3NewID())), CodeUnknownRequest)
+	// the write is a second request's (answered planner_busy, the slot is
+	// still taken): its sweep expires the record, and the planning stops
+	before = e2.storeBytes(t)
+	wantCode(t, "a request after the expiry", e2.run(f3Request(f3NewID())), CodePlannerBusy)
 	select {
 	case <-pctx.Done():
 	case <-time.After(5 * time.Second):
 		t.Fatal("an expiry did not cancel the planning context")
+	}
+	if slices.Equal(e2.storeBytes(t), before) {
+		t.Fatal("the request's sweep did not write the expiry")
 	}
 	e2.waitSlotFree(t)
 	if r, _ := e2.get(t, id2); r.State != pkgrequest.StateExpired {
@@ -789,7 +795,11 @@ func TestF3Cancel(t *testing.T) {
 // options likewise, and planning runs in its goroutine.
 func TestF3SyncPartIsBounded(t *testing.T) {
 	const offlineAfter = 10 * time.Second // HubConfig's default
-	if worst := packagesSyncBudget + pkgrequest.StoreLockWait; worst > offlineAfter*3/4 {
+	// the longest a job can take: the budget, then the second write's lock
+	// wait; or, when the allowance's wait and the first write's lock wait spend
+	// the budget, those two (the request is then answered without the second)
+	worst := max(packagesSyncBudget, allowSettleWait) + pkgrequest.StoreLockWait
+	if worst > offlineAfter*3/4 {
 		t.Fatalf("a packages job may take %v, too close to OfflineAfter %v", worst, offlineAfter)
 	}
 	e := newF3Env(t)
@@ -819,6 +829,24 @@ func TestF3SyncPartIsBounded(t *testing.T) {
 	close(slow)
 	e.waitSlotFree(t)
 	e.planner.check = nil
+
+	// a Check that answered in time with the budget spent (a slow allowance
+	// or first write): no second write, nothing stored, the slot freed
+	checks := e.planner.count("check")
+	func() {
+		defer func(old func(time.Time) time.Duration) { packagesElapsed = old }(packagesElapsed)
+		packagesElapsed = func(time.Time) time.Duration { return packagesSyncBudget }
+		wantCode(t, "budget spent after the check", e.run(f3Request(f3NewID())), CodePlannerBusy)
+	}()
+	if e.planner.count("check") != checks+1 {
+		t.Fatal("the request did not reach its check")
+	}
+	if e.storeBytes(t) != nil {
+		t.Fatal("a request whose budget was spent was stored")
+	}
+	if e.st.slotID() != "" {
+		t.Fatal("a request whose budget was spent kept the slot")
+	}
 
 	optSlow := make(chan struct{})
 	e.planner.options = func(context.Context) (pkgrequest.Options, error) { <-optSlow; return f3Options(), nil }
