@@ -149,7 +149,7 @@ func TestF4QuietRecords(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", a.ID, nil); err != nil {
+	if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", a.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "tok2", nil); err != nil {
@@ -171,7 +171,7 @@ func TestF4QuietRecords(t *testing.T) {
 	id := d.sendPlanning(t, groups("base"))
 	cch := make(chan sentRequest, 1)
 	go func() {
-		v, res, err := d.h.CancelPackagesRequest(context.Background(), "kid", id, nil)
+		v, res, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", id, nil)
 		cch <- sentRequest{v, res, err}
 	}()
 	pj := d.take(t)

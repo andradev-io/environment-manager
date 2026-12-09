@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -272,6 +273,47 @@ func TestF4ReportRevoked(t *testing.T) {
 		t.Fatalf("no credential: %d", code)
 	}
 	wantPkgEvents(t, d.n)
+}
+
+// The in-lock enrollment check: a machine revoked (or enrolled again under
+// the same name) between withAgent's authentication and the state lock is
+// refused 401, even when the mirror still holds its record (a revoke whose
+// cleanup failed); nothing is stored and nothing fires. The route is called
+// with the AgentRecord withAgent had accepted before the revoke.
+func TestF4ReportRevokedAfterAuthentication(t *testing.T) {
+	for _, again := range []bool{false, true} {
+		d := newPkgHub(t, dfOpts{})
+		id := d.sendPlanning(t, groups("base"))
+		mirror := filepath.Join(d.st.Dir(), packagesMirrorFile)
+		saved, err := os.ReadFile(mirror)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stale := d.rec
+		if err := d.st.Revoke("kid"); err != nil {
+			t.Fatal(err)
+		}
+		if again {
+			secret, _, _ := d.st.CreateInvite("kid", RoleReadWrite, time.Hour, CapInventory)
+			if _, _, err := d.st.Enroll(secret, ""); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(mirror, saved, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		body, _ := json.Marshal(rep(id, 1, pkgrequest.StateAwaitingApproval, "", false, f4Plan(), nil))
+		req := httptest.NewRequest(http.MethodPost, PathPackagesReport, bytes.NewReader(body))
+		rr := httptest.NewRecorder()
+		d.h.packagesReport(rr, req, stale)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("enrolled again=%v: %d", again, rr.Code)
+		}
+		if after, err := os.ReadFile(mirror); err != nil || !bytes.Equal(after, saved) {
+			t.Fatalf("enrolled again=%v: the mirror changed (%v)", again, err)
+		}
+		wantPkgEvents(t, d.n)
+	}
 }
 
 // No cap check: a running request still reports after the grant was

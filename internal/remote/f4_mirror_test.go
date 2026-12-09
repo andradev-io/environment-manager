@@ -1,7 +1,6 @@
 package remote
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -52,7 +51,7 @@ func TestF4DraftLimits(t *testing.T) {
 	}
 	// create and cancel up to the token's daily limit
 	for _, id := range ids {
-		if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", id, nil); err != nil {
+		if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", id, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -61,7 +60,7 @@ func TestF4DraftLimits(t *testing.T) {
 		if err != nil {
 			t.Fatalf("draft %d: %v", i, err)
 		}
-		if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", v.ID, nil); err != nil {
+		if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", v.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -109,7 +108,7 @@ func TestF4SendDraft(t *testing.T) {
 	n0 := d.timerCount()
 	ch := make(chan sentRequest, 1)
 	go func() {
-		view, res, err := d.h.SendPackagesDraft(context.Background(), "kid", v.ID, nil)
+		view, res, err := d.h.SendPackagesDraft(f4Ctx(t), "kid", v.ID, nil)
 		ch <- sentRequest{view, res, err}
 	}()
 	d.waitTimer(t, n0, dotfilesQueueWait)
@@ -130,7 +129,7 @@ func TestF4SendDraft(t *testing.T) {
 	if err := d.h.CheckPackagesDraftSend("kid", v.ID, nil); !errors.Is(err, ErrPackagesNotHeld) || PackagesErrorCode(err) != pkgrequest.CodeNotHeld {
 		t.Fatalf("second send: %v", err)
 	}
-	if _, _, err := d.h.SendPackagesDraft(context.Background(), "kid", v.ID, nil); !errors.Is(err, ErrPackagesNotHeld) {
+	if _, _, err := d.h.SendPackagesDraft(f4Ctx(t), "kid", v.ID, nil); !errors.Is(err, ErrPackagesNotHeld) {
 		t.Fatalf("second send: %v", err)
 	}
 	// another draft while this one is open: request_open on send
@@ -163,7 +162,7 @@ func TestF4SendDraftNotDelivered(t *testing.T) {
 	n0 := d.timerCount()
 	ch := make(chan sentRequest, 1)
 	go func() {
-		view, res, err := d.h.SendPackagesDraft(context.Background(), "kid", v.ID, nil)
+		view, res, err := d.h.SendPackagesDraft(f4Ctx(t), "kid", v.ID, nil)
 		ch <- sentRequest{view, res, err}
 	}()
 	queue, _ := d.waitTimer(t, n0, dotfilesQueueWait)
@@ -202,14 +201,14 @@ func TestF4DraftClosings(t *testing.T) {
 		t.Fatalf("before 24 h: %+v", v)
 	}
 	d.clock.add(time.Second)
-	if _, _, err := d.h.SendPackagesDraft(context.Background(), "kid", old.ID, alive); !errors.Is(err, ErrPackagesRequestFinal) {
+	if _, _, err := d.h.SendPackagesDraft(f4Ctx(t), "kid", old.ID, alive); !errors.Is(err, ErrPackagesRequestFinal) {
 		t.Fatalf("send of an expired draft: %v", err)
 	}
 	if v := d.view(t, old.ID); v.State != pkgrequest.StateExpired || v.Reason != "" {
 		t.Fatalf("after 24 h: %+v", v)
 	}
 	// a cancel of either is request_final
-	if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", old.ID, nil); !errors.Is(err, ErrPackagesRequestFinal) {
+	if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", old.ID, nil); !errors.Is(err, ErrPackagesRequestFinal) {
 		t.Fatalf("cancel of an expired draft: %v", err)
 	}
 	wantPkgEvents(t, d.n)
@@ -259,7 +258,7 @@ func TestF4ListAndRetention(t *testing.T) {
 		if i == 0 {
 			first = v.ID
 		}
-		if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", v.ID, nil); err != nil {
+		if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", v.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		d.clock.add(time.Second)
@@ -380,7 +379,7 @@ func TestF4MirrorFileVersion(t *testing.T) {
 	if _, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "tok1", nil); !errors.Is(err, errPackagesMirrorNewer) {
 		t.Fatalf("draft on a newer mirror: %v", err)
 	}
-	if _, _, err := d.h.SendPackagesRequest(context.Background(), "kid", groups("base"), nil); !errors.Is(err, errPackagesMirrorNewer) {
+	if _, _, err := d.h.SendPackagesRequest(f4Ctx(t), "kid", groups("base"), nil); !errors.Is(err, errPackagesMirrorNewer) {
 		t.Fatalf("send on a newer mirror: %v", err)
 	}
 	if b, _ := os.ReadFile(path); string(b) != string(newer) {
@@ -390,7 +389,7 @@ func TestF4MirrorFileVersion(t *testing.T) {
 		t.Fatal("a request was queued")
 	}
 	// an invalid spec is refused before anything
-	if _, _, err := d.h.SendPackagesRequest(context.Background(), "kid", pkgrequest.Spec{}, nil); err == nil {
+	if _, _, err := d.h.SendPackagesRequest(f4Ctx(t), "kid", pkgrequest.Spec{}, nil); err == nil {
 		t.Fatal("an empty spec was accepted")
 	}
 }

@@ -103,7 +103,7 @@ func TestF4GrantRemovedWhileQueued(t *testing.T) {
 // read_only) and allows options and cancel.
 func TestF4ReadOnlyRole(t *testing.T) {
 	d := newPkgHub(t, dfOpts{role: RoleReadOnly})
-	if _, _, err := d.h.SendPackagesRequest(context.Background(), "kid", groups("base"), nil); !errors.Is(err, ErrAgentReadOnly) {
+	if _, _, err := d.h.SendPackagesRequest(f4Ctx(t), "kid", groups("base"), nil); !errors.Is(err, ErrAgentReadOnly) {
 		t.Fatalf("request: %v", err)
 	}
 	if err := d.h.CheckPackagesSend("kid", nil); !errors.Is(err, ErrAgentReadOnly) {
@@ -112,7 +112,7 @@ func TestF4ReadOnlyRole(t *testing.T) {
 	if _, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "tok1", nil); !errors.Is(err, ErrAgentReadOnly) {
 		t.Fatalf("draft: %v", err)
 	}
-	if _, _, err := d.h.relayJob(context.Background(), "kid", pkgJob(OpPackagesRequest)); !errors.Is(err, ErrAgentReadOnly) {
+	if _, _, err := d.h.relayJob(f4Ctx(t), "kid", pkgJob(OpPackagesRequest)); !errors.Is(err, ErrAgentReadOnly) {
 		t.Fatalf("relay: %v", err)
 	}
 	if len(d.mirrorRecords(t)) != 0 {
@@ -130,7 +130,7 @@ func TestF4ReadOnlyRole(t *testing.T) {
 // their mirror record.
 func TestF4RelayRefusesARawRequest(t *testing.T) {
 	d := newPkgHub(t, dfOpts{})
-	if _, err := d.h.Relay(context.Background(), "kid", pkgJob(OpPackagesRequest)); !errors.Is(err, errPackagesRequestRelay) {
+	if _, err := d.h.Relay(f4Ctx(t), "kid", pkgJob(OpPackagesRequest)); !errors.Is(err, errPackagesRequestRelay) {
 		t.Fatalf("raw request: %v", err)
 	}
 	if len(d.conn(t).queue) != 0 || d.pendingJobs() != 0 {
@@ -188,7 +188,7 @@ func TestF4OneOpenRequestPerMachine(t *testing.T) {
 	if err := d.h.CheckPackagesSend("kid", nil); !errors.Is(err, ErrPackagesRequestOpen) {
 		t.Fatalf("check while planning: %v", err)
 	}
-	if _, _, err := d.h.SendPackagesRequest(context.Background(), "kid", groups("base"), nil); !errors.Is(err, ErrPackagesRequestOpen) || PackagesErrorCode(err) != pkgrequest.CodeRequestOpen {
+	if _, _, err := d.h.SendPackagesRequest(f4Ctx(t), "kid", groups("base"), nil); !errors.Is(err, ErrPackagesRequestOpen) || PackagesErrorCode(err) != pkgrequest.CodeRequestOpen {
 		t.Fatalf("second send: %v", err)
 	}
 	d.mustReport(t, rep(id, 1, pkgrequest.StateAwaitingApproval, "", false, f4Plan(), nil), http.StatusNoContent)
@@ -311,7 +311,7 @@ func TestF4DailyRate(t *testing.T) {
 	if err := d.h.CheckPackagesSend("kid", nil); !errors.Is(err, ErrPackagesRateLimited) {
 		t.Fatalf("check at the rate: %v", err)
 	}
-	if _, _, err := d.h.SendPackagesRequest(context.Background(), "kid", groups("base"), nil); !errors.Is(err, ErrPackagesRateLimited) || PackagesErrorCode(err) != pkgrequest.CodeRateLimited {
+	if _, _, err := d.h.SendPackagesRequest(f4Ctx(t), "kid", groups("base"), nil); !errors.Is(err, ErrPackagesRateLimited) || PackagesErrorCode(err) != pkgrequest.CodeRateLimited {
 		t.Fatalf("send at the rate: %v", err)
 	}
 	// the first send leaves the window
@@ -340,7 +340,7 @@ func TestF4UndeliveredSendIsNotCounted(t *testing.T) {
 	if err := d2.st.SetLocalCap(d2.rec, CapPackages, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := d2.h.SendPackagesRequest(context.Background(), "kid", groups("base"), nil); !errors.Is(err, ErrAgentOffline) {
+	if _, _, err := d2.h.SendPackagesRequest(f4Ctx(t), "kid", groups("base"), nil); !errors.Is(err, ErrAgentOffline) {
 		t.Fatalf("offline: %v", err)
 	}
 	if len(d2.mirrorRecords(t)) != 0 || d2.mirrorSends(t) != 0 {
@@ -464,7 +464,7 @@ func TestF4BusyBehindADotfilesJob(t *testing.T) {
 	d := newPkgHub(t, dfOpts{mirror: true})
 	dch, _, _ := d.queued(t, context.Background(), dfJob(OpDotfilesStatus))
 	dpj := d.take(t)
-	if _, _, err := d.h.SendPackagesRequest(context.Background(), "kid", groups("base"), nil); !errors.Is(err, ErrDotfilesBusy) || !errors.Is(err, ErrAgentBusy) {
+	if _, _, err := d.h.SendPackagesRequest(f4Ctx(t), "kid", groups("base"), nil); !errors.Is(err, ErrDotfilesBusy) || !errors.Is(err, ErrAgentBusy) {
 		t.Fatalf("request: %v", err)
 	}
 	if len(d.mirrorRecords(t)) != 0 || d.mirrorSends(t) != 0 {
@@ -525,7 +525,7 @@ func TestF4HubStartAndNotAtMachine(t *testing.T) {
 	evs := len(d.n.all())
 	cch := make(chan sentRequest, 1)
 	go func() {
-		v, res, err := d.h.CancelPackagesRequest(context.Background(), "kid", id, nil)
+		v, res, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", id, nil)
 		cch <- sentRequest{v, res, err}
 	}()
 	cpj := d.take(t)
@@ -558,7 +558,7 @@ func TestF4Cancel(t *testing.T) {
 	id := d.sendPlanning(t, groups("base"))
 	cch := make(chan sentRequest, 1)
 	go func() {
-		v, res, err := d.h.CancelPackagesRequest(context.Background(), "kid", id, nil)
+		v, res, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", id, nil)
 		cch <- sentRequest{v, res, err}
 	}()
 	pj := d.take(t)
@@ -572,16 +572,16 @@ func TestF4Cancel(t *testing.T) {
 	wantPkgEvents(t, d.n) // the mirror follows the report, not the answer
 	d.mustReport(t, rep(id, 1, pkgrequest.StateCancelled, pkgrequest.ReasonByParent, false, nil, nil), http.StatusNoContent)
 	wantPkgEvents(t, d.n, "packages.failed:cancelled")
-	if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", id, nil); !errors.Is(err, ErrPackagesRequestFinal) {
+	if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", id, nil); !errors.Is(err, ErrPackagesRequestFinal) {
 		t.Fatalf("cancel of a final request: %v", err)
 	}
-	if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", "ffffffffffffffffffffffffffffffff", nil); !errors.Is(err, ErrPackagesRequestNotFound) {
+	if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", "ffffffffffffffffffffffffffffffff", nil); !errors.Is(err, ErrPackagesRequestNotFound) {
 		t.Fatalf("cancel of an unknown request: %v", err)
 	}
 	run := d.sendPlanning(t, groups("base"))
 	d.mustReport(t, rep(run, 1, pkgrequest.StateAwaitingApproval, "", false, f4Plan(), nil), http.StatusNoContent)
 	d.mustReport(t, rep(run, 2, pkgrequest.StateRunning, "", true, f4Plan(), nil), http.StatusNoContent)
-	if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", run, nil); !errors.Is(err, ErrPackagesRunning) || PackagesErrorCode(err) != pkgrequest.CodeRunning {
+	if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", run, nil); !errors.Is(err, ErrPackagesRunning) || PackagesErrorCode(err) != pkgrequest.CodeRunning {
 		t.Fatalf("cancel of a running request: %v", err)
 	}
 	if len(d.conn(t).queue) != 0 || d.pendingJobs() != 0 {
@@ -592,7 +592,7 @@ func TestF4Cancel(t *testing.T) {
 	open := d.sendPlanning(t, groups("base"))
 	d.h.pollEnds("kid", d.conn(t))
 	d.clock.add(time.Minute)
-	if _, _, err := d.h.CancelPackagesRequest(context.Background(), "kid", open, nil); !errors.Is(err, ErrAgentOffline) {
+	if _, _, err := d.h.CancelPackagesRequest(f4Ctx(t), "kid", open, nil); !errors.Is(err, ErrAgentOffline) {
 		t.Fatalf("cancel on an offline machine: %v", err)
 	}
 	if v := d.view(t, open); v.State != pkgrequest.StatePlanning {

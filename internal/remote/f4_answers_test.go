@@ -298,7 +298,7 @@ func TestF4NotGrantedDropsThePackagesMirror(t *testing.T) {
 		if HasCap(caps, CapPackages) || !HasCap(caps, CapDotfiles) {
 			t.Fatalf("%s: caps after not_granted %v", op, caps)
 		}
-		if _, err := d.h.Relay(context.Background(), "kid", Job{Op: OpPackagesOptions}); !errors.Is(err, ErrAgentNoPackages) {
+		if _, err := d.h.Relay(f4Ctx(t), "kid", Job{Op: OpPackagesOptions}); !errors.Is(err, ErrAgentNoPackages) {
 			t.Fatalf("%s: options after the drop: %v", op, err)
 		}
 		d.noPkgChildText(t, f4Sentinel)

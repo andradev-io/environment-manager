@@ -56,6 +56,15 @@ func (d *dfHub) pkgQueued(t *testing.T, ctx context.Context, job Job) (<-chan df
 	return out, tm, i
 }
 
+// f4Ctx bounds a call the test expects to return at once (a refusal, or an
+// answer already given): if the code under test stopped refusing, the call
+// fails after a few seconds instead of hanging until go test's timeout.
+func f4Ctx(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	t.Cleanup(cancel)
+	return ctx
+}
+
 // pkgBusyNow fails unless a relay of the packages job job is refused at once
 // as busy with a dotfiles job.
 func (d *dfHub) pkgBusyNow(t *testing.T, job Job) {
