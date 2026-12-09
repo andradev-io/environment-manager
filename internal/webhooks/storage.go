@@ -48,11 +48,14 @@ var (
 	lockWait       = 10 * time.Second
 )
 
-// Errors returned by storage functions.
+// Errors returned by storage functions. ErrNoEvents names every valid event,
+// in the order of Events, as the unknown-event error does, so the caller can
+// correct the request without the docs (Go initialises it after Events,
+// which it depends on).
 var (
 	ErrNotFound = errors.New("webhooks: not found")
 	ErrBadURL   = errors.New("webhooks: url must be https (plain http only to loopback hosts)")
-	ErrNoEvents = errors.New("webhooks: at least one event is required")
+	ErrNoEvents = errors.New("webhooks: at least one event is required (valid: " + strings.Join(Events, ", ") + ")")
 	ErrBadEvent = errors.New("webhooks: unknown event")
 )
 

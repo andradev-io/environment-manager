@@ -165,6 +165,32 @@ func TestUnknownEventErrorNamesValidEvents(t *testing.T) {
 	}
 }
 
+// A subscription without events is refused with ErrNoEvents, whose text
+// names every valid event in the order of Events, like the unknown-event
+// error, so the CLI and the HTTP API say what to subscribe.
+func TestNoEventsErrorNamesValidEvents(t *testing.T) {
+	const prefix = "webhooks: at least one event is required (valid: "
+	dir := t.TempDir()
+	st := NewStore(dir)
+	for _, events := range [][]string{nil, {}} {
+		_, secret, err := st.AddSubscription("ops", "https://example.com/h", events)
+		if !errors.Is(err, ErrNoEvents) || secret != "" {
+			t.Fatalf("events %#v: err %v, secret %q", events, err, secret)
+		}
+		msg := err.Error()
+		list, ok := strings.CutPrefix(msg, prefix)
+		if !ok || !strings.HasSuffix(list, ")") {
+			t.Fatalf("events %#v: error %q, want %q, the valid events and \")\"", events, msg, prefix)
+		}
+		if got := strings.Split(strings.TrimSuffix(list, ")"), ", "); strings.Join(got, "\n") != strings.Join(Events, "\n") {
+			t.Fatalf("events %#v: the error names %q, want every event of Events in order %q", events, got, Events)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dir, subsFile)); !os.IsNotExist(err) {
+		t.Fatalf("a refused subscription left a file: %v", err)
+	}
+}
+
 // TestValidateSubscriptionName (D8): 1 to 64 characters, the first a letter
 // or digit, the rest letters, digits, '.', '_' or '-'.
 func TestValidateSubscriptionName(t *testing.T) {
