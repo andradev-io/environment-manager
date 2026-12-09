@@ -114,6 +114,8 @@ type JobArgs struct {
 	Vars    map[string]string `json:"vars,omitempty"`
 	// Hosts are the hosts entries of a put (a profile edit: no hosts grant
 	// needed). Children older than this field ignore it and keep no hosts.
+	// A put without entries keeps those of the existing profile (children
+	// from phase D on; older ones drop them), see putProfile.
 	Hosts []profile.HostEntry `json:"hosts,omitempty"`
 
 	IP        string   `json:"ip,omitempty"`        // hosts.add
@@ -412,8 +414,7 @@ func executeProfileMutation(l profile.Locked, j Job) Result {
 	var err error
 	switch j.Op {
 	case OpPut:
-		// Built here from the allowed fields: a job cannot choose RemoteWritten.
-		err = l.Save(profile.Profile{Name: a.Profile, Vars: copyVars(a.Vars), Hosts: a.Hosts, RemoteWritten: true})
+		err = putProfile(l, a)
 	case OpDelete:
 		err = l.Delete(a.Profile)
 	case OpSet:
@@ -427,6 +428,31 @@ func executeProfileMutation(l profile.Locked, j Job) Result {
 		return profileFail(err)
 	}
 	return Result{OK: true}
+}
+
+// putProfile replaces a profile's variables with the job's. The profile is
+// built here from the allowed fields, so a job cannot choose RemoteWritten
+// (always set) or a config-server source (the parent can never set one): an
+// existing profile keeps its own source, and keeps its hosts entries when the
+// job carries none (the panel and template push send variables only; the
+// protocol cannot tell an empty list from none). A job with hosts entries
+// replaces them, and a new profile is built from the job alone, as before.
+// It runs under the store lock after the secret guard, so the profile read
+// here has no secret references.
+func putProfile(l profile.Locked, a JobArgs) error {
+	p := profile.Profile{Name: a.Profile, Vars: copyVars(a.Vars), Hosts: a.Hosts, RemoteWritten: true}
+	old, err := l.Get(a.Profile)
+	switch {
+	case errors.Is(err, profile.ErrNotFound):
+	case err != nil:
+		return err
+	default:
+		p.Source = old.Source
+		if len(a.Hosts) == 0 {
+			p.Hosts = old.Hosts
+		}
+	}
+	return l.Save(p)
 }
 
 // executeReveal returns the plain value of one variable in a non-reference

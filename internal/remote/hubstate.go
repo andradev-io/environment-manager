@@ -278,8 +278,16 @@ func (h *HubState) CancelInvite(name string) error {
 	})
 }
 
+// errRevokeLeftovers marks a revoke that removed the agent but could not
+// remove all of its other records. The revocation stands: the credential no
+// longer works.
+var errRevokeLeftovers = errors.New("the agent was revoked, but its tags or stored inventory could not all be removed")
+
 // Revoke removes an enrolled agent; its credential stops working on its next
-// request.
+// request. Its tags and stored inventory go with it, so a machine enrolled
+// later under the same name starts clean. agents.json is written first: a
+// failure to clean the other records never keeps a revoked credential
+// working; it is reported wrapped in errRevokeLeftovers.
 func (h *HubState) Revoke(name string) error {
 	return h.withLock(func() error {
 		agents, err := h.readAgents()
@@ -298,8 +306,60 @@ func (h *HubState) Revoke(name string) error {
 		if !found {
 			return fmt.Errorf("%w: %q", ErrAgentNotFound, name)
 		}
-		return h.writeAgents(out)
+		if err := h.writeAgents(out); err != nil {
+			return err
+		}
+		if err := h.dropMachineRecordsLocked(name); err != nil {
+			return fmt.Errorf("%w (%q): %w", errRevokeLeftovers, name, err)
+		}
+		return nil
 	})
+}
+
+// dropMachineRecordsLocked removes name's entries from tags.json and
+// inventory.json, rewriting a file only when it held one. agents-seen.json is
+// left alone: only the running hub writes it (it forgets the name when a
+// machine enrolls under it), and Status ignores a last-seen time older than
+// the enrollment. The caller holds the state lock.
+func (h *HubState) dropMachineRecordsLocked(name string) error {
+	return errors.Join(h.dropTagsLocked(name), h.dropInventoryLocked(name))
+}
+
+func (h *HubState) dropTagsLocked(name string) error {
+	all, err := h.readTags()
+	if err != nil {
+		return err
+	}
+	if _, ok := all[name]; !ok {
+		return nil
+	}
+	delete(all, name)
+	return writeJSONFile(filepath.Join(h.dir, tagsFile), all)
+}
+
+func (h *HubState) dropInventoryLocked(name string) error {
+	all, err := h.readInventory()
+	if err != nil {
+		return err
+	}
+	if _, ok := all[name]; !ok {
+		return nil
+	}
+	delete(all, name)
+	return writeJSONFile(filepath.Join(h.dir, inventoryFile), all)
+}
+
+// enrolledNames returns the names in agents.json.
+func (h *HubState) enrolledNames() (map[string]bool, error) {
+	agents, err := h.readAgents()
+	if err != nil {
+		return nil, err
+	}
+	names := make(map[string]bool, len(agents))
+	for _, a := range agents {
+		names[a.Name] = true
+	}
+	return names, nil
 }
 
 // ErrCapNotGranted means the agent record does not hold the requested cap.
@@ -308,8 +368,13 @@ var ErrCapNotGranted = errors.New("cap not granted")
 // RemoveAgentCap removes one capability grant from an enrolled agent, under
 // the hub state lock, writing agents.json atomically. It returns
 // ErrAgentNotFound for an unknown agent and ErrCapNotGranted when the agent
-// does not hold the cap. The child learns the change on its next poll (its
-// credential is re-checked there); no push to the child is needed.
+// does not hold the cap. The hub enforces the removal from then on: every
+// agent request and every relay re-reads agents.json, so the hub refuses the
+// capability's jobs (ErrAgentNoHosts, ErrAgentNoInventory) and inventory
+// uploads (403) at once, and removing the inventory grant also removes the
+// stored inventory. The child is not told: it keeps the grant recorded in
+// its binding (parent.json) and keeps offering it until it is revoked and
+// joins again.
 func (h *HubState) RemoveAgentCap(name, capName string) error {
 	return h.withLock(func() error {
 		agents, err := h.readAgents()
@@ -330,7 +395,17 @@ func (h *HubState) RemoveAgentCap(name, capName string) error {
 				}
 			}
 			agents[i].Caps = out
-			return h.writeAgents(agents)
+			if err := h.writeAgents(agents); err != nil {
+				return err
+			}
+			if capName == CapInventory {
+				// The admin stopped the collection: the last report goes
+				// too, rather than being shown as current forever.
+				if err := h.dropInventoryLocked(name); err != nil {
+					return fmt.Errorf("the inventory grant of %q was removed, but its stored inventory could not be: %w", name, err)
+				}
+			}
+			return nil
 		}
 		return fmt.Errorf("%w: %q", ErrAgentNotFound, name)
 	})
@@ -376,6 +451,13 @@ func (h *HubState) Enroll(secret, proposedName string) (AgentRecord, string, err
 			if a.Name == name {
 				return fmt.Errorf("%w: %q", ErrNameTaken, name)
 			}
+		}
+		// The name is free, so any tags or inventory stored under it belong
+		// to a machine revoked earlier (by an envmgr that left them behind):
+		// they never pass to the new machine. Refused before the invite is
+		// spent if they cannot be removed.
+		if err := h.dropMachineRecordsLocked(name); err != nil {
+			return err
 		}
 		if cred, err = generateSecret(); err != nil {
 			return err
@@ -432,7 +514,8 @@ func (h *HubState) writeSeen(m map[string]time.Time) error {
 const inventoryFile = "inventory.json"
 
 // SaveInventory stores the latest inventory result for an agent, overwriting
-// any previous entry. Phase A keeps latest only; no history rotation.
+// any previous entry. Phase A keeps latest only; no history rotation. The
+// hub's own uploads go through saveUploadedInventory.
 func (h *HubState) SaveInventory(agent string, inv InventoryResult) error {
 	return h.withLock(func() error {
 		all, err := h.readInventory()
@@ -444,10 +527,74 @@ func (h *HubState) SaveInventory(agent string, inv InventoryResult) error {
 	})
 }
 
-// LoadInventory returns the stored inventory results keyed by agent name.
-// A missing file is not an error; it returns an empty map.
+// errInventoryNotGranted refuses an upload of an agent whose inventory grant
+// was removed after its request was authenticated.
+var errInventoryNotGranted = errors.New("inventory was not granted to this agent")
+
+// saveUploadedInventory stores inv, whose Hash the hub computed, as the
+// inventory of the agent a that uploaded it, and reports whether its content
+// differs from the stored entry. The stored entry's hash is recomputed for
+// the comparison: an entry saved by an older hub holds the hash its child
+// sent. The enrollment is checked again under the lock: ErrUnauthorized when
+// a was revoked (or its name was enrolled again) since its request was
+// authenticated, so a revoked machine never leaves an inventory behind, and
+// errInventoryNotGranted when the grant was removed meanwhile.
+func (h *HubState) saveUploadedInventory(a AgentRecord, inv InventoryResult) (bool, error) {
+	changed := false
+	err := h.withLock(func() error {
+		agents, err := h.readAgents()
+		if err != nil {
+			return err
+		}
+		cur, ok := sameEnrollment(agents, a)
+		if !ok {
+			return ErrUnauthorized
+		}
+		if !HasCap(cur.Caps, CapInventory) {
+			return errInventoryNotGranted
+		}
+		all, err := h.readInventory()
+		if err != nil {
+			return err
+		}
+		prev, had := all[a.Name]
+		changed = !had || computeInventoryHash(prev) != inv.Hash
+		all[a.Name] = inv
+		return writeJSONFile(filepath.Join(h.dir, inventoryFile), all)
+	})
+	return changed, err
+}
+
+// sameEnrollment returns the current record of a's enrollment: the same name
+// with the same credential.
+func sameEnrollment(agents []AgentRecord, a AgentRecord) (AgentRecord, bool) {
+	for _, cur := range agents {
+		if cur.Name == a.Name {
+			return cur, cur.CredentialHash == a.CredentialHash
+		}
+	}
+	return AgentRecord{}, false
+}
+
+// LoadInventory returns the stored inventory results of the enrolled agents,
+// keyed by agent name. A missing file is not an error; it returns an empty
+// map. An entry of a machine that is no longer enrolled is left out (revoke
+// removes it; an older envmgr may have left one behind).
 func (h *HubState) LoadInventory() (map[string]InventoryResult, error) {
-	return h.readInventory()
+	all, err := h.readInventory()
+	if err != nil {
+		return nil, err
+	}
+	names, err := h.enrolledNames()
+	if err != nil {
+		return nil, err
+	}
+	for name := range all {
+		if !names[name] {
+			delete(all, name)
+		}
+	}
+	return all, nil
 }
 
 func (h *HubState) readInventory() (map[string]InventoryResult, error) {
