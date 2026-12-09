@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Chip,
+  Link,
   Paper,
   Tab,
   Table,
@@ -15,7 +16,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
 import { content } from '../content'
 import { useMachine, useHostsWrite } from '../hooks/useMachines'
 import { LoadingState } from '../components/common/LoadingState'
@@ -58,7 +59,6 @@ function SystemTab({ system }: { system: MachineSystem }) {
 // ProfilesTab lists the machine's profiles from its inventory. The arrays
 // come from the child as uploaded, so a null list is read as empty.
 function ProfilesTab({ machine, profiles }: { machine: string; profiles: InventoryProfile[] }) {
-  const navigate = useNavigate()
   if (profiles.length === 0) {
     return <EmptyState message={content.machineDetail.noProfiles} />
   }
@@ -75,13 +75,14 @@ function ProfilesTab({ machine, profiles }: { machine: string; profiles: Invento
       </TableHead>
       <TableBody>
         {profiles.map((p) => (
-          <TableRow
-            key={p.name}
-            hover
-            sx={{ cursor: 'pointer' }}
-            onClick={() => navigate(`/profiles/${encodeURIComponent(p.name)}?machine=${encodeURIComponent(machine)}`)}
-          >
-            <TableCell>{p.name}</TableCell>
+          <TableRow key={p.name}>
+            {/* A link, not a clickable row: the keyboard and screen readers
+                reach it, and it opens in a new tab too. */}
+            <TableCell>
+              <Link component={RouterLink} to={`/profiles/${encodeURIComponent(p.name)}?machine=${encodeURIComponent(machine)}`}>
+                {p.name}
+              </Link>
+            </TableCell>
             <TableCell>{(p.varNames ?? []).length}</TableCell>
             <TableCell>{p.hostsEntryCount}</TableCell>
             <TableCell>{p.remoteWritten ? '✓' : ''}</TableCell>

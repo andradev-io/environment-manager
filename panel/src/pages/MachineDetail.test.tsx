@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { MachineDetail } from './MachineDetail'
 import { callsTo, inTurn, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
 import { expectUniqueControlNames } from '../test-utils/uniqueNames'
@@ -67,6 +67,12 @@ const linuxMachine = {
 		hash: '1a2b3c',
 		collectedAt: '2026-12-07T08:00:00Z',
 	},
+}
+
+// LocationProbe shows where the router went.
+function LocationProbe() {
+	const location = useLocation()
+	return <div data-testid="location">{location.pathname + location.search}</div>
 }
 
 function renderDetail(name: string) {
@@ -155,6 +161,30 @@ describe('MachineDetail', () => {
 
 		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
 		expect(screen.getByText('4')).toBeInTheDocument()
+	})
+
+	it('opens a profile from a link on its name, which the keyboard reaches', async () => {
+		routeFetch({ 'GET /api/v1/machines/devbox': () => jsonResponse(linuxMachine) })
+		render(
+			<MemoryRouter initialEntries={['/machines/devbox']}>
+				<Routes>
+					<Route path="/machines/:name" element={<MachineDetail />} />
+					<Route path="/profiles/:name" element={<LocationProbe />} />
+				</Routes>
+			</MemoryRouter>,
+		)
+		await screen.findByText('ubuntu 24.04')
+		fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+
+		const link = within(screen.getByRole('row', { name: /^dev / })).getByRole('link', { name: 'dev' })
+		expect(link).toHaveAttribute('href', '/profiles/dev?machine=devbox')
+		expect(screen.getByRole('link', { name: 'empty' })).toHaveAttribute('href', '/profiles/empty?machine=devbox')
+		link.focus()
+		expect(link).toHaveFocus()
+		expectUniqueControlNames()
+
+		fireEvent.click(link)
+		expect(await screen.findByTestId('location')).toHaveTextContent(/^\/profiles\/dev\?machine=devbox$/)
 	})
 
 	it('names each hosts form\'s Dry run button and Group field after its form, keeping the visible text', async () => {
