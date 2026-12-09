@@ -123,6 +123,12 @@ export function LinkPlanDialog({ open, machine, windows, flow, onMode, onLink, o
             </Alert>
           )}
           {failure && <Alert severity="error">{failureText(failure)}</Alert>}
+          {flow.partial.length > 0 && (
+            <Box sx={{ display: 'grid', gap: 1 }}>
+              <Typography variant="body2">{contentPhaseE.stoppedDone}</Typography>
+              <PlanTable entries={flow.partial} kind="link" />
+            </Box>
+          )}
           {loading === 'plan' && <Typography variant="body2">{content.common.loading}</Typography>}
 
           {result !== null ? (

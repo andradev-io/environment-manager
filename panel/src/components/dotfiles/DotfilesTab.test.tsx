@@ -942,6 +942,57 @@ describe('DotfilesTab plan and link', () => {
 		expect(onChanged).toHaveBeenCalledTimes(1)
 	})
 
+	it('shows what a stopped link did before its time ran out, until the plan is shown again', async () => {
+		// 504 stopped with the partial result in the link response shape.
+		const partial = {
+			machine: 'devbox',
+			mode: 'link',
+			planId: PLAN_A,
+			entries: [
+				{ src: 'bash/.bashrc', dest: '~/.bashrc', target: '~/.bashrc', op: 'ok' },
+				{ src: 'git/.gitconfig', dest: '$HOME/.gitconfig', target: '~/.gitconfig', op: 'linked', backup: '.gitconfig.envmgr-bak-20261209-101500' },
+			],
+			counts: { changed: 1, ok: 1, skipped: 0, failed: 0 },
+		}
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({ ...errorAnswer('the machine stopped before it finished; part may be done', 'stopped'), result: partial }, 504),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('Time limit hit; part may be done; check status.')).toBeInTheDocument()
+		expect(within(dialog).getByText('Done before the time limit:')).toBeInTheDocument()
+		const rows = within(dialog).getAllByRole('row').slice(1)
+		expect(rows).toHaveLength(2)
+		expect(within(rows[1]).getByText('~/.gitconfig')).toBeInTheDocument()
+		expect(within(rows[1]).getByText('Linked')).toBeInTheDocument()
+		expect(within(rows[1]).getByText('.gitconfig.envmgr-bak-20261209-101500')).toBeInTheDocument()
+		// Part may be done: the plan is dropped and the machine reloaded.
+		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Show the plan again' }))
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		expect(within(dialog).queryByText('Done before the time limit:')).not.toBeInTheDocument()
+	})
+
+	it('shows no partial result for a stopped link that carries none', async () => {
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(errorAnswer('the machine stopped before it finished; part may be done', 'stopped'), 504),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('Time limit hit; part may be done; check status.')).toBeInTheDocument()
+		expect(within(dialog).queryByText('Done before the time limit:')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('table')).not.toBeInTheDocument()
+	})
+
 	it('drops the plan and reloads the machine when the link got no answer', async () => {
 		const { dialog, onChanged } = await openPlan({
 			[PLAN]: () => jsonResponse(planAnswer()),
@@ -1306,6 +1357,37 @@ describe('DotfilesTab unlink', () => {
 		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }, { dryRun: false }, { dryRun: true }])
 	})
 
+	it('shows what a stopped unlink did before its time ran out, until the dry run runs again', async () => {
+		// 504 stopped with the partial result in the unlink response shape.
+		const partial = {
+			machine: 'devbox',
+			dryRun: false,
+			recorded: 3,
+			entries: [{ src: 'bash/.bashrc', target: '~/.bashrc', op: 'unlinked' }],
+			counts: { unlinked: 1, restored: 0, kept: 0, gone: 0, failed: 0 },
+		}
+		unlinkRoutes(() => jsonResponse({ ...errorAnswer('the machine stopped before it finished; part may be done', 'stopped'), result: partial }, 504))
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+		await within(dialog).findByText('Will remove')
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+
+		expect(await within(dialog).findByText('Time limit hit; part may be done; check status.')).toBeInTheDocument()
+		expect(within(dialog).getByText('Done before the time limit:')).toBeInTheDocument()
+		const rows = within(dialog).getAllByRole('row').slice(1)
+		expect(rows).toHaveLength(1)
+		expect(within(rows[0]).getByText('~/.bashrc')).toBeInTheDocument()
+		expect(within(rows[0]).getByText('Removed')).toBeInTheDocument()
+		expect(within(dialog).getByText('The unlink may have run in part: run the dry run again before unlinking.')).toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Show the dry run again' }))
+		expect(await within(dialog).findByText('Will remove')).toBeInTheDocument()
+		expect(within(dialog).queryByText('Done before the time limit:')).not.toBeInTheDocument()
+	})
+
 	it.each([
 		['refused (busy)', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409), 'Another dotfiles change or operation is running there; try again.'],
 		['never delivered', () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504), 'The machine did not take the job in time; nothing was changed.'],
@@ -1348,6 +1430,78 @@ describe('DotfilesTab errors', () => {
 		fireEvent.click(button('Check status'))
 
 		expect(await screen.findByText('missing or wrong scope for this route')).toBeInTheDocument()
+	})
+
+	// The hub answers a failure whose code it does not know (or that has
+	// none) with code failed (502) and its own generic text.
+	it('shows its own text for a failure the hub calls failed, and reloads the machine', async () => {
+		routeFetch({
+			[STATUS]: () => jsonResponse(statusAnswer),
+			[PULL]: () => jsonResponse(errorAnswer('the dotfiles operation failed on the machine; see the agent log there', 'failed'), 502),
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('The dotfiles operation failed on the machine; see the agent log on that machine.')).toBeInTheDocument()
+		expect(screen.queryByText('The request failed (failed).')).not.toBeInTheDocument()
+		// Its effect is unknown: the machine may have changed.
+		expect(onChanged).toHaveBeenCalledTimes(1)
+		expect(screen.getByText(/Something changed on the machine since this status/)).toBeInTheDocument()
+	})
+
+	// The hub's own refusals of a malformed request carry no code: their text
+	// is the hub's, they change nothing, and they keep what the dialog shows.
+	it('shows a link refused for its plan id by the hub text and keeps the plan', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({ error: 'invalid plan id' }, 400),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('invalid plan id')).toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
+		expect(within(dialog).queryByText(/show the plan again before linking/)).not.toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
+	it('shows a plan refused for its mode by the hub text', async () => {
+		routeFetch({ [PLAN]: () => jsonResponse({ error: 'invalid mode (link or copy)' }, 400) })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+
+		expect(await within(dialog).findByText('invalid mode (link or copy)')).toBeInTheDocument()
+		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
+	it('shows an unlink refused for a missing dryRun by the hub text and keeps the dry run', async () => {
+		routeFetch({
+			[UNLINK]: (init) => {
+				const { dryRun } = JSON.parse(init?.body as string) as { dryRun: boolean }
+				return dryRun ? jsonResponse(unlinkPreview) : jsonResponse({ error: 'dryRun is required' }, 400)
+			},
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+		await within(dialog).findByText('Will remove')
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+
+		expect(await within(dialog).findByText('dryRun is required')).toBeInTheDocument()
+		expect(within(dialog).getByText('Will remove')).toBeInTheDocument()
+		expect(within(dialog).getByRole('button', { name: 'Unlink' })).toBeEnabled()
+		expect(within(dialog).queryByText(/may have run in part/)).not.toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
 	})
 
 	it('reloads the machine when the hub says the grant is gone', async () => {

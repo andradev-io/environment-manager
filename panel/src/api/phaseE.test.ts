@@ -14,6 +14,7 @@ import {
 	linkDotfiles,
 	planChangedPlan,
 	pullDotfiles,
+	stoppedEntries,
 	unlinkDotfiles,
 } from './phaseE'
 import type { DotfilesEntry, DotfilesMode } from './phaseE'
@@ -128,6 +129,20 @@ describe('api/phaseE answers', () => {
 		const badPlan = planChangedAnswer({ ...changedPlan, planId: 'not-an-id' })
 		expect(planChangedPlan(new ApiError(409, badPlan.error, badPlan.code, badPlan))).toBeNull()
 		expect(planChangedPlan(new Error('the plan changed'))).toBeNull()
+	})
+
+	it('reads the partial result of a 504 stopped answer only', () => {
+		const done = { src: 'bash/.bashrc', dest: '~/.bashrc', target: '~/.bashrc', op: 'ok' }
+		const result = { machine: 'devbox', mode: 'link', planId: PLAN_A, entries: [done, 'not an entry'], counts: { changed: 0, ok: 1, skipped: 0, failed: 0 } }
+		const body = { error: 'the machine stopped before it finished', code: 'stopped', result }
+		expect(stoppedEntries(new ApiError(504, body.error, body.code, body))).toEqual([done])
+
+		expect(stoppedEntries(new ApiError(504, body.error, 'timeout', body))).toEqual([])
+		expect(stoppedEntries(new ApiError(409, body.error, 'stopped', body))).toEqual([])
+		expect(stoppedEntries(new ApiError(504, body.error, 'stopped'))).toEqual([])
+		expect(stoppedEntries(new ApiError(504, body.error, 'stopped', { ...body, result: [result] }))).toEqual([])
+		expect(stoppedEntries(new ApiError(504, body.error, 'stopped', { ...body, result: { ...result, entries: null } }))).toEqual([])
+		expect(stoppedEntries(new Error('stopped'))).toEqual([])
 	})
 
 	it('keys entries by where they point and marks what differs', () => {

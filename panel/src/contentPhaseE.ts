@@ -36,6 +36,7 @@ const codes: Record<DotfilesErrorCode, string> = {
   hooks_dir_not_empty: "envmgr's empty git hooks folder on that machine is not empty; see the agent log.",
   unknown_operation: UPDATE_MACHINE,
   invalid_answer: 'The machine sent an invalid answer.',
+  failed: 'The dotfiles operation failed on the machine; see the agent log on that machine.',
   not_delivered: 'The machine did not take the job in time; nothing was changed.',
   timeout: CHECK_STATUS,
   stopped: CHECK_STATUS,
@@ -254,6 +255,9 @@ export const contentPhaseE = {
   // unknownCode answers a failure whose code the panel does not know: its
   // text is never shown, since it may not be the hub's own.
   unknownCode: (code: string) => `The request failed (${code}).`,
+  // Heads the entries a link or unlink that was stopped (504 stopped) did
+  // before its time ran out.
+  stoppedDone: 'Done before the time limit:',
   failedStatus: (status: number) => `The request failed (HTTP ${status}).`,
   copy: {
     button: 'Copy',
