@@ -64,7 +64,7 @@ func TestInventoryDetailOnlyWhileAllowed(t *testing.T) {
 		t.Fatalf("allowed: %+v", inv.Dotfiles)
 	}
 	d := *inv.Dotfiles.Detail
-	if d.NotInPlace != 1 || d.Branch != "" || d.Head != "" || d.Upstream != "" {
+	if d.NotInPlace == nil || *d.NotInPlace != 1 || !d.NotGit || d.Branch != "" || d.Head != "" || d.Upstream != "" {
 		t.Fatalf("detail of a plain folder: %+v", d)
 	}
 	raw, _ := json.Marshal(inv.Dotfiles)
@@ -127,7 +127,7 @@ func TestInventoryDetailGit(t *testing.T) {
 	w, _ := gitDotWorld(t)
 	inv := inventoryOf(t, w.inventoryTarget(func() (bool, error) { return true, nil }))
 	d := inv.Dotfiles.Detail
-	if d == nil || d.Branch != "main" || len(d.Head) != dotfilesShortHex || d.Upstream != "origin/main" || d.Ahead != 0 || d.Behind != 0 || d.Dirty != 0 || d.NotInPlace != 1 {
+	if d == nil || d.NotGit || d.Branch != "main" || len(d.Head) != dotfilesShortHex || d.Upstream != "origin/main" || d.Ahead != 0 || d.Behind != 0 || d.Dirty != 0 || d.NotInPlace == nil || *d.NotInPlace != 1 {
 		t.Fatalf("detail: %+v", d)
 	}
 	writeTestFile(t, w.repo+"/.zshrc", "# edited\n")
@@ -153,7 +153,7 @@ func inventoryAgent(t *testing.T, h *fakeHub, w dotWorld) (*Agent, *syncBuf) {
 	return a, buf
 }
 
-func hasDetail(raw json.RawMessage) bool { return strings.Contains(string(raw), `"notInPlace"`) }
+func hasDetail(raw json.RawMessage) bool { return strings.Contains(string(raw), `"detail"`) }
 
 // A parent of this version takes the detail with an upload and a relayed
 // inventory.

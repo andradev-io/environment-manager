@@ -93,12 +93,24 @@ type Binding struct {
 	// binding: a leave or a new join drops them. An older envmgr ignores the
 	// field.
 	Allowed []LocalAllowance `json:"allowed,omitempty"`
+	// otherAllowed are the entries of "allowed" in parent.json for
+	// capabilities this envmgr does not know, as they were read; they are
+	// never evaluated and are written back unchanged (UnmarshalJSON,
+	// MarshalJSON in allow.go).
+	otherAllowed []json.RawMessage
 }
 
 // LoadBinding reads parent.json from dir. Allowances for a capability this
-// envmgr does not know are ignored (a newer envmgr's), not refused.
+// envmgr does not know are ignored (a newer envmgr's), not refused, and kept
+// in the file when it is written again (Binding.UnmarshalJSON).
+//
+// The file is read as readStateFile reads the hub's state files: allow,
+// deny, join and the reconcile replace it (writeFileAtomic), and on Windows
+// a read at the instant of that rename is refused or told that the file does
+// not exist; both are asked again while the replace is under way, so only a
+// file that is really gone reads as ErrNotBound.
 func LoadBinding(dir string) (*Binding, error) {
-	b, err := readBindingFile(filepath.Join(dir, bindingFile))
+	b, err := readStateFile(filepath.Join(dir, bindingFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotBound
 	}
@@ -115,23 +127,7 @@ func LoadBinding(dir string) (*Binding, error) {
 	if bd.Fingerprint, err = NormalizeFingerprint(bd.Fingerprint); err != nil {
 		return nil, err
 	}
-	bd.Allowed = localAllowances(bd.Allowed)
 	return &bd, nil
-}
-
-// readBindingFile reads parent.json, asking again a few times when the read
-// fails otherwise than "not there": on Windows a reader can meet the file
-// while another process renames a new one into place.
-func readBindingFile(path string) ([]byte, error) {
-	var err error
-	for i := 0; i < 5; i++ {
-		var b []byte
-		if b, err = os.ReadFile(path); err == nil || errors.Is(err, os.ErrNotExist) {
-			return b, err
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-	return nil, err
 }
 
 // SaveBinding writes parent.json (0600, atomic). A read-modify-write of the
@@ -142,16 +138,17 @@ func SaveBinding(dir string, b *Binding) error {
 
 // RemoveBinding deletes parent.json, and with it the local allowances, under
 // the binding lock. It is the last step of a leave, after the parent was
-// told: it waits for the lock longer than allow or deny, and when the lock
-// stays busy it removes nothing and its error (matching ErrBindingBusy) says
-// to run leave again.
+// told (or could not be): it waits for the lock longer than allow or deny,
+// and when the lock stays busy it removes nothing and its error (matching
+// ErrBindingBusy) says to run leave again. The error says nothing about the
+// parent; the caller knows whether it was told and says so.
 func RemoveBinding(dir string) error {
 	if _, err := os.Lstat(filepath.Join(dir, bindingFile)); errors.Is(err, os.ErrNotExist) {
 		return ErrNotBound
 	}
 	unlock, err := lockBinding(dir, bindingLockWaitLong, false)
 	if errors.Is(err, ErrBindingBusy) {
-		return &bindingBusyError{"the parent was told; run `envmgr agent leave` again to remove the local binding"}
+		return &bindingBusyError{"another envmgr is changing this machine's parent binding, so the local binding was not removed; run `envmgr agent leave` again"}
 	}
 	if err != nil {
 		return err
@@ -245,9 +242,9 @@ type Agent struct {
 	HomeDir string
 	// BindingDir is the folder of parent.json (the agent folder), set by
 	// `envmgr agent run`. Every dotfiles job reads parent.json there again
-	// and needs this agent's credential plus a dotfiles allowance in it;
-	// empty means every dotfiles job answers CodeNotGranted. The reconcile
-	// narrows the allowances there.
+	// (waiting for an `agent allow` under way) and needs this agent's
+	// credential plus a dotfiles allowance in it; empty means every dotfiles
+	// job answers CodeNotGranted. The reconcile narrows the allowances there.
 	BindingDir string
 	// Privileged is true when the agent runs as root (Unix), elevated or as a
 	// service (Windows); every dotfiles job then answers CodePrivileged and
@@ -332,7 +329,7 @@ func (a *Agent) target() Target {
 		Role:       a.b.Role,
 		Caps:       a.b.Caps,
 		HostsFile:  a.HostsFile,
-		Allowance:  func() (bool, error) { return allowedNow(dir, cred, CapDotfiles) },
+		Allowance:  func() (bool, error) { return allowanceSettled(dir, cred, CapDotfiles) },
 		Privileged: a.Privileged,
 		Dotfiles:   a.dotfiles,
 	}
@@ -571,7 +568,8 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 }
 
 // once performs one poll and, if a job arrived, executes it under ctx and
-// posts the result. A refusal of the credential is checked again before it
+// posts the result (also when ctx ended during the job: postResult). A
+// refusal of the credential is checked again before it
 // counts as a revocation (confirmRevoked). A result whose post was refused
 // while the check passes is posted once more: the job ran here, and the
 // parent would otherwise report it (a change this machine applied) as
@@ -638,9 +636,27 @@ func (a *Agent) once(ctx context.Context) error {
 	return err
 }
 
-// postResult posts res as the answer to job id.
+// resultPostTimeout is how long the post of a job's answer may still take
+// once the loop's context has ended (a var for tests).
+var resultPostTimeout = 5 * time.Second
+
+// postResult posts res as the answer to job id. The post does not end with
+// ctx: when `agent run` stops during a job (a stop signal cancels the loop's
+// context), the job ends part-way and its answer still reaches the parent,
+// which would otherwise wait out its run timeout knowing nothing of what was
+// applied (a stopped link's entries). From the moment ctx ends the post has
+// resultPostTimeout left, so a stop never waits long; until then it has the
+// HTTP client's own bound (60 s), as every other call to the parent, so a
+// large answer on a slow uplink or a parent slow to take it is not cut short.
 func (a *Agent) postResult(ctx context.Context, id string, res Result) error {
-	_, err := doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
+	post, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		t := time.AfterFunc(resultPostTimeout, cancel)
+		context.AfterFunc(post, func() { t.Stop() })
+	})
+	defer stop()
+	_, err := doJSON(post, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
 	return err
 }
 

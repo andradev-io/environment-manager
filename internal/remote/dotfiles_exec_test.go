@@ -200,6 +200,7 @@ type recBackend struct {
 	linkHook   func(opt dotfiles.LinkOptions, res *dotfiles.LinkResult, err *error)
 	unlinkHook func(res *dotfiles.UnlinkResult, err *error)
 	stateHook  func(st *dotfiles.RepoState, err *error)
+	lockHook   func() // runs before the lock is taken
 	pullErr    error
 }
 
@@ -344,6 +345,9 @@ func (r *recBackend) Unlink(ctx context.Context, opt dotfiles.UnlinkOptions) (do
 
 func (r *recBackend) Lock() (func(), error) {
 	r.note("lock")
+	if r.lockHook != nil {
+		r.lockHook()
+	}
 	return r.dotfilesBackend.Lock()
 }
 
@@ -361,9 +365,10 @@ var dotfilesJobsAll = []Job{
 }
 
 // The refusals come in order, before the service is asked anything: no
-// allowance (nil, no, unreadable: also for a read-only or privileged child),
-// then the role for every op that Mutates, then the privilege. Validation
-// runs before all of them and consults nothing.
+// allowance (nil or no: not_granted; unreadable: locked, so the parent keeps
+// its mirror; also for a read-only or privileged child), then the role for
+// every op that Mutates, then the privilege. Validation runs before all of
+// them and consults nothing.
 func TestDotfilesExecRefusalOrder(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
 	rb := recordBackend(t)
@@ -376,11 +381,15 @@ func TestDotfilesExecRefusalOrder(t *testing.T) {
 	}
 	for _, j := range dotfilesJobsAll {
 		for i, allow := range allowances {
+			want := CodeNotGranted
+			if i >= 2 {
+				want = CodeLocked
+			}
 			for _, role := range []Role{RoleReadWrite, RoleReadOnly} {
 				tg := w.target(role)
 				tg.Allowance, tg.Privileged = allow, i%2 == 0
 				res := ExecuteJobContext(context.Background(), tg, j)
-				if res.OK || res.Code != CodeNotGranted || res.Dotfiles != nil || res.Error == "" {
+				if res.OK || res.Code != want || res.Dotfiles != nil || res.Error == "" {
 					t.Fatalf("%s allowance %d role %s: %+v", j.Op, i, role, res)
 				}
 			}
@@ -542,6 +551,7 @@ func TestDotfilesExecRepositoryRefusals(t *testing.T) {
 		for _, c := range rb.took() {
 			switch c {
 			case "repodir", "checkrepo", "unlink", "unlink:dry":
+			case "lock": // a pull checks the folder under the dotfiles lock
 			default:
 				t.Fatalf("a refused folder reached %q: %v", c, rb.took())
 			}
@@ -1120,7 +1130,8 @@ func TestDotfilesExecPullReal(t *testing.T) {
 func TestDotfilesExecPullCredentialURL(t *testing.T) {
 	w, _ := gitDotWorld(t)
 	const secret = "s3cr3tvalue"
-	gitRun(t, w.repo, "remote", "set-url", "origin", "https://user:"+secret+"@127.0.0.1:1/x.git")
+	addr := refusedAddr(t) // refused at once (127.0.0.1:1 hangs in WSL)
+	gitRun(t, w.repo, "remote", "set-url", "origin", "https://user:"+secret+"@"+addr+"/x.git")
 	h := newFakeHub(t)
 	b := h.binding()
 	dir := bound(t, b)
@@ -1143,17 +1154,18 @@ func TestDotfilesExecPullCredentialURL(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.OK || (res.Code != CodeGitFailed && res.Code != CodeGitTimeout) {
-		t.Fatalf("pull from an unreachable remote: %s", raw)
+	hide := strings.NewReplacer(secret, "<credential>") // never in a failure message
+	if res.OK || res.Code != CodeGitFailed {
+		t.Fatalf("pull from an unreachable remote: %s", hide.Replace(raw))
 	}
 	if strings.Contains(raw, secret) || strings.Contains(raw, "127.0.0.1") {
-		t.Fatalf("the answer carries the remote: %s", raw)
+		t.Fatalf("the answer carries the remote: %s", hide.Replace(raw))
 	}
 	if strings.Contains(buf.String(), secret) {
-		t.Fatalf("the agent log carries the credential:\n%s", buf.String())
+		t.Fatalf("the agent log carries the credential:\n%s", hide.Replace(buf.String()))
 	}
-	if !strings.Contains(buf.String(), "parent op=dotfiles.pull plan=- mode=- changed=0 failed=0 code=git_") {
-		t.Fatalf("no job line:\n%s", buf.String())
+	if !strings.Contains(buf.String(), "parent op=dotfiles.pull plan=- mode=- changed=0 failed=0 code=git_failed") {
+		t.Fatalf("no job line:\n%s", hide.Replace(buf.String()))
 	}
 }
 
