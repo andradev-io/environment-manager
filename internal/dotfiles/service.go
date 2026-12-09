@@ -82,6 +82,10 @@ type Plan struct {
 	Guard   Guard
 	Items   []Item
 	Applied Applied // the record the plan was made against
+
+	// manifestSum is the sha256 (hex) of the manifest bytes the plan was
+	// made from; the plan id covers it (the file is not read again).
+	manifestSum string
 }
 
 // ErrManifestInvalid matches (errors.Is) Plan's error when the repository's
@@ -103,10 +107,11 @@ func (s Service) Plan(dir string) (Plan, error) {
 		return Plan{}, err
 	}
 	p := Plan{Repo: repo, Home: home, Guard: s.Guard(repo, home)}
-	m, err := LoadManifest(repo)
+	m, sum, err := loadManifest(repo)
 	if err != nil {
 		return p, &kindError{ErrManifestInvalid, err}
 	}
+	p.manifestSum = sum
 	if p.Applied, err = s.Store.LoadApplied(); err != nil {
 		return p, err
 	}
@@ -430,10 +435,20 @@ func (s Service) dryRunID(ctx context.Context, p Plan, copyMode bool) ([]Action,
 	}
 	id, err := s.planID(ctx, p, dry, copyMode, runtime.GOOS)
 	if err != nil {
-		return dry, "", fmt.Errorf("computing the plan id: %w", err)
+		return dry, "", &PlanIDError{Err: err}
 	}
 	return dry, id, nil
 }
+
+// PlanIDError is Link's error when the dry-run pass went over every entry
+// but the plan id could not be computed from it (WantPlanID or ExpectPlan):
+// nothing was written, and a dry run's actions are complete. Err is the
+// cause; errors.Is and errors.As see through it (ErrGitTimeout,
+// ErrGitFailed, ErrHooksDirNotEmpty...).
+type PlanIDError struct{ Err error }
+
+func (e *PlanIDError) Error() string { return "computing the plan id: " + e.Err.Error() }
+func (e *PlanIDError) Unwrap() error { return e.Err }
 
 // clone is a deep copy of a.
 func (a Applied) clone() Applied {

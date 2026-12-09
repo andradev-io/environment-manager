@@ -145,17 +145,20 @@ func TestRunLoopWiresBindingDirAndPrivileged(t *testing.T) {
 }
 
 // `envmgr agent run` runs the loop for the folder it read the binding from,
-// and says what an allowed dotfiles grant means for this agent: usable, or
-// refused because the agent is privileged.
+// and says what an allowed dotfiles grant means for this agent: usable (only
+// checking with a read-only binding), or refused because the agent is
+// privileged.
 func TestAgentRunSaysWhatTheDotfilesGrantDoes(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		allowed    bool
 		privileged bool
+		readOnly   bool
 		want, not  string
 	}{
 		{name: "not allowed", not: "dotfiles"},
 		{name: "allowed", allowed: true, want: "this parent may check, pull, link and unlink the registered dotfiles repository", not: "refuses every dotfiles job"},
+		{name: "allowed, read-only", allowed: true, readOnly: true, want: "this parent may only check the registered dotfiles repository", not: "pull, link and unlink"},
 		{name: "allowed but privileged", allowed: true, privileged: true, want: "runs as root, elevated or as a service, so it refuses every dotfiles job", not: "may check, pull"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,6 +166,9 @@ func TestAgentRunSaysWhatTheDotfilesGrantDoes(t *testing.T) {
 			got := stubLoop(t, tc.privileged)
 			p := newFakeParent(t)
 			b := p.binding("hub")
+			if tc.readOnly {
+				b.Role = remote.RoleReadOnly
+			}
 			var dir string
 			if tc.allowed {
 				dir = withAllowance(t, b, time.Now().Add(-time.Hour))

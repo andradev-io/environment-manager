@@ -9,6 +9,7 @@ import (
 
 	agentcmd "github.com/andradev-io/environment-manager/commands/envmgr/agent"
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -34,7 +35,7 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(cmd.ErrOrStderr(), "joined parent %s (%s) as %q with role %s\n", b.Parent, b.Addr, b.Name, b.Role)
+	fmt.Fprint(cmd.ErrOrStderr(), joinedLine(b))
 	if remote.HasCap(b.Caps, remote.CapHosts) {
 		fmt.Fprintln(cmd.ErrOrStderr(), "this parent was granted hosts editing: it may change the envmgr block of this machine's hosts file (`envmgr agent leave` to undo)")
 	}
@@ -43,6 +44,15 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return nil
 	}
 	return agentcmd.RunLoop(cmd, b)
+}
+
+// joinedLine is the line join prints once enrolled. The parent's label and
+// the address (from the join code, which the parent made) go through
+// prompt.Printable, as in the agent's connect line, so that they cannot
+// rewrite the terminal or start a line of their own; the name and the role
+// were checked by remote.Join.
+func joinedLine(b *remote.Binding) string {
+	return fmt.Sprintf("joined parent \"%s\" (%s) as %q with role %s\n", prompt.Printable(b.Parent), prompt.Printable(b.Addr), b.Name, prompt.Printable(string(b.Role)))
 }
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {

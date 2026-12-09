@@ -143,7 +143,8 @@ func allowedText(b *remote.Binding) string {
 
 // runLeave is `envmgr agent leave`: tell the parent best-effort, then remove
 // parent.json (and with it the local allowances) under the binding lock.
-// Output goes to stderr, the parent's texts through prompt.Printable.
+// Output goes to stderr, the parent's texts through prompt.Printable. When
+// the lock stays busy, its error says whether the parent was told.
 func (c *commandDefinition) runLeave(cmd *cobra.Command, args []string) error {
 	stderr := cmd.ErrOrStderr()
 	dir, err := c.deps.agentDir()
@@ -154,14 +155,20 @@ func (c *commandDefinition) runLeave(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	told := false
 	if a, err := remote.NewAgent(b, nil, nil); err == nil {
 		lctx, cancel := ctx.WithTimeout(ctx.Background(), 5*time.Second)
 		if err := a.Leave(lctx); err != nil {
 			fmt.Fprintf(stderr, "could not notify the parent (%s); it can still `envmgr parent revoke %s`\n", prompt.Printable(err.Error()), prompt.Printable(b.Name))
+		} else {
+			told = true
 		}
 		cancel()
 	}
 	if err := remote.RemoveBinding(dir); err != nil {
+		if errors.Is(err, remote.ErrBindingBusy) {
+			return &leaveBusyError{told: told}
+		}
 		return err
 	}
 	if len(b.Allowed) > 0 {
@@ -171,6 +178,21 @@ func (c *commandDefinition) runLeave(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(stderr, "left parent %s\n", quoted(b.Parent))
 	return nil
 }
+
+// leaveBusyError is leave's error when the binding lock stayed busy, so
+// parent.json stays. It is leave's own text, in place of RemoveBinding's,
+// which cannot know whether the parent was told; errors.Is sees
+// remote.ErrBindingBusy.
+type leaveBusyError struct{ told bool }
+
+func (e *leaveBusyError) Error() string {
+	if e.told {
+		return "the parent was told; another envmgr is changing this machine's parent binding, so the local binding stays: run `envmgr agent leave` again to remove it"
+	}
+	return "the parent was not told; another envmgr is changing this machine's parent binding, so the local binding stays: run `envmgr agent leave` again"
+}
+
+func (e *leaveBusyError) Is(target error) bool { return target == remote.ErrBindingBusy }
 
 func allowedCaps(b *remote.Binding) string {
 	caps := make([]string, 0, len(b.Allowed))
@@ -305,10 +327,13 @@ func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding) error {
 		fmt.Fprintf(stderr, "this parent may edit the envmgr block of the hosts file %s\n", a.HostsFile)
 	}
 	if b.Allows(remote.CapDotfiles) {
-		if a.Privileged {
+		switch {
+		case a.Privileged:
 			fmt.Fprintln(stderr, "dotfiles control is allowed here, but this agent runs as root, elevated or as a service, so it refuses every dotfiles job")
-		} else {
+		case b.Role == remote.RoleReadWrite:
 			fmt.Fprintln(stderr, "this parent may check, pull, link and unlink the registered dotfiles repository (`envmgr agent deny dotfiles` to undo)")
+		default: // read-only: every dotfiles job but the status is refused
+			fmt.Fprintln(stderr, "this parent may only check the registered dotfiles repository, as the binding is read-only (`envmgr agent deny dotfiles` to undo)")
 		}
 	}
 	if err := runAgent(sigCtx, a); err != nil {

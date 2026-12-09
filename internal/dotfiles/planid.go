@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -143,25 +142,25 @@ func (e *idEncoder) boolean(tag string, v bool) {
 }
 
 // planID is the plan id of p for its dry-run actions acts (one per item, in
-// order) in copy or link mode on goos. It reads the repository's HEAD
-// (hardened git, Service.planHead), the manifest's bytes, the record of each
-// entry, the destination of each entry that is moved aside or settled
-// (Lstat, nothing is followed) and, in copy mode, the source of each entry
-// that would be copied. It writes nothing but the empty hooks folder.
+// order) in copy or link mode on goos. It covers the sha256 of the manifest
+// bytes p was made from (Service.Plan keeps it; the file is not read again)
+// and reads the repository's HEAD (hardened git, Service.planHead), the
+// record of each entry, the destination of each entry that is moved aside
+// or settled (Lstat, nothing is followed) and, in copy mode, the source of
+// each entry that would be copied. It writes nothing but the empty hooks
+// folder.
 func (s Service) planID(ctx context.Context, p Plan, acts []Action, copyMode bool, goos string) (string, error) {
 	if len(acts) != len(p.Items) {
 		return "", fmt.Errorf("dotfiles: %d actions for %d planned entries", len(acts), len(p.Items))
+	}
+	if p.manifestSum == "" {
+		return "", errors.New("dotfiles: the plan does not hold its manifest's checksum")
 	}
 	head, err := s.planHead(ctx, p.Repo)
 	if err != nil {
 		return "", err
 	}
-	raw, err := os.ReadFile(filepath.Join(p.Repo, ManifestFile))
-	if err != nil {
-		return "", err
-	}
-	sum := sha256.Sum256(raw)
-	in := planIDInput{goos: goos, mode: "link", repo: p.Repo, home: p.Home, head: head, manifest: hex.EncodeToString(sum[:])}
+	in := planIDInput{goos: goos, mode: "link", repo: p.Repo, home: p.Home, head: head, manifest: p.manifestSum}
 	if copyMode {
 		in.mode = "copy"
 	}
@@ -248,7 +247,8 @@ var revParseArgs = []string{"rev-parse", "--verify", "-q", "HEAD"}
 
 // planHead is the full object id of the repository's HEAD for a plan id,
 // read with one hardened `git rev-parse --verify -q HEAD` in the environment
-// of this process; "" when repo has no .git of its own (git does not run),
+// of this process, run as a process tree (runTree); "" when repo has no .git
+// of its own (git does not run),
 // git is missing or HEAD has no commit yet. Any other failure is an error:
 // a plan id is never computed without the HEAD it should cover.
 func (s Service) planHead(ctx context.Context, repo string) (string, error) {
@@ -271,7 +271,7 @@ func (s Service) planHead(ctx context.Context, repo string) (string, error) {
 	cmd.Stdout = out
 	cmd.Stderr = errOut
 	cmd.WaitDelay = gitWaitDelay
-	err = cmd.Run()
+	err = runTree(ctx, cmd)
 	v := strings.TrimSpace(out.String())
 	var exit *exec.ExitError
 	switch {
