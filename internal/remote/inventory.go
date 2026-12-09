@@ -80,7 +80,29 @@ type InventoryDotfiles struct {
 	Registered  bool `json:"registered"`
 	LinksOK     int  `json:"linksOk"`
 	LinksBroken int  `json:"linksBroken"`
+	// Detail is the repository's git state and how many manifest entries are
+	// not in place. It is sent only while the person at this machine allows
+	// dotfiles control (`envmgr agent allow dotfiles`), the agent is not
+	// privileged and the registered folder passes CheckRepoDir; a parent
+	// older than phase E refuses it (the agent then leaves it out).
+	Detail *InventoryDotfilesDetail `json:"detail,omitempty"`
 }
+
+// InventoryDotfilesDetail is the dotfiles detail of an inventory: names and
+// numbers only, never a remote URL or a path. Ahead and Behind compare with
+// the remote-tracking branch as of the last fetch (no fetch runs).
+type InventoryDotfilesDetail struct {
+	Branch     string `json:"branch"`     // "" when the folder is not a git work tree
+	Head       string `json:"head"`       // the first 12 hex digits of HEAD; "" before the first commit
+	Upstream   string `json:"upstream"`   // a name such as "origin/main", never a URL
+	Ahead      int    `json:"ahead"`      // as of the last fetch
+	Behind     int    `json:"behind"`     // as of the last fetch
+	Dirty      int    `json:"dirty"`      // changed tracked entries
+	NotInPlace int    `json:"notInPlace"` // manifest entries not linked or copied (dotfiles.Item.InPlace)
+}
+
+// detailRepoStateTimeout bounds the git run of the inventory detail.
+const detailRepoStateTimeout = 5 * time.Second
 
 // InventoryPackages summarises the package check result.
 type InventoryPackages struct {
@@ -93,7 +115,14 @@ var ErrAgentNoInventory = fmt.Errorf("agent was not granted inventory (revoke it
 // CollectInventory gathers the child's state summary. It never exposes values
 // or secret references. A nil store or missing subsystems produce partial
 // results rather than errors. The timeout is enforced by the caller's context.
+// It carries no dotfiles detail (the agent adds it only while allowed).
 func CollectInventory(ctx context.Context, store *profile.Store, hostsFilePath, homeDir string) (InventoryResult, error) {
+	return collectInventory(ctx, store, hostsFilePath, homeDir, nil)
+}
+
+// collectInventory is CollectInventory with the dotfiles detail from detail
+// (nil: none) when a repository is registered.
+func collectInventory(ctx context.Context, store *profile.Store, hostsFilePath, homeDir string, detail func(context.Context) *InventoryDotfilesDetail) (InventoryResult, error) {
 	now := time.Now().UTC()
 	inv := InventoryResult{CollectedAt: now}
 
@@ -196,6 +225,9 @@ func CollectInventory(ctx context.Context, store *profile.Store, hostsFilePath, 
 				}
 			}
 		}
+		if di.Registered && detail != nil {
+			di.Detail = detail(ctx)
+		}
 		if di.Registered || di.LinksOK > 0 || di.LinksBroken > 0 {
 			inv.Dotfiles = di
 		}
@@ -238,14 +270,78 @@ func computeInventoryHash(inv InventoryResult) string {
 	return fmt.Sprintf("%x", sum)
 }
 
-// executeInventory handles the inventory operation on the child side.
+// executeInventory handles the inventory operation on the child side. The
+// dotfiles detail comes with it on the same terms as with an upload
+// (inventoryDetailFor).
 func executeInventory(ctx context.Context, t Target, homeDir string) Result {
 	if !HasCap(t.Caps, CapInventory) {
 		return Result{Error: "inventory was not granted to this parent", Code: CodeNotGranted}
 	}
-	inv, err := CollectInventory(ctx, t.Store, t.HostsFile, homeDir)
+	inv, err := collectInventory(ctx, t.Store, t.HostsFile, homeDir, inventoryDetailFor(t))
 	if err != nil {
 		return Result{Error: fmt.Sprintf("inventory collection failed: %v", err)}
 	}
 	return Result{OK: true, Inventory: &inv}
+}
+
+// inventoryDetailFor returns how the dotfiles detail is collected for t, or
+// nil when none may be: without the local allowance check, as a privileged
+// agent, or without a dotfiles service. The allowance is read again when the
+// detail is collected; a refusal or an error there leaves it out.
+func inventoryDetailFor(t Target) func(context.Context) *InventoryDotfilesDetail {
+	if t.Allowance == nil || t.Privileged {
+		return nil
+	}
+	svc, ok := dotfilesServiceFor(t)
+	if !ok {
+		return nil
+	}
+	return func(ctx context.Context) *InventoryDotfilesDetail {
+		if ok, err := t.Allowance(); err != nil || !ok {
+			return nil
+		}
+		return dotfilesDetail(ctx, svc)
+	}
+}
+
+// dotfilesDetail reads the detail of the registered repository: nil when
+// none is registered, CheckRepoDir refuses its folder, the plan cannot be
+// made, or the hardened RepoState fails (git missing or failing, a non-empty
+// no-hooks folder, its 5-second bound).
+func dotfilesDetail(ctx context.Context, svc dotfiles.Service) *InventoryDotfilesDetail {
+	repo, err := svc.RepoDir("")
+	if err != nil || svc.CheckRepoDir(repo) != nil {
+		return nil
+	}
+	p, err := svc.Plan("")
+	if err != nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, detailRepoStateTimeout)
+	defer cancel()
+	st, err := svc.RepoState(ctx, "", remoteGitOptions())
+	if err != nil {
+		return nil
+	}
+	d := &InventoryDotfilesDetail{Head: st.Head, Upstream: st.Upstream, Ahead: st.Ahead, Behind: st.Behind, Dirty: st.Dirty}
+	if st.Git {
+		d.Branch = dotfiles.Printable(st.Branch)
+	}
+	for _, it := range p.Items {
+		if !it.InPlace() {
+			d.NotInPlace++
+		}
+	}
+	return d
+}
+
+// withoutDetail removes the dotfiles detail from inv (and sets its hash
+// again); it reports whether there was one.
+func withoutDetail(inv *InventoryResult) bool {
+	if inv == nil || inv.Dotfiles == nil || inv.Dotfiles.Detail == nil {
+		return false
+	}
+	inv.Dotfiles.Detail = nil
+	inv.Hash = computeInventoryHash(*inv)
+	return true
 }

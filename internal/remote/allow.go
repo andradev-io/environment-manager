@@ -1,0 +1,420 @@
+package remote
+
+import (
+	"context"
+	"crypto/subtle"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/andradev-io/environment-manager/internal/filelock"
+)
+
+// The child-local allowances (admin panel phase E, section 2 of the design
+// note). A local capability (LocalCaps: dotfiles) is consent given by the
+// person at this machine, never by a hub, a panel, a token or an invite:
+// `envmgr agent allow <cap>` announces it to the parent first and records it
+// in agent/parent.json (Binding.Allowed) only after the parent's 204, under
+// the binding lock and only for the credential the announce used.
+// `envmgr agent deny <cap>` removes it locally first and then tells the
+// parent. The running agent narrows (never widens) the local allowances to
+// what its parent still lists (reconcile), and checks the file again for
+// every dotfiles job (allowedNow).
+//
+// Every read-modify-write of parent.json runs under <agent dir>/parent.lock
+// (lockBinding), an operating system lock that is never held across a
+// network call and only for one read and one write of the file. Under the
+// lock the file is read again: nothing is ever written from an in-memory
+// binding.
+
+// LocalAllowance is one child-local grant in parent.json: the capability
+// (one of LocalCaps) and when the person at this machine allowed it (the
+// time after the parent's 204).
+type LocalAllowance struct {
+	Cap   string    `json:"cap"`
+	Since time.Time `json:"since"`
+}
+
+// bindingLockFile is the lock of parent.json, in the same folder. It is
+// never removed.
+const bindingLockFile = "parent.lock"
+
+// How long the binding lock is waited for. allow, deny and reconcile wait the
+// short time (a busy lock fails them, or skips the reconcile round); join and
+// leave wait longer because their network part has already happened.
+var (
+	bindingLockWait     = 2 * time.Second
+	bindingLockWaitLong = 10 * time.Second
+)
+
+var (
+	// ErrBindingBusy means the binding lock stayed busy for the whole wait;
+	// nothing was written. The errors of join and leave in that case match it
+	// too, with their own message.
+	ErrBindingBusy = errors.New("another envmgr is changing this machine's parent binding; try again")
+	// ErrBindingChanged means parent.json no longer holds the credential an
+	// allow announced to (a leave or a new join came in between); nothing was
+	// written.
+	ErrBindingChanged = errors.New("the parent binding changed meanwhile; run allow again")
+	// ErrParentTooOld means the parent does not know /v1/agent/caps (it
+	// answered 404); nothing was written.
+	ErrParentTooOld = errors.New("the parent runs an older envmgr; update it first")
+)
+
+// bindingBusyError is ErrBindingBusy with the message of the step that met
+// the busy lock (join, leave).
+type bindingBusyError struct{ msg string }
+
+func (e *bindingBusyError) Error() string        { return e.msg }
+func (e *bindingBusyError) Is(target error) bool { return target == ErrBindingBusy }
+
+// errUnknownLocalCap refuses a capability that is not a local one.
+func errUnknownLocalCap(c string) error {
+	return fmt.Errorf("unknown capability %q: only %v can be allowed or denied on this machine", c, LocalCaps)
+}
+
+// lockBinding takes the binding lock of the agent folder dir, waiting up to
+// wait while another process holds it (ErrBindingBusy after that). With
+// create it makes dir (0700) first (join); without, a missing dir is
+// ErrNotBound and nothing is created.
+func lockBinding(dir string, wait time.Duration, create bool) (unlock func(), err error) {
+	if dir == "" {
+		return nil, ErrNotBound
+	}
+	if create {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return nil, err
+		}
+	} else if fi, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
+		return nil, ErrNotBound
+	} else if err != nil {
+		return nil, err
+	} else if !fi.IsDir() {
+		return nil, fmt.Errorf("%s is not a folder", dir)
+	}
+	unlock, err = filelock.TryLockFor(filepath.Join(dir, bindingLockFile), wait)
+	if errors.Is(err, filelock.ErrBusy) {
+		return nil, ErrBindingBusy
+	}
+	return unlock, err
+}
+
+// sameCredential compares two credentials in constant time.
+func sameCredential(a, b string) bool {
+	return a != "" && subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1
+}
+
+// Allows reports whether the person at this machine allowed the local
+// capability c for this binding.
+func (b *Binding) Allows(c string) bool {
+	_, ok := b.Allowance(c)
+	return ok
+}
+
+// Allowance returns the local allowance of c, if there is one.
+func (b *Binding) Allowance(c string) (LocalAllowance, bool) {
+	if b == nil || !IsLocalCap(c) {
+		return LocalAllowance{}, false
+	}
+	for _, al := range b.Allowed {
+		if al.Cap == c {
+			return al, true
+		}
+	}
+	return LocalAllowance{}, false
+}
+
+// setAllowance records c with since, replacing an earlier entry for it.
+func (b *Binding) setAllowance(c string, since time.Time) LocalAllowance {
+	al := LocalAllowance{Cap: c, Since: since}
+	out := []LocalAllowance{al}
+	for _, x := range b.Allowed {
+		if x.Cap != c {
+			out = append(out, x)
+		}
+	}
+	b.Allowed = out
+	return al
+}
+
+// dropAllowance removes the entries for c for which drop is true (every
+// entry for c when drop is nil) and reports whether it removed any.
+func (b *Binding) dropAllowance(c string, drop func(LocalAllowance) bool) bool {
+	var keep []LocalAllowance
+	removed := false
+	for _, al := range b.Allowed {
+		if al.Cap == c && (drop == nil || drop(al)) {
+			removed = true
+			continue
+		}
+		keep = append(keep, al)
+	}
+	b.Allowed = keep
+	return removed
+}
+
+// localAllowances keeps the entries of list whose capability is a local one,
+// the first per capability: an entry this envmgr does not know (a newer
+// one's) is ignored, not treated as a malformed file.
+func localAllowances(list []LocalAllowance) []LocalAllowance {
+	var out []LocalAllowance
+	seen := map[string]bool{}
+	for _, al := range list {
+		if IsLocalCap(al.Cap) && !seen[al.Cap] {
+			seen[al.Cap] = true
+			out = append(out, al)
+		}
+	}
+	return out
+}
+
+// capAnnouncement is the body of POST /v1/agent/caps.
+type capAnnouncement struct {
+	Cap     string `json:"cap"`
+	Allowed bool   `json:"allowed"`
+}
+
+// AnnounceLocalCap tells the parent over the binding's pinned TLS whether
+// the person at this machine allows the local capability c: POST
+// /v1/agent/caps. Only a 204 is success. A 404 (a parent older than phase E)
+// is ErrParentTooOld, a 401 ErrRevoked; any other answer or a network error
+// is returned as it is.
+func (a *Agent) AnnounceLocalCap(ctx context.Context, c string, allowed bool) error {
+	if !IsLocalCap(c) {
+		return errUnknownLocalCap(c)
+	}
+	status, err := doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/caps"), a.b.Credential, capAnnouncement{Cap: c, Allowed: allowed}, nil)
+	switch StatusOf(err) {
+	case http.StatusUnauthorized:
+		return ErrRevoked
+	case http.StatusNotFound:
+		return ErrParentTooOld
+	}
+	if err != nil {
+		return err
+	}
+	if status != http.StatusNoContent {
+		return fmt.Errorf("unexpected answer from the parent (HTTP %d)", status)
+	}
+	return nil
+}
+
+// AllowLocalCap is the second half of `envmgr agent allow <cap>`, after the
+// disclosure and the person's yes: it announces the allowance to the parent
+// of b (the binding the command loaded from dir and showed) and, only on the
+// parent's 204, takes the binding lock, reads parent.json again and records
+// the allowance with Since the time after the 204, only when the file still
+// holds b's credential (else ErrBindingChanged). Nothing is written when the
+// announce fails (ErrParentTooOld, ErrRevoked, a network error) or the lock
+// stays busy (ErrBindingBusy). It prints nothing.
+func AllowLocalCap(ctx context.Context, dir string, b *Binding, c string) (LocalAllowance, error) {
+	if !IsLocalCap(c) {
+		return LocalAllowance{}, errUnknownLocalCap(c)
+	}
+	if b == nil {
+		return LocalAllowance{}, ErrNotBound
+	}
+	a, err := newLink(b)
+	if err != nil {
+		return LocalAllowance{}, err
+	}
+	if err := a.AnnounceLocalCap(ctx, c, true); err != nil {
+		return LocalAllowance{}, err
+	}
+	since := time.Now().UTC()
+	unlock, err := lockBinding(dir, bindingLockWait, false)
+	if errors.Is(err, ErrNotBound) {
+		return LocalAllowance{}, ErrBindingChanged
+	}
+	if err != nil {
+		return LocalAllowance{}, err
+	}
+	defer unlock()
+	cur, err := LoadBinding(dir)
+	if errors.Is(err, ErrNotBound) {
+		return LocalAllowance{}, ErrBindingChanged
+	}
+	if err != nil {
+		return LocalAllowance{}, err
+	}
+	if !sameCredential(cur.Credential, b.Credential) {
+		return LocalAllowance{}, ErrBindingChanged
+	}
+	al := cur.setAllowance(c, since)
+	if err := SaveBinding(dir, cur); err != nil {
+		return LocalAllowance{}, err
+	}
+	return al, nil
+}
+
+// DenyResult is what DenyLocalCap did.
+type DenyResult struct {
+	// Removed is true when parent.json held an allowance for the capability
+	// and it was removed.
+	Removed bool
+	// Notified is nil when the parent took the announcement; else why not
+	// (ErrRevoked for a 401, ErrParentTooOld for a 404, a network error).
+	// The local allowance is gone either way: a parent that missed it drops
+	// its mirror at the next job the child refuses.
+	Notified error
+}
+
+// DenyLocalCap is `envmgr agent deny <cap>`: under the binding lock it reads
+// parent.json again and removes the local allowance (narrowing is always
+// safe, so no confirmation is needed), releases the lock, and then announces
+// allowed:false to the parent best-effort (also when nothing was removed, so
+// a stale mirror on the parent is corrected). The error is for the local
+// part only (ErrNotBound, ErrBindingBusy, the file); the announce's outcome
+// is DenyResult.Notified. It prints nothing.
+func DenyLocalCap(ctx context.Context, dir, c string) (DenyResult, error) {
+	var res DenyResult
+	if !IsLocalCap(c) {
+		return res, errUnknownLocalCap(c)
+	}
+	b, err := func() (*Binding, error) {
+		unlock, err := lockBinding(dir, bindingLockWait, false)
+		if err != nil {
+			return nil, err
+		}
+		defer unlock()
+		b, err := LoadBinding(dir)
+		if err != nil {
+			return nil, err
+		}
+		if res.Removed = b.dropAllowance(c, nil); res.Removed {
+			if err := SaveBinding(dir, b); err != nil {
+				res.Removed = false
+				return nil, err
+			}
+		}
+		return b, nil
+	}()
+	if err != nil {
+		return res, err
+	}
+	a, err := newLink(b)
+	if err != nil {
+		res.Notified = err
+		return res, nil
+	}
+	res.Notified = a.AnnounceLocalCap(ctx, c, false)
+	return res, nil
+}
+
+// newLink is an Agent for b that only talks to the parent (announce, leave):
+// no store, no privilege detection.
+func newLink(b *Binding) (*Agent, error) {
+	c, err := pinnedClient(b.Fingerprint, 60*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	return &Agent{b: b, http: c, log: discardLogger()}, nil
+}
+
+// allowedNow reports whether parent.json in dir, read again now, holds
+// credential (the running agent's) and an allowance for c. No lock is
+// needed: the file is replaced atomically. A missing file, another
+// credential or no entry is false; a file that cannot be read is an error
+// (the caller refuses then too).
+func allowedNow(dir, credential, c string) (bool, error) {
+	if dir == "" || credential == "" {
+		return false, nil
+	}
+	b, err := LoadBinding(dir)
+	if errors.Is(err, ErrNotBound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return sameCredential(b.Credential, credential) && b.Allows(c), nil
+}
+
+// reconcileAllowances narrows the local allowances to what the parent still
+// lists. start is when the ping that returned info began. For every local
+// capability the parent's caps lack, it drops the allowances recorded
+// before start, under the binding lock, from parent.json read again, and only
+// when the file still holds the running credential: an allow that got its
+// 204 after the ping began keeps its fresh allowance, and a join --force or
+// a leave in between is never undone. It never adds an allowance, never tells
+// the parent anything and never writes the in-memory binding. A busy lock
+// skips this round.
+func (a *Agent) reconcileAllowances(start time.Time, info AgentInfo) {
+	if a.BindingDir == "" {
+		return
+	}
+	var lacking []string
+	for _, c := range LocalCaps {
+		if !HasCap(info.Caps, c) {
+			lacking = append(lacking, c)
+		}
+	}
+	if len(lacking) == 0 {
+		return
+	}
+	// cheap look first: most rounds find nothing to narrow and take no lock
+	if cur, err := LoadBinding(a.BindingDir); err != nil || !sameCredential(cur.Credential, a.b.Credential) || !holdsAny(cur, lacking) {
+		return
+	}
+	a.reconcileStage("checked")
+	unlock, err := lockBinding(a.BindingDir, bindingLockWait, false)
+	if err != nil {
+		if errors.Is(err, ErrBindingBusy) {
+			a.log.Printf("local allowances not checked this round: %v", err)
+		}
+		return
+	}
+	defer unlock()
+	a.reconcileStage("locked")
+	cur, err := LoadBinding(a.BindingDir)
+	if err != nil || !sameCredential(cur.Credential, a.b.Credential) {
+		return
+	}
+	var dropped []string
+	for _, c := range lacking {
+		if cur.dropAllowance(c, func(al LocalAllowance) bool { return al.Since.Before(start) }) {
+			dropped = append(dropped, c)
+		}
+	}
+	if len(dropped) == 0 {
+		return
+	}
+	if err := SaveBinding(a.BindingDir, cur); err != nil {
+		a.log.Printf("could not narrow the local allowances: %v", err)
+		return
+	}
+	a.log.Printf("the parent no longer lists %v; removed the local allowance (allow it again with `envmgr agent allow`)", dropped)
+}
+
+func holdsAny(b *Binding, caps []string) bool {
+	for _, c := range caps {
+		if b.Allows(c) {
+			return true
+		}
+	}
+	return false
+}
+
+// reconcileStage calls the test hook between the steps of a reconcile.
+func (a *Agent) reconcileStage(stage string) {
+	if a.reconcileHook != nil {
+		a.reconcileHook(stage)
+	}
+}
+
+// reconcileNow pings the parent and narrows the local allowances to its
+// answer (the reconcile timer of Run).
+func (a *Agent) reconcileNow(ctx context.Context) {
+	if a.BindingDir == "" {
+		return
+	}
+	start := time.Now()
+	info, err := a.Ping(ctx)
+	if err != nil {
+		return // the poll loop handles a revocation or a lost parent
+	}
+	a.reconcileAllowances(start, info)
+}
