@@ -47,6 +47,9 @@ No port is opened and no command can be executed through it.`,
 }
 
 func (c *commandDefinition) defineSubCommands() {
+	// The service group attaches itself through newGroup: a group that is only
+	// returned is unreachable, and `envmgr agent service install` then fails
+	// as an unknown command of `agent`.
 	createServiceCommand(c.context, c.cmd)
 	leaf := func(use, short string, run func(cmd *cobra.Command, args []string) error) {
 		helpers.CobraHelper.AddCommandToParent(&cobra.Command{
@@ -122,6 +125,32 @@ func CreateCommand(context *context.EnvContext, parentCommand *cobra.Command) *c
 		parentCommand: parentCommand,
 	}
 	return command.createCommandDefinition()
+}
+
+// newGroup builds a command that only holds subcommands and attaches it to
+// parent (the same helper as in commands/envmgr/parent).
+func newGroup(parent *cobra.Command, use, short string) *cobra.Command {
+	command := &cobra.Command{
+		Use:          use,
+		Short:        short,
+		SilenceUsage: true,
+		RunE:         runGroup,
+	}
+	helpers.CobraHelper.AddCommandToParent(command, parent)
+	return command
+}
+
+// runGroup is what a command that only holds subcommands runs: its help, or
+// an error for a misspelled subcommand, so a script cannot take
+// `agent service instal` for an install. Cobra skips the argument check of a
+// command that cannot run, so a group must be runnable for the root's own
+// unknown-subcommand check to reach it; this also covers the group when it is
+// built without that root, as in this package's tests.
+func runGroup(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("unknown command %q for %q; run '%s --help' for usage", args[0], cmd.CommandPath(), cmd.CommandPath())
+	}
+	return cmd.Help()
 }
 
 func loadBinding() (*remote.Binding, error) {

@@ -13,11 +13,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func createServiceCommand(ctx *context.EnvContext, parent *cobra.Command) *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "service",
-		Short: "Install, uninstall or query the background service for envmgr agent run",
-	}
+// createServiceCommand builds `envmgr agent service` (install, uninstall,
+// status) and attaches it to parent.
+func createServiceCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
+	cmd := newGroup(parent, "service", "Install, uninstall or query the background service for envmgr agent run")
 	cmd.AddCommand(
 		newAgentServiceInstallCmd(),
 		newAgentServiceUninstallCmd(),

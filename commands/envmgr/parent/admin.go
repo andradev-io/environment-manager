@@ -12,11 +12,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// createAdminCommand builds `envmgr parent admin` (init) and attaches it.
 func createAdminCommand(_ *envctx.EnvContext, parent *cobra.Command) *cobra.Command {
-	command := &cobra.Command{
-		Use:   "admin",
-		Short: "Manage admin panel credentials",
-	}
+	command := newGroup(parent, "admin", "Manage admin panel credentials")
 	createAdminInitCommand(command)
 	return command
 }

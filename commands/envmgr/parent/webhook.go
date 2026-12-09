@@ -1,8 +1,9 @@
 package parent
 
 import (
-	"encoding/json"
 	"fmt"
+	"io"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -33,10 +34,13 @@ func createWebhookCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.C
 }
 
 // parent webhook add --name X --url https://... --event machine.online [--event ...]
+//
+// The signing secret alone goes to stdout, every message to stderr (decision
+// D19), so SECRET=$(envmgr parent webhook add ...) captures it.
 func createWebhookAddCommand(parent *cobra.Command) {
 	var name, rawURL string
 	var events []string
-	command := newLeaf(parent, "add", "Create a webhook subscription (the signing secret is shown once)", 0,
+	command := newLeaf(parent, "add", "Create a webhook subscription (the signing secret is printed once, alone on stdout)", 0,
 		func(cmd *cobra.Command, args []string) error {
 			if name == "" {
 				return fmt.Errorf("--name is required")
@@ -56,10 +60,14 @@ func createWebhookAddCommand(parent *cobra.Command) {
 				return err
 			}
 			stderr := cmd.ErrOrStderr()
-			fmt.Fprintln(stderr, "store the signing secret now; it is shown only once and never served back:")
-			fmt.Fprintln(stderr, secret)
 			// The id closes the line so a script can cut it out: "... id wh-xxxx)".
-			fmt.Fprintf(stderr, "subscription %q created (events %s; id %s)\n", sub.Name, strings.Join(sub.Events, ","), sub.ID)
+			fmt.Fprintf(stderr, "subscription %q created (events %s; id %s)\n", sub.Name, safeText(strings.Join(sub.Events, ",")), safeText(sub.ID))
+			fmt.Fprintln(stderr, "store the signing secret now; it is shown only once and never served back:")
+			if _, err := fmt.Fprintln(cmd.OutOrStdout(), secret); err != nil {
+				// Nobody holds the secret, so nobody can verify a delivery:
+				// say how to get rid of the subscription.
+				return fmt.Errorf("subscription %q was created but its signing secret could not be written to stdout (%w); remove it with 'envmgr parent webhook remove %s' and add it again", sub.Name, err, safeText(sub.ID))
+			}
 			return nil
 		})
 	f := command.Flags()
@@ -101,18 +109,23 @@ func createWebhookListCommand(parent *cobra.Command) {
 			}
 			views := subViews(subs)
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(views)
+				return writeJSON(cmd.OutOrStdout(), views)
 			}
-			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tNAME\tURL\tEVENTS\tCREATED")
-			for _, v := range views {
-				fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", v.ID, v.Name, v.URL, strings.Join(v.Events, ","), fmtTime(v.CreatedAt))
-			}
-			return tw.Flush()
+			return writeSubscriptionTable(cmd.OutOrStdout(), views)
 		})
 	command.Flags().BoolVar(&jsonOut, "json", false, "output raw JSON instead of a table")
+}
+
+// writeSubscriptionTable prints the subscription listing. A holder of a
+// webhooks:admin token chooses the name and the URL through the HTTP API, so
+// every text cell goes through safeText: a crafted name cannot hide its row.
+func writeSubscriptionTable(w io.Writer, views []subView) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tNAME\tURL\tEVENTS\tCREATED")
+	for _, v := range views {
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", safeText(v.ID), safeText(v.Name), safeText(v.URL), safeText(strings.Join(v.Events, ",")), fmtTime(v.CreatedAt))
+	}
+	return tw.Flush()
 }
 
 // parent webhook remove <id>
@@ -126,13 +139,17 @@ func createWebhookRemoveCommand(parent *cobra.Command) {
 			if err := st.RemoveSubscription(args[0]); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "removed subscription %q; no further deliveries are made to it\n", args[0])
+			// A running hub reads the subscriptions again for every event and
+			// before every retry (decision D13); an attempt already on the
+			// wire may still land.
+			fmt.Fprintf(cmd.ErrOrStderr(), "removed subscription %q; it gets no new deliveries, and retries still waiting stop before their next attempt\n", args[0])
 			return nil
 		})
 }
 
 // deliveryView is the listing form of one delivery attempt: never the payload
-// body and not the internal subscription key.
+// body and not the internal subscription key. Error says why an attempt
+// failed or will be retried; ResendOf names the delivery a resend repeats.
 type deliveryView struct {
 	ID          string `json:"id"`
 	Event       string `json:"event"`
@@ -141,14 +158,46 @@ type deliveryView struct {
 	HTTPStatus  int    `json:"httpStatus,omitempty"`
 	NextRetryAt string `json:"nextRetryAt,omitempty"`
 	TS          string `json:"ts"`
+	Error       string `json:"error,omitempty"`
+	ResendOf    string `json:"resendOf,omitempty"`
 }
 
 func deliveryViews(ds []webhooks.DeliveryAttempt) []deliveryView {
 	out := make([]deliveryView, 0, len(ds))
 	for _, d := range ds {
-		out = append(out, deliveryView{ID: d.ID, Event: d.Event, Attempt: d.Attempt, Status: d.Status, HTTPStatus: d.HTTPStatus, NextRetryAt: d.NextRetryAt, TS: d.TS})
+		out = append(out, deliveryView{ID: d.ID, Event: d.Event, Attempt: d.Attempt, Status: d.Status, HTTPStatus: d.HTTPStatus,
+			NextRetryAt: d.NextRetryAt, TS: d.TS, Error: d.Error, ResendOf: d.ResendOf})
 	}
 	return out
+}
+
+// writeDeliveryTable prints the delivery attempts. The error text can quote
+// what a receiver answered (a TLS certificate name, say), so every text cell
+// goes through safeText.
+func writeDeliveryTable(w io.Writer, views []deliveryView) error {
+	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(tw, "ID\tEVENT\tATTEMPT\tSTATUS\tHTTP\tNEXT RETRY\tTS\tRESEND OF\tERROR")
+	for _, v := range views {
+		fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", safeText(v.ID), safeText(v.Event), v.Attempt, safeText(v.Status),
+			orDash(httpText(v.HTTPStatus)), orDash(safeText(v.NextRetryAt)), safeText(v.TS), orDash(safeText(v.ResendOf)), orDash(safeText(v.Error)))
+	}
+	return tw.Flush()
+}
+
+// httpText shows an HTTP status code; 0 means the receiver never answered.
+func httpText(code int) string {
+	if code == 0 {
+		return ""
+	}
+	return strconv.Itoa(code)
+}
+
+// orDash shows "-" for an empty cell.
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 // parent webhook deliveries <subscription-id> [--json]
@@ -166,24 +215,9 @@ func createWebhookDeliveriesCommand(parent *cobra.Command) {
 			}
 			views := deliveryViews(ds)
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(views)
+				return writeJSON(cmd.OutOrStdout(), views)
 			}
-			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-			fmt.Fprintln(tw, "ID\tEVENT\tATTEMPT\tSTATUS\tHTTP\tNEXT RETRY\tTS")
-			for _, v := range views {
-				http := "-"
-				if v.HTTPStatus != 0 {
-					http = fmt.Sprintf("%d", v.HTTPStatus)
-				}
-				retry := "-"
-				if v.NextRetryAt != "" {
-					retry = v.NextRetryAt
-				}
-				fmt.Fprintf(tw, "%s\t%s\t%d\t%s\t%s\t%s\t%s\n", v.ID, v.Event, v.Attempt, v.Status, http, retry, v.TS)
-			}
-			return tw.Flush()
+			return writeDeliveryTable(cmd.OutOrStdout(), views)
 		})
 	command.Flags().BoolVar(&jsonOut, "json", false, "output raw JSON instead of a table")
 }

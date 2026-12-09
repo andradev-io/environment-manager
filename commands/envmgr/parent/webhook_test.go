@@ -11,6 +11,19 @@ import (
 	"github.com/andradev-io/environment-manager/internal/webhooks"
 )
 
+// isHex reports whether s is n lowercase hexadecimal characters.
+func isHex(s string, n int) bool {
+	if len(s) != n {
+		return false
+	}
+	for _, c := range s {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+
 func TestWebhookAddListRemoveDeliveries(t *testing.T) {
 	t.Setenv("ENVMGR_HOME", t.TempDir())
 
@@ -31,7 +44,7 @@ func TestWebhookAddListRemoveDeliveries(t *testing.T) {
 		t.Fatalf("unknown event accepted: %v", err)
 	}
 
-	_, stderr, err := run(t, "parent", "webhook", "add", "--name", "ops", "--url", "https://example.com/hook", "--event", "machine.online", "--event", "profile.changed")
+	stdout, stderr, err := run(t, "parent", "webhook", "add", "--name", "ops", "--url", "https://example.com/hook", "--event", "machine.online", "--event", "profile.changed")
 	if err != nil {
 		t.Fatalf("add: %v (%s)", err, stderr)
 	}
@@ -41,23 +54,25 @@ func TestWebhookAddListRemoveDeliveries(t *testing.T) {
 	}
 	rest := stderr[idx+len("id "):]
 	id := rest[:strings.IndexByte(rest, ')')]
-	secret := ""
-	for _, line := range strings.Split(stderr, "\n") {
-		line = strings.TrimSpace(line)
-		if len(line) == 64 {
-			secret = line
-		}
+	// Decision D19: the signing secret alone on stdout, one line; every
+	// message on stderr, and the secret exactly once across both streams.
+	secret := strings.TrimSuffix(stdout, "\n")
+	if stdout != secret+"\n" || !isHex(secret, 64) {
+		t.Fatalf("stdout is not the signing secret alone on one line: %q (stderr %q)", stdout, stderr)
 	}
-	if secret == "" {
-		t.Fatalf("add output has no signing secret: %q", stderr)
+	if n := strings.Count(stdout+stderr, secret); n != 1 {
+		t.Fatalf("signing secret shown %d times across stdout and stderr: %q %q", n, stdout, stderr)
 	}
-	if strings.Count(stderr, secret) != 1 {
-		t.Fatalf("signing secret shown more than once: %q", stderr)
+	if !strings.Contains(stderr, `subscription "ops" created`) || !strings.Contains(stderr, "shown only once") {
+		t.Fatalf("add messages are not on stderr: %q", stderr)
 	}
 
-	_, stderr2, err := run(t, "parent", "webhook", "add", "--name", "alt", "--url", "http://localhost:8080/hook", "--event", "machine.offline")
+	stdout2, stderr2, err := run(t, "parent", "webhook", "add", "--name", "alt", "--url", "http://localhost:8080/hook", "--event", "machine.offline")
 	if err != nil {
 		t.Fatalf("add alt: %v (%s)", err, stderr2)
+	}
+	if secret2 := strings.TrimSuffix(stdout2, "\n"); !isHex(secret2, 64) || secret2 == secret {
+		t.Fatalf("second subscription's secret: %q", stdout2)
 	}
 	idx = strings.Index(stderr2, "id wh-")
 	if idx < 0 {
