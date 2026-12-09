@@ -7,7 +7,10 @@ package agent
 // input and asks (default no; there is no --yes). It tells the parent first
 // and records the allowance only after the parent's 204 (remote.AllowLocalCap).
 // deny removes it locally first, needs no question (narrowing is always
-// safe) and tells the parent best-effort (remote.DenyLocalCap).
+// safe) and tells the parent best-effort (remote.DenyLocalCap). The packages
+// grant of phase F works the same way; `deny packages` then also cancels the
+// package requests that wait on this machine (grant_removed), after the
+// binding lock is released.
 //
 // Everything goes to stderr; stdout stays empty. Every field the parent
 // supplied (its label, the address, the name it gave this machine, the text
@@ -19,11 +22,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/prompt"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/spf13/cobra"
@@ -94,19 +99,28 @@ func (c *commandDefinition) defineLocalCapCommands() {
 	caps := strings.Join(remote.LocalCaps, "|")
 	allow := &cobra.Command{
 		Use:   "allow <" + caps + ">",
-		Short: "Let the parent control this machine's dotfiles (asks first; run it yourself on this machine)",
-		Long: `Allow the parent this machine is bound to to control its dotfiles: check the
-state of the repository registered with ` + "`envmgr dotfiles`" + `, pull it, show a link plan,
-link it (with backups; a shown plan after a TOTP re-check in the parent's panel)
-and unlink it. It can never clone or register a repository, choose a path, URL
-or branch, or run a command.
+		Short: "Let the parent control this machine's dotfiles, or ask it for packages (asks first; run it yourself on this machine)",
+		Long: `Give the parent this machine is bound to one of these grants:
+
+  dotfiles   control this machine's dotfiles: check the state of the
+             repository registered with ` + "`envmgr dotfiles`" + `, pull it, show a link
+             plan, link it (with backups; a shown plan after a TOTP re-check in
+             the parent's panel) and unlink it. It can never clone or register
+             a repository, choose a path, URL or branch, or run a command.
+  packages   ask this machine for packages: list the groups of its package
+             file and the built-in catalog, ask for groups or catalog
+             packages, and see the plan summary this machine computes and the
+             result. Nothing is installed until you approve the request here
+             with ` + "`envmgr packages pending approve`" + `, which shows every command
+             first. It can never choose a command, manager, package file,
+             catalog, repository, path or URL, or see command lines.
 
 envmgr shows what the parent may then do and asks; the answer is no unless you
 type y. It needs a terminal on stdin and stderr and has no --yes: only the
-person at this machine can give this grant (a parent, its panel or a token
-never can). The parent is told first; the allowance is recorded here only
-when the parent took it. Undo it with ` + "`envmgr agent deny dotfiles`" + `.
-Nothing is written to stdout.`,
+person at this machine can give a grant (a parent, its panel or a token never
+can). The parent is told first; the allowance is recorded here only when the
+parent took it. Undo it with ` + "`envmgr agent deny dotfiles`" + ` or
+` + "`envmgr agent deny packages`" + `. Nothing is written to stdout.`,
 		Args:         cobra.ExactArgs(1),
 		ValidArgs:    remote.LocalCaps,
 		SilenceUsage: true,
@@ -116,9 +130,12 @@ Nothing is written to stdout.`,
 		Use:   "deny <" + caps + ">",
 		Short: "Take back a grant given with `envmgr agent allow` (removed here first, then the parent is told)",
 		Long: `Remove a grant given with ` + "`envmgr agent allow`" + `. The allowance is removed on this
-machine first, so the parent's next dotfiles job is refused even when the parent
-cannot be reached; then the parent is told (best effort). No question is
-asked: taking a grant back is always safe. Nothing is written to stdout.`,
+machine first, so the parent's next dotfiles job (deny dotfiles) or package
+request (deny packages) is refused even when the parent cannot be reached; then
+the parent is told (best effort). deny packages then cancels the package
+requests that wait here (an install already running is not stopped: Ctrl-C in
+its terminal does that). No question is asked: taking a grant back is always
+safe. Nothing is written to stdout.`,
 		Args:         cobra.ExactArgs(1),
 		ValidArgs:    remote.LocalCaps,
 		SilenceUsage: true,
@@ -183,25 +200,63 @@ func (c *commandDefinition) runAllow(cmd *cobra.Command, args []string) error {
 	defer cancel()
 	al, err := remote.AllowLocalCap(actx, dir, b, capName)
 	if err != nil {
-		return allowError(err)
+		return allowError(capName, err)
 	}
-	fmt.Fprintf(stderr, "Allowed: parent %s may now control the dotfiles of this machine (since %s).\n", quoted(b.Parent), al.Since.Local().Format("2006-01-02 15:04"))
+	since := al.Since.Local().Format("2006-01-02 15:04")
+	switch capName {
+	case remote.CapPackages:
+		fmt.Fprintf(stderr, "Allowed: parent %s may now ask this machine for packages (since %s). Nothing is installed until you approve a request here with `envmgr packages pending approve`.\n", quoted(b.Parent), since)
+	default:
+		fmt.Fprintf(stderr, "Allowed: parent %s may now control the dotfiles of this machine (since %s).\n", quoted(b.Parent), since)
+	}
 	fmt.Fprintf(stderr, "A running `envmgr agent run` uses it from its next job. Undo it with `envmgr agent deny %s`.\n", capName)
 	return nil
 }
 
-// allowError is the error of a failed allow: the remote package's own
-// errors as they are (their texts are fixed: ErrParentTooOld, ErrRevoked,
-// ErrBindingChanged, ErrBindingBusy, ErrNotBound, ErrFingerprintMismatch),
-// anything else (a network error, a text the parent answered) escaped.
+// allowError is the error of a failed allow of capability c: the remote
+// package's own errors as they are (their texts are fixed: ErrParentTooOld,
+// ErrRevoked, ErrBindingChanged, ErrBindingBusy, ErrNotBound,
+// ErrFingerprintMismatch), anything else (a network error, a text the parent
+// answered) escaped. A parent of phase E knows /v1/agent/caps but not the
+// packages grant and answers 400 to it: that is an older parent too.
 // Nothing was recorded on this machine in any of these cases.
-func allowError(err error) error {
+func allowError(c string, err error) error {
 	for _, known := range []error{remote.ErrParentTooOld, remote.ErrRevoked, remote.ErrBindingChanged, remote.ErrBindingBusy, remote.ErrNotBound, remote.ErrFingerprintMismatch} {
 		if errors.Is(err, known) {
 			return known
 		}
 	}
+	var ae *remote.APIError
+	if c == remote.CapPackages && errors.As(err, &ae) && ae.Status == http.StatusBadRequest {
+		return remote.ErrParentTooOld
+	}
 	return fmt.Errorf("could not allow it: %s; the allowance was not recorded on this machine", prompt.Printable(err.Error()))
+}
+
+// capWhat is what the parent may do with capability c, for the deny lines:
+// "control the dotfiles of this machine" or "ask this machine for packages".
+func capWhat(c string) string {
+	if c == remote.CapPackages {
+		return "ask this machine for packages"
+	}
+	return "control the dotfiles of this machine"
+}
+
+// capJob names one job of capability c: "dotfiles job" or "package request".
+func capJob(c string) string {
+	if c == remote.CapPackages {
+		return "package request"
+	}
+	return "dotfiles job"
+}
+
+// capFeature names capability c's feature at the parent: "dotfiles control"
+// or "package requests".
+func capFeature(c string) string {
+	if c == remote.CapPackages {
+		return "package requests"
+	}
+	return "dotfiles control"
 }
 
 // runDeny is `envmgr agent deny <cap>`: remote.DenyLocalCap removes the
@@ -240,9 +295,15 @@ func (c *commandDefinition) runDeny(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("could not remove the allowance: %s", prompt.Printable(err.Error()))
 	}
 	if res.Removed {
-		fmt.Fprintf(stderr, "Denied: the local %s allowance was removed; parent %s can no longer control the dotfiles of this machine.\n", capName, quoted(b.Parent))
+		fmt.Fprintf(stderr, "Denied: the local %s allowance was removed; parent %s can no longer %s.\n", capName, quoted(b.Parent), capWhat(capName))
 	} else {
 		fmt.Fprintf(stderr, "%s was not allowed on this machine; nothing to remove here.\n", capName)
+	}
+	// The binding lock is released (DenyLocalCap): the package requests that
+	// wait here are cancelled under the store lock, never both held.
+	var cancelErr error
+	if capName == remote.CapPackages {
+		cancelErr = cancelPackageRequests(stderr, dir)
 	}
 	switch n := res.Notified; {
 	case n == nil:
@@ -250,9 +311,40 @@ func (c *commandDefinition) runDeny(cmd *cobra.Command, args []string) error {
 	case errors.Is(n, remote.ErrRevoked):
 		return remote.ErrRevoked
 	case errors.Is(n, remote.ErrParentTooOld):
-		fmt.Fprintln(stderr, "The parent runs an older envmgr, which has no dotfiles control.")
+		fmt.Fprintf(stderr, "The parent runs an older envmgr, which has no %s.\n", capFeature(capName))
 	default:
-		fmt.Fprintf(stderr, "Could not tell the parent (%s); it drops its copy of the grant at the first dotfiles job this machine refuses.\n", prompt.Printable(n.Error()))
+		fmt.Fprintf(stderr, "Could not tell the parent (%s); it drops its copy of the grant at the first %s this machine refuses.\n", prompt.Printable(n.Error()), capJob(capName))
+	}
+	return cancelErr
+}
+
+// cancelPackageRequests is the second half of `envmgr agent deny packages`:
+// every package request that waits here (planning or awaiting approval) is
+// cancelled with reason grant_removed (pkgrequest.Store.CancelOpen), and it
+// says how many. An install already running is never stopped from here. A
+// store that cannot be changed is an error after the allowance is gone: the
+// requests cannot be approved without it, and they expire within a day.
+func cancelPackageRequests(w io.Writer, dir string) error {
+	st := remote.PackagesStore(dir)
+	n, err := st.CancelOpen(pkgrequest.ReasonGrantRemoved)
+	if err != nil {
+		return fmt.Errorf("the packages allowance was removed, but the waiting package requests could not be cancelled (%s); none of them can be approved without the allowance, and each expires within 24 hours", prompt.Printable(err.Error()))
+	}
+	switch n {
+	case 0:
+		fmt.Fprintln(w, "No package request was waiting on this machine.")
+	case 1:
+		fmt.Fprintln(w, "Cancelled 1 waiting package request (grant_removed).")
+	default:
+		fmt.Fprintf(w, "Cancelled %d waiting package requests (grant_removed).\n", n)
+	}
+	if recs, err := st.List(); err == nil {
+		for _, r := range recs {
+			if r.State == pkgrequest.StateRunning {
+				fmt.Fprintln(w, "A package install approved on this machine is still running; it is not stopped (Ctrl-C in its terminal stops it).")
+				break
+			}
+		}
 	}
 	return nil
 }
@@ -261,11 +353,59 @@ func (c *commandDefinition) runDeny(cmd *cobra.Command, args []string) error {
 // question, for binding b. ok is false for a capability without a text,
 // which is then never asked for.
 func disclosure(c string, b *remote.Binding) (text, question string, ok bool) {
-	if c != remote.CapDotfiles {
-		return "", "", false
+	switch c {
+	case remote.CapDotfiles:
+		return dotfilesDisclosure(b)
+	case remote.CapPackages:
+		return packagesDisclosure(b)
 	}
+	return "", "", false
+}
+
+// bindingLine names the parent, its address, this machine's name there and
+// the role, all escaped.
+func bindingLine(b *remote.Binding) string {
+	return fmt.Sprintf("Parent %s (%s) knows this machine as %s, with role %s.\n\n", quoted(b.Parent), prompt.Printable(b.Addr), quoted(b.Name), prompt.Printable(string(b.Role)))
+}
+
+// packagesDisclosure is what allow shows before it asks for the packages
+// grant (phase F, section 2): what the parent may then do, what it never can,
+// and how to undo it.
+func packagesDisclosure(b *remote.Binding) (text, question string, ok bool) {
 	var s strings.Builder
-	fmt.Fprintf(&s, "Parent %s (%s) knows this machine as %s, with role %s.\n\n", quoted(b.Parent), prompt.Printable(b.Addr), quoted(b.Name), prompt.Printable(string(b.Role)))
+	s.WriteString(bindingLine(b))
+	s.WriteString(`If you allow package requests, the admin of that parent (in its panel; an API
+token can only draft a request, which the admin must send with a TOTP code)
+can:
+  - list the groups of this machine's package file and the names of envmgr's
+    built-in package catalog
+  - ask for groups of that file or for built-in catalog packages
+  - see a summary of the plan this machine computes for a request (package
+    names, managers, package ids, whether a step needs sudo or administrator)
+    and the results
+It can never install anything without someone approving it here in a
+terminal (` + "`envmgr packages pending approve`" + ` shows every command first), choose
+commands, managers, package files, catalogs, repositories, paths or URLs, or
+see command lines.
+`)
+	if b.Role != remote.RoleReadWrite {
+		s.WriteString("This parent has the read-only role here: it can only list the groups and catalog packages, not ask for any.\n")
+	}
+	s.WriteString(`Package requests are refused while the agent runs as root, elevated or as a
+service.
+Undo it at any time with ` + "`envmgr agent deny packages`" + ` on this machine, or by
+removing the grant in the parent's panel; the requests that wait here are
+then cancelled.
+
+`)
+	return s.String(), fmt.Sprintf("Allow parent %s to ask this machine for packages?", quoted(b.Parent)), true
+}
+
+// dotfilesDisclosure is what allow shows before it asks for the dotfiles
+// grant (phase E).
+func dotfilesDisclosure(b *remote.Binding) (text, question string, ok bool) {
+	var s strings.Builder
+	s.WriteString(bindingLine(b))
 	s.WriteString(`If you allow dotfiles control, the admin of that parent (in its panel, or with
 an API token for everything but link) can, on the dotfiles repository
 registered here with ` + "`envmgr dotfiles`" + ` and on nothing else:
