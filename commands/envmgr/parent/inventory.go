@@ -10,60 +10,102 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// inventoryClient is what `parent inventory` asks the running hub: the copy
+// it stored and a live relay to the child. *agent.AdminClient is one; tests
+// use a fake.
+type inventoryClient interface {
+	Inventory(agent string) (agent.InventoryResult, error)
+	Relay(agent string, job agent.Job) (agent.Result, error)
+}
+
+// newInventoryClient connects to the running hub's admin API. Tests replace
+// it.
+var newInventoryClient = func() (inventoryClient, error) {
+	c, err := adminClient()
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// errOlderChild means the child answered the live request with
+// unknown_operation: its envmgr predates the inventory operation.
+var errOlderChild = errors.New("the child does not know the inventory operation")
+
 // parent inventory <agent> [--json]
 func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
 	var jsonOut bool
 	command := newLeaf(parent, "inventory <agent>", "Show the configuration inventory of a child machine", 1,
 		func(cmd *cobra.Command, args []string) error {
 			child := args[0]
-
-			// Try the running hub's admin API first for stored inventory.
-			var inv agent.InventoryResult
-			var haveStored bool
-			if c, err := adminClient(); err == nil {
-				if stored, err := c.Inventory(child); err == nil {
-					inv = stored
-					haveStored = true
-				}
+			inv, live, err := fetchInventory(child)
+			if errors.Is(err, errOlderChild) {
+				// Informational, not a failure: nothing is wrong on either side.
+				fmt.Fprintf(cmd.ErrOrStderr(), "agent %q runs an older envmgr version; run 'envmgr update' on that machine to enable inventory\n", child)
+				return nil
 			}
-
-			// If no stored inventory, attempt a live relay.
-			if !haveStored {
-				res, err := relay(child, agent.Job{Op: agent.OpInventory})
-				if err != nil {
-					if errors.Is(err, agent.ErrHubNotRunning) {
-						return fmt.Errorf("the parent hub is not running; start it with `envmgr parent serve`")
-					}
-					return err
-				}
-				// After a successful relay the hub stores the inventory;
-				// re-fetch from the admin API.
-				if c, cerr := adminClient(); cerr == nil {
-					if stored, serr := c.Inventory(child); serr == nil {
-						inv = stored
-						haveStored = true
-					}
-				}
-				if !haveStored {
-					if res.Code == agent.CodeUnknownOperation {
-						fmt.Fprintf(cmd.ErrOrStderr(), "agent %q runs an older envmgr version; run 'envmgr update' on that machine to enable inventory\n", child)
-						return nil
-					}
-					if !res.OK {
-						return fmt.Errorf("%s: %s", child, safeLine(res.Error))
-					}
-					return fmt.Errorf("%s: inventory collected but not yet available from the hub", child)
-				}
+			if err != nil {
+				return err
 			}
-
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), inv)
+			}
+			if live {
+				fmt.Fprintf(cmd.ErrOrStderr(), "the hub has no stored inventory for %q yet (it stores only what the child uploads); this is the child's live answer\n", child)
 			}
 			writeInventoryTable(cmd, child, inv)
 			return nil
 		})
 	command.Flags().BoolVar(&jsonOut, "json", false, "output raw JSON instead of a table")
 	return command
+}
+
+// fetchInventory returns the inventory the running hub stored for child or,
+// when it has none, the child's live answer: the hub relays that answer but
+// does not store it (it keeps only the child's own uploads), so asking it
+// again would find nothing. live reports that the answer is the live one.
+func fetchInventory(child string) (inv agent.InventoryResult, live bool, err error) {
+	c, err := newInventoryClient()
+	if err != nil {
+		return inv, false, hubDown(err)
+	}
+	if stored, err := c.Inventory(child); err == nil {
+		return stored, false, nil
+	}
+	res, err := c.Relay(child, agent.Job{Op: agent.OpInventory})
+	if err != nil {
+		if errors.Is(err, agent.ErrHubNotRunning) {
+			return inv, false, hubDown(err)
+		}
+		return inv, false, fmt.Errorf("%s: %w", child, err)
+	}
+	inv, err = liveInventory(child, res)
+	return inv, err == nil, err
+}
+
+// liveInventory takes the inventory out of a child's answer to the inventory
+// operation. The child is untrusted: its error text goes through safeLine,
+// and the inventory itself is only ever printed through safeText or
+// writeJSON.
+func liveInventory(child string, res agent.Result) (agent.InventoryResult, error) {
+	switch {
+	case !res.OK && res.Code == agent.CodeUnknownOperation:
+		return agent.InventoryResult{}, errOlderChild
+	case !res.OK:
+		return agent.InventoryResult{}, fmt.Errorf("%s: %s", child, safeLine(res.Error))
+	case res.Inventory == nil:
+		return agent.InventoryResult{}, fmt.Errorf("%s: the child answered without an inventory", child)
+	}
+	return *res.Inventory, nil
+}
+
+// hubDown says how to start the hub when err is ErrHubNotRunning; any other
+// error is returned as it is.
+func hubDown(err error) error {
+	if errors.Is(err, agent.ErrHubNotRunning) {
+		return errors.New("the parent hub is not running; start it with `envmgr parent serve`")
+	}
+	return err
 }
 
 // writeInventoryTable prints a child's inventory. The child wrote every

@@ -138,9 +138,9 @@ func wantNamesInOrder(t *testing.T, what, text string, names []string) {
 	}
 }
 
-// The --event help and the unknown-event error name every event a
-// subscription accepts, in the order of webhooks.Events, so nobody needs the
-// docs to pick one.
+// The --event help, the missing-event error and the unknown-event error name
+// every event a subscription accepts, in the order of webhooks.Events, so
+// nobody needs the docs to pick one.
 func TestWebhookAddNamesValidEvents(t *testing.T) {
 	t.Setenv("ENVMGR_HOME", t.TempDir())
 
@@ -159,6 +159,15 @@ func TestWebhookAddNamesValidEvents(t *testing.T) {
 		t.Fatalf("webhook add --help has no --event line: %q", help)
 	}
 	wantNamesInOrder(t, "the --event help", eventLine, webhooks.Events)
+
+	_, _, err = run(t, "parent", "webhook", "add", "--name", "ops", "--url", "https://example.com/hook")
+	if err == nil {
+		t.Fatal("a subscription without --event accepted")
+	}
+	if !strings.HasPrefix(err.Error(), "at least one --event is required (valid: ") || !strings.HasSuffix(err.Error(), ")") {
+		t.Fatalf("the missing-event error does not end in the list of events: %v", err)
+	}
+	wantNamesInOrder(t, "the missing-event error", err.Error(), webhooks.Events)
 
 	_, _, err = run(t, "parent", "webhook", "add", "--name", "ops", "--url", "https://example.com/hook", "--event", "nope.event")
 	if err == nil {

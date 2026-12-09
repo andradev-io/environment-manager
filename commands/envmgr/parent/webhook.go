@@ -49,7 +49,9 @@ func createWebhookAddCommand(parent *cobra.Command) {
 				return fmt.Errorf("--url is required (https, or plain http only to loopback hosts)")
 			}
 			if len(events) == 0 {
-				return fmt.Errorf("at least one --event is required")
+				// Name every event, as the unknown-event error does, so nobody
+				// needs the docs to pick one.
+				return fmt.Errorf("at least one --event is required (valid: %s)", strings.Join(webhooks.Events, ", "))
 			}
 			st, err := webhookStore()
 			if err != nil {
