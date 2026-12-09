@@ -178,6 +178,10 @@ func (b *Binding) UnmarshalJSON(data []byte) error {
 		Allowed []json.RawMessage `json:"allowed,omitempty"`
 	}
 	if err := json.Unmarshal(data, &in); err != nil {
+		var kind *json.UnmarshalTypeError
+		if errors.As(err, &kind) { // name the field as Binding's, not as this wrapper's
+			kind.Struct, kind.Field = "Binding", strings.TrimPrefix(kind.Field, "plain.")
+		}
 		return err
 	}
 	*b = Binding(in.plain)

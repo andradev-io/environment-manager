@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 )
@@ -48,7 +50,9 @@ func executeDotfiles(ctx context.Context, t Target, j Job) Result {
 	if err != nil {
 		// parent.json could not be read (LoadBinding has waited out a
 		// replace): refused, but not as not granted; the person at this
-		// machine took nothing back.
+		// machine took nothing back. The fixed text of locked speaks of
+		// another dotfiles change, so this machine's log says what it was.
+		dotfilesLogf(ctx, "dotfiles job answered locked: the allowance could not be read: %s", allowanceProblem(err))
 		return dotfilesFail(CodeLocked, dotfilesTexts[CodeLocked])
 	}
 	if !ok {
@@ -749,6 +753,34 @@ func withDotfilesLog(ctx context.Context, l *log.Logger) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, dotfilesLogKey{}, l)
+}
+
+// dotfilesLogf writes one line to the agent's log the job's context carries
+// (nothing without one). The line stays on this machine.
+func dotfilesLogf(ctx context.Context, format string, args ...any) {
+	if l, _ := ctx.Value(dotfilesLogKey{}).(*log.Logger); l != nil {
+		l.Printf(format, args...)
+	}
+}
+
+// allowanceProblem says why the allowance could not be read, for this
+// machine's agent log: an error of the file system or of the allow under way
+// as it is (escaped; a path of this machine at most), a decoding error of
+// parent.json only by its kind and where it is, so that no value of the file
+// (the credential above all) ever reaches the log.
+func allowanceProblem(err error) string {
+	var syntax *json.SyntaxError
+	var kind *json.UnmarshalTypeError
+	var when *time.ParseError
+	switch {
+	case errors.As(err, &syntax):
+		return fmt.Sprintf("%s is not valid JSON (at byte %d)", bindingFile, syntax.Offset)
+	case errors.As(err, &kind):
+		return fmt.Sprintf("a field of %s has the wrong type (%s)", bindingFile, dotfiles.Printable(kind.Field))
+	case errors.As(err, &when):
+		return fmt.Sprintf("a time in %s cannot be read", bindingFile)
+	}
+	return dotfiles.Printable(err.Error())
 }
 
 // dotfilesLogFrom is the writer for git's output: each line goes to the

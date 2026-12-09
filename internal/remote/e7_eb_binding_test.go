@@ -12,6 +12,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -163,6 +164,103 @@ func TestDotfilesAllowanceUnreadableAnswersLocked(t *testing.T) {
 		if res := run(); !res.OK {
 			t.Fatalf("%s, repaired: %+v", name, res)
 		}
+	}
+}
+
+// A job answered locked because parent.json cannot be read leaves one line
+// in this machine's agent log that names the file and says why (the fixed
+// text of locked speaks of another dotfiles change, and the job line only of
+// code=locked), so the person at the machine is not left retrying. The line
+// never holds a value of the file (its credential above all), and nothing of
+// it reaches the parent.
+func TestUnreadableAllowanceLogged(t *testing.T) {
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	h := newFakeHub(t)
+	a, dir := dotfilesAgent(t, h, w)
+	path := filepath.Join(dir, bindingFile)
+	good, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(good, &m); err != nil {
+		t.Fatal(err)
+	}
+	const marker = "4242424242" // stands for a value of the file
+	with := func(field, value string) []byte {
+		c := map[string]json.RawMessage{field: json.RawMessage(value)}
+		for k, v := range m {
+			if k != field {
+				c[k] = v
+			}
+		}
+		raw, err := json.Marshal(c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	for _, tc := range []struct {
+		name    string
+		content []byte // nil: a folder in its place
+		want    string
+	}{
+		{"a folder", nil, bindingFile},
+		{"not JSON", []byte("{not json"), "parent.json is not valid JSON"},
+		{"a credential of the wrong type", with("credential", marker), "a field of parent.json has the wrong type (credential)"},
+		{"a time that cannot be read", with("enrolledAt", `"`+marker+`"`), "a time in parent.json cannot be read"},
+	} {
+		if err := os.RemoveAll(path); err != nil {
+			t.Fatal(err)
+		}
+		if tc.content == nil {
+			err = os.Mkdir(path, 0o700)
+		} else {
+			err = os.WriteFile(path, tc.content, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		buf := &syncBuf{}
+		a.log = log.New(buf, "", 0)
+		h.set(func(h *fakeHub) { h.jobs = append(h.jobs, `{"id":"%ID%","op":"dotfiles.status"}`) })
+		if err := a.once(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		h.mu.Lock()
+		answer := h.results[len(h.results)-1]
+		h.mu.Unlock()
+		var res Result
+		if err := json.Unmarshal(answer, &res); err != nil {
+			t.Fatal(err)
+		}
+		if res.OK || res.Code != CodeLocked || res.Error != dotfilesTexts[CodeLocked] || res.Dotfiles != nil {
+			t.Fatalf("%s: the answer is more than the fixed refusal: %s", tc.name, answer)
+		}
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		var why []string
+		for _, l := range lines {
+			if strings.Contains(l, "could not be read") {
+				why = append(why, l)
+			}
+		}
+		if len(why) != 1 || !strings.Contains(why[0], "answered locked") || !strings.Contains(why[0], tc.want) {
+			t.Fatalf("%s: agent log %q", tc.name, lines)
+		}
+		if !strings.Contains(buf.String(), "code=locked") {
+			t.Fatalf("%s: no job line: %q", tc.name, lines)
+		}
+		if strings.Contains(buf.String(), marker) || strings.Contains(buf.String(), a.b.Credential) {
+			t.Fatalf("%s: the agent log holds a value of parent.json", tc.name)
+		}
+	}
+	// LoadBinding's own error (agent status, allow and deny show it) names
+	// the field as Binding's, not as the decoding wrapper's.
+	if err := os.WriteFile(path, with("credential", marker), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadBinding(dir); err == nil || !strings.Contains(err.Error(), "Binding.credential") || strings.Contains(err.Error(), "plain") {
+		t.Fatalf("LoadBinding: %v", err)
 	}
 }
 
