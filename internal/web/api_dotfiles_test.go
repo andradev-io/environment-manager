@@ -9,6 +9,8 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"reflect"
 	"regexp"
 	"sort"
@@ -211,14 +213,42 @@ type dfEnv struct {
 	child    *dfChild
 }
 
+// dfCreds is one admin-creds.json for every dotfiles test: InitCreds hashes
+// the password and ten recovery codes, the slow part of dfNewEnv, so it runs
+// once and each env gets its own copy of the file (a test that changes it
+// changes only its copy; sessions and the TOTP replay rule live in each
+// env's own session manager).
+var dfCreds struct {
+	once sync.Once
+	file []byte
+	err  error
+}
+
+// dfWriteCreds writes a copy of dfCreds into dir.
+func dfWriteCreds(t *testing.T, dir string) {
+	t.Helper()
+	dfCreds.once.Do(func() {
+		src := t.TempDir()
+		if _, err := admin.InitCreds(src, testPassword); err != nil {
+			dfCreds.err = err
+			return
+		}
+		dfCreds.file, dfCreds.err = os.ReadFile(filepath.Join(src, "admin-creds.json"))
+	})
+	if dfCreds.err != nil {
+		t.Fatalf("InitCreds: %v", dfCreds.err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "admin-creds.json"), dfCreds.file, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // dfNewEnv starts the stack and the child "kid" with role; allowed puts the
 // hub's mirror of the child's dotfiles allowance on its record.
 func dfNewEnv(t *testing.T, role remote.Role, allowed bool) *dfEnv {
 	t.Helper()
 	dir := t.TempDir()
-	if _, err := admin.InitCreds(dir, testPassword); err != nil {
-		t.Fatalf("InitCreds: %v", err)
-	}
+	dfWriteCreds(t, dir)
 	creds, err := admin.LoadCreds(dir)
 	if err != nil {
 		t.Fatal(err)
