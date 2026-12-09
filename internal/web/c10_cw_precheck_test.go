@@ -35,6 +35,7 @@ func TestC10cwHubRefusalsBeforeReferenceCheck(t *testing.T) {
 		}
 		for _, wr := range writes {
 			rec := e.writeReq(t, wr.method, "/api/v1/machines/"+machine+"/profiles/refs"+wr.suffix, authFull, wr.body)
+			c10cwNoTrace(t, e, rec, c10cwValue)
 			hdlWant(t, wr.what, rec, status)
 			if got := hdlErrorText(t, rec); got != answer {
 				t.Fatalf("%s: error %q, want %q", wr.what, got, answer)
@@ -43,7 +44,6 @@ func TestC10cwHubRefusalsBeforeReferenceCheck(t *testing.T) {
 			if last.Op != wr.op || last.Machine != machine || last.Result != "error" || last.Error != audit {
 				t.Fatalf("%s: audit entry %+v, want op %s, error %q", wr.what, last, wr.op, audit)
 			}
-			c10cwNoTrace(t, e, rec, c10cwValue)
 		}
 	}
 

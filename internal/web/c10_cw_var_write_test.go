@@ -43,12 +43,12 @@ func TestC10cwReservedNameAndNULValueRefused(t *testing.T) {
 	}
 	for _, c := range cases {
 		rec := e.writeReq(t, c.method, c.path, authFull, c.body)
+		c10cwNoTrace(t, e, rec, sent)
+		c10cwNoTrace(t, e, rec, c10cwValue)
 		hdlWant(t, c.what, rec, http.StatusBadRequest)
 		if got := hdlErrorText(t, rec); got != c.want {
 			t.Fatalf("%s: error %q, want %q", c.what, got, c.want)
 		}
-		c10cwNoTrace(t, e, rec, sent)
-		c10cwNoTrace(t, e, rec, c10cwValue)
 		c10cwKept(t, e, c10cwValue)
 	}
 	if n := len(hdlAuditEntries(t, e.state.Dir())); n != 0 {

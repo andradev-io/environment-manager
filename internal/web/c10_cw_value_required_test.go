@@ -14,7 +14,9 @@ import (
 const c10cwValue = "c10-cw-value-never-logged"
 
 // c10cwNoTrace fails when value is in the answer of rec, the web or hub log
-// of e, or its audit log. It names where, never the text it was found in.
+// of e, or its audit log. It names where, never the text it was found in;
+// call it before anything that prints the answer or an audit entry, so a
+// value never reaches a failure message either.
 func c10cwNoTrace(t *testing.T, e *writeEnv, rec *httptest.ResponseRecorder, value string) {
 	t.Helper()
 	for where, text := range map[string]string{
@@ -78,11 +80,11 @@ func TestC10cwWriteWithoutValueRefused(t *testing.T) {
 	}
 	for _, c := range cases {
 		rec := e.writeReq(t, c.method, c.path, authFull, c.body)
+		c10cwNoTrace(t, e, rec, c10cwValue)
 		hdlWant(t, c.what, rec, http.StatusBadRequest)
 		if got := hdlErrorText(t, rec); got != c.want {
 			t.Fatalf("%s: error %q, want %q", c.what, got, c.want)
 		}
-		c10cwNoTrace(t, e, rec, c10cwValue)
 		c10cwKept(t, e, c10cwValue)
 	}
 	if n := len(hdlAuditEntries(t, e.state.Dir())); n != 0 {

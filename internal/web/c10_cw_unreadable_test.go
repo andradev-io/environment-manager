@@ -36,6 +36,12 @@ func TestC10cwUnreadableProfileNotReportedAsReferences(t *testing.T) {
 	}
 	check := func(what string, rec *httptest.ResponseRecorder, op string) {
 		t.Helper()
+		// Before anything below prints the answer or an audit entry.
+		for where, text := range map[string]string{"the answer": rec.Body.String(), "the audit log": hdlAuditRaw(t, e.state.Dir())} {
+			if strings.Contains(text, c10cwValue) {
+				t.Fatalf("%s: the value reached %s", what, where)
+			}
+		}
 		hdlWant(t, what, rec, http.StatusBadRequest)
 		if got := hdlErrorText(t, rec); !strings.Contains(got, "cannot be read") || strings.Contains(got, "has secret references") {
 			t.Fatalf("%s: answered %q", what, got)
