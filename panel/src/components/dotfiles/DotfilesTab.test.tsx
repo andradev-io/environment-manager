@@ -1084,6 +1084,27 @@ describe('DotfilesTab plan and link', () => {
 		expect(callsTo(LINK)).toEqual([{ planId: PLAN_COPY, mode: 'copy', totpCode: '123456' }])
 	})
 
+	it('clears a typed code when the mode is switched', async () => {
+		const { dialog } = await openPlan({
+			[PLAN]: (init) => {
+				const { mode } = JSON.parse(init?.body as string) as { mode: string }
+				return jsonResponse(mode === 'copy' ? planAnswer(PLAN_COPY, 'copy') : planAnswer())
+			},
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		expect(within(dialog).getByRole('button', { name: 'Link' })).toBeEnabled()
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Copies' }))
+		await waitFor(() => {
+			expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_COPY)
+		})
+
+		// The code was typed for the other plan: it is gone, and so is Link.
+		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
+		expect(within(dialog).getByRole('button', { name: 'Link' })).toBeDisabled()
+		expect(callsTo(LINK)).toEqual([])
+	})
+
 	it('never shows a plan that was asked for before the dialog was closed and opened again', async () => {
 		let answerFirst: (r: Response) => void = () => {}
 		let calls = 0

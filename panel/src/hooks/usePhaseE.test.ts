@@ -70,6 +70,33 @@ describe('hooks/usePhaseE', () => {
 		expect(result.current.failure).toBeNull()
 	})
 
+	// Defense in depth: load and planChangedPlan keep only a usable plan in
+	// the hook's mode, so only a plan changed in place reaches this guard.
+	it.each([
+		['is in another mode than the hook', (p: Record<string, unknown>) => {
+			p.mode = 'copy'
+		}],
+		['has a malformed plan id', (p: Record<string, unknown>) => {
+			p.planId = 'nope'
+		}],
+	])('links nothing when the plan it holds %s', async (_name, spoil) => {
+		const { result } = renderHook(() => useDotfilesPlan('devbox'))
+		await act(async () => {
+			await result.current.load('link')
+		})
+		expect(result.current.plan?.planId).toBe(PLAN_A)
+		spoil(result.current.plan as unknown as Record<string, unknown>)
+
+		let outcome: unknown
+		await act(async () => {
+			outcome = await result.current.link('123456')
+		})
+
+		expect(outcome).toBeNull()
+		expect(callsTo(`POST ${BASE}/link`)).toEqual([])
+		expect(result.current.failure).toBeNull()
+	})
+
 	it('says a failed real write may have changed the machine only when its effect is unknown', async () => {
 		const answers: Record<string, () => Response> = {
 			timeout: () => jsonResponse({ error: 'timeout', code: 'timeout' }, 504),

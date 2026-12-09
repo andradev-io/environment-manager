@@ -18,7 +18,16 @@ import {
 } from './phaseE'
 import type { DotfilesEntry, DotfilesMode } from './phaseE'
 import { ApiError } from './http'
-import { PLAN_A, PLAN_B, changedPlan, planAnswer, planChangedAnswer, statusAnswer, touchedPlan } from '../components/dotfiles/dotfilesFixtures'
+import {
+	PLAN_A,
+	PLAN_B,
+	changedPlan,
+	planAnswer,
+	planChangedAnswer,
+	pullUpToDate,
+	statusAnswer,
+	touchedPlan,
+} from '../components/dotfiles/dotfilesFixtures'
 
 describe('api/phaseE versions', () => {
 	it('ranks a release above its prereleases', () => {
@@ -135,6 +144,27 @@ describe('api/phaseE answers', () => {
 		expect(changedDotfilesEntries(after, added).size).toBe(1)
 	})
 
+	// Each compared field on its own: the state, the reason and whether the
+	// entry failed each mark exactly that entry.
+	it('marks an entry that differs only in its state, its reason or whether it failed', () => {
+		const before = planAnswer().entries
+		const keys = dotfilesEntryKeys(before)
+
+		// ~/.gitconfig goes from a file in the way to a wrong link: it still
+		// moves something aside and would be linked, so only the state tells.
+		const stateOnly = before.map((e, i) => (i === 1 ? { ...e, state: 'wrong-link' } : e))
+		expect([...changedDotfilesEntries(before, stateOnly)]).toEqual([keys[1]])
+
+		// motd is still refused, for another reason.
+		const reasonOnly = before.map((e, i) => (i === 3 ? { ...e, reason: 'other' } : e))
+		expect([...changedDotfilesEntries(before, reasonOnly)]).toEqual([keys[3]])
+
+		// motd no longer counts as failed (failed is left out when false).
+		const failedOnly = before.map((e, i) => (i === 3 ? Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'failed')) as DotfilesEntry : e))
+		expect([...changedDotfilesEntries(before, failedOnly)]).toEqual([keys[3]])
+		expect([...changedDotfilesEntries(failedOnly, before)]).toEqual([keys[3]])
+	})
+
 	it('never marks an entry whose backup differs only in the time in its name', () => {
 		// Every plan names its backups with the time it was made, so a second
 		// plan names the same backup anew: that alone is no change.
@@ -222,8 +252,9 @@ describe('api/phaseE calls', () => {
 	})
 
 	it('pull POSTs an empty body', async () => {
-		mockFetchResponse({ machine: 'devbox', repo: null, pulled: { from: 'a', to: 'a' }, changed: false })
-		await pullDotfiles('devbox')
+		mockFetchResponse(pullUpToDate)
+		const res = await pullDotfiles('devbox')
+		expect(res.pulled).toEqual({ from: '3f2a9c1d0e4b', to: '3f2a9c1d0e4b' })
 		expectPost('/api/v1/machines/devbox/dotfiles/pull', {})
 	})
 
