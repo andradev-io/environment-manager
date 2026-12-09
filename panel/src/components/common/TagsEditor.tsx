@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Box,
   Button,
@@ -53,6 +53,9 @@ export function TagsEditor({ open, machine, initialTags, onClose, onSaved }: Tag
     setTags((prev) => prev.filter((t) => t !== tag))
   }
 
+  // handleSave tells the page once per successful save, from here and never
+  // from the render body (a side effect there re-runs on every render), so
+  // the page's tag list follows the save.
   const handleSave = async () => {
     setLoading(true)
     setError(null)
@@ -61,26 +64,25 @@ export function TagsEditor({ open, machine, initialTags, onClose, onSaved }: Tag
       await saveTags(machine, tags)
       setSaved(true)
       setLoading(false)
+      onSaved?.()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
       setLoading(false)
     }
   }
 
+  // handleClose does nothing while a save runs (Cancel, Escape, the
+  // backdrop): closing then would hide whether the tags were saved, and the
+  // page's tag list, which seeds the next edit, would miss the save.
   const handleClose = () => {
+    if (loading) {
+      return
+    }
     setNewTag('')
     setError(null)
     setSaved(false)
     onClose()
   }
-
-  // Notify the parent once per successful save (never from the render body:
-  // that is a side effect and re-triggers on every re-render).
-  useEffect(() => {
-    if (saved && onSaved) {
-      onSaved()
-    }
-  }, [saved]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth>
@@ -137,7 +139,7 @@ export function TagsEditor({ open, machine, initialTags, onClose, onSaved }: Tag
         )}
       </DialogContent>
       <DialogActions>
-        <Button onClick={handleClose} variant="outlined">
+        <Button onClick={handleClose} variant="outlined" disabled={loading}>
           {contentPhaseC.tags.cancelButton}
         </Button>
         <Button onClick={() => void handleSave()} variant="contained" disabled={loading}>

@@ -1,8 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
-import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { MachineDetail } from './MachineDetail'
-import { callsTo, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
+import { callsTo, inTurn, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
 import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
 // GET /api/v1/machines/{name} exactly as the hub writes it: `caps` is always
@@ -69,6 +69,12 @@ const linuxMachine = {
 	},
 }
 
+// LocationProbe shows where the router went.
+function LocationProbe() {
+	const location = useLocation()
+	return <div data-testid="location">{location.pathname + location.search}</div>
+}
+
 function renderDetail(name: string) {
 	return render(
 		<MemoryRouter initialEntries={[`/machines/${name}`]}>
@@ -101,6 +107,35 @@ describe('MachineDetail', () => {
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
 		expect(screen.getByText('No removable grants on this machine')).toBeInTheDocument()
 		expectUniqueControlNames()
+	})
+
+	it('gives the real steps to grant hosts editing, keeping the machine\'s role and other grants', async () => {
+		routeFetch({
+			'GET /api/v1/machines/laptop': inTurn(
+				() => jsonResponse(bareMachine),
+				() => jsonResponse({ ...bareMachine, role: 'ro', caps: ['inventory'] }),
+			),
+		})
+
+		const { unmount } = renderDetail('laptop')
+		expect(await screen.findByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		const hint = screen.getByText(/Hosts editing is not granted/)
+		expect(hint).toHaveTextContent('`envmgr parent revoke laptop`')
+		// No inventory grant now: the new invite keeps it off.
+		expect(hint).toHaveTextContent('`envmgr parent invite --name laptop --allow-hosts --no-inventory`;')
+		expect(hint).toHaveTextContent('`envmgr join <code> --force`')
+		expect(hint).toHaveTextContent("The revoke also drops the machine's tags.")
+		expect(hint).not.toHaveTextContent(/read-only/)
+		unmount()
+
+		// A read-only machine keeps its role, and refuses hosts edits anyway.
+		renderDetail('laptop')
+		expect(await screen.findByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		const readOnlyHint = screen.getByText(/Hosts editing is not granted/)
+		expect(readOnlyHint).toHaveTextContent('`envmgr parent invite --name laptop --read-only --allow-hosts`;')
+		expect(readOnlyHint).toHaveTextContent('A read-only machine refuses hosts edits even then: leave out --read-only to allow them.')
 	})
 
 	it('copes with an older hub that leaves caps out for a machine without grants', async () => {
@@ -155,6 +190,30 @@ describe('MachineDetail', () => {
 
 		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
 		expect(screen.getByText('4')).toBeInTheDocument()
+	})
+
+	it('opens a profile from a link on its name, which the keyboard reaches', async () => {
+		routeFetch({ 'GET /api/v1/machines/devbox': () => jsonResponse(linuxMachine) })
+		render(
+			<MemoryRouter initialEntries={['/machines/devbox']}>
+				<Routes>
+					<Route path="/machines/:name" element={<MachineDetail />} />
+					<Route path="/profiles/:name" element={<LocationProbe />} />
+				</Routes>
+			</MemoryRouter>,
+		)
+		await screen.findByText('ubuntu 24.04')
+		fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+
+		const link = within(screen.getByRole('row', { name: /^dev / })).getByRole('link', { name: 'dev' })
+		expect(link).toHaveAttribute('href', '/profiles/dev?machine=devbox')
+		expect(screen.getByRole('link', { name: 'empty' })).toHaveAttribute('href', '/profiles/empty?machine=devbox')
+		link.focus()
+		expect(link).toHaveFocus()
+		expectUniqueControlNames()
+
+		fireEvent.click(link)
+		expect(await screen.findByTestId('location')).toHaveTextContent(/^\/profiles\/dev\?machine=devbox$/)
 	})
 
 	it('names each hosts form\'s Dry run button and Group field after its form, keeping the visible text', async () => {
@@ -288,6 +347,56 @@ describe('MachineDetail', () => {
 			expect(screen.getByText('No removable grants on this machine')).toBeInTheDocument()
 		})
 		expect(callsTo('DELETE /api/v1/machines/winbox/grants/inventory')).toEqual([{ totpCode: '123456' }])
+	})
+
+	it('reads the machine again after each real hosts write, failed ones too, but not after a dry run', async () => {
+		// The machine's next inventory: profile dev's hosts applied.
+		const applied = {
+			...windowsMachine,
+			inventory: {
+				...windowsMachine.inventory,
+				hosts: { hasManagedBlock: true, groupCount: 1, appliedProfile: 'dev' },
+				collectedAt: '2026-12-08T09:10:00Z',
+			},
+		}
+		routeFetch({
+			'GET /api/v1/machines/winbox': inTurn(() => jsonResponse(windowsMachine), () => jsonResponse(applied)),
+			'POST /api/v1/machines/winbox/profiles/dev/apply': (init) => jsonResponse({
+				ok: true,
+				hosts: { path: 'C:\\Windows\\System32\\drivers\\etc\\hosts', changed: !JSON.parse(init?.body as string).dryRun },
+			}),
+			'POST /api/v1/machines/winbox/hosts': () => jsonResponse({ error: 'agent did not answer in time' }, 504),
+		})
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		expect(screen.getByText('Not configured')).toBeInTheDocument()
+
+		// A dry run changes nothing on the machine: no new read.
+		fireEvent.change(screen.getByLabelText('Profile'), { target: { value: 'dev' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Dry run apply' }))
+		expect(await screen.findByText('No changes')).toBeInTheDocument()
+		expect(callsTo('GET /api/v1/machines/winbox')).toHaveLength(1)
+
+		// The real apply: the machine is read again and the summary follows.
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Apply profile hosts' }))
+		expect(await screen.findByText('Applied: dev')).toBeInTheDocument()
+		expect(screen.getByText('Managed Hosts Block')).toBeInTheDocument()
+		expect(callsTo('GET /api/v1/machines/winbox')).toHaveLength(2)
+		// The tab and the write's own answer stay.
+		expect(screen.getByRole('tab', { name: 'Hosts' })).toHaveAttribute('aria-selected', 'true')
+		expect(screen.getByText('Changed')).toBeInTheDocument()
+
+		// A failed add may still have landed: the machine is read again too.
+		fireEvent.change(screen.getByLabelText('IP address'), { target: { value: '10.0.0.5' } })
+		fireEvent.change(screen.getByLabelText('Hostnames (space separated)'), { target: { value: 'api.local' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Add entry' }))
+		expect(await screen.findByText('agent did not answer in time')).toBeInTheDocument()
+		await waitFor(() => {
+			expect(callsTo('GET /api/v1/machines/winbox')).toHaveLength(3)
+		})
 	})
 
 	it('clears the TOTP code after a real hosts apply and posts it once', async () => {

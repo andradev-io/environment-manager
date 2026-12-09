@@ -3,6 +3,11 @@ import type { WriteResponse } from './types'
 
 // Phase C endpoints (audit, tags, fan-out, templates).
 
+// AuditEntry is one line of the hub's audit log. Names only, never a value:
+// tags are set for fan-out writes and tag changes; group and target name the
+// object of a hosts, grant, template, token or webhook operation (the hosts
+// group; the grant, token, template, subscription or delivery, or the
+// hostnames of a hosts entry).
 export interface AuditEntry {
   ts: string
   who: string
@@ -11,6 +16,8 @@ export interface AuditEntry {
   profile?: string
   variable?: string
   tags?: string[]
+  group?: string
+  target?: string
   result: 'ok' | 'error'
   error?: string
 }

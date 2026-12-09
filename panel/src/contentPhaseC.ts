@@ -22,6 +22,12 @@ export const contentPhaseC = {
     columnOp: 'Operation',
     columnProfile: 'Profile',
     columnVariable: 'Variable',
+    // The Details column names what an entry acted on besides the machine,
+    // profile and variable, one labelled line each.
+    columnDetails: 'Details',
+    detailTarget: 'Target',
+    detailGroup: 'Group',
+    detailTags: 'Tags',
     columnResult: 'Result',
     resultOk: 'ok',
     resultError: 'error',
@@ -78,6 +84,7 @@ export const contentPhaseC = {
     pushResultOk: (machine: string) => `${machine}: ok`,
     pushResultError: (machine: string, error: string) => `${machine}: error — ${error}`,
     pushResultSkipped: (machine: string, reason: string) => `${machine}: skipped (${reason})`,
+    pushNoMachines: 'No machine has these tags, so nothing was pushed.',
     pushError: 'Push failed',
   },
   tags: {

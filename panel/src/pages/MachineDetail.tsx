@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Chip,
+  Link,
   Paper,
   Tab,
   Table,
@@ -15,7 +16,7 @@ import {
   TextField,
   Typography,
 } from '@mui/material'
-import { useNavigate, useParams } from 'react-router-dom'
+import { Link as RouterLink, useNavigate, useParams } from 'react-router-dom'
 import { content } from '../content'
 import { useMachine, useHostsWrite } from '../hooks/useMachines'
 import { LoadingState } from '../components/common/LoadingState'
@@ -58,7 +59,6 @@ function SystemTab({ system }: { system: MachineSystem }) {
 // ProfilesTab lists the machine's profiles from its inventory. The arrays
 // come from the child as uploaded, so a null list is read as empty.
 function ProfilesTab({ machine, profiles }: { machine: string; profiles: InventoryProfile[] }) {
-  const navigate = useNavigate()
   if (profiles.length === 0) {
     return <EmptyState message={content.machineDetail.noProfiles} />
   }
@@ -75,13 +75,14 @@ function ProfilesTab({ machine, profiles }: { machine: string; profiles: Invento
       </TableHead>
       <TableBody>
         {profiles.map((p) => (
-          <TableRow
-            key={p.name}
-            hover
-            sx={{ cursor: 'pointer' }}
-            onClick={() => navigate(`/profiles/${encodeURIComponent(p.name)}?machine=${encodeURIComponent(machine)}`)}
-          >
-            <TableCell>{p.name}</TableCell>
+          <TableRow key={p.name}>
+            {/* A link, not a clickable row: the keyboard and screen readers
+                reach it, and it opens in a new tab too. */}
+            <TableCell>
+              <Link component={RouterLink} to={`/profiles/${encodeURIComponent(p.name)}?machine=${encodeURIComponent(machine)}`}>
+                {p.name}
+              </Link>
+            </TableCell>
             <TableCell>{(p.varNames ?? []).length}</TableCell>
             <TableCell>{p.hostsEntryCount}</TableCell>
             <TableCell>{p.remoteWritten ? '✓' : ''}</TableCell>
@@ -114,7 +115,9 @@ function HostsResultView({ result }: { result: HostsResult }) {
 
 // HostsTab: the hosts write forms (phase C3). Disabled entirely when the
 // machine's caps lack 'hosts' (grant refusal would answer 403 anyway).
-function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: boolean }) {
+// onChanged reads the machine again after every real write; role and caps
+// are the machine's, for the steps that grant hosts.
+function HostsTab({ machine, role, caps, onChanged }: { machine: string; role: string; caps: readonly string[]; onChanged: () => void }) {
   const [applyProfile, setApplyProfile] = useState('')
   const [totp, setTotp] = useState('')
   const [ip, setIp] = useState('')
@@ -125,8 +128,15 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
   const [toggleGroup, setToggleGroup] = useState('')
   const { loading: busy, error, result, run } = useHostsWrite()
 
-  if (!hostsGranted) {
-    return <Alert severity="info">{content.hosts.notGranted}</Alert>
+  if (!caps.includes('hosts')) {
+    return <Alert severity="info">{content.hosts.notGranted(machine, role, caps)}</Alert>
+  }
+
+  // write runs a real hosts write and then reads the machine again, so its
+  // hosts summary follows. A failed write too: one that timed out may still
+  // have landed. Dry runs change nothing and use run alone.
+  const write = (call: () => Promise<{ ok: boolean; hosts?: HostsResult }>) => {
+    void run(call).then(onChanged)
   }
 
   // withTotp runs a real apply or unapply with the typed code and clears the
@@ -135,7 +145,7 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
   const withTotp = (call: (code: string) => Promise<{ ok: boolean; hosts?: HostsResult }>) => {
     const code = totp
     setTotp('')
-    void run(() => call(code))
+    write(() => call(code))
   }
 
   return (
@@ -180,7 +190,7 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
           <TextField size="small" label={content.hosts.groupLabel} value={group} onChange={(e) => setGroup(e.target.value)} disabled={busy}
             slotProps={{ htmlInput: { 'aria-label': content.hosts.addGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !ip || !hostnames.trim()}
-            onClick={() => void run(() => hostsAdd(machine, { ip, hostnames: hostnames.trim().split(/\s+/), group: group || undefined }))}>
+            onClick={() => write(() => hostsAdd(machine, { ip, hostnames: hostnames.trim().split(/\s+/), group: group || undefined }))}>
             {content.hosts.addEntryButton}
           </Button>
         </Box>
@@ -193,7 +203,7 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
           <TextField size="small" label={content.hosts.groupLabel} value={removeGroup} onChange={(e) => setRemoveGroup(e.target.value)} disabled={busy}
             slotProps={{ htmlInput: { 'aria-label': content.hosts.removeGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !removeHostname}
-            onClick={() => void run(() => hostsRemove(machine, removeHostname, removeGroup, false))}>
+            onClick={() => write(() => hostsRemove(machine, removeHostname, removeGroup, false))}>
             {content.hosts.removeEntryButton}
           </Button>
         </Box>
@@ -205,11 +215,11 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
           <TextField size="small" label={content.hosts.groupLabel} value={toggleGroup} onChange={(e) => setToggleGroup(e.target.value)} disabled={busy}
             slotProps={{ htmlInput: { 'aria-label': content.hosts.toggleGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !toggleGroup}
-            onClick={() => void run(() => hostsSetGroupEnabled(machine, toggleGroup, true, false))}>
+            onClick={() => write(() => hostsSetGroupEnabled(machine, toggleGroup, true, false))}>
             {content.hosts.enableButton}
           </Button>
           <Button size="small" variant="outlined" disabled={busy || !toggleGroup}
-            onClick={() => void run(() => hostsSetGroupEnabled(machine, toggleGroup, false, false))}>
+            onClick={() => write(() => hostsSetGroupEnabled(machine, toggleGroup, false, false))}>
             {content.hosts.disableButton}
           </Button>
         </Box>
@@ -241,7 +251,7 @@ function HostsSummary({ inventory }: { inventory: InventoryResult | null }) {
 }
 
 // GrantsTab: a Remove grant action per granted cap (phase C7, remove-only).
-function GrantsTab({ machine, caps, onChanged }: { machine: string; caps: string[]; onChanged: () => void }) {
+function GrantsTab({ machine, role, caps, onChanged }: { machine: string; role: string; caps: readonly string[]; onChanged: () => void }) {
   const [dialogCap, setDialogCap] = useState<string | null>(null)
   const removable = caps.filter((c) => c === 'hosts' || c === 'inventory')
   return (
@@ -280,6 +290,8 @@ function GrantsTab({ machine, caps, onChanged }: { machine: string; caps: string
         open={dialogCap !== null}
         machine={machine}
         cap={dialogCap ?? ''}
+        role={role}
+        caps={caps}
         onClose={() => setDialogCap(null)}
         onRemoved={onChanged}
       />
@@ -343,7 +355,7 @@ export function MachineDetail() {
       {tab === 2 && (
         <Box>
           <HostsSummary inventory={inventory} />
-          <HostsTab machine={machine.name} hostsGranted={caps.includes('hosts')} />
+          <HostsTab machine={machine.name} role={machine.role} caps={caps} onChanged={refresh} />
         </Box>
       )}
 
@@ -377,7 +389,7 @@ export function MachineDetail() {
         )
       )}
 
-      {tab === 5 && <GrantsTab machine={machine.name} caps={caps} onChanged={refresh} />}
+      {tab === 5 && <GrantsTab machine={machine.name} role={machine.role} caps={caps} onChanged={refresh} />}
     </Box>
   )
 }
