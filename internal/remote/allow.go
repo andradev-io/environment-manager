@@ -9,8 +9,11 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/filelock"
 )
 
@@ -228,8 +231,9 @@ type capAnnouncement struct {
 // AnnounceLocalCap tells the parent over the binding's pinned TLS whether
 // the person at this machine allows the local capability c: POST
 // /v1/agent/caps. Only a 204 is success. A 404 (a parent older than phase E)
-// is ErrParentTooOld, a 401 ErrRevoked; any other answer or a network error
-// is returned as it is.
+// is ErrParentTooOld, a 401 ErrRevoked; any other answer is an *APIError
+// whose Message, the parent's own text, is escaped and capped (hubText), and
+// a network error is returned as it is.
 func (a *Agent) AnnounceLocalCap(ctx context.Context, c string, allowed bool) error {
 	if !IsLocalCap(c) {
 		return errUnknownLocalCap(c)
@@ -241,6 +245,10 @@ func (a *Agent) AnnounceLocalCap(ctx context.Context, c string, allowed bool) er
 	case http.StatusNotFound:
 		return ErrParentTooOld
 	}
+	var ae *APIError
+	if errors.As(err, &ae) {
+		return &APIError{Status: ae.Status, Message: hubText(ae.Message)}
+	}
 	if err != nil {
 		return err
 	}
@@ -248,6 +256,32 @@ func (a *Agent) AnnounceLocalCap(ctx context.Context, c string, allowed bool) er
 		return fmt.Errorf("unexpected answer from the parent (HTTP %d)", status)
 	}
 	return nil
+}
+
+// maxHubTextBytes caps the parent's own text in an error of
+// AnnounceLocalCap; allow and deny show it to the person at this machine.
+const maxHubTextBytes = 256
+
+// hubText is the parent's free text s made safe to show: control and format
+// characters and invalid UTF-8 escaped (dotfiles.Printable), and at most
+// maxHubTextBytes, cut between characters (never inside an escape) and
+// ending in "..." when cut.
+func hubText(s string) string {
+	if p := dotfiles.Printable(s); len(p) <= maxHubTextBytes {
+		return p
+	}
+	const more = "..."
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		_, n := utf8.DecodeRuneInString(s[i:])
+		part := dotfiles.Printable(s[i : i+n])
+		if b.Len()+len(part) > maxHubTextBytes-len(more) {
+			break
+		}
+		b.WriteString(part)
+		i += n
+	}
+	return b.String() + more
 }
 
 // AllowLocalCap is the second half of `envmgr agent allow <cap>`, after the

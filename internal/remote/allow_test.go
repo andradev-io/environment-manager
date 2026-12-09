@@ -38,6 +38,7 @@ type fakeHub struct {
 	mu          sync.Mutex
 	caps        []string // what ping says the parent lists
 	capsStatus  int      // the answer to POST /v1/agent/caps (0: 204)
+	capsError   string   // when set, the error text of that answer ({"error": ...})
 	onAnnounce  func()   // runs while the announce is in flight
 	announces   []capAnnouncement
 	auths       []string
@@ -75,10 +76,14 @@ func newFakeHub(t *testing.T) *fakeHub {
 		if h.onAnnounce != nil {
 			h.onAnnounce() // under the hub's lock: the test reads what it saw with set
 		}
-		status := h.capsStatus
+		status, text := h.capsStatus, h.capsError
 		h.mu.Unlock()
 		if status == 0 {
 			status = http.StatusNoContent
+		}
+		if text != "" {
+			writeJSON(w, status, errorResponse{Error: text})
+			return
 		}
 		w.WriteHeader(status)
 	})

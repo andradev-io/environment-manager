@@ -11,12 +11,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
@@ -269,6 +273,50 @@ func TestRewriteKeepsUnknownAllowances(t *testing.T) {
 	}
 	if e := allowedEntries(t, dir); len(e) != 0 {
 		t.Fatalf("a new binding: %v", e)
+	}
+}
+
+// The parent's own error text in an announce's error (allow and deny show
+// it to the person) is escaped and capped: no control character reaches the
+// terminal and a parent cannot fill it with megabytes.
+func TestAnnounceErrorTextEscapedAndCapped(t *testing.T) {
+	h := newFakeHub(t)
+	const hostile = "boom\x1b[2J\r\nfake: error\U0000202e"
+	const escaped = `boom\x1b[2J\x0d\x0afake: error` + `\` + "u202e" // as dotfiles.Printable shows it
+	for _, tc := range []struct {
+		text, want string
+		cut        bool
+	}{
+		{hostile, escaped, false},
+		{hostile + strings.Repeat("x", 1<<20), escaped, true},
+		{strings.Repeat("\x07", 200), `\x07\x07`, true},
+		{strings.Repeat("é", 200), "éé", true},
+	} {
+		h.set(func(h *fakeHub) { h.capsStatus, h.capsError = http.StatusInternalServerError, tc.text })
+		b := h.binding()
+		dir := bound(t, b)
+		_, allowErr := AllowLocalCap(context.Background(), dir, b, CapDotfiles)
+		writeAllowance(t, dir, CapDotfiles, time.Now())
+		res, err := DenyLocalCap(context.Background(), dir, CapDotfiles)
+		if err != nil || !res.Removed {
+			t.Fatalf("deny: %+v %v", res, err)
+		}
+		for what, e := range map[string]error{"allow": allowErr, "deny": res.Notified} {
+			var ae *APIError
+			if !errors.As(e, &ae) || StatusOf(e) != http.StatusInternalServerError {
+				t.Fatalf("%s: %v", what, e)
+			}
+			msg := ae.Message
+			if len(msg) > maxHubTextBytes || !strings.HasPrefix(msg, tc.want) || dotfiles.Printable(msg) != msg {
+				t.Fatalf("%s: %d bytes %q", what, len(msg), msg)
+			}
+			if !utf8.ValidString(msg) || strings.HasSuffix(msg, "...") != tc.cut {
+				t.Fatalf("%s: %q", what, msg)
+			}
+			if !strings.HasSuffix(e.Error(), " (HTTP 500)") {
+				t.Fatalf("%s: %q", what, e.Error())
+			}
+		}
 	}
 }
 
