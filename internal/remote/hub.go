@@ -207,17 +207,19 @@ type pendingJob struct {
 	// from then on the child may have acted on it.
 	delivered bool
 	// deliveredSeq is Hub.seq when delivered was set: a not_granted answer
-	// drops the dotfiles mirror only for a job delivered after the mirror's
-	// last stamp (dropDotfilesMirror).
+	// drops the dotfiles or packages mirror only for a job delivered after
+	// the mirror's last stamp (dropLocalCapMirror).
 	deliveredSeq uint64
 	// deliveredCh is closed when delivered is set (dotfiles and packages jobs
 	// only, twoPhaseRelay; nil otherwise): their run timeout counts from
 	// delivery.
 	deliveredCh chan struct{}
 	// refused is the hub's own refusal of a job a poll took off the queue
-	// and did not hand over (refuseQueued); the relay returns it as its
-	// error. It is set under Hub.mu before the job's only send on done, so
-	// the relay reads it after it received from done (answer).
+	// and did not hand over (refuseQueued), or of a packages answer that
+	// failed its check (ErrPackagesInvalidAnswer, set by result); the relay
+	// returns it as its error. It is set by whoever claimed the job, before
+	// the job's only send on done, so the relay reads it after it received
+	// from done (answer).
 	refused error
 }
 
@@ -236,9 +238,12 @@ func (pj *pendingJob) answer(res Result, err error) (Result, error) {
 // grantRefusal returns the hub's refusal of job for the agent whose current
 // record is rec, or nil: a hosts job needs CapHosts, the inventory operation
 // CapInventory, a dotfiles job the hub's mirror of the child's own allowance
-// (CapDotfiles). Relay checks it when it queues the job, and poll again when
-// it would hand the job over, so a grant removed (or a dotfiles mirror
-// dropped) while the job waited in the queue stops the job on the hub.
+// (CapDotfiles), packages.options and packages.request the mirror of the
+// packages allowance (CapPackages; packages.cancel never needs it: cancelling
+// only narrows, and it must work after the grant is gone). Relay checks it
+// when it queues the job, and poll again when it would hand the job over, so
+// a grant removed (or a mirror dropped) while the job waited in the queue
+// stops the job on the hub.
 func grantRefusal(rec AgentRecord, job Job) error {
 	if job.IsHosts() && !HasCap(rec.Caps, CapHosts) {
 		return ErrAgentNoHosts
@@ -248,6 +253,9 @@ func grantRefusal(rec AgentRecord, job Job) error {
 	}
 	if job.IsDotfiles() && !HasCap(rec.Caps, CapDotfiles) {
 		return ErrAgentNoDotfiles
+	}
+	if job.IsPackages() && job.Op != OpPackagesCancel && !HasCap(rec.Caps, CapPackages) {
+		return ErrAgentNoPackages
 	}
 	return nil
 }
@@ -283,6 +291,11 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 	}
 	if cfg.Label == "" {
 		cfg.Label, _ = os.Hostname()
+	}
+	// No relay survives a restart: a package request the hub was relaying
+	// is unconfirmed until its machine reports (section 3, "Hub start").
+	if err := cfg.State.packagesHubStart(); err != nil {
+		cfg.Logger.Printf("package requests: the mirror (%s) could not be read or written, so the requests in relay are not marked unconfirmed", packagesMirrorFile)
 	}
 	return &Hub{
 		cfg:       cfg,
@@ -339,6 +352,8 @@ func (h *Hub) PublicHandler() http.Handler {
 	mux.HandleFunc("POST /v1/agent/leave", h.withAgent(h.leave))
 	mux.HandleFunc("POST /v1/agent/inventory", h.withAgent(h.uploadInventory))
 	mux.HandleFunc("POST /v1/agent/caps", h.withAgent(h.agentCaps))
+	// Package request reports (phase F): no cap check, see packagesReport.
+	mux.HandleFunc("POST "+PathPackagesReport, h.withAgent(h.packagesReport))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "not found")
 	})
@@ -595,11 +610,20 @@ func (h *Hub) refuseQueued(pj *pendingJob, err error) {
 // is) and replaced by what the hub accepted, with the hub's fixed text; one
 // that fails becomes CodeInvalidAnswer. A not_granted answer drops the hub's
 // mirror of the dotfiles allowance (unless the job was handed over before
-// the machine last announced the allowance: dropDotfilesMirror), after h.mu
+// the machine last announced the allowance: dropLocalCapMirror), after h.mu
 // is released (the state lock may wait) and before the relay gets the
 // answer. On the answer to any other job a dotfiles block is dropped, and a
 // packages block on the answer to any job that is not a packages job, so
 // the hub passes on exactly what it accepted before phases E and F.
+//
+// The answer to a packages job is checked the same way (checkHubPackagesAnswer)
+// and passed on with the hub's fixed text. One that fails is refused: the
+// relay returns ErrPackagesInvalidAnswer. The checked answer then moves the
+// hub's mirror (applyPackagesAnswer, outside h.mu, before the relay gets the
+// answer): a request the machine took moves to planning, one it refused
+// leaves the mirror, a cancel it answered unknown_request closes the record
+// (not_at_machine); a not_granted answer to options or request drops the
+// packages mirror under E's stamp rule. A packages answer fires no event.
 func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	id := r.PathValue("id")
 	var res Result
@@ -614,9 +638,12 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		return
 	}
 	var invalid error
-	if job.IsDotfiles() {
+	switch {
+	case job.IsDotfiles():
 		res, invalid = checkDotfilesAnswer(job, res)
-	} else {
+	case job.IsPackages():
+		res, invalid = checkHubPackagesAnswer(job, res)
+	default:
 		res.Dotfiles = nil
 	}
 	if !job.IsPackages() {
@@ -643,13 +670,27 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	h.logResult(a.Name, pj.job, res)
 	if invalid != nil {
 		// The error names fields and positions only, never the child's text.
-		h.log.Printf("agent=%s op=%s answered with an invalid dotfiles answer; refused: %v", a.Name, pj.job.Op, invalid)
+		kind := "dotfiles"
+		if pj.job.IsPackages() {
+			kind = "packages"
+		}
+		h.log.Printf("agent=%s op=%s answered with an invalid %s answer; refused: %v", a.Name, pj.job.Op, kind, invalid)
 	}
 	if dropped {
 		h.log.Printf("agent=%s answered with secret references; dropped", a.Name)
 	}
-	if pj.job.IsDotfiles() && res.Code == CodeNotGranted {
-		h.dropDotfilesMirror(a, deliveredSeq)
+	switch {
+	case pj.job.IsDotfiles() && res.Code == CodeNotGranted:
+		h.dropLocalCapMirror(a, CapDotfiles, deliveredSeq)
+	case pj.job.IsPackages() && res.Code == CodeNotGranted:
+		h.dropLocalCapMirror(a, CapPackages, deliveredSeq)
+	}
+	if pj.job.IsPackages() {
+		h.applyPackagesAnswer(a, pj.job, res, invalid != nil)
+		if invalid != nil {
+			// The relay reads it after it received from done (answer).
+			pj.refused = ErrPackagesInvalidAnswer
+		}
 	}
 	pj.deliver(res)
 	w.WriteHeader(http.StatusNoContent)
@@ -667,15 +708,17 @@ func (h *Hub) pendingJobOf(id, agent string) (Job, bool) {
 	return pj.job, true
 }
 
-// dropDotfilesMirror removes the hub's mirror of the dotfiles allowance of a,
-// which answered not_granted to a job delivered at deliveredSeq: the person
-// at the machine took it back (or never gave it to this enrollment). An
-// answer to a job delivered before the machine last announced the allowance
-// (the mirror's stamp) is older than that allowance, which the child may be
-// recording right now; it keeps the mirror, or the child's next reconcile
-// would remove the fresh allowance. The drop holds the machine's capsState.mu
-// against a concurrent announcement. Never called under h.mu.
-func (h *Hub) dropDotfilesMirror(a AgentRecord, deliveredSeq uint64) {
+// dropLocalCapMirror removes the hub's mirror of the child-local allowance
+// capName (CapDotfiles or CapPackages) of a, which answered not_granted to a
+// job of that capability delivered at deliveredSeq: the person at the
+// machine took it back (or never gave it to this enrollment). An answer to a
+// job delivered before the machine last announced an allowance (the mirror's
+// stamp, which every allow announcement sets) is older than that allowance,
+// which the child may be recording right now; it keeps the mirror, or the
+// child's next reconcile would remove the fresh allowance. The drop holds the
+// machine's capsState.mu against a concurrent announcement. Never called
+// under h.mu.
+func (h *Hub) dropLocalCapMirror(a AgentRecord, capName string, deliveredSeq uint64) {
 	cs := h.capsStateOf(a.Name)
 	cs.mu.Lock()
 	defer cs.mu.Unlock()
@@ -683,19 +726,22 @@ func (h *Hub) dropDotfilesMirror(a AgentRecord, deliveredSeq uint64) {
 	stamp := cs.stamp
 	h.mu.Unlock()
 	if deliveredSeq < stamp {
-		h.log.Printf("agent=%s answered not_granted to a job it was handed before it allowed dotfiles again: the dotfiles mirror is kept", a.Name)
+		h.log.Printf("agent=%s answered not_granted to a job it was handed before it allowed %s again: the %s mirror is kept", a.Name, capName, capName)
 		return
 	}
-	if err := h.state.SetLocalCap(a, CapDotfiles, false); err != nil {
-		h.log.Printf("agent=%s answered not_granted, but the dotfiles mirror could not be dropped: %v", a.Name, err)
+	if err := h.state.SetLocalCap(a, capName, false); err != nil {
+		h.log.Printf("agent=%s answered not_granted, but the %s mirror could not be dropped: %v", a.Name, capName, err)
 		return
 	}
-	h.log.Printf("agent=%s answered not_granted: the dotfiles mirror is dropped", a.Name)
+	h.log.Printf("agent=%s answered not_granted: the %s mirror is dropped", a.Name, capName)
 }
 
 // logResult logs one answered job: names and flags only, never a value. A
 // dotfiles line holds what the hub checked: the code, the plan id's first 12
-// hex digits, the mode and counts, never an entry, a path or child text.
+// hex digits, the mode and counts, never an entry, a path or child text. A
+// packages line holds the checked code and state, the request id's first 8
+// hex digits and counts, never a group or package name or child text
+// (packagesLogSummary).
 func (h *Hub) logResult(agent string, job Job, res Result) {
 	ok := res.OK
 	switch {
@@ -706,6 +752,8 @@ func (h *Hub) logResult(agent string, job Job, res Result) {
 		h.log.Printf("agent=%s op=%s profile=%q group=%q hostnames=%v dryRun=%v ok=%v", agent, job.Op, job.Args.Profile, job.Args.Group, job.Args.Hostnames, job.Args.DryRun, ok)
 	case job.IsDotfiles():
 		h.log.Printf("agent=%s op=%s %s", agent, job.Op, dotfilesLogSummary(job, res))
+	case job.IsPackages():
+		h.log.Printf("agent=%s op=%s %s", agent, job.Op, packagesLogSummary(job, res))
 	default:
 		h.log.Printf("agent=%s op=%s profile=%q ok=%v", agent, job.Op, job.Args.Profile, ok)
 	}
@@ -792,11 +840,11 @@ const (
 	capsChangeEvery = 15 * time.Second
 )
 
-// capsState is the hub's in-memory bookkeeping of one machine's dotfiles
-// mirror.
+// capsState is the hub's in-memory bookkeeping of one machine's mirror of
+// its child-local allowances (dotfiles and packages).
 type capsState struct {
 	// mu orders the changes to the machine's mirror: an announcement
-	// (agentCaps) and the drop on a not_granted answer (dropDotfilesMirror)
+	// (agentCaps) and the drop on a not_granted answer (dropLocalCapMirror)
 	// each hold it from their read to their write, so neither acts on what
 	// the other is about to change. It is taken before the state lock and
 	// never under h.mu.
@@ -804,8 +852,10 @@ type capsState struct {
 
 	// The fields below are guarded by Hub.mu.
 
-	// stamp is Hub.seq when an announcement last allowed the capability
-	// (0: none since the hub started or the name was enrolled again).
+	// stamp is Hub.seq when an announcement last allowed a capability,
+	// either one (0: none since the hub started or the name was enrolled
+	// again). One stamp serves both: an allow of the other capability only
+	// keeps a mirror that a not_granted answer might have dropped.
 	stamp uint64
 	// tokens and at are the budget of changing announcements, a token bucket
 	// like the inventory upload budget: capsChangeBurst at first, one more
@@ -858,7 +908,7 @@ func (h *Hub) takeCapsChangeLocked(cs *capsState) time.Duration {
 // it, nothing changed) and is written under the state lock, which checks the
 // enrollment again (401). An allow, changed or not, stamps the mirror before
 // the 204, so a not_granted answer to a job handed over before it cannot
-// drop it (dropDotfilesMirror). When agents.json cannot be read or the
+// drop it (dropLocalCapMirror). When agents.json cannot be read or the
 // change cannot be recorded, the answer is 503 with Retry-After: never 401,
 // which a child takes as a revocation.
 func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
@@ -934,7 +984,7 @@ func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	err := h.state.Revoke(a.Name)
 	switch {
 	case errors.Is(err, ErrCleanupIncomplete):
-		// The agent is gone; only its tags or inventory stayed behind.
+		// The agent is gone; only its tags, inventory or package requests stayed behind.
 		h.log.Printf("agent=%s left: %v", a.Name, err)
 		h.machineLeft(a.Name)
 		w.WriteHeader(http.StatusNoContent)
@@ -1058,19 +1108,38 @@ func (h *Hub) onlineLocked(name string) bool {
 // (ErrNotDelivered after it: nothing ran), then its run timeout from
 // delivery. Every other job waits RelayTimeout from enqueue. A packages job
 // never becomes the job in hand (it is short).
+//
+// Package jobs (phase F): packages.options and packages.cancel are relayed
+// here; their answers are checked (checkHubPackagesAnswer) and an invalid one
+// returns ErrPackagesInvalidAnswer. packages.request is refused here
+// (errPackagesRequestRelay): it is sent only by SendPackagesRequest and
+// SendPackagesDraft, which keep the hub's mirror (one open request per
+// machine, the daily rate, the record the machine's reports complete).
 func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) {
+	if job.Op == OpPackagesRequest {
+		return Result{}, errPackagesRequestRelay
+	}
+	res, _, err := h.relayJob(ctx, agent, job)
+	return res, err
+}
+
+// relayJob is Relay without its packages.request refusal. It also returns
+// the pending job, nil when the relay ended before admit queued it, so a
+// packages request can tell whether a poll handed it to the child
+// (packagesDelivered).
+func (h *Hub) relayJob(ctx context.Context, agent string, job Job) (Result, *pendingJob, error) {
 	if err := job.Validate(); err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	rec, err := h.state.Agent(agent)
 	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	if err := grantRefusal(rec, job); err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	if job.Mutates() && rec.Role != RoleReadWrite {
-		return Result{}, ErrAgentReadOnly
+		return Result{}, nil, ErrAgentReadOnly
 	}
 	job.ID = randomID(16)
 	pj := &pendingJob{job: job, agent: rec.Name, done: make(chan Result, 1)}
@@ -1079,10 +1148,11 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	}
 	c, err := h.admit(pj)
 	if err != nil {
-		return Result{}, err
+		return Result{}, nil, err
 	}
 	if job.twoPhaseRelay() {
-		return h.awaitDotfiles(ctx, c, pj)
+		res, err := h.awaitDotfiles(ctx, c, pj)
+		return res, pj, err
 	}
 	// No deferred abandon: a job the child was handed may outlive a caller
 	// that leaves (callerGone); every other end claims it (result, timedOut).
@@ -1092,15 +1162,27 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	defer timer.Stop()
 	select {
 	case res := <-pj.done:
-		return pj.answer(res, nil)
+		res, err := pj.answer(res, nil)
+		return res, pj, err
 	case <-timer.C:
 		// An answer or a refusal that claimed the job at the last moment
 		// comes back through timedOut.
-		return pj.answer(h.timedOut(pj))
+		res, err := pj.answer(h.timedOut(pj))
+		return res, pj, err
 	case <-ctx.Done():
 		h.callerGone(pj, time.Until(deadline))
-		return Result{}, ctx.Err()
+		return Result{}, pj, ctx.Err()
 	}
+}
+
+// packagesDelivered reports whether a poll handed pj to the child.
+func (h *Hub) packagesDelivered(pj *pendingJob) bool {
+	if pj == nil {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return pj.delivered
 }
 
 // admit queues pj for its machine, all under h.mu: ErrDotfilesBusy while the
