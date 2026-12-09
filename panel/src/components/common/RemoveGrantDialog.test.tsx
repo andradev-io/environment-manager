@@ -43,6 +43,20 @@ describe('RemoveGrantDialog', () => {
 		expect(screen.getByText(/reduces what the parent may do/)).toHaveTextContent('`envmgr parent invite --name laptop --read-only`;')
 	})
 
+	it('says the dotfiles allowance comes back only from the machine, not from an invite', () => {
+		const { rerender } = render(<RemoveGrantDialog {...defaultProps} cap="dotfiles" caps={['inventory', 'dotfiles']} />)
+		const warning = screen.getByText(/reduces what the parent may do/)
+		expect(warning).toHaveTextContent('`envmgr agent allow dotfiles` on the machine')
+		expect(warning).not.toHaveTextContent(/parent revoke|parent invite|join <code>/)
+
+		// Removing an invite grant from a machine that also allows dotfiles:
+		// the new join starts without that allowance, and the steps say so.
+		rerender(<RemoveGrantDialog {...defaultProps} cap="hosts" caps={['inventory', 'hosts', 'dotfiles']} />)
+		const hostsWarning = screen.getByText(/reduces what the parent may do/)
+		expect(hostsWarning).toHaveTextContent('`envmgr parent invite --name laptop --allow-hosts`;')
+		expect(hostsWarning).toHaveTextContent('run `envmgr agent allow dotfiles` on the machine after it')
+	})
+
 	it('disables the remove button until a 6-digit TOTP code is entered', () => {
 		render(<RemoveGrantDialog {...defaultProps} />)
 		const button = screen.getByRole('button', { name: /remove grant/i })
