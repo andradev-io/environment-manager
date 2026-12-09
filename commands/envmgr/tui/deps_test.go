@@ -74,7 +74,13 @@ func moduleDeps(t *testing.T, root, module, pkg string) map[string]bool {
 
 // The tray, the prompt hook (and sync) and the parent/child code never
 // install anything (phase 5 plan, section 6): they cannot even reach the
-// install engine, the gopass installer or the install commands.
+// install engine, the gopass installer or the install commands. Admin panel
+// phase F (section 12, test group 1) adds the TUI screens (internal/tui,
+// whose Requests tab only reads the request store and hands approve and
+// reject to `envmgr packages pending` by argv) and the request store
+// (internal/pkgrequest) to the checked packages, and the approval command
+// (commands/envmgr/packages/installcmd) and the remote planner
+// (internal/packages/remoteplan) to the forbidden ones.
 func TestTrayHookAndParentCannotReachTheInstaller(t *testing.T) {
 	root, module := moduleRoot(t)
 	forbidden := []string{
@@ -82,6 +88,8 @@ func TestTrayHookAndParentCannotReachTheInstaller(t *testing.T) {
 		module + "/internal/packages/gopassinstall",
 		module + "/commands/envmgr/secrets/install",
 		module + "/commands/envmgr/packages",
+		module + "/commands/envmgr/packages/installcmd",
+		module + "/internal/packages/remoteplan",
 		module + "/internal/setup",
 	}
 	reaches := func(deps map[string]bool) []string {
@@ -106,6 +114,7 @@ func TestTrayHookAndParentCannotReachTheInstaller(t *testing.T) {
 		"internal/tray", "commands/envmgr/tray",
 		"internal/hook", "commands/envmgr/hook", "commands/envmgr/synccmd", "internal/selected",
 		"internal/remote", "commands/envmgr/parent", "commands/envmgr/agent", "commands/envmgr/join",
+		"internal/tui", "internal/pkgrequest",
 	} {
 		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(p))); err != nil {
 			t.Errorf("%s: %v (was it moved? update this test)", p, err)
@@ -117,6 +126,57 @@ func TestTrayHookAndParentCannotReachTheInstaller(t *testing.T) {
 		}
 		if bad := reaches(deps); len(bad) > 0 {
 			t.Errorf("%s reaches %s", p, strings.Join(bad, ", "))
+		}
+	}
+}
+
+// directImports are the module-local imports of pkg's non-test files (every
+// OS and build tag).
+func directImports(t *testing.T, root, module, pkg string) map[string]bool {
+	t.Helper()
+	rel := strings.TrimPrefix(strings.TrimPrefix(pkg, module), "/")
+	files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(rel), "*.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]bool{}
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		af, err := parser.ParseFile(token.NewFileSet(), f, nil, parser.ImportsOnly)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, imp := range af.Imports {
+			ip, _ := strconv.Unquote(imp.Path.Value)
+			if ip == module || strings.HasPrefix(ip, module+"/") {
+				out[ip] = true
+			}
+		}
+	}
+	return out
+}
+
+// This command already reaches internal/packages/install through
+// gopassinstall (the Secrets tab's gopass install, the control above), so it
+// is checked for direct imports only (admin panel phase F, section 12, test
+// group 1): it never imports the approval command or the remote planner.
+// The Requests tab hands approval to `envmgr packages pending` by argv.
+func TestTUICommandDoesNotImportTheApprovalCommand(t *testing.T) {
+	root, module := moduleRoot(t)
+	imports := directImports(t, root, module, module+"/commands/envmgr/tui")
+	if !imports[module+"/internal/tui"] {
+		t.Fatal("the direct import walk does not see internal/tui")
+	}
+	for imp := range imports {
+		for _, f := range []string{
+			module + "/commands/envmgr/packages/installcmd",
+			module + "/internal/packages/remoteplan",
+		} {
+			if imp == f || strings.HasPrefix(imp, f+"/") {
+				t.Errorf("commands/envmgr/tui imports %s", imp)
+			}
 		}
 	}
 }
