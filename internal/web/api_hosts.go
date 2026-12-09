@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -48,6 +49,23 @@ func hdlSessionOnly(w http.ResponseWriter, r *http.Request) bool {
 	return false
 }
 
+// hdlTOTPCodeGiven is the part of the TOTP re-check that verifies nothing: a
+// request without an admin session (an API token) is refused with 403, and
+// one without a code with 400 "<field> is required". It reports whether r
+// may go on. The hosts and grant handlers run it before their cheap hub-side
+// refusals, which come before the code is verified (hdlTOTPGate).
+func hdlTOTPCodeGiven(w http.ResponseWriter, r *http.Request, code, field string) bool {
+	if hdlSessionOf(r) == nil {
+		writeJSONError(w, http.StatusForbidden, hdlNotForTokens)
+		return false
+	}
+	if code == "" {
+		writeJSONError(w, http.StatusBadRequest, field+" is required")
+		return false
+	}
+	return true
+}
+
 // hdlTOTPGate is the TOTP re-check behind every dangerous session action
 // (reveal, hosts apply/unapply, grant removal, token create): session-only,
 // rate-limited per session and client IP, verified with admin.VerifyCode
@@ -59,15 +77,10 @@ func hdlSessionOnly(w http.ResponseWriter, r *http.Request) bool {
 // is consulted or charged: a token can never lock the admin out of these
 // actions, and its attempts never count as TOTP failures (D11).
 func (h *apiHandlers) hdlTOTPGate(w http.ResponseWriter, r *http.Request, code, field string) bool {
+	if !hdlTOTPCodeGiven(w, r, code, field) {
+		return false
+	}
 	sess := hdlSessionOf(r)
-	if sess == nil {
-		writeJSONError(w, http.StatusForbidden, hdlNotForTokens)
-		return false
-	}
-	if code == "" {
-		writeJSONError(w, http.StatusBadRequest, field+" is required")
-		return false
-	}
 	ip := clientIP(r)
 	if retry := max(h.revealLimiter.check(sess.ID), h.revealLimiter.check(ip)); retry > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
@@ -94,6 +107,69 @@ func (h *apiHandlers) hdlTOTPGate(w http.ResponseWriter, r *http.Request, code, 
 // bodies carry the code as "totpCode" (see hdlTOTPGate).
 func (h *apiHandlers) checkTOTP(w http.ResponseWriter, r *http.Request, code string) bool {
 	return h.hdlTOTPGate(w, r, code, "totpCode")
+}
+
+// hdlAgentRefusal returns the error Hub.Relay would refuse job with because
+// of the machine's record alone, checked in the relay's order: unknown
+// machine (or an unreadable agents.json), no hosts grant for a hosts job, a
+// read-only role for a change. It returns nil when the record allows job;
+// the relay checks the record again, and whether the machine is online.
+func hdlAgentRefusal(state *remote.HubState, machine string, job remote.Job) error {
+	rec, err := state.Agent(machine)
+	if err != nil {
+		return err
+	}
+	if job.IsHosts() && !remote.HasCap(rec.Caps, remote.CapHosts) {
+		return remote.ErrAgentNoHosts
+	}
+	if job.Mutates() && rec.Role != remote.RoleReadWrite {
+		return remote.ErrAgentReadOnly
+	}
+	return nil
+}
+
+// hdlHostsTOTP is the TOTP re-check of a real hosts apply or unapply. The
+// code must be given (400), then the hub's own refusals of the machine come
+// (hdlAgentRefusal: answered and audited like the relay's, as ae), and only
+// then is the code verified and its step claimed (hdlTOTPGate). So a request
+// the hub refuses anyway does not spend the admin's code; a wrong code is
+// refused (401, 429) and not audited. It reports whether the write may go on.
+func (h *apiHandlers) hdlHostsTOTP(w http.ResponseWriter, r *http.Request, machine string, job remote.Job, ae *auditEntry, code string) bool {
+	if !hdlTOTPCodeGiven(w, r, code, "totpCode") {
+		return false
+	}
+	if err := hdlAgentRefusal(h.hub.State(), machine, job); err != nil {
+		out := h.hdlRelayErr(machine, job, err)
+		h.hdlAuditResult(r, ae, false, out.Audit)
+		writeJSONError(w, out.Status, out.Message)
+		return false
+	}
+	return h.checkTOTP(w, r, code)
+}
+
+// hdlCriticalNameRefusal is the hub's answer to a hosts add of a name the
+// system relies on (hosts.IsCritical): the child refuses it in the same words
+// (critical names are never set from a parent; there is no --force over the
+// network).
+func hdlCriticalNameRefusal(name string) string {
+	return fmt.Sprintf("refusing to shadow the critical name %q: critical names (localhost, broadcasthost, ip6-*) cannot be set from a parent", name)
+}
+
+// hdlUserGroup answers 400 unless g names a user group of the managed block:
+// "invalid group name" for a name no group can have, and hosts.CheckGroup's
+// text for a profile group ("profile:<name>"), which only hosts apply and
+// unapply (session-only, TOTP) may change. It reports whether r may go on.
+// These answers are not audited and nothing is relayed.
+func hdlUserGroup(w http.ResponseWriter, g string) bool {
+	if !hosts.ValidGroup(g) {
+		writeJSONError(w, http.StatusBadRequest, "invalid group name")
+		return false
+	}
+	if _, err := hosts.CheckGroup(g); err != nil {
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
+		return false
+	}
+	return true
 }
 
 // hostsWriteResponse carries the child's HostsResult (path, changed, diff,
@@ -147,7 +223,8 @@ type hostsDryRunRequest struct {
 // Body: {"totpCode": "...", "dryRun": false}. The child applies the hosts
 // entries of ITS OWN profile; only the name travels. Requires the hosts
 // grant (hub and child), an admin session (D11) and, for the real write, a
-// TOTP re-check.
+// TOTP re-check (hdlHostsTOTP: an unknown machine, a missing hosts grant or
+// a read-only machine is refused before the code is spent).
 func (h *apiHandlers) applyProfileHosts(w http.ResponseWriter, r *http.Request) {
 	if !hdlSessionOnly(w, r) {
 		return
@@ -165,16 +242,16 @@ func (h *apiHandlers) applyProfileHosts(w http.ResponseWriter, r *http.Request) 
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if !req.DryRun && !h.checkTOTP(w, r, req.TOTPCode) {
+	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.apply-profile", Profile: name})
+	job := remote.Job{Op: remote.OpHostsApplyProfile, Args: remote.JobArgs{Profile: name, DryRun: req.DryRun}}
+	if !req.DryRun && !h.hdlHostsTOTP(w, r, machine, job, ae, req.TOTPCode) {
 		return
 	}
-	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.apply-profile", Profile: name})
 	// Hub-side fast rejection: a profile the inventory marks as holding
 	// secret references is refused before relaying (the child refuses again).
 	if h.writeRefused(w, r, machine, name, ae) {
 		return
 	}
-	job := remote.Job{Op: remote.OpHostsApplyProfile, Args: remote.JobArgs{Profile: name, DryRun: req.DryRun}}
 	h.log.Printf("hosts: machine=%q op=hosts.apply-profile profile=%q dryRun=%v", machine, name, req.DryRun)
 	h.relayWriteHosts(w, r, machine, job, ae)
 }
@@ -182,7 +259,8 @@ func (h *apiHandlers) applyProfileHosts(w http.ResponseWriter, r *http.Request) 
 // hostsUnapply handles POST /api/v1/machines/{machine}/hosts/apply (the
 // unapply operation: it removes the applied profile's group). Body:
 // {"totpCode": "...", "dryRun": false}. Takes no profile: the child removes
-// whatever its hosts-applied state records. Session-only (D11).
+// whatever its hosts-applied state records. Session-only (D11); the real
+// write re-asks TOTP like apply (hdlHostsTOTP).
 func (h *apiHandlers) hostsUnapply(w http.ResponseWriter, r *http.Request) {
 	if !hdlSessionOnly(w, r) {
 		return
@@ -195,12 +273,13 @@ func (h *apiHandlers) hostsUnapply(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if !req.DryRun && !h.checkTOTP(w, r, req.TOTPCode) {
+	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.unapply"})
+	job := remote.Job{Op: remote.OpHostsUnapply, Args: remote.JobArgs{DryRun: req.DryRun}}
+	if !req.DryRun && !h.hdlHostsTOTP(w, r, machine, job, ae, req.TOTPCode) {
 		return
 	}
-	job := remote.Job{Op: remote.OpHostsUnapply, Args: remote.JobArgs{DryRun: req.DryRun}}
 	h.log.Printf("hosts: machine=%q op=hosts.unapply dryRun=%v", machine, req.DryRun)
-	h.relayWriteHosts(w, r, machine, job, hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.unapply"}))
+	h.relayWriteHosts(w, r, machine, job, ae)
 }
 
 // hostsAdd handles POST /api/v1/machines/{machine}/hosts.
@@ -221,21 +300,29 @@ func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	// Validate with the same rules the job carries, so bad input answers 400
-	// instead of surfacing later as a relay failure.
+	// Validate with the rules the child applies, in its order, so input the
+	// child always refuses answers 400 here instead of surfacing later as a
+	// relay failure. These 400 answers are not audited, so their text gets
+	// the answer bound (hdlAnswerText), not the audit bound.
 	if _, err := hosts.ParseIP(req.IP); err != nil {
-		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
 		return
 	}
 	names, err := hosts.NormalizeHostnames(req.Hostnames)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
 		return
 	}
 	group, err := hosts.CheckGroup(req.Group)
 	if err != nil {
-		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
 		return
+	}
+	for _, n := range names {
+		if hosts.IsCritical(n) {
+			writeJSONError(w, http.StatusBadRequest, hdlAnswerText(hdlCriticalNameRefusal(n)))
+			return
+		}
 	}
 	job := remote.Job{Op: remote.OpHostsAdd, Args: remote.JobArgs{IP: req.IP, Hostnames: req.Hostnames, Group: req.Group, DryRun: req.DryRun}}
 	h.log.Printf("hosts: machine=%q op=hosts.add group=%q hostnames=%v dryRun=%v", machine, group, names, req.DryRun)
@@ -245,7 +332,8 @@ func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 
 // hostsRemove handles DELETE /api/v1/machines/{machine}/hosts/{hostname}.
 // Body: {"group": "...", "dryRun": false}. Group "" removes the name from
-// every user group.
+// every user group; a profile group is refused (400, hdlUserGroup), as the
+// child refuses it.
 func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
 	if !hdlValidMachine(w, machine) {
@@ -264,11 +352,10 @@ func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := hosts.ValidHostname(hostname); err != nil {
-		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
 		return
 	}
-	if req.Group != "" && !hosts.ValidGroup(req.Group) {
-		writeJSONError(w, http.StatusBadRequest, "invalid group name")
+	if req.Group != "" && !hdlUserGroup(w, req.Group) {
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsRemove, Args: remote.JobArgs{Hostnames: []string{hostname}, Group: req.Group, DryRun: req.DryRun}}
@@ -279,7 +366,11 @@ func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 
 // hostsSetGroup handles POST /api/v1/machines/{machine}/hosts/{group}/enabled.
 // Body: {"enable": true, "dryRun": false}. A disabled group's entries stay
-// in the child's managed block, commented out.
+// in the child's managed block, commented out. A profile group
+// ("profile:<name>") is refused with 400 before anything is relayed
+// (hdlUserGroup): switching it off or on has the effect of hosts unapply or
+// apply, which are session-only and re-ask TOTP, and this route needs
+// neither.
 func (h *apiHandlers) hostsSetGroup(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
 	if !hdlValidMachine(w, machine) {
@@ -301,8 +392,7 @@ func (h *apiHandlers) hostsSetGroup(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "enable is required")
 		return
 	}
-	if !hosts.ValidGroup(group) {
-		writeJSONError(w, http.StatusBadRequest, "invalid group name")
+	if !hdlUserGroup(w, group) {
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsGroup, Args: remote.JobArgs{Group: group, Enable: req.Enable, DryRun: req.DryRun}}
