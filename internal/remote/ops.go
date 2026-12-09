@@ -79,6 +79,13 @@ const (
 	OpPackagesCancel  = "packages.cancel"  // cancel a request that is not running (no grant needed)
 )
 
+// PathPackagesReport is the route a child posts its package request reports
+// to (phase F, section 8): POST, one pkgrequest.Report per request, with the
+// child's credential. The agent's report loop (packages_report.go) posts
+// there; the hub serves it on the child listener only (PublicHandler, behind
+// withAgent, no cap check), and the web listener never serves it.
+const PathPackagesReport = "/v1/agent/packages/report"
+
 // CapHosts is the explicit, off-by-default grant (`parent invite
 // --allow-hosts`) that lets a parent edit the child's hosts file.
 const CapHosts = "hosts"
