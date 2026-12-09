@@ -68,15 +68,23 @@ function nonNegative(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 }
 
+// SummaryStale says whether the summary shown predates a change on the
+// machine: no, yes while the tab still reloads the machine for a newer
+// inventory, or yes after its last follow-up reload.
+type SummaryStale = 'no' | 'waiting' | 'stopped'
+
 // Summary shows the dotfiles part of the last inventory: whether a
 // repository is registered, the recorded links, and the repository's git
-// state when the machine sent it. stale says it predates a change there.
-function Summary({ inventory, stale }: { inventory: InventoryResult | null; stale: boolean }) {
+// state when the machine sent it. stale says whether it predates a change
+// there.
+function Summary({ inventory, stale }: { inventory: InventoryResult | null; stale: SummaryStale }) {
   const s = contentPhaseE.summary
   if (!inventory) {
     return <Alert severity="info">{s.noInventory}</Alert>
   }
-  const notice = stale && <Alert severity="info">{s.changedSince}</Alert>
+  const notice = stale !== 'no' && (
+    <Alert severity="info">{stale === 'waiting' ? s.changedSince : s.changedSinceStopped}</Alert>
+  )
   const dotfiles = inventory.dotfiles
   if (!dotfiles) {
     return (
@@ -173,7 +181,9 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
   // The summary predates a change on the machine while the inventory shown
   // is the one that was shown when the change happened.
   const collectedAt = typeof inventory?.collectedAt === 'string' ? inventory.collectedAt : null
-  const summaryStale = summaryWait !== null && summaryWait.collectedAt === collectedAt
+  const summaryStale: SummaryStale = summaryWait === null || summaryWait.collectedAt !== collectedAt
+    ? 'no'
+    : summaryWait.reloads < SUMMARY_RELOADS ? 'waiting' : 'stopped'
   // The collection time on screen now, for settle: an action's answer is
   // settled in a closure made when it started, and a reload may have
   // brought another inventory while it ran.

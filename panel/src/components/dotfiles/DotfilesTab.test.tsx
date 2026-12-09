@@ -494,6 +494,7 @@ describe('DotfilesTab summary and status', () => {
 
 describe('DotfilesTab summary after a change', () => {
 	const CHANGED = 'Something changed on the machine since this summary; it updates when the machine sends its next inventory.'
+	const STOPPED = 'Something changed on the machine since this summary, and no newer inventory has come in yet: reload this page later to see it.'
 	// The machine's next inventory, collected after the change.
 	const fresher = { ...grantedMachine.inventory, collectedAt: '2026-12-09T09:01:00Z' }
 	// An inventory the machine collected after the one first shown but
@@ -548,20 +549,42 @@ describe('DotfilesTab summary after a change', () => {
 		expect(onChanged).toHaveBeenCalledTimes(3)
 	})
 
-	it('stops reloading after a bounded number of tries and keeps the notice', async () => {
+	it('stops reloading after a bounded number of tries and keeps a notice that says so', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true })
 		routeFetch({ [PULL]: () => jsonResponse(pullAnswer) })
 		const { onChanged } = renderTab()
 
 		await pullOnce()
-		for (let i = 0; i < SUMMARY_RELOADS; i++) {
+		for (let i = 0; i < SUMMARY_RELOADS - 1; i++) {
 			wait(SUMMARY_RELOAD_FIRST_MS * 2 ** i)
 		}
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** (SUMMARY_RELOADS - 1))
 
 		expect(onChanged).toHaveBeenCalledTimes(1 + SUMMARY_RELOADS)
 		wait(60 * 60_000)
 		expect(onChanged).toHaveBeenCalledTimes(1 + SUMMARY_RELOADS)
-		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+		// The tab no longer reloads by itself: the notice no longer says the
+		// summary updates on the machine's next inventory.
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
+		expect(screen.getByText(STOPPED)).toBeInTheDocument()
+	})
+
+	it('drops the notice when a later reload brings a newer inventory after the tab stopped reloading', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [PULL]: () => jsonResponse(pullAnswer) })
+		const { rerender } = renderTab()
+
+		await pullOnce()
+		for (let i = 0; i < SUMMARY_RELOADS; i++) {
+			wait(SUMMARY_RELOAD_FIRST_MS * 2 ** i)
+		}
+		expect(screen.getByText(STOPPED)).toBeInTheDocument()
+
+		// Another action, or the Retry of a failed read, reloads the machine.
+		rerender(fresher)
+		expect(screen.queryByText(STOPPED)).not.toBeInTheDocument()
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
 	})
 
 	it('clears the notice at once when the first reload already brings the fresh inventory', async () => {

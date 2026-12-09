@@ -145,7 +145,11 @@ export const contentPhaseE = {
     noUpstream: '(none)',
     noHead: '(no commit yet)',
     notGit: 'The registered folder is not a git repository.',
+    // While the tab still reloads the machine waiting for a newer inventory.
     changedSince: 'Something changed on the machine since this summary; it updates when the machine sends its next inventory.',
+    // After the tab's last follow-up reload: it no longer reloads by itself.
+    changedSinceStopped:
+      'Something changed on the machine since this summary, and no newer inventory has come in yet: reload this page later to see it.',
     noInventory: 'No inventory collected yet: the summary appears after the machine uploads one.',
     notConfigured: 'No dotfiles repository or links recorded in the last inventory.',
   },
