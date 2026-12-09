@@ -179,6 +179,78 @@ func TestWebhookAddNamesValidEvents(t *testing.T) {
 	wantNamesInOrder(t, "the unknown-event error", err.Error(), webhooks.Events)
 }
 
+// The --event help and the missing-event error mark the events nothing emits
+// yet, and adding a subscription with one says that it will receive nothing
+// for it; a subscription to emitted events only gets no such note.
+func TestWebhookAddMarksReservedEvents(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	reserved := webhooks.ReservedEvents()
+	if len(reserved) == 0 {
+		t.Skip("no reserved events left")
+	}
+	const marker = "; not emitted yet: "
+
+	help, _, err := run(t, "parent", "webhook", "add", "--help")
+	if err != nil {
+		t.Fatalf("webhook add --help: %v", err)
+	}
+	_, _, err = run(t, "parent", "webhook", "add", "--name", "ops", "--url", "https://example.com/hook")
+	if err == nil {
+		t.Fatal("a subscription without --event accepted")
+	}
+	for what, text := range map[string]string{"the --event help": help, "the missing-event error": err.Error()} {
+		before, after, ok := strings.Cut(text, marker)
+		if !ok {
+			t.Errorf("%s has no %q marker: %q", what, marker, text)
+			continue
+		}
+		for _, e := range reserved {
+			if strings.Contains(before, e) {
+				t.Errorf("%s names the reserved event %q before the marker: %q", what, e, text)
+			}
+		}
+		wantNamesInOrder(t, what+" after the marker", after, reserved)
+		for _, e := range webhooks.EmittedEvents() {
+			if strings.Contains(after, e) {
+				t.Errorf("%s names the emitted event %q after the marker: %q", what, e, text)
+			}
+		}
+	}
+
+	_, stderr, err := run(t, "parent", "webhook", "add", "--name", "later", "--url", "https://example.com/hook",
+		"--event", "machine.online", "--event", reserved[0])
+	if err != nil {
+		t.Fatalf("add with a reserved event: %v (%s)", err, stderr)
+	}
+	note := "note: " + reserved[0] + " is not emitted yet (reserved for a later phase); the subscription receives nothing for it until then\n"
+	if !strings.Contains(stderr, note) {
+		t.Fatalf("add with a reserved event: stderr %q lacks %q", stderr, note)
+	}
+	if strings.Contains(stderr, "machine.online is not emitted") {
+		t.Fatalf("an emitted event is called not emitted: %q", stderr)
+	}
+
+	if len(reserved) > 1 {
+		_, stderr, err = run(t, "parent", "webhook", "add", "--name", "later2", "--url", "https://example.com/hook",
+			"--event", reserved[0], "--event", reserved[1])
+		if err != nil {
+			t.Fatalf("add with two reserved events: %v (%s)", err, stderr)
+		}
+		want := "note: " + reserved[0] + ", " + reserved[1] + " are not emitted yet (reserved for a later phase); the subscription receives nothing for them until then\n"
+		if !strings.Contains(stderr, want) {
+			t.Fatalf("add with two reserved events: stderr %q lacks %q", stderr, want)
+		}
+	}
+
+	_, stderr, err = run(t, "parent", "webhook", "add", "--name", "now", "--url", "https://example.com/hook", "--event", "machine.offline")
+	if err != nil {
+		t.Fatalf("add with an emitted event: %v (%s)", err, stderr)
+	}
+	if strings.Contains(stderr, "not emitted yet") {
+		t.Fatalf("a subscription to emitted events only got the reserved note: %q", stderr)
+	}
+}
+
 // The delivery log keeps the payload so a delivery can be resent; the CLI
 // shows the attempts and never that payload, as a table or as JSON.
 func TestWebhookDeliveriesNeverShowPayload(t *testing.T) {
