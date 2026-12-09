@@ -106,7 +106,7 @@ func TestDiff(t *testing.T) {
 	if d := Diff(m4, Build(st)); !reflect.DeepEqual(d, []Change{{-1, "autostart"}}) {
 		t.Fatalf("autostart: %v", d)
 	}
-	if n := len(AllChanges()); n != MaxProfiles+7 {
+	if n := len(AllChanges()); n != MaxProfiles+8 {
 		t.Fatalf("AllChanges = %d", n)
 	}
 }
@@ -252,7 +252,7 @@ func TestIconMark(t *testing.T) {
 		{"none dark", false, false, [3]byte{0x7A, 0x80, 0x8A}, [3]byte{0xB4, 0xB9, 0xC1}},
 		{"none light", false, true, [3]byte{0x9A, 0xA0, 0xA9}, [3]byte{0x6B, 0x70, 0x78}},
 	} {
-		ico := IconFor(tc.active, tc.light)
+		ico := IconFor(tc.active, tc.light, false)
 		for _, size := range []int{16, 32} {
 			sc := func(p px) px { return px{p.x * size / 32, p.y * size / 32} }
 			minA := byte(200)
@@ -284,7 +284,7 @@ func TestIconMark(t *testing.T) {
 			}
 		}
 	}
-	if bytes.Equal(IconFor(true, false), IconFor(true, true)) || bytes.Equal(IconFor(true, false), IconFor(false, false)) {
+	if bytes.Equal(IconFor(true, false, false), IconFor(true, true, false)) || bytes.Equal(IconFor(true, false, false), IconFor(false, false, false)) {
 		t.Fatal("icon variants are not distinct")
 	}
 }
