@@ -311,11 +311,13 @@ describe('hooks/usePhaseF polling', () => {
 		const refresh = vi.fn()
 		const { rerender, unmount } = renderHook(({ poll }) => usePackagesPolling(refresh, poll), { initialProps: { poll: true } })
 
-		vi.advanceTimersByTime(PACKAGES_POLL_MS - 1)
+		// Section 9 of the design note: every 5 seconds.
+		expect(PACKAGES_POLL_MS).toBe(5000)
+		vi.advanceTimersByTime(4999)
 		expect(refresh).not.toHaveBeenCalled()
 		vi.advanceTimersByTime(1)
 		expect(refresh).toHaveBeenCalledTimes(1)
-		vi.advanceTimersByTime(PACKAGES_POLL_MS)
+		vi.advanceTimersByTime(5000)
 		expect(refresh).toHaveBeenCalledTimes(2)
 
 		visibility = 'hidden'
