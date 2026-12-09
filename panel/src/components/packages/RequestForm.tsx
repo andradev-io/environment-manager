@@ -19,6 +19,7 @@ import { content } from '../../content'
 import {
   MAX_REQUEST_GROUPS,
   MAX_REQUEST_NAMES,
+  catalogInfoOf,
   catalogNamesOf,
   isValidSelection,
   optionGroupsOf,
@@ -106,18 +107,22 @@ export function RequestForm({ open, machine, allowed, options, create, onSubmit,
   const activeTab: FormTab = off !== null ? 'catalog' : tab
   const offeredGroups = optionGroupsOf(answer)
   const catalog = catalogNamesOf(answer)
-  // Only what the machine offers now is asked for.
+  const catalogInfo = catalogInfoOf(answer)
+  // Only what the machine offers now is counted and asked for: a box checked
+  // before the options were loaded again may name what it no longer offers.
+  const chosenGroups = groups.filter((g) => offeredGroups.some((o) => o.name === g))
+  const chosenNames = names.filter((n) => catalog.includes(n))
   const selection: PackagesSelection = activeTab === 'groups'
-    ? { kind: 'groups', names: groups.filter((g) => offeredGroups.some((o) => o.name === g)) }
-    : { kind: 'names', names: names.filter((n) => catalog.includes(n)) }
+    ? { kind: 'groups', names: chosenGroups }
+    : { kind: 'names', names: chosenNames }
   const valid = answer !== null && isValidSelection(selection)
   const busy = create.running || options.loading
   const canSubmit = allowed && valid && isTotpCode(totpCode) && !busy
 
   const needle = filter.trim().toLowerCase()
   const shownNames = needle === '' ? catalog : catalog.filter((n) => n.includes(needle))
-  const groupsFull = groups.length >= MAX_REQUEST_GROUPS
-  const namesFull = names.length >= MAX_REQUEST_NAMES
+  const groupsFull = chosenGroups.length >= MAX_REQUEST_GROUPS
+  const namesFull = chosenNames.length >= MAX_REQUEST_NAMES
 
   // A code is good for one attempt: the hub claims its time step before any
   // work, so the field is cleared at once.
@@ -163,7 +168,7 @@ export function RequestForm({ open, machine, allowed, options, create, onSubmit,
             {activeTab === 'groups' ? (
               <Box role="tabpanel" id="packages-panel-groups" aria-labelledby="packages-tab-groups">
                 <Typography variant="caption" color="text.secondary">
-                  {f.groupsCount(groups.length)}{groupsFull ? ` ${f.atLimit}` : ''}
+                  {f.groupsCount(chosenGroups.length)}{groupsFull ? ` ${f.atLimit}` : ''}
                 </Typography>
                 <FormGroup>
                   {offeredGroups.map((g) => (
@@ -180,9 +185,9 @@ export function RequestForm({ open, machine, allowed, options, create, onSubmit,
               </Box>
             ) : (
               <Box role="tabpanel" id="packages-panel-catalog" aria-labelledby="packages-tab-catalog" sx={{ display: 'grid', gap: 1 }}>
-                {typeof answer.catalog.id === 'string' && typeof answer.catalog.revision === 'number' && (
+                {catalogInfo !== null && (
                   <Typography variant="caption" color="text.secondary">
-                    {f.catalogInfo(answer.catalog.id, answer.catalog.revision)}
+                    {f.catalogInfo(catalogInfo.id, catalogInfo.revision)}
                   </Typography>
                 )}
                 <TextField
@@ -195,7 +200,7 @@ export function RequestForm({ open, machine, allowed, options, create, onSubmit,
                   slotProps={{ htmlInput: { maxLength: 64, autoComplete: 'off' } }}
                 />
                 <Typography variant="caption" color="text.secondary">
-                  {f.namesCount(names.length)}{namesFull ? ` ${f.atLimit}` : ''}
+                  {f.namesCount(chosenNames.length)}{namesFull ? ` ${f.atLimit}` : ''}
                 </Typography>
                 {catalog.length === 0 && <Typography variant="body2">{f.noNames}</Typography>}
                 {catalog.length > 0 && shownNames.length === 0 && <Typography variant="body2">{f.noMatch}</Typography>}

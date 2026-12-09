@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import { canCancel, packagesTabView } from './tabView'
+import { canCancel, lastCodeAfter, packagesTabView } from './tabView'
 import type { PackagesTabInput } from './tabView'
+import type { PackagesAnswerFrom } from '../../hooks/usePhaseF'
 
 const ready: PackagesTabInput = {
 	online: true,
@@ -92,6 +93,31 @@ describe('packagesTabView', () => {
 
 	it('offers both a new request and sending while held requests wait', () => {
 		expect(packagesTabView({ ...ready, heldCount: 3 })).toMatchObject({ banner: 'held', canRequest: true, canSend: true })
+	})
+})
+
+describe('lastCodeAfter', () => {
+	it('clears a refusal banner only after an accepted call that disproves it', () => {
+		// Each lasting code, and the calls whose acceptance clears it.
+		const clearedBy: Record<string, PackagesAnswerFrom[]> = {
+			// options and requests need the grant; a cancel does not.
+			not_granted: ['options', 'request'],
+			// any packages call the machine takes proves it knows them.
+			unknown_operation: ['options', 'request', 'cancel'],
+			// options and requests are refused to a privileged agent; a cancel is not.
+			privileged: ['options', 'request'],
+			// only a request needs the read-write role.
+			read_only: ['request'],
+		}
+		const all: PackagesAnswerFrom[] = ['options', 'request', 'cancel', 'hub']
+		for (const [code, clearing] of Object.entries(clearedBy)) {
+			for (const from of all) {
+				expect(lastCodeAfter(code, from), `${code} after ${from}`).toBe(clearing.includes(from) ? null : code)
+			}
+		}
+		for (const from of all) {
+			expect(lastCodeAfter(null, from), from).toBeNull()
+		}
 	})
 })
 

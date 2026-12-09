@@ -75,7 +75,7 @@ describe('hooks/usePhaseF writes', () => {
 		await act(async () => {
 			outcome = await result.current.create(groups, '123456')
 		})
-		expect(outcome).toEqual({ ok: true, request: createdRequest, machine: true })
+		expect(outcome).toEqual({ ok: true, request: createdRequest, from: 'request' })
 		expect(callsTo(CREATE)).toEqual([{ packageGroups: ['base'], totpCode: '123456' }])
 		expect(result.current.failure).toBeNull()
 		expect(result.current.running).toBe(false)
@@ -157,7 +157,7 @@ describe('hooks/usePhaseF writes', () => {
 		await act(async () => {
 			outcome = await result.current.send(held, '123456')
 		})
-		expect(outcome).toMatchObject({ ok: true, machine: true, request: { id: REQ_B, state: 'requested' } })
+		expect(outcome).toMatchObject({ ok: true, from: 'request', request: { id: REQ_B, state: 'requested' } })
 		expect(callsTo(sendTo(REQ_B))).toEqual([{ totpCode: '123456' }])
 		expect(keysSent(sendTo(REQ_B))[0]).toMatch(/^panel-[0-9a-f]{32}$/)
 	})
@@ -173,11 +173,11 @@ describe('hooks/usePhaseF writes', () => {
 		await act(async () => {
 			outcome = await result.current.cancel(heldRequest as unknown as PackageRequest)
 		})
-		expect(outcome).toMatchObject({ ok: true, machine: false, request: { id: REQ_B, state: 'cancelled' } })
+		expect(outcome).toMatchObject({ ok: true, from: 'hub', request: { id: REQ_B, state: 'cancelled' } })
 		await act(async () => {
 			outcome = await result.current.cancel(request() as unknown as PackageRequest)
 		})
-		expect(outcome).toMatchObject({ ok: true, machine: true })
+		expect(outcome).toMatchObject({ ok: true, from: 'cancel' })
 		expect(callsTo(cancelOf(REQ_B))).toEqual([{}])
 		expect(callsTo(cancelOf(REQ_A))).toEqual([{}])
 	})
@@ -272,7 +272,7 @@ describe('hooks/usePhaseF reads', () => {
 		await act(async () => {
 			outcome = await result.current.load()
 		})
-		expect(outcome).toEqual({ ok: true, request: null, machine: true })
+		expect(outcome).toEqual({ ok: true, request: null, from: 'options' })
 		expect(result.current.options?.catalog.names).toContain('git')
 		expect(callsTo(OPTIONS)).toEqual([{}])
 

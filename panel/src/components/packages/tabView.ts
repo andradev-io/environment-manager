@@ -1,5 +1,6 @@
 import { packagesVersionSupport } from '../../api/phaseF'
 import type { PackagesVersionSupport } from '../../api/phaseF'
+import type { PackagesAnswerFrom } from '../../hooks/usePhaseF'
 
 // What the Packages tab shows above its requests, and whether it offers a
 // new request or the sending of a held one. One banner at a time, the first
@@ -23,8 +24,8 @@ export interface PackagesTabInput {
   // The inventory's envmgrVersion; undefined without an inventory.
   version: string | undefined
   // The code of the last lasting refusal from the machine (not_granted,
-  // unknown_operation, read_only, privileged); null after the machine
-  // accepted a call.
+  // unknown_operation, read_only, privileged); null once the machine
+  // accepted a call that disproves it (lastCodeAfter).
   lastCode: string | null
   // A request of this machine is open on the hub (not overdue).
   openRequest: boolean
@@ -60,7 +61,7 @@ export interface PackagesTabView {
 // other than rw) and an open request offer neither a new request nor
 // sending. A refusal the machine answered only shows its banner: the form
 // can still ask the machine again (options) once the cause is fixed there,
-// and an answer it accepts clears the banner.
+// and an accepted answer that disproves it clears the banner.
 export function packagesTabView(input: PackagesTabInput): PackagesTabView {
   const versionSupport = packagesVersionSupport(input.version)
   const tooOld = versionSupport === 'too_old'
@@ -94,6 +95,27 @@ function firstBanner(input: PackagesTabInput, tooOld: boolean): PackagesBanner |
     return 'requestOpen'
   }
   return input.heldCount > 0 ? 'held' : null
+}
+
+// The lasting refusals an accepted call disproves. The machine answers
+// options only with the grant, as the person and with an envmgr that has
+// package requests (a read-only binding may still ask for them), and a
+// request (a create or a send) only when all of that holds and the role is
+// read-write. It cancels a request it has without the grant, from a
+// read-only binding and when privileged, so an accepted cancel proves only
+// that its envmgr has package requests; the cancel of a held draft is the
+// hub's alone and proves nothing about the machine.
+const DISPROVED_BY: Readonly<Record<PackagesAnswerFrom, readonly string[]>> = {
+  options: ['not_granted', 'unknown_operation', 'privileged'],
+  request: ['not_granted', 'unknown_operation', 'privileged', 'read_only'],
+  cancel: ['unknown_operation'],
+  hub: [],
+}
+
+// lastCodeAfter is the lasting refusal the tab still shows after a call
+// that was accepted: the same code, unless the answer disproves it.
+export function lastCodeAfter(lastCode: string | null, from: PackagesAnswerFrom): string | null {
+  return lastCode !== null && DISPROVED_BY[from].includes(lastCode) ? null : lastCode
 }
 
 // canCancel says whether a request can be cancelled from the panel: a held

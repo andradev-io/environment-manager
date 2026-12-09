@@ -26,17 +26,36 @@ const STAGE: Readonly<Record<string, number>> = {
 
 const FINAL_STEP = 4
 
+// stageOf is the step of a request that has not ended; a state the panel
+// does not know (an inherited key such as "constructor" included) is on the
+// first step.
+function stageOf(state: string): number {
+  return Object.prototype.hasOwnProperty.call(STAGE, state) ? STAGE[state] : 0
+}
+
+// hasInstallSteps says whether a plan had something to approve: at least one
+// install step (false when the plan does not say).
+function hasInstallSteps(plan: PackageRequest['plan']): boolean {
+  const install: unknown = plan?.steps?.install
+  return typeof install === 'number' && Number.isFinite(install) && install > 0
+}
+
 // requestStepper lays a request on its five steps: requested (or held),
 // planning, waiting for approval at the machine, running, and the end. A
-// request that has ended shows the steps it is known to have passed: a plan
-// means it was planned and shown for approval, approved means it ran.
+// request that has ended shows only the steps it is known to have passed: it
+// ran when a person approved it (approved), it waited for approval when it
+// ran or its plan had install steps (a plan without one ends at once:
+// nothing to install, needs a person, or a failed check), and it was planned
+// when it has a plan or waited for approval.
 export function requestStepper(r: Pick<PackageRequest, 'state' | 'approved' | 'plan'>): StepperView {
   const s = contentPhaseF.stepper
   const final = isFinalState(r.state)
-  const active = final ? FINAL_STEP : (STAGE[r.state] ?? 0)
-  const planned = r.plan !== null && r.plan !== undefined
+  const active = final ? FINAL_STEP : stageOf(r.state)
   const ran = r.approved === true
-  const passed = (step: number) => (final ? step === 0 || (step < 3 && planned) || (step === 3 && ran) : step < active)
+  const waited = ran || hasInstallSteps(r.plan)
+  const planned = waited || (r.plan !== null && r.plan !== undefined)
+  const passedWhenFinal = [true, planned, waited, ran]
+  const passed = (step: number) => (final ? passedWhenFinal[step] : step < active)
   const labels = [
     r.state === 'held' ? s.held : s.requested,
     s.planning,

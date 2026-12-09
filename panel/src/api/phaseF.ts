@@ -453,6 +453,29 @@ export function catalogNamesOf(options: PackagesOptionsResponse | null): string[
   return [...new Set(names.filter(isPackageName))]
 }
 
+// PackagesCatalogInfo is the built-in catalog a machine names in its
+// options: its id and revision.
+export interface PackagesCatalogInfo {
+  id: string
+  revision: number
+}
+
+// catalogInfoOf reads the built-in catalog's id and revision for display,
+// or null: the machine wrote them, so they are shown only in the form a
+// catalog has (an id with the catalog name rule of catalog.Build, which is
+// pkgid.ValidName, and a revision from 1 that a number holds exactly), never
+// as other text.
+export function catalogInfoOf(options: PackagesOptionsResponse | null): PackagesCatalogInfo | null {
+  const catalog: unknown = options?.catalog
+  if (!isRecord(catalog) || !isPackageName(catalog.id)) {
+    return null
+  }
+  const revision = catalog.revision
+  return typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 1
+    ? { id: catalog.id, revision }
+    : null
+}
+
 const OPEN_STATES: readonly string[] = PACKAGES_OPEN_STATES
 const FINAL_STATES: readonly string[] = PACKAGES_FINAL_STATES
 

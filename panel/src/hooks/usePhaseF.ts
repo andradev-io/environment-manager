@@ -29,11 +29,16 @@ import type {
 // and reload what changed. An action that a newer one replaced, or that
 // ended after the tab went away, returns null and changes nothing on screen.
 
-// machine: the answer came from the machine (options, create, send, the
-// cancel of a request it has); false for a held draft's cancel, which only
-// the hub handles.
+// PackagesAnswerFrom says who accepted a call, and so what its answer proves
+// about the machine: 'options' and 'request' (a create or a send) were
+// answered by the machine, which checks its grant, its privilege and its
+// envmgr first (for a request also its role); 'cancel' by the machine for a
+// request it has, which it cancels without those checks; 'hub' by the hub
+// alone (the cancel of a held draft, which never reaches the machine).
+export type PackagesAnswerFrom = 'options' | 'request' | 'cancel' | 'hub'
+
 export type PackagesActionOutcome =
-  | { ok: true; request: PackageRequest | null; machine: boolean }
+  | { ok: true; request: PackageRequest | null; from: PackagesAnswerFrom }
   | { ok: false; failure: PackagesFailure }
 
 // The panel's poll interval while a request is open (design note section 9).
@@ -250,7 +255,7 @@ export function usePackagesOptions(machine: string): PackagesOptionsFlow {
         return { ok: false, failure: INVALID_ANSWER }
       }
       setOptions(res)
-      return { ok: true, request: null, machine: true }
+      return { ok: true, request: null, from: 'options' }
     } catch (err) {
       if (!isCurrent(run)) {
         return null
@@ -285,12 +290,13 @@ function useWrite() {
   const { begin, isCurrent } = useRunGuard()
   const unanswered = useRef<{ fingerprint: string; key: string } | null>(null)
 
-  // asked: the names this request asks for; an unknown_package answer names
-  // its package only when it is one of them.
+  // from: who answers when the call is accepted. asked: the names this
+  // request asks for; an unknown_package answer names its package only when
+  // it is one of them.
   const run = useCallback(async (
     fingerprint: string,
     call: (key: string) => Promise<unknown>,
-    fromMachine: boolean,
+    from: PackagesAnswerFrom,
     asked: readonly string[],
   ): Promise<PackagesActionOutcome | null> => {
     const last = unanswered.current
@@ -305,7 +311,7 @@ function useWrite() {
         return null
       }
       setRunning(false)
-      return { ok: true, request: isPackageRequest(res) ? res : null, machine: fromMachine }
+      return { ok: true, request: isPackageRequest(res) ? res : null, from }
     } catch (err) {
       const raw = packagesFailureOf(err)
       unanswered.current = raw.status === 0 ? { fingerprint, key } : null
@@ -342,7 +348,7 @@ export function usePackagesCreate(machine: string): PackagesCreateFlow {
     }
     const fingerprint = JSON.stringify(['create', machine, selection.kind, selection.names, totpCode])
     const asked = selection.kind === 'names' ? selection.names : []
-    return run(fingerprint, (key) => createPackagesRequest(machine, selection, totpCode, key), true, asked)
+    return run(fingerprint, (key) => createPackagesRequest(machine, selection, totpCode, key), 'request', asked)
   }, [machine, run])
   return { running, failure, reset, create }
 }
@@ -361,7 +367,7 @@ export function usePackagesSend(machine: string): PackagesSendFlow {
     const spec = selectionOf(request.spec)
     const asked = spec !== null && spec.kind === 'names' ? spec.names : []
     const fingerprint = JSON.stringify(['send', machine, request.id, totpCode])
-    return run(fingerprint, (key) => sendPackagesRequest(machine, request.id, totpCode, key), true, asked)
+    return run(fingerprint, (key) => sendPackagesRequest(machine, request.id, totpCode, key), 'request', asked)
   }, [machine, run])
   return { running, failure, reset, send }
 }
@@ -379,7 +385,8 @@ export function usePackagesCancel(machine: string): PackagesCancelFlow {
       return null
     }
     const fingerprint = JSON.stringify(['cancel', machine, request.id])
-    return run(fingerprint, (key) => cancelPackagesRequest(machine, request.id, key), request.state !== 'held', [])
+    const from: PackagesAnswerFrom = request.state === 'held' ? 'hub' : 'cancel'
+    return run(fingerprint, (key) => cancelPackagesRequest(machine, request.id, key), from, [])
   }, [machine, run])
   return { running, failure, reset, cancel }
 }

@@ -15,7 +15,7 @@ import { CopyCommand } from '../dotfiles/CopyCommand'
 import { RequestDetail } from './RequestDetail'
 import { RequestForm } from './RequestForm'
 import { RequestList } from './RequestList'
-import { packagesTabView } from './tabView'
+import { lastCodeAfter, packagesTabView } from './tabView'
 import type { PackagesTabView } from './tabView'
 
 interface PackagesTabProps {
@@ -29,8 +29,8 @@ interface PackagesTabProps {
   onChanged: () => void
 }
 
-// Refusals that hold until the machine accepts a call again: the tab shows
-// their banner and offers no new request.
+// Refusals that hold until the machine accepts a call that disproves them
+// (lastCodeAfter): the tab shows their banner.
 const LASTING_CODES: ReadonlySet<string> = new Set(['not_granted', 'unknown_operation', 'read_only', 'privileged'])
 
 // Failures after which the machine record may have changed (its grant, its
@@ -150,9 +150,7 @@ export function PackagesTab({ machine, online, role, caps, inventory, onChanged 
       return
     }
     if (outcome.ok) {
-      if (outcome.machine) {
-        setLastCode(null)
-      }
+      setLastCode((code) => lastCodeAfter(code, outcome.from))
       return
     }
     const code = outcome.failure.code

