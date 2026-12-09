@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"github.com/andradev-io/environment-manager/helpers"
@@ -225,7 +226,7 @@ func (c *commandDefinition) link(cmd *cobra.Command, dryRun, copyMode bool) erro
 // linkWith links with opt (Dir is --dir). A dry run with WantPlanID ends
 // with "plan id: <id>"; when only the id could not be computed it ends as
 // usual (exit 0 unless an entry failed) with "plan id: unavailable
-// (<reason>)" on stderr. A stale ExpectPlan prints the new plan (the dry-run
+// (<reason>)" on stderr (the cause cut short by planIDReason). A stale ExpectPlan prints the new plan (the dry-run
 // actions) and its id, and fails with the service's "the plan changed;
 // review the new plan", nothing written.
 func (c *commandDefinition) linkWith(cmd *cobra.Command, opt idot.LinkOptions) error {
@@ -239,7 +240,7 @@ func (c *commandDefinition) linkWith(cmd *cobra.Command, opt idot.LinkOptions) e
 	if opt.DryRun && errors.As(err, &noID) && ctx(cmd).Err() == nil {
 		// every entry was looked at: the dry run answers without the id
 		err = report(cmd, res.Actions, nil)
-		fmt.Fprintf(cmd.ErrOrStderr(), "plan id: unavailable (%s)\n", idot.Printable(noID.Err.Error()))
+		fmt.Fprintf(cmd.ErrOrStderr(), "plan id: unavailable (%s)\n", planIDReason(noID.Err))
 		return err
 	}
 	err = report(cmd, res.Actions, err)
@@ -247,6 +248,36 @@ func (c *commandDefinition) linkWith(cmd *cobra.Command, opt idot.LinkOptions) e
 		fmt.Fprintf(cmd.OutOrStdout(), "plan id: %s\n", res.PlanID)
 	}
 	return err
+}
+
+// maxPlanIDReason bounds the reason in "plan id: unavailable (<reason>)".
+const maxPlanIDReason = 160
+
+// planIDReason is the reason a dry run gives when its plan id is
+// unavailable: the first line of err's text, at most maxPlanIDReason
+// characters ("..." marks a cut), escaped with Printable. The cause can end
+// with up to 512 bytes of git's stderr; `envmgr dotfiles status` shows the
+// repository's git state in full.
+func planIDReason(err error) string {
+	s, cut := err.Error(), false
+	if i := strings.IndexAny(s, "\r\n"); i >= 0 {
+		s, cut = s[:i], true
+	}
+	n := 0
+	for i := range s { // an invalid byte counts as one character and stays
+		if n == maxPlanIDReason {
+			s, cut = s[:i], true
+			break
+		}
+		n++
+	}
+	if strings.TrimSpace(s) == "" {
+		s = "no reason given"
+	}
+	if cut {
+		s += "..."
+	}
+	return idot.Printable(s)
 }
 
 // repoStateTimeout bounds the git status of `dotfiles status`.
