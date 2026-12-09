@@ -193,6 +193,11 @@ reads secrets). The Secrets tab (tab) checks gopass, its store and every
 secret reference, tests reads without prompting (the value is thrown away),
 and can hand the terminal to "gopass setup" or "gopass clone" when gopass has
 no store yet.
+The Requests tab lists the package requests the parent sent to this machine
+that are still open (read only; its title counts those awaiting approval).
+a hands the terminal to "envmgr packages pending approve <id>", which shows
+the full review and asks; x to "envmgr packages pending reject <id>". Nothing
+is installed from the UI itself.
 Running "envmgr" with no arguments in a terminal opens the same UI.`,
 		Args:          cobra.NoArgs,
 		SilenceErrors: true,
