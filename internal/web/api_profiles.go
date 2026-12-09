@@ -219,7 +219,7 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	if !res.OK {
 		// The child's own words, a reference refusal included (it also
 		// refuses a profile that exists but cannot be read).
-		out := hdlChildRefusal(res)
+		out := hdlProfileRefusal(res)
 		revealAudit(h, r, req, profileName, false, out.Audit)
 		writeJSONError(w, out.Status, out.Message)
 		return

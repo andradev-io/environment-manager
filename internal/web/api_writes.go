@@ -66,14 +66,15 @@ func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) rel
 	}
 }
 
-// hdlChildRefusal classifies a result the child answered with OK false. The
-// child's text names what it refused; it is bounded like an audit field so
-// a misbehaving child cannot flood the response or the audit log. A
-// reference refusal keeps the child's words too: the child refuses a
-// profile that exists but cannot be read with the same code, and the hub's
-// own reference message would send the admin looking for references that
-// do not exist.
-func hdlChildRefusal(res remote.Result) relayOutcome {
+// hdlProfileRefusal classifies a result the child answered with OK false for
+// a profile job (put, set, unset, delete, reveal). The child's text names
+// what it refused (profile and variable names); it is bounded like an audit
+// field so a misbehaving child cannot flood the response or the audit log,
+// and is both answered and audited. A reference refusal keeps the child's
+// words too: the child refuses a profile that exists but cannot be read
+// with the same code, and the hub's own reference message would send the
+// admin looking for references that do not exist.
+func hdlProfileRefusal(res remote.Result) relayOutcome {
 	text := hdlAuditText(res.Error)
 	o := relayOutcome{Code: "request_error", Status: http.StatusBadRequest, Message: text, Audit: text}
 	switch {
@@ -89,6 +90,35 @@ func hdlChildRefusal(res remote.Result) relayOutcome {
 	return o
 }
 
+// hdlChildRefusal classifies a result the child answered with OK false for
+// a hosts job (relayWriteHosts). It is answered like a profile job's
+// refusal, with the child's bounded text, but audited with a fixed reason
+// (hdlRefusalReason): the child's text can quote an entry's IP or a whole
+// hosts line, and no audit line carries the IP of a hosts entry.
+func hdlChildRefusal(res remote.Result) relayOutcome {
+	o := hdlProfileRefusal(res)
+	o.Audit = hdlRefusalReason(res)
+	return o
+}
+
+// hdlRefusalReason is the audit text of a hosts job's refusal, chosen by
+// its code alone.
+func hdlRefusalReason(res remote.Result) string {
+	switch {
+	case res.Code == remote.CodeSecretProfile:
+		return "profile has secret references or cannot be read"
+	case res.Code == remote.CodeNotGranted:
+		return "hosts editing was not granted"
+	case res.Code == remote.CodePermissionDenied:
+		return "the machine cannot write its hosts file"
+	case res.Code == remote.CodeUnknownOperation:
+		return "the machine's envmgr does not support this operation"
+	case res.NotFound:
+		return "not found on the machine"
+	}
+	return "refused by the machine"
+}
+
 // relayOnce relays job to machine and classifies the outcome without writing
 // HTTP, so the fan-out runner can continue past one machine's failure.
 func (h *apiHandlers) relayOnce(machine string, job remote.Job) relayOutcome {
@@ -97,7 +127,10 @@ func (h *apiHandlers) relayOnce(machine string, job remote.Job) relayOutcome {
 		return h.hdlRelayErr(machine, job, err)
 	}
 	if !res.OK {
-		return hdlChildRefusal(res)
+		if job.IsHosts() {
+			return hdlChildRefusal(res)
+		}
+		return hdlProfileRefusal(res)
 	}
 	return relayOutcome{OK: true}
 }
