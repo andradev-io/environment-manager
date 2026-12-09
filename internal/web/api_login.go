@@ -60,20 +60,27 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	h.limiter.SuccessIP(ip)
-	h.limiter.SuccessAccount(adminUser)
-	sess, err := h.sessMgr.Create()
+	// A TOTP login claims its step for the admin account as the session is
+	// made: a code already accepted, by a login or a re-check in any
+	// session, is refused like a wrong one, and the new session's first
+	// re-check (reveal, hosts apply) cannot take the code just typed.
+	var sess *admin.Session
+	if step != 0 {
+		sess, err = h.sessMgr.CreateWithTOTPStep(step)
+	} else {
+		sess, err = h.sessMgr.Create()
+	}
+	if errors.Is(err, admin.ErrTOTPStepUsed) {
+		h.failLogin(w, ip)
+		return
+	}
 	if err != nil {
 		h.log.Printf("login: session creation failed: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if step != 0 {
-		// The new session starts with the login's TOTP step used, so the
-		// first TOTP re-check (reveal, hosts apply) cannot take the code that
-		// was just typed to log in.
-		h.sessMgr.ClaimTOTPStep(sess.ID, step)
-	}
+	h.limiter.SuccessIP(ip)
+	h.limiter.SuccessAccount(adminUser)
 	setSessionCookie(w, sess.ID)
 	setCSRFCookie(w, sess.CSRFToken)
 	writeJSON(w, http.StatusOK, loginResponse{CSRFToken: sess.CSRFToken})
@@ -84,7 +91,7 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 // code); on a refusal it has written the response and returns false.
 func (h *apiHandlers) checkSecondFactor(w http.ResponseWriter, ip string, creds *admin.AdminCreds, req loginRequest) (int64, bool) {
 	if req.RecoveryCode == "" {
-		step, err := admin.VerifyCode(creds.TOTPSecret, req.TOTPCode)
+		step, err := admin.VerifyCodeAt(creds.TOTPSecret, req.TOTPCode, totpNow())
 		if err != nil {
 			h.failLogin(w, ip)
 			return 0, false

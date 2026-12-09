@@ -23,7 +23,7 @@ Phase D of the admin panel as fixed on branch `phase-d` (not merged or released 
    - `--scope` repeats: `read`, `profiles:write`, `hosts:write`, `webhooks:admin`. `dotfiles:write` and `packages:request` are accepted but no route uses them yet.
    - `--expires` is required: a day count from `1d` to `366d` (`30d`, `90d`, `365d`), or a date `YYYY-MM-DD`, valid through that whole day in UTC and at most 366 days ahead. Tokens always expire.
    - At most 20 active tokens; a name already used by an active token is refused.
-2. Or from the panel's Tokens screen (it asks for your current TOTP code and shows the token once with a Copy button). Through the API this is `POST /api/v1/tokens` `{"name","scopes","expires","totp"}` with the session cookie and CSRF header; tokens cannot create tokens.
+2. Or from the panel's Tokens screen (it asks for your current TOTP code and shows the token once with a Copy button). Through the API this is `POST /api/v1/tokens` `{"name","scopes","expires","totp"}` with the session cookie and CSRF header; tokens cannot create tokens. A TOTP code is accepted once for the admin account: a code you just used to log in or for another check, in any session, is refused (401 `invalid TOTP code`); wait for the next one.
 3. Store the token in your secret store right away. It cannot be shown again; if it is lost, revoke it and create a new one.
 
 ## Pick the scopes
@@ -31,8 +31,8 @@ Phase D of the admin panel as fixed on branch `phase-d` (not merged or released 
 | Scope | Allows |
 | --- | --- |
 | `read` | every `GET` except the webhook and token routes: machines, inventory, profile names, the audit log, tags, template names |
-| `profiles:write` | profile put, set, unset and delete on one machine, **and** fan-out (`/api/v1/fanout/use`, `unset`, `delete`, `push-template`) to every machine with a tag |
-| `hosts:write` | add and remove hosts entries, enable and disable a group (the machine also needs the `hosts` grant) |
+| `profiles:write` | profile put, set, unset and delete on one machine, **and** fan-out (`/api/v1/fanout/use`, `unset`, `delete`, `push-template`) to every machine with a tag. Names starting with `ENVMGR_` and values with a NUL byte are refused (400). |
+| `hosts:write` | add and remove hosts entries, enable and disable a user group (the machine also needs the `hosts` grant). Critical names (`localhost`, `broadcasthost`, `ip6-*`, ...) and profile groups (`profile:<name>`) are refused (400): a profile's hosts change only through apply and unapply, which no token can call. |
 | `webhooks:admin` | list, create and delete subscriptions, list deliveries, resend |
 
 No token, whatever its scopes, can log in, reveal a value, apply or unapply hosts, remove a grant, change tags, create, change or delete templates, or manage tokens: those answer 403 `not available to API tokens`. Give a token only the scopes its job needs; a `profiles:write` token can change every tagged machine at once.
@@ -62,7 +62,9 @@ Content-Type: application/json
 
 - Use a new key for every distinct request. A key is bound to the method, the path with its query and the body: reusing it for another request is 409.
 - A repeat of a request that succeeded (2xx) within 24 h gets the stored answer with `Idempotency-Replayed: true`; the change is not applied again.
-- A failed request (409 offline, 504, 500, ...) is not stored: retrying with the same key runs it again.
+- A failed request (409 offline, 504, 500, ...) is not stored: retrying with the same key runs it again. A 504 `agent did not answer in time; the change may have been applied` means the machine was handed the change and did not answer: read the profile before you retry.
+- A fan-out that runs answers 200 with one result per machine (an invalid body or tag 400; tags that cannot be read 500). When no machine took the change (none matched, or all were skipped or failed), the answer is not stored and a retry with the same key runs again; when at least one did, the answer is stored, so retry the failed machines with a new key or a single-machine write.
+- A set or a fan-out `use` needs a `value`: a missing or `null` value is 400 `value is required` (`""` is a value).
 - The keys live in the hub's memory: after a hub restart a retried write applies again.
 
 ## List and revoke tokens
@@ -256,6 +258,10 @@ If a trial token or subscription landed in your real store by mistake, remove it
 - `invalid expiry ...`: use `1d` to `366d` or a date `YYYY-MM-DD` that is today or later and at most 366 days ahead (UTC).
 - `invalid scopes (valid: ...)` from the CLI, or 400 `invalid scopes: use read, ...` from the API: a scope name is misspelled; the names are listed in "Pick the scopes". The API checks this before the TOTP code, so the code is not used up.
 - `413 request body too large`: bodies are capped at 1 MiB.
+- `400 invalid request body` on a fan-out route: the body has a field of another fan-out op (each route takes only its own: `use` `{tags, profile, variable, value}`, `unset` `{tags, profile, variable}`, `delete` `{tags, profile}`, `push-template` `{tags, template}`).
+- `400 variable "<NAME>" uses the reserved ENVMGR_ prefix` or `value of "<NAME>" contains a NUL byte`: envmgr's own variables cannot be written from a parent, and no shell can carry a NUL byte.
+- `400 template has no variables` on `push-template`: the push would empty the profile on every tagged machine; add variables to the template first.
+- A fan-out result `skipped` with reason `not_found` or `re-enrolled`: the machine was revoked, or its name enrolled again, while the fan-out ran; the new machine carries none of the tags.
 - `400 invalid Idempotency-Key header: 1 to 255 visible ASCII characters`: one header, no spaces or non-ASCII.
 - `409 idempotency key reused with a different request`: this key was used within 24 h for another method, path, query or body. Use a new key.
 - `409 a request with this idempotency key is still in progress`: wait for the first answer, then retry with the same key.

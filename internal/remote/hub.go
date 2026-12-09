@@ -21,6 +21,10 @@ var (
 	ErrAgentOffline = errors.New("agent is offline (not connected to this parent)")
 	// ErrRelayTimeout means the child did not answer in time.
 	ErrRelayTimeout = errors.New("agent did not answer in time")
+	// ErrRelayNoAnswer is the ErrRelayTimeout of a change the child was
+	// handed (a poll took it) and did not answer in time: it may have been
+	// applied. errors.Is(err, ErrRelayTimeout) holds for it.
+	ErrRelayNoAnswer = fmt.Errorf("%w; the child was handed the job, so the change may have been applied", ErrRelayTimeout)
 	// ErrAgentReadOnly means the parent only has read access to the child.
 	ErrAgentReadOnly = errors.New("agent was enrolled read-only; mutations are refused")
 	// ErrAgentNoHosts means the child was not enrolled with the hosts grant.

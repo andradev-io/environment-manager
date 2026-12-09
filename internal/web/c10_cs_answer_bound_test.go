@@ -1,6 +1,7 @@
 package web
 
 import (
+	"errors"
 	"net/http"
 	"net/url"
 	"strings"
@@ -31,6 +32,14 @@ func TestC10csHostsAnswersKeepTheReason(t *testing.T) {
 		}
 		return err.Error()
 	}
+	longIP := strings.Repeat("1", 300) // not an address
+	// A valid hostname of 246 characters that is critical (ip6-*).
+	longCritical := "ip6-" + strings.Repeat("c", 59) + "." + strings.Repeat(strings.Repeat("d", 60)+".", 2) + strings.Repeat("e", 60)
+	if _, err := hosts.ValidHostname(longCritical); err != nil || !hosts.IsCritical(longCritical) {
+		t.Fatalf("fixture: %d-character name is not a valid critical name: %v", len(longCritical), err)
+	}
+	_, errIP := hosts.ParseIP(longIP)
+	errCritical := errors.New(c10csCriticalRefusal(t, []string{longCritical}))
 	_, errLong := hosts.ValidHostname(long)
 	_, errLabel := hosts.ValidHostname(badLabel)
 	_, errGroup := hosts.CheckGroup("profile:" + longProfile)
@@ -39,6 +48,10 @@ func TestC10csHostsAnswersKeepTheReason(t *testing.T) {
 		body               map[string]any
 		want               string
 	}{
+		{"add with a 300-character IP", http.MethodPost, "/api/v1/machines/kid/hosts",
+			map[string]any{"ip": longIP, "hostnames": []string{"ok.local"}}, reason(errIP)},
+		{"add a long critical name", http.MethodPost, "/api/v1/machines/kid/hosts",
+			map[string]any{"ip": "10.0.0.9", "hostnames": []string{"ok.local", longCritical}}, reason(errCritical)},
 		{"add a 300-character hostname", http.MethodPost, "/api/v1/machines/kid/hosts",
 			map[string]any{"ip": "10.0.0.9", "hostnames": []string{long}}, reason(errLong)},
 		{"add a hostname with a bad label", http.MethodPost, "/api/v1/machines/kid/hosts",

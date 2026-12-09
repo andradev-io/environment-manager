@@ -211,6 +211,7 @@ type dfEnv struct {
 	webLog   *coreLogBuffer
 	hubLog   *coreLogBuffer
 	child    *dfChild
+	clock    *totpTestClock
 }
 
 // dfCreds is one admin-creds.json for every dotfiles test: InitCreds hashes
@@ -274,7 +275,7 @@ func dfNewEnv(t *testing.T, role remote.Role, allowed bool) *dfEnv {
 	}
 	webLog := &coreLogBuffer{}
 	stack := newWebStack(hub, sessMgr, func() (*admin.AdminCreds, error) { return admin.LoadCreds(dir) }, dir, log.New(webLog, "", 0))
-	e := &dfEnv{stack: stack, hub: hub, state: state, dir: dir, sessMgr: sessMgr, sess: sess, secret: creds.TOTPSecret, notifier: notifier, webLog: webLog, hubLog: hubLog}
+	e := &dfEnv{stack: stack, hub: hub, state: state, dir: dir, sessMgr: sessMgr, sess: sess, secret: creds.TOTPSecret, notifier: notifier, webLog: webLog, hubLog: hubLog, clock: useTOTPTestClock(t)}
 	cred := e.enroll(t, "kid", role, allowed)
 	c := &dfChild{answer: dfAnswer, arrived: make(chan remote.Job, 64), store: &profile.Store{Dir: t.TempDir()}}
 	target := remote.Target{Store: c.store, Role: role}
@@ -328,10 +329,12 @@ func (e *dfEnv) newSession(t *testing.T) *admin.Session {
 	return s
 }
 
+// code returns the code of a TOTP step not used yet: the admin account
+// accepts each step once (C10 #12), and a test may make several checks in a
+// row.
 func (e *dfEnv) code(t *testing.T) string {
 	t.Helper()
-	c, _ := totpCode(t, e.secret)
-	return c
+	return e.clock.code(t, e.secret)
 }
 
 // dfPath is the route of op on machine.

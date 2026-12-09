@@ -567,6 +567,7 @@ func TestHdlRelayErrorMapping(t *testing.T) {
 		{fmt.Errorf("relay: %w", remote.ErrAgentReadOnly), http.StatusForbidden, "agent is read-only"},
 		{fmt.Errorf("relay: %w", remote.ErrAgentNoHosts), http.StatusForbidden, "hosts editing was not granted"},
 		{fmt.Errorf("relay: %w", remote.ErrRelayTimeout), http.StatusGatewayTimeout, "agent did not answer in time"},
+		{fmt.Errorf("relay: %w", remote.ErrRelayNoAnswer), http.StatusGatewayTimeout, "no answer; the change may have been applied"},
 		{errors.New(`open C:\hub\agents.json: access denied`), http.StatusInternalServerError, "relay failed"},
 	}
 	for _, c := range cases {

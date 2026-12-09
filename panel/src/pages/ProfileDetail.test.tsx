@@ -512,6 +512,65 @@ describe('ProfileDetail', () => {
 		expect(screen.getByText('EMPTY_VAR')).toBeInTheDocument()
 	})
 
+	it('drops a confirmed set from the page when an unset of that variable then fails: the page follows the hub\'s read', async () => {
+		renderDetail({
+			'GET /api/v1/profiles/dev': inTurn(
+				() => jsonResponse(profileBody),
+				() => jsonResponse(oldRead(3)),
+				() => jsonResponse(oldRead(4)),
+			),
+			'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ ok: true }),
+			'POST /api/v1/machines/laptop/profiles/dev/unset': () => jsonResponse({ error: 'agent did not answer in time' }, 504),
+		})
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'NEW_VAR' } })
+		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'v' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
+
+		// The unset times out: it may or may not have landed, so the set laid
+		// over the reads goes and the page shows what the hub reads.
+		fireEvent.click(screen.getByRole('button', { name: 'Unset NEW_VAR on laptop' }))
+		expect(await screen.findByText('agent did not answer in time')).toBeInTheDocument()
+		expect(await screen.findByText('4 hosts entries')).toBeInTheDocument()
+		expect(screen.queryByText('NEW_VAR')).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Unset NEW_VAR on laptop' })).not.toBeInTheDocument()
+		expect(screen.getByText('API_KEY')).toBeInTheDocument()
+	})
+
+	it('drops the confirmed writes on a machine from the page when a delete there then fails: the page follows the hub\'s read', async () => {
+		renderDetail({
+			'GET /api/v1/profiles/dev': inTurn(
+				() => jsonResponse(profileBody),
+				() => jsonResponse(oldRead(3)),
+				() => jsonResponse(oldRead(4)),
+			),
+			'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ ok: true }),
+			'DELETE /api/v1/machines/laptop/profiles/dev': () => jsonResponse({ error: 'agent did not answer in time' }, 504),
+		})
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'NEW_VAR' } })
+		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'v' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
+
+		// The delete times out: the machine's card stays as the hub reads it,
+		// without the set laid over it.
+		fireEvent.click(screen.getByRole('button', { name: 'Delete profile on laptop' }))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete profile' }))
+		expect(await screen.findByText('agent did not answer in time')).toBeInTheDocument()
+		expect(await screen.findByText('4 hosts entries')).toBeInTheDocument()
+		expect(screen.getByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+		expect(screen.queryByText('NEW_VAR')).not.toBeInTheDocument()
+		expect(screen.getByText('API_KEY')).toBeInTheDocument()
+	})
+
 	it('keeps each Unset button off until its own write is answered', async () => {
 		const first = deferred()
 		const second = deferred()

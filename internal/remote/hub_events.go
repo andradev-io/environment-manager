@@ -235,13 +235,16 @@ func (h *Hub) writeUnanswered(pj *pendingJob) {
 // (RelayTimeout, or a dotfiles job's run timeout from delivery). An answer
 // that claimed the job at the last moment is used: only result, finish and
 // refuseQueued claim a job besides the relay itself, and all deliver right
-// away (result after the mirror drop, bounded by the state lock's wait), so
-// the wait is short; the relay passes the answer through pendingJob.answer,
-// so a refusal stays a refusal. Otherwise the relay claims the job itself, so a late answer is
-// refused (404) and fires nothing. A job that may change the child
-// (changesChild) and that the child was handed may or may not have been
-// applied, and operation.failed says so, unless the hub has stopped; a job
-// that never left the hub, a read, a plan or a dry run reports nothing.
+// away (result after the mirror drop, bounded by the state lock's wait;
+// the other two under h.mu), so the wait is short; the relay passes the
+// answer through pendingJob.answer, so a refusal stays a refusal.
+// Otherwise the relay claims the job itself, so a late answer is refused
+// (404) and fires nothing. A job that may change the child (changesChild)
+// and that the child was handed may or may not have been applied:
+// operation.failed says so, unless the hub has stopped, and the error is
+// ErrRelayNoAnswer (stopped hub included). A job that never left the hub,
+// a read, a plan or a dry run that changes nothing reports nothing and
+// returns ErrRelayTimeout.
 func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	h.mu.Lock()
 	if h.jobs[pj.job.ID] != pj {
@@ -255,9 +258,15 @@ func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	if unanswered {
 		h.emitFailedLocked(pj.agent, pj.job, errNoAnswer)
 	}
+	// Same rule as unanswered, without the stopped check: the caller is
+	// told the change may have landed even when the hub stops.
+	mayHaveLanded := pj.delivered && pj.job.changesChild()
 	h.mu.Unlock()
 	if unanswered {
 		h.log.Printf("agent=%s op=%s profile=%q: %s", pj.agent, pj.job.Op, pj.job.Args.Profile, errNoAnswer)
+	}
+	if mayHaveLanded {
+		return Result{}, ErrRelayNoAnswer
 	}
 	return Result{}, ErrRelayTimeout
 }

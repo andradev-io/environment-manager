@@ -34,6 +34,7 @@ type hostsEnv struct {
 	store    *profile.Store
 	hosts    string // the child's hosts file path
 	secret   string
+	clock    *totpTestClock // moved one step ahead by every code(t)
 }
 
 func newHostsEnv(t *testing.T, caps ...string) *hostsEnv {
@@ -89,7 +90,7 @@ func newHostsEnv(t *testing.T, caps ...string) *hostsEnv {
 	return &hostsEnv{
 		handler: h, hub: hub, state: state, sessMgr: sessMgr, sess: sess,
 		webLog: webLog, hubLog: hubLog, childDir: childDir, store: store,
-		hosts: hostsPath, secret: creds.TOTPSecret,
+		hosts: hostsPath, secret: creds.TOTPSecret, clock: useTOTPTestClock(t),
 	}
 }
 
@@ -127,17 +128,16 @@ func (e *hostsEnv) hostsReq(t *testing.T, method, path string, mode authMode, bo
 	return rec
 }
 
+// code returns the TOTP code of a new step (the env's TOTP clock moves one
+// step ahead): the admin account accepts each step once.
 func (e *hostsEnv) code(t *testing.T) string {
 	t.Helper()
-	c, _ := totpCode(t, e.secret)
-	return c
+	return e.clock.code(t, e.secret)
 }
 
-// freshSession replaces the env's session with a brand-new one, so a test
-// can perform several TOTP-verified actions inside one 30-second step:
-// replay protection (ClaimTOTPStep) is per session, and a session that has
-// already consumed the current step refuses any further code until the
-// step advances.
+// freshSession replaces the env's session with a brand-new one. It does not
+// make a used TOTP code valid again: the replay rule (ClaimTOTPStep) is per
+// admin account, shared by every session and the login.
 func (e *hostsEnv) freshSession(t *testing.T) {
 	t.Helper()
 	s, err := e.sessMgr.Create()
@@ -260,8 +260,8 @@ func TestHostsUnapplyRequiresTOTP(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("unapply without totpCode: got %d", rec.Code)
 	}
-	// The apply above consumed the current step on this session; a fresh
-	// session can verify the same step's code again.
+	// The apply above used its step for the admin account: unapply needs
+	// the code of a later step (e.code), in this session or another.
 	e.freshSession(t)
 	// Unapply with a fresh code: the applied group is gone.
 	rec = e.hostsReq(t, http.MethodPost, "/api/v1/machines/kid/hosts/apply", authFull,
@@ -431,16 +431,15 @@ func TestGrantRemoval(t *testing.T) {
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("replayed removal code: got %d, want 401", rec.Code)
 	}
-	// A fresh code removes inventory too (fresh session: this session has
-	// not consumed the current step yet).
+	// The code of a later step removes inventory too, in another session.
 	e.freshSession(t)
 	rec = e.hostsReq(t, http.MethodDelete, "/api/v1/machines/kid/grants/inventory", authFull,
 		map[string]any{"totpCode": e.code(t)})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("remove inventory grant: got %d: %s", rec.Code, rec.Body.String())
 	}
-	// Removing a cap the machine no longer holds: 404 (after the TOTP check,
-	// which needs a session that has not consumed the current step).
+	// Removing a cap the machine no longer holds: 404, before the TOTP check
+	// (the code is not spent).
 	e.freshSession(t)
 	rec = e.hostsReq(t, http.MethodDelete, "/api/v1/machines/kid/grants/hosts", authFull,
 		map[string]any{"totpCode": e.code(t)})
