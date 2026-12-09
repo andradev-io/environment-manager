@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"sort"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/remote"
@@ -62,8 +61,10 @@ type fanoutDeleteRequest struct {
 type fanoutResult struct {
 	Machine string `json:"machine"`
 	OK      bool   `json:"ok"`
-	// Skipped/Reason are set for an offline machine; Error/Code for a
-	// relay or child refusal, or a hub-side failure (internal_error).
+	// Skipped/Reason are set for a machine nothing was relayed to: offline,
+	// not_found (revoked since the tags were read) or re-enrolled (its name
+	// now belongs to a machine enrolled since). Error/Code for a relay or
+	// child refusal, or a hub-side failure (internal_error).
 	Skipped bool   `json:"skipped,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Error   string `json:"error,omitempty"`
@@ -89,33 +90,6 @@ func hdlCheckTags(tags []string, maxTags int) error {
 	return nil
 }
 
-// machinesForTags resolves tags to machine names (sorted, deduplicated).
-func (h *apiHandlers) machinesForTags(tags []string) ([]string, error) {
-	all, err := h.hub.State().Tags()
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	var out []string
-	for _, tag := range tags {
-		for machine, machineTags := range all {
-			has := false
-			for _, t := range machineTags {
-				if t == tag {
-					has = true
-					break
-				}
-			}
-			if has && !seen[machine] {
-				seen[machine] = true
-				out = append(out, machine)
-			}
-		}
-	}
-	sort.Strings(out)
-	return out, nil
-}
-
 // hdlFanoutTagsValid answers 400 and reports false unless tags pass the tag
 // checks of every fan-out (runFanout, and a template push before its
 // template is looked up): at least one, at most hdlMaxFanoutTags, each a
@@ -137,7 +111,9 @@ func hdlFanoutTagsValid(w http.ResponseWriter, tags []string) bool {
 // machine when no machine matched, or when the tags could not be read), and
 // answers with the per-machine results. profileName is the profile the job
 // changes; variable is the audit NAME only; the value never reaches this
-// code path's output.
+// code path's output. The tags resolve to enrolled machines once, at the
+// start; each machine is checked again just before its own relay
+// (fanoutOne).
 func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []string, profileName, op, variable string, jobFor func(machine string) remote.Job) {
 	if !profile.ValidName(profileName) {
 		writeJSONError(w, http.StatusBadRequest, "invalid profile name")
@@ -147,7 +123,7 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []s
 		return
 	}
 	base := auditEntry{Op: op, Profile: profileName, Variable: variable, Tags: tags}
-	machines, err := h.machinesForTags(tags)
+	machines, err := h.hub.State().TaggedAgents(tags)
 	if err != nil {
 		// The machine tags cannot be read (tags.json, or agents.json, read
 		// to keep only enrolled machines): an attempt that failed, one line
@@ -173,35 +149,57 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []s
 		}
 	}
 	results := make([]fanoutResult, 0, len(machines))
-	for _, machine := range machines {
+	for _, agent := range machines {
+		res, auditText := h.fanoutOne(agent, profileName, inventory, invErr, jobFor)
 		entry := base
-		entry.Machine = machine
-		if invErr != nil {
-			results = append(results, fanoutResult{Machine: machine, Code: "internal_error", Error: "internal error"})
-			h.hdlAuditResult(r, &entry, false, "internal error")
-			continue
-		}
-		// Per-machine secret-reference check from the stored inventory BEFORE
-		// its relay (mirror the single-machine write handlers; the child
-		// refuses independently — defense in depth).
-		if hdlHasReferences(inventory, machine, profileName) {
-			msg := "profile has secret references; the panel cannot change it (manage it on the machine)"
-			results = append(results, fanoutResult{Machine: machine, Code: remote.CodeSecretProfile, Error: msg})
-			h.hdlAuditResult(r, &entry, false, "profile has secret references")
-			continue
-		}
-		out := h.relayOnce(machine, jobFor(machine))
-		h.hdlAuditResult(r, &entry, out.OK, out.Audit)
-		switch {
-		case out.OK:
-			results = append(results, fanoutResult{Machine: machine, OK: true})
-		case out.Offline:
-			results = append(results, fanoutResult{Machine: machine, Skipped: true, Reason: "offline"})
-		default:
-			results = append(results, fanoutResult{Machine: machine, Error: out.Message, Code: out.Code})
-		}
+		entry.Machine = agent.Name
+		h.hdlAuditResult(r, &entry, res.OK, auditText)
+		results = append(results, res)
 	}
 	writeJSON(w, http.StatusOK, fanoutResponse{Results: results})
+}
+
+// fanoutOne runs one machine's turn of a fan-out: it returns the machine's
+// result and, for a failure, the text of its audit line. agent is the
+// machine's record as read when the tags were resolved, possibly minutes
+// before. Just before the relay the machine must still be that enrollment:
+// one revoked since is skipped with reason not_found, and a name enrolled
+// again since by another machine, which carries none of the tags
+// (enrolling drops them, D18), is skipped with reason re-enrolled. An
+// offline machine is skipped with reason offline. inventory is the stored
+// inventory, read once for the whole fan-out (invErr when it could not be).
+func (h *apiHandlers) fanoutOne(agent remote.AgentRecord, profileName string, inventory map[string]remote.InventoryResult, invErr error, jobFor func(machine string) remote.Job) (fanoutResult, string) {
+	machine := agent.Name
+	cur, err := h.hub.State().Agent(machine)
+	switch {
+	case errors.Is(err, remote.ErrAgentNotFound):
+		return fanoutResult{Machine: machine, Skipped: true, Reason: "not_found"}, "machine not found"
+	case err != nil:
+		h.log.Printf("fanout: machine=%q agents read failed: %v", machine, err)
+		return fanoutResult{Machine: machine, Code: "internal_error", Error: "internal error"}, "internal error"
+	case cur.CredentialHash != agent.CredentialHash:
+		return fanoutResult{Machine: machine, Skipped: true, Reason: "re-enrolled"}, "machine enrolled again since its tags were read"
+	}
+	if invErr != nil {
+		return fanoutResult{Machine: machine, Code: "internal_error", Error: "internal error"}, "internal error"
+	}
+	// Per-machine secret-reference check from the stored inventory BEFORE
+	// its relay (mirror the single-machine write handlers; the child refuses
+	// independently — defense in depth).
+	if hdlHasReferences(inventory, machine, profileName) {
+		msg := "profile has secret references; the panel cannot change it (manage it on the machine)"
+		return fanoutResult{Machine: machine, Code: remote.CodeSecretProfile, Error: msg}, "profile has secret references"
+	}
+	out := h.relayOnce(machine, jobFor(machine))
+	switch {
+	case out.OK:
+		return fanoutResult{Machine: machine, OK: true}, ""
+	case out.Offline:
+		// Offline, or not_found for a machine revoked in the instant since
+		// the check above.
+		return fanoutResult{Machine: machine, Skipped: true, Reason: out.Code}, out.Audit
+	}
+	return fanoutResult{Machine: machine, Error: out.Message, Code: out.Code}, out.Audit
 }
 
 // hdlHasReferences reports whether the stored inventory inv marks the

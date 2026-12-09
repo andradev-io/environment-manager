@@ -43,6 +43,36 @@ func (h *HubState) Tags() (map[string][]string, error) {
 	return all, nil
 }
 
+// TaggedAgents returns the enrolled machines that carry at least one of
+// tags, sorted by name, each with its record as read now. A fan-out acts on
+// them one after another and compares each record with the machine's
+// current one just before it relays to it, so a machine revoked or enrolled
+// again under the same name meanwhile is not written to (CredentialHash
+// names the enrollment). agents.json is read before tags.json: enrolling a
+// machine drops the tags stored under its name before it writes
+// agents.json, so a record read first is never paired with the tags of an
+// earlier machine of that name.
+func (h *HubState) TaggedAgents(tags []string) ([]AgentRecord, error) {
+	agents, err := h.Agents()
+	if err != nil {
+		return nil, err
+	}
+	all, err := h.readTags()
+	if err != nil {
+		return nil, err
+	}
+	var out []AgentRecord
+	for _, a := range agents {
+		for _, tag := range all[a.Name] {
+			if slices.Contains(tags, tag) {
+				out = append(out, a)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
 // readTags reads tags.json as stored, entries of revoked machines included.
 func (h *HubState) readTags() (map[string][]string, error) {
 	b, err := readStateFile(filepath.Join(h.dir, tagsFile))
