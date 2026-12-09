@@ -49,6 +49,8 @@ func TestRemoteGitEnv(t *testing.T) {
 		"GIT_INDEX_FILE=/i",
 		"GIT_OBJECT_DIRECTORY=/o",
 		"GIT_ALTERNATE_OBJECT_DIRECTORIES=/a",
+		"GIT_CONFIG=/elsewhere/config",     // git config reads only this file
+		"Git_Common_Dir=/elsewhere/common", // the repository's config, refs and objects elsewhere
 		"GIT_ALLOW_PROTOCOL=ext:https",
 		"GIT_ASKPASS=/bin/ask",
 		"SSH_ASKPASS=/bin/ask",

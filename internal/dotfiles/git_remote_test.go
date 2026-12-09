@@ -263,6 +263,8 @@ func hostileGitEnv(t *testing.T) {
 		"GIT_CONFIG_KEY_0":        "core.fsmonitor",
 		"GIT_CONFIG_VALUE_0":      "/evil/fsmonitor",
 		"GIT_DIR":                 filepath.Join(t.TempDir(), "elsewhere"),
+		"GIT_CONFIG":              filepath.Join(t.TempDir(), "evil-config"),
+		"GIT_COMMON_DIR":          filepath.Join(t.TempDir(), "common"),
 		"GIT_WORK_TREE":           t.TempDir(),
 		"GIT_ASKPASS":             "/evil/askpass",
 		"SSH_ASKPASS":             "/evil/askpass",
@@ -329,7 +331,7 @@ func checkHardenedCall(t *testing.T, call fakeGitCall, hooks, repo string, tail 
 	if !slices.Equal(call.Args, want) {
 		t.Errorf("argv\n got %q\nwant %q", call.Args, want)
 	}
-	for _, k := range []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_DIR", "GIT_WORK_TREE"} {
+	for _, k := range []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"} {
 		if v, ok := envValue(call.Env, k); ok {
 			t.Errorf("%s=%q reached git", k, v)
 		}

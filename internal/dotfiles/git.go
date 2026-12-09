@@ -268,12 +268,17 @@ func gitPrefix(opt GitOptions) []string {
 
 // remoteGitDrop are the variables RemoteGitEnv removes: inherited
 // configuration given through the environment (git reads it with the highest
-// precedence after the command line) and variables that point git at another
-// repository, index or object store.
+// precedence after the command line), GIT_CONFIG (git config then reads that
+// one file instead of the repository's configuration, so the hardened
+// configuration queries would not see its remotes and hooks), and variables
+// that point git at another repository, common folder (configuration, refs
+// and objects), index or object store.
 var remoteGitDrop = []string{
 	"GIT_CONFIG_PARAMETERS",
 	"GIT_CONFIG_COUNT",
+	"GIT_CONFIG",
 	"GIT_DIR",
+	"GIT_COMMON_DIR",
 	"GIT_WORK_TREE",
 	"GIT_INDEX_FILE",
 	"GIT_OBJECT_DIRECTORY",
@@ -299,9 +304,10 @@ var remoteGitSet = [][2]string{
 
 // RemoteGitEnv returns env for git runs started by a parent (the remote pull,
 // RepoState): it removes GIT_CONFIG_PARAMETERS, GIT_CONFIG_COUNT, every
-// GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>, GIT_DIR, GIT_WORK_TREE,
-// GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and GIT_ALTERNATE_OBJECT_DIRECTORIES
-// (names compared without case, on every system: removing more is safe), and
+// GIT_CONFIG_KEY_<n> and GIT_CONFIG_VALUE_<n>, GIT_CONFIG, GIT_DIR,
+// GIT_COMMON_DIR, GIT_WORK_TREE, GIT_INDEX_FILE, GIT_OBJECT_DIRECTORY and
+// GIT_ALTERNATE_OBJECT_DIRECTORIES (names compared without case, on every
+// system: removing more is safe), and
 // sets GIT_ALLOW_PROTOCOL=https:ssh:file, GIT_OPTIONAL_LOCKS=0, GIT_ASKPASS=,
 // SSH_ASKPASS=, SSH_ASKPASS_REQUIRE=never and GCM_INTERACTIVE=never. Every
 // other entry is kept in order. env is not changed.
