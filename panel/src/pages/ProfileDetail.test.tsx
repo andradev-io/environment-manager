@@ -2,7 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ProfileDetail, REVEAL_VISIBLE_MS } from './ProfileDetail'
-import { callsTo, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
+import { callsTo, deferred, inTurn, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
 import type { RouteHandler } from '../test-utils/fetchRoutes'
 import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
@@ -14,6 +14,25 @@ const profileBody = {
 		{ machine: 'laptop', varNames: ['API_KEY', 'EMPTY_VAR'], hostsEntryCount: 0, remoteWritten: false, hasReferences: false, locked: false },
 		{ machine: 'old-box', varNames: null, hostsEntryCount: 2, remoteWritten: true, hasReferences: false, locked: false },
 	],
+}
+
+// The hub builds the page from the inventory each machine uploads after it
+// answered a write, so a read right after a write may still be the old one.
+// oldRead is such a read: the variables as before, with laptop's hosts
+// count changed so a test can see that the read has arrived.
+function oldRead(hostsEntryCount: number) {
+	return {
+		...profileBody,
+		instances: [{ ...profileBody.instances[0], hostsEntryCount }, profileBody.instances[1]],
+	}
+}
+
+// laptopRead is a read in which laptop holds varNames (old-box as before).
+function laptopRead(varNames: string[], hostsEntryCount: number) {
+	return {
+		...profileBody,
+		instances: [{ ...profileBody.instances[0], varNames, hostsEntryCount }, profileBody.instances[1]],
+	}
 }
 
 function renderDetail(routes: Record<string, RouteHandler>) {
@@ -354,6 +373,172 @@ describe('ProfileDetail', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on desktop' }))
 		expect(await screen.findByText('agent did not answer in time')).toBeInTheDocument()
 		expectUniqueControlNames()
+	})
+
+	it('lists a set variable right after the hub answers, while the hub still reads the old inventory', async () => {
+		renderDetail({
+			'GET /api/v1/profiles/dev': inTurn(() => jsonResponse(profileBody), () => jsonResponse(oldRead(3))),
+			'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ ok: true }),
+		})
+		await screen.findByText('API_KEY')
+
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'NEW_VAR' } })
+		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'v' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+
+		expect(await screen.findByText('NEW_VAR set on laptop.')).toBeInTheDocument()
+		// The read after the write (still the old inventory) does not take it
+		// off again.
+		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Reveal NEW_VAR on laptop' })).toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: /NEW_VAR on old-box/ })).not.toBeInTheDocument()
+		// Listed in the hub's (sorted) order.
+		const names = screen.getAllByRole('button', { name: /^Unset .* on laptop$/ }).map((b) => b.getAttribute('aria-label'))
+		expect(names).toEqual(['Unset API_KEY on laptop', 'Unset EMPTY_VAR on laptop', 'Unset NEW_VAR on laptop'])
+	})
+
+	it('takes an unset variable off right after the hub answers, and says what was unset', async () => {
+		renderDetail({
+			'GET /api/v1/profiles/dev': inTurn(() => jsonResponse(profileBody), () => jsonResponse(oldRead(3))),
+			'POST /api/v1/machines/laptop/profiles/dev/unset': () => jsonResponse({ ok: true }),
+		})
+		await screen.findByText('API_KEY')
+
+		fireEvent.click(screen.getByRole('button', { name: 'Unset EMPTY_VAR on laptop' }))
+
+		expect(await screen.findByRole('alert')).toHaveTextContent('EMPTY_VAR unset on laptop.')
+		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
+		expect(screen.queryByText('EMPTY_VAR')).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Unset EMPTY_VAR on laptop' })).not.toBeInTheDocument()
+		expect(screen.getByText('API_KEY')).toBeInTheDocument()
+		expect(callsTo('POST /api/v1/machines/laptop/profiles/dev/unset')).toEqual([{ variable: 'EMPTY_VAR' }])
+	})
+
+	it('takes a machine off right after the hub answers its delete, and says so', async () => {
+		renderDetail({
+			'GET /api/v1/profiles/dev': inTurn(() => jsonResponse(profileBody), () => jsonResponse(oldRead(3))),
+			'DELETE /api/v1/machines/old-box/profiles/dev': () => jsonResponse({ ok: true }),
+		})
+		await screen.findByText('old-box')
+
+		fireEvent.click(screen.getByRole('button', { name: 'Delete profile on old-box' }))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete profile' }))
+
+		expect(await screen.findByRole('alert')).toHaveTextContent('Profile dev deleted on old-box.')
+		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
+		expect(screen.queryByRole('heading', { name: 'old-box' })).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Delete profile on old-box' })).not.toBeInTheDocument()
+		expect(screen.getByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+	})
+
+	it('shows a profile deleted on its last machine as on no machine, also when the next read finds it gone', async () => {
+		const single = { name: 'dev', instances: [profileBody.instances[0]] }
+		const gone = deferred()
+		renderDetail({
+			'GET /api/v1/profiles/dev': inTurn(() => jsonResponse(single), gone.handler),
+			'DELETE /api/v1/machines/laptop/profiles/dev': () => jsonResponse({ ok: true }),
+		})
+		await screen.findByText('laptop')
+
+		fireEvent.click(screen.getByRole('button', { name: 'Delete profile on laptop' }))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Delete profile' }))
+		expect(await screen.findByText('Profile dev is on no machine now.')).toBeInTheDocument()
+
+		// The hub answers 404 once no machine holds the profile.
+		await waitFor(() => {
+			expect(callsTo('GET /api/v1/profiles/dev')).toHaveLength(2)
+		})
+		await act(async () => {
+			gone.answer(jsonResponse({ error: 'profile not found' }, 404))
+		})
+
+		expect(screen.getByText('Profile dev is on no machine now.')).toBeInTheDocument()
+		expect(screen.getByRole('alert')).toHaveTextContent('Profile dev deleted on laptop.')
+		expect(screen.queryByText('profile not found')).not.toBeInTheDocument()
+	})
+
+	it('follows the hub again once a read shows the write, later changes made elsewhere included', async () => {
+		renderDetail({
+			'GET /api/v1/profiles/dev': inTurn(
+				() => jsonResponse(profileBody),
+				// The new inventory: EMPTY_VAR is gone.
+				() => jsonResponse(laptopRead(['API_KEY'], 3)),
+				// Later, someone set EMPTY_VAR again on the machine.
+				() => jsonResponse(laptopRead(['API_KEY', 'EMPTY_VAR'], 4)),
+			),
+			'POST /api/v1/machines/laptop/profiles/dev/unset': (init) => (JSON.parse(init?.body as string).variable === 'EMPTY_VAR'
+				? jsonResponse({ ok: true })
+				: jsonResponse({ error: 'agent is offline' }, 409)),
+		})
+		await screen.findByText('API_KEY')
+
+		fireEvent.click(screen.getByRole('button', { name: 'Unset EMPTY_VAR on laptop' }))
+		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
+		expect(screen.queryByText('EMPTY_VAR')).not.toBeInTheDocument()
+
+		// Another write reads the profile again: the hub's view shows EMPTY_VAR.
+		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on laptop' }))
+		expect(await screen.findByText('4 hosts entries')).toBeInTheDocument()
+		expect(screen.getByText('EMPTY_VAR')).toBeInTheDocument()
+		expect(screen.getByText('API_KEY')).toBeInTheDocument()
+	})
+
+	it('lays nothing over the hub\'s view of a variable after a failed write there: it may or may not have landed', async () => {
+		renderDetail({
+			'GET /api/v1/profiles/dev': inTurn(
+				() => jsonResponse(profileBody),
+				() => jsonResponse(oldRead(3)),
+				() => jsonResponse(oldRead(4)),
+			),
+			'POST /api/v1/machines/laptop/profiles/dev/unset': () => jsonResponse({ ok: true }),
+			'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ error: 'agent did not answer in time' }, 504),
+		})
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Unset EMPTY_VAR on laptop' }))
+		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
+		expect(screen.queryByText('EMPTY_VAR')).not.toBeInTheDocument()
+
+		// Setting it again times out: the page shows what the hub reads.
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'EMPTY_VAR' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+		expect(await within(dialog).findByText('agent did not answer in time')).toBeInTheDocument()
+
+		expect(await screen.findByText('4 hosts entries')).toBeInTheDocument()
+		expect(screen.getByText('EMPTY_VAR')).toBeInTheDocument()
+	})
+
+	it('keeps each Unset button off until its own write is answered', async () => {
+		const first = deferred()
+		const second = deferred()
+		renderDetail({
+			'POST /api/v1/machines/laptop/profiles/dev/unset': (init) => (JSON.parse(init?.body as string).variable === 'API_KEY'
+				? first.handler(init)
+				: second.handler(init)),
+		})
+		await screen.findByText('API_KEY')
+
+		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on laptop' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Unset EMPTY_VAR on laptop' }))
+		expect(screen.getByRole('button', { name: 'Unset API_KEY on laptop' })).toBeDisabled()
+		expect(screen.getByRole('button', { name: 'Unset EMPTY_VAR on laptop' })).toBeDisabled()
+
+		await act(async () => {
+			second.answer(jsonResponse({ error: 'agent is offline' }, 409))
+		})
+		expect(await screen.findByText('agent is offline')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Unset EMPTY_VAR on laptop' })).toBeEnabled()
+		expect(screen.getByRole('button', { name: 'Unset API_KEY on laptop' })).toBeDisabled()
+
+		await act(async () => {
+			first.answer(jsonResponse({ ok: true }))
+		})
+		expect(screen.queryByRole('button', { name: 'Unset API_KEY on laptop' })).not.toBeInTheDocument()
+		expect(callsTo('POST /api/v1/machines/laptop/profiles/dev/unset')).toEqual([{ variable: 'API_KEY' }, { variable: 'EMPTY_VAR' }])
 	})
 
 	it('masks a revealed value again after a while', async () => {

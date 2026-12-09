@@ -114,7 +114,8 @@ function HostsResultView({ result }: { result: HostsResult }) {
 
 // HostsTab: the hosts write forms (phase C3). Disabled entirely when the
 // machine's caps lack 'hosts' (grant refusal would answer 403 anyway).
-function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: boolean }) {
+// onChanged reads the machine again after every real write.
+function HostsTab({ machine, hostsGranted, onChanged }: { machine: string; hostsGranted: boolean; onChanged: () => void }) {
   const [applyProfile, setApplyProfile] = useState('')
   const [totp, setTotp] = useState('')
   const [ip, setIp] = useState('')
@@ -129,13 +130,20 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
     return <Alert severity="info">{content.hosts.notGranted}</Alert>
   }
 
+  // write runs a real hosts write and then reads the machine again, so its
+  // hosts summary follows. A failed write too: one that timed out may still
+  // have landed. Dry runs change nothing and use run alone.
+  const write = (call: () => Promise<{ ok: boolean; hosts?: HostsResult }>) => {
+    void run(call).then(onChanged)
+  }
+
   // withTotp runs a real apply or unapply with the typed code and clears the
   // field at once: the hub claims the code's time step before any work, so
   // the code is spent whatever the answer (dry runs take no code).
   const withTotp = (call: (code: string) => Promise<{ ok: boolean; hosts?: HostsResult }>) => {
     const code = totp
     setTotp('')
-    void run(() => call(code))
+    write(() => call(code))
   }
 
   return (
@@ -180,7 +188,7 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
           <TextField size="small" label={content.hosts.groupLabel} value={group} onChange={(e) => setGroup(e.target.value)} disabled={busy}
             slotProps={{ htmlInput: { 'aria-label': content.hosts.addGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !ip || !hostnames.trim()}
-            onClick={() => void run(() => hostsAdd(machine, { ip, hostnames: hostnames.trim().split(/\s+/), group: group || undefined }))}>
+            onClick={() => write(() => hostsAdd(machine, { ip, hostnames: hostnames.trim().split(/\s+/), group: group || undefined }))}>
             {content.hosts.addEntryButton}
           </Button>
         </Box>
@@ -193,7 +201,7 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
           <TextField size="small" label={content.hosts.groupLabel} value={removeGroup} onChange={(e) => setRemoveGroup(e.target.value)} disabled={busy}
             slotProps={{ htmlInput: { 'aria-label': content.hosts.removeGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !removeHostname}
-            onClick={() => void run(() => hostsRemove(machine, removeHostname, removeGroup, false))}>
+            onClick={() => write(() => hostsRemove(machine, removeHostname, removeGroup, false))}>
             {content.hosts.removeEntryButton}
           </Button>
         </Box>
@@ -205,11 +213,11 @@ function HostsTab({ machine, hostsGranted }: { machine: string; hostsGranted: bo
           <TextField size="small" label={content.hosts.groupLabel} value={toggleGroup} onChange={(e) => setToggleGroup(e.target.value)} disabled={busy}
             slotProps={{ htmlInput: { 'aria-label': content.hosts.toggleGroupLabel } }} />
           <Button size="small" variant="contained" disabled={busy || !toggleGroup}
-            onClick={() => void run(() => hostsSetGroupEnabled(machine, toggleGroup, true, false))}>
+            onClick={() => write(() => hostsSetGroupEnabled(machine, toggleGroup, true, false))}>
             {content.hosts.enableButton}
           </Button>
           <Button size="small" variant="outlined" disabled={busy || !toggleGroup}
-            onClick={() => void run(() => hostsSetGroupEnabled(machine, toggleGroup, false, false))}>
+            onClick={() => write(() => hostsSetGroupEnabled(machine, toggleGroup, false, false))}>
             {content.hosts.disableButton}
           </Button>
         </Box>
@@ -343,7 +351,7 @@ export function MachineDetail() {
       {tab === 2 && (
         <Box>
           <HostsSummary inventory={inventory} />
-          <HostsTab machine={machine.name} hostsGranted={caps.includes('hosts')} />
+          <HostsTab machine={machine.name} hostsGranted={caps.includes('hosts')} onChanged={refresh} />
         </Box>
       )}
 

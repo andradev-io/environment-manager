@@ -120,6 +120,9 @@ describe('SetVariableDialog', () => {
 		await waitFor(() => {
 			expect(defaultProps.onApplied).toHaveBeenCalledTimes(1)
 		})
+		// With the variable as sent and the outcome, after onApplied.
+		expect(onSettled).toHaveBeenCalledWith('API_URL', true)
+		expect(vi.mocked(defaultProps.onApplied).mock.invocationCallOrder[0]).toBeLessThan(onSettled.mock.invocationCallOrder[0])
 	})
 
 	it('reports a failed attempt through onSettled: the write may still have landed', async () => {
@@ -136,6 +139,7 @@ describe('SetVariableDialog', () => {
 		await waitFor(() => {
 			expect(onSettled).toHaveBeenCalledTimes(1)
 		})
+		expect(onSettled).toHaveBeenCalledWith('API_URL', false)
 		expect(defaultProps.onApplied).not.toHaveBeenCalled()
 	})
 

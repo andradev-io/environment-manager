@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import {
   Alert,
   Button,
@@ -35,21 +35,28 @@ interface SetVariableDialogProps {
   // onApplied runs once per successful write, with the variable written. A
   // page closes the dialog here, so the typed value leaves the screen.
   onApplied?: (variable: string) => void
-  // onSettled runs once per finished write attempt, failed ones included: a
+  // onSettled runs once per finished write attempt, after onApplied, failed
+  // ones included, with the variable and whether the write succeeded: a
   // failed write (a relay timeout) may still have changed the value on the
   // machine. The dialog cannot be closed while an attempt runs.
-  onSettled?: () => void
+  onSettled?: (variable: string, applied: boolean) => void
 }
 
 export function SetVariableDialog({ open, profile, machine, onClose, onApplied, onSettled }: SetVariableDialogProps) {
   const [variable, setVariable] = useState('')
   const [value, setValue] = useState('')
-  const { loading, error, done, run, clear } = useProfileWrite()
+  const { loading, error, run, clear } = useProfileWrite()
 
+  // handleSubmit tells the page the outcome once per attempt, from here and
+  // never from the render body (a side effect there re-runs on every
+  // render). The field cannot change while the write runs.
   const handleSubmit = async () => {
-    // run never throws: it keeps the outcome in loading, error and done.
-    await run((signal) => setProfileVariable(profile, machine, variable.trim(), value, signal))
-    onSettled?.()
+    const name = variable.trim()
+    const applied = await run((signal) => setProfileVariable(profile, machine, name, value, signal))
+    if (applied) {
+      onApplied?.(name)
+    }
+    onSettled?.(name, applied)
   }
 
   // handleClose does nothing while a write runs: the hub relays a write it
@@ -67,14 +74,6 @@ export function SetVariableDialog({ open, profile, machine, onClose, onApplied, 
     clear()
     onClose()
   }
-
-  // Notify the parent once per successful write (never from the render body:
-  // that is a side effect and re-triggers on every re-render).
-  useEffect(() => {
-    if (done && onApplied) {
-      onApplied(variable.trim())
-    }
-  }, [done]) // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
     <Dialog open={open} onClose={handleClose} maxWidth="xs" fullWidth>

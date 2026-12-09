@@ -54,6 +54,8 @@ export const content = {
     maskedValue: '••••••••',
     emptyValue: '(empty)',
     noVariables: 'No variables',
+    // Shown when the profile was deleted on its last machine.
+    noInstances: (profile: string) => `Profile ${profile} is on no machine now.`,
     hostsEntries: (count: number) => `${count} hosts entries`,
     remoteWritten: 'Remote written',
   },
@@ -78,8 +80,11 @@ export const content = {
     // are told apart.
     setLabel: (machine: string) => `Set variable on ${machine}`,
     setDialogTitle: (machine: string) => `Set variable on ${machine}`,
-    // The page's notice after a successful set, once the dialog has closed.
+    // The page's notices after a successful set (once the dialog has
+    // closed), unset and delete. They name what was written, never a value.
     setApplied: (variable: string, machine: string) => `${variable} set on ${machine}.`,
+    unsetApplied: (variable: string, machine: string) => `${variable} unset on ${machine}.`,
+    deleteApplied: (profile: string, machine: string) => `Profile ${profile} deleted on ${machine}.`,
     variableLabel: 'Variable',
     valueLabel: 'Value',
     unsetButton: 'Unset',
