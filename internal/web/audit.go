@@ -30,7 +30,9 @@ import (
 // Rotation: before an append that would push the file past maxBytes, the
 // file is renamed audit-<unixnano>.jsonl and only the newest rotations are
 // kept alongside the current file. A failed rotation never costs the entry:
-// it is appended to the current file and the next append tries again.
+// it is appended to the current file and the next append tries again. An
+// old rotation that could not be removed is tried again on every later
+// append until the removal works.
 
 const (
 	maxAuditBytes     = 1 << 20 // 1 MiB
@@ -69,12 +71,17 @@ type auditEntry struct {
 }
 
 // auditLogger appends JSON lines under a mutex. maxBytes is the rotation
-// threshold, overridable in tests; renameHook and removeHook replace
-// os.Rename and os.Remove in tests that make a rotation fail.
+// threshold, overridable in tests; statHook, renameHook and removeHook
+// replace os.Stat (the size check before an append), os.Rename and
+// os.Remove in tests that make a rotation fail. trimDue is set by a
+// rotation and cleared once the rotations past maxAuditRotations are
+// removed, so a removal that failed is tried again on the next append.
 type auditLogger struct {
 	path       string
 	maxBytes   int
 	mu         sync.Mutex
+	trimDue    bool
+	statHook   func(path string) (os.FileInfo, error)
 	renameHook func(oldPath, newPath string) error
 	removeHook func(path string) error
 }
@@ -201,9 +208,11 @@ func hdlBoundEntry(e auditEntry) auditEntry {
 
 // Append marshals the entry and appends it. Rotation happens before the
 // append that would overflow, under the same lock. When the rotation fails
-// (a reader or a scanner holds the file open on Windows, an old rotation
-// cannot be removed), the entry still goes to the current file and the
-// returned error says what failed; the next append tries to rotate again.
+// (the size check fails, or a reader or a scanner holds the file open on
+// Windows), the entry still goes to the current file and the next append
+// tries to rotate again. When the file rotated but an old rotation could not
+// be removed, the next appends try the removal again until it works. The
+// returned error says what failed, on one line (record logs it).
 func (a *auditLogger) Append(e auditEntry) error {
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -212,18 +221,77 @@ func (a *auditLogger) Append(e auditEntry) error {
 	line = append(line, '\n')
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var rotErr error
-	if st, err := os.Stat(a.path); err == nil && st.Size()+int64(len(line)) > int64(a.maxBytes) {
-		rotErr = a.rotateLocked()
+	rotErr := a.rotateIfFullLocked(int64(len(line)))
+	var trimErr error
+	if a.trimDue {
+		if trimErr = a.trimLocked(); trimErr == nil {
+			a.trimDue = false
+		}
 	}
-	if err := hdlAppendLine(a.path, line); err != nil {
-		return errors.Join(err, rotErr)
+	return hdlAppendResult(filepath.Base(a.path), hdlAppendLine(a.path, line), rotErr, trimErr)
+}
+
+// rotateIfFullLocked rotates the current file when n more bytes would push
+// it past maxBytes, and marks the trim due. A missing file needs no
+// rotation; a size check that fails otherwise is a failed rotation.
+func (a *auditLogger) rotateIfFullLocked(n int64) error {
+	st, err := a.hdlStat(a.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	if rotErr != nil {
-		return fmt.Errorf("entry kept in %s, rotation failed: %w", filepath.Base(a.path), rotErr)
+	if err != nil {
+		return err
 	}
+	if st.Size()+n <= int64(a.maxBytes) {
+		return nil
+	}
+	if err := a.rotateLocked(); err != nil {
+		return err
+	}
+	a.trimDue = true
 	return nil
 }
+
+// hdlAppendResult is what one append reports: nil when nothing failed, else
+// every failure in one error on one line (errors.Join would split the log
+// entry over several): the append itself, the rotation before it (after
+// which the entry stays in the current file, whose base name is name) and
+// the removal of old rotations.
+func hdlAppendResult(name string, appendErr, rotErr, trimErr error) error {
+	var errs hdlLineErrors
+	switch {
+	case appendErr != nil:
+		errs = append(errs, appendErr)
+		if rotErr != nil {
+			errs = append(errs, fmt.Errorf("rotation failed: %w", rotErr))
+		}
+	case rotErr != nil:
+		errs = append(errs, fmt.Errorf("entry kept in %s, rotation failed: %w", name, rotErr))
+	}
+	if trimErr != nil {
+		errs = append(errs, fmt.Errorf("old rotated audit files could not be removed (tried again on the next append): %w", trimErr))
+	}
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errs[0]
+	}
+	return errs
+}
+
+// hdlLineErrors joins errors on one line, separated by "; ".
+type hdlLineErrors []error
+
+func (es hdlLineErrors) Error() string {
+	msgs := make([]string, len(es))
+	for i, e := range es {
+		msgs[i] = e.Error()
+	}
+	return strings.Join(msgs, "; ")
+}
+
+func (es hdlLineErrors) Unwrap() []error { return es }
 
 // hdlAppendLine appends one line to path, creating it 0600. When the file
 // does not end in a newline (a crash or a full disk cut its last entry
@@ -264,6 +332,13 @@ func hdlEndsMidLine(path string) bool {
 		return false
 	}
 	return last[0] != '\n'
+}
+
+func (a *auditLogger) hdlStat(path string) (os.FileInfo, error) {
+	if a.statHook != nil {
+		return a.statHook(path)
+	}
+	return os.Stat(path)
 }
 
 func (a *auditLogger) hdlRename(oldPath, newPath string) error {
@@ -353,9 +428,9 @@ func hdlDigits(s string) bool {
 }
 
 // rotateLocked renames the current file (called only when an overflow is
-// already known) and trims old rotations. The stamp is strictly newer than
-// every existing rotation, so the rotation order never depends on the clock
-// moving forward or on a name collision.
+// already known); the caller trims old rotations. The stamp is strictly
+// newer than every existing rotation, so the rotation order never depends on
+// the clock moving forward or on a name collision.
 func (a *auditLogger) rotateLocked() error {
 	rotated, err := a.hdlRotatedLocked()
 	if err != nil {
@@ -370,10 +445,7 @@ func (a *auditLogger) rotateLocked() error {
 		name := base + "-" + strconv.FormatInt(stamp, 10) + ".jsonl"
 		_, err := os.Lstat(name)
 		if errors.Is(err, os.ErrNotExist) {
-			if err := a.hdlRename(a.path, name); err != nil {
-				return err
-			}
-			return a.trimLocked()
+			return a.hdlRename(a.path, name)
 		}
 		if err != nil {
 			return err
