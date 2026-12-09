@@ -67,8 +67,11 @@ func TestTokenExpiryForms(t *testing.T) {
 			t.Fatalf(`ParseExpiry(%q): %v`, v, err)
 		}
 	}
-	if d, err := ParseExpiry("2027-03-01"); err != nil {
-		t.Fatalf(`ISO date: %v`, err)
+	// D9 refuses a date in the past, so a fixed date literal would start
+	// failing once that date passes: use one 30 days after today (UTC).
+	iso := time.Now().UTC().AddDate(0, 0, 30).Format(time.DateOnly)
+	if d, err := ParseExpiry(iso); err != nil {
+		t.Fatalf(`ISO date %s: %v`, iso, err)
 	} else if d.IsZero() {
 		t.Fatal(`zero date`)
 	}
@@ -123,18 +126,25 @@ func TestExpiredTokenRefused(t *testing.T) {
 	if _, err := Authenticate(dir, plain); err == nil || !strings.Contains(err.Error(), `expired`) {
 		t.Fatalf(`expired token: err=%v`, err)
 	}
-	// Listing drops it; the next write removes it from the file.
+	// Listing drops it. ListTokens never writes (decision D2 of the fix
+	// round: a read that saves can undo a concurrent revoke), so the record
+	// is still in the file until the next write.
 	active, err := ListTokens(dir)
 	if err != nil || len(active) != 0 {
 		t.Fatalf(`ListTokens: %v len=%d`, err, len(active))
 	}
 	b, _ = os.ReadFile(filepath.Join(dir, tokensFile))
-	if strings.Contains(string(b), `"old"`) {
-		t.Fatal(`expired token still in file`)
+	if !strings.Contains(string(b), `"old"`) {
+		t.Fatal(`ListTokens rewrote tokens.json`)
 	}
-	// And a fresh create is allowed again (count no longer includes it).
+	// A fresh create is allowed again (count no longer includes it) and is
+	// the next write: the expired record leaves the file with it.
 	if _, _, err := CreateToken(dir, "old", []string{"read"}, time.Now().Add(time.Hour)); err != nil {
 		t.Fatalf(`recreate after expiry: %v`, err)
+	}
+	b, _ = os.ReadFile(filepath.Join(dir, tokensFile))
+	if n := strings.Count(string(b), `"old"`); n != 1 {
+		t.Fatalf(`expired record not dropped by the next write: %d records named old`, n)
 	}
 }
 
@@ -150,6 +160,14 @@ func TestTokenFileStoresHashOnly(t *testing.T) {
 	}
 	if strings.Contains(string(b), plain) {
 		t.Fatal(`plaintext found in tokens.json`)
+	}
+	// bcrypt cost is 10 (owner-pinned): read it from the stored hash.
+	var stored []TokenRecord
+	if err := json.Unmarshal(b, &stored); err != nil || len(stored) != 1 {
+		t.Fatalf(`tokens.json: %v (%d records)`, err, len(stored))
+	}
+	if cost, err := bcrypt.Cost([]byte(stored[0].Hash)); err != nil || cost != 10 {
+		t.Fatalf(`stored hash cost = %d (%v), want 10`, cost, err)
 	}
 	st, err := os.Stat(filepath.Join(dir, tokensFile))
 	if err != nil {
@@ -172,10 +190,6 @@ func TestTokenFileStoresHashOnly(t *testing.T) {
 	}
 	if _, err := Authenticate(dir, plain); err == nil {
 		t.Fatal(`revoked token authenticated`)
-	}
-	// bcrypt cost is 10.
-	if bcrypt.CompareHashAndPassword([]byte(`$2a$10$`+strings.Repeat(`x`, 53)), []byte(`y`)) == nil {
-		t.Fatal(`sanity check impossible`)
 	}
 }
 
