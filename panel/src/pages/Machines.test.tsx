@@ -4,12 +4,14 @@ import { MemoryRouter } from 'react-router-dom'
 import { Machines } from './Machines'
 import { callsTo, jsonResponse, pending, routeFetch } from '../test-utils/fetchRoutes'
 
-// GET /api/v1/machines exactly as the hub writes it: `caps` and `system` are
-// left out when empty (omitempty), as is `lastSeen` for a machine never seen.
-// laptop holds no grant at all, which the panel's own grant removal produces.
+// GET /api/v1/machines exactly as the hub writes it: `caps` is always an
+// array, `[]` for a machine holding no grant; `system` is left out until the
+// machine uploads an inventory and `lastSeen` for a machine never seen
+// (omitempty). laptop holds no grant at all, which the panel's own grant
+// removal produces.
 const machinesBody = {
 	machines: [
-		{ name: 'laptop', role: 'rw', enrolledAt: '2026-12-01T10:00:00Z', lastSeen: '2026-12-08T09:00:00Z', online: true },
+		{ name: 'laptop', role: 'rw', caps: [], enrolledAt: '2026-12-01T10:00:00Z', lastSeen: '2026-12-08T09:00:00Z', online: true },
 		{
 			name: 'desktop',
 			role: 'ro',
@@ -52,6 +54,24 @@ describe('Machines', () => {
 		expect(await screen.findByText('work')).toBeInTheDocument()
 	})
 
+	it('copes with an older hub that leaves caps out for a machine without grants', async () => {
+		const laptopFromOlderHub: Record<string, unknown> = { ...machinesBody.machines[0] }
+		delete laptopFromOlderHub.caps
+		routeFetch({
+			'GET /api/v1/machines': () => jsonResponse({ machines: [laptopFromOlderHub, machinesBody.machines[1]] }),
+			'GET /api/v1/tags': () => jsonResponse({ tags: {} }),
+		})
+
+		renderMachines()
+
+		expect(await screen.findByText('laptop')).toBeInTheDocument()
+		expect(screen.getByText('desktop')).toBeInTheDocument()
+		// Only desktop's grants show; laptop shows none and nothing broken.
+		expect(screen.getAllByText('inventory')).toHaveLength(1)
+		expect(screen.getAllByText('hosts')).toHaveLength(1)
+		expect(screen.queryByText(/undefined/)).not.toBeInTheDocument()
+	})
+
 	it('keeps tag editing off until the tag list has loaded', async () => {
 		routeFetch({
 			'GET /api/v1/machines': () => jsonResponse(machinesBody),
@@ -72,15 +92,16 @@ describe('Machines', () => {
 			'GET /api/v1/machines': () => jsonResponse(machinesBody),
 			'GET /api/v1/tags': () => {
 				tagCalls += 1
+				// The hub answers a failed tags read as 500 "internal error".
 				return tagCalls === 1
-					? jsonResponse({ error: 'hub state unavailable' }, 500)
+					? jsonResponse({ error: 'internal error' }, 500)
 					: jsonResponse({ tags: { laptop: ['work', 'prod'] } })
 			},
 		})
 
 		renderMachines()
 
-		expect(await screen.findByText(/Tags could not be loaded \(hub state unavailable\)/)).toBeInTheDocument()
+		expect(await screen.findByText(/Tags could not be loaded \(internal error\)/)).toBeInTheDocument()
 		screen.getAllByRole('button', { name: 'Tags' }).forEach((button) => expect(button).toBeDisabled())
 
 		fireEvent.click(screen.getByRole('button', { name: /retry/i }))

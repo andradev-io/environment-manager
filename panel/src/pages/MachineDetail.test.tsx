@@ -4,15 +4,17 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { MachineDetail } from './MachineDetail'
 import { callsTo, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
 
-// GET /api/v1/machines/{name} exactly as the hub writes it: `caps` and
-// `inventory` are left out when empty (omitempty); inside an inventory a Go
-// nil slice arrives as null and the distro fields are left out off Linux.
+// GET /api/v1/machines/{name} exactly as the hub writes it: `caps` is always
+// an array, `[]` for a machine holding no grant; `inventory` is left out
+// until the machine uploads one (omitempty); inside an inventory a Go nil
+// slice arrives as null and the distro fields are left out off Linux.
 
 // A machine with no grant and no inventory (invited with --no-inventory, or
 // after its last grant was removed from the panel).
 const bareMachine = {
 	name: 'laptop',
 	role: 'rw',
+	caps: [],
 	enrolledAt: '2026-12-01T10:00:00Z',
 	lastSeen: '2026-12-08T09:00:00Z',
 	online: true,
@@ -99,6 +101,20 @@ describe('MachineDetail', () => {
 		expect(screen.getByText('No removable grants on this machine')).toBeInTheDocument()
 	})
 
+	it('copes with an older hub that leaves caps out for a machine without grants', async () => {
+		const fromOlderHub: Record<string, unknown> = { ...bareMachine }
+		delete fromOlderHub.caps
+		routeFetch({ 'GET /api/v1/machines/laptop': () => jsonResponse(fromOlderHub) })
+
+		renderDetail('laptop')
+
+		expect(await screen.findByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		expect(screen.getByText(/Hosts editing is not granted/)).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+		expect(screen.getByText('No removable grants on this machine')).toBeInTheDocument()
+	})
+
 	it('leaves the distro out on Windows and copes with a null profile list', async () => {
 		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine) })
 
@@ -151,14 +167,12 @@ describe('MachineDetail', () => {
 		expect(screen.getAllByRole('button', { name: 'Remove grant' })).toHaveLength(2)
 	})
 
-	it('survives removing the last grant: the refreshed machine has no caps field', async () => {
-		// After the removal the hub leaves `caps` out (omitempty).
-		const withoutCaps: Record<string, unknown> = { ...windowsMachine }
-		delete withoutCaps.caps
+	it('survives removing the last grant: the refreshed machine has an empty caps list', async () => {
+		// After the removal the hub sends `"caps": []`.
 		let removed = false
 		routeFetch({
 			'GET /api/v1/machines/winbox': () => jsonResponse(
-				removed ? withoutCaps : { ...windowsMachine, caps: ['inventory'] },
+				{ ...windowsMachine, caps: removed ? [] : ['inventory'] },
 			),
 			'DELETE /api/v1/machines/winbox/grants/inventory': () => {
 				removed = true

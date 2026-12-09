@@ -224,47 +224,54 @@ export function Templates() {
               onChange={(e) => setDialog({ ...dialog, name: e.target.value })}
               disabled={saving || !dialog.isNew}
             />
-            {dialog.rows.map((row, index) => (
-              <Box key={index} sx={{ display: 'flex', gap: 1, mt: 1 }}>
-                <TextField
-                  margin="dense"
-                  size="small"
-                  label={contentPhaseC.templates.variableLabel}
-                  value={row.variable}
-                  onChange={(e) => {
-                    const rows = [...dialog.rows]
-                    rows[index] = { ...row, variable: e.target.value }
-                    setDialog({ ...dialog, rows })
-                  }}
-                  disabled={saving || row.stored}
-                  sx={{ flex: 1 }}
-                />
-                <TextField
-                  margin="dense"
-                  size="small"
-                  label={contentPhaseC.templates.valueLabel}
-                  type="password"
-                  autoComplete="off"
-                  placeholder={row.stored ? contentPhaseC.templates.keepPlaceholder : undefined}
-                  value={row.value}
-                  onChange={(e) => {
-                    const rows = [...dialog.rows]
-                    rows[index] = { ...row, value: e.target.value }
-                    setDialog({ ...dialog, rows })
-                  }}
-                  disabled={saving}
-                  sx={{ flex: 1 }}
-                />
-                <Button
-                  size="small"
-                  onClick={() => setDialog({ ...dialog, rows: dialog.rows.filter((_, i) => i !== index) })}
-                  disabled={saving || dialog.rows.length === 1}
-                  sx={{ mt: 1 }}
-                >
-                  {contentPhaseC.templates.removeVariableButton}
-                </Button>
-              </Box>
-            ))}
+            {dialog.rows.map((row, index) => {
+              // The row's variable names its Value field and Remove button for
+              // assistive technology (its position while the name is empty).
+              const rowName = row.variable.trim() || contentPhaseC.templates.unnamedRow(index + 1)
+              return (
+                <Box key={index} sx={{ display: 'flex', gap: 1, mt: 1 }}>
+                  <TextField
+                    margin="dense"
+                    size="small"
+                    label={contentPhaseC.templates.variableLabel}
+                    value={row.variable}
+                    onChange={(e) => {
+                      const rows = [...dialog.rows]
+                      rows[index] = { ...row, variable: e.target.value }
+                      setDialog({ ...dialog, rows })
+                    }}
+                    disabled={saving || row.stored}
+                    sx={{ flex: 1 }}
+                  />
+                  <TextField
+                    margin="dense"
+                    size="small"
+                    label={contentPhaseC.templates.valueLabel}
+                    type="password"
+                    autoComplete="off"
+                    placeholder={row.stored ? contentPhaseC.templates.keepPlaceholder : undefined}
+                    value={row.value}
+                    onChange={(e) => {
+                      const rows = [...dialog.rows]
+                      rows[index] = { ...row, value: e.target.value }
+                      setDialog({ ...dialog, rows })
+                    }}
+                    disabled={saving}
+                    slotProps={{ htmlInput: { 'aria-label': contentPhaseC.templates.valueLabelFor(rowName) } }}
+                    sx={{ flex: 1 }}
+                  />
+                  <Button
+                    size="small"
+                    aria-label={contentPhaseC.templates.removeVariableLabel(rowName)}
+                    onClick={() => setDialog({ ...dialog, rows: dialog.rows.filter((_, i) => i !== index) })}
+                    disabled={saving || dialog.rows.length === 1}
+                    sx={{ mt: 1 }}
+                  >
+                    {contentPhaseC.templates.removeVariableButton}
+                  </Button>
+                </Box>
+              )
+            })}
             <Button
               size="small"
               onClick={() => setDialog({ ...dialog, rows: [...dialog.rows, { variable: '', value: '', stored: false }] })}

@@ -47,6 +47,10 @@ export const content = {
     lockedBanner: 'This profile contains secret references. Values cannot be viewed from the panel.',
     revealButton: 'Reveal',
     hideButton: 'Hide',
+    // Accessible names of the per-variable buttons: the visible text plus
+    // the variable and machine, so each control is told apart.
+    revealLabel: (variable: string, machine: string) => `Reveal ${variable} on ${machine}`,
+    hideLabel: (variable: string, machine: string) => `Hide ${variable} on ${machine}`,
     maskedValue: '••••••••',
     emptyValue: '(empty)',
     noVariables: 'No variables',
@@ -73,6 +77,7 @@ export const content = {
     variableLabel: 'Variable',
     valueLabel: 'Value',
     unsetButton: 'Unset',
+    unsetLabel: (variable: string, machine: string) => `Unset ${variable} on ${machine}`,
     deleteButton: 'Delete profile',
     confirmDelete: (machine: string) => `Delete this profile on ${machine}? The profile is removed from that machine.`,
     confirmButton: 'Apply',

@@ -17,16 +17,23 @@ interface SetVariableDialogProps {
   profile: string
   machine: string
   onClose: () => void
+  // onApplied runs once per successful write.
   onApplied?: () => void
+  // onSettled runs once per finished write attempt, failed or cancelled
+  // ones included: a failed write (a relay timeout) may still have changed
+  // the value on the machine.
+  onSettled?: () => void
 }
 
-export function SetVariableDialog({ open, profile, machine, onClose, onApplied }: SetVariableDialogProps) {
+export function SetVariableDialog({ open, profile, machine, onClose, onApplied, onSettled }: SetVariableDialogProps) {
   const [variable, setVariable] = useState('')
   const [value, setValue] = useState('')
   const { loading, error, done, run, clear } = useProfileWrite()
 
   const handleSubmit = async () => {
+    // run never throws: it keeps the outcome in loading, error and done.
     await run((signal) => setProfileVariable(profile, machine, variable.trim(), value, signal))
+    onSettled?.()
   }
 
   const handleClose = () => {

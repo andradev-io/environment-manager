@@ -51,6 +51,8 @@ export const contentPhaseD = {
     saveButton: 'Create',
     createdTitle: 'Token created — copy it now',
     createdWarning: 'This token is shown once and never again. Store it somewhere safe before closing this dialog.',
+    // The only way out of the show-once dialog: it closes, it applies nothing.
+    createdCloseButton: 'Done, I have copied it',
     createdError: 'Token creation failed',
     revokeError: 'Token revocation failed',
   },
@@ -71,6 +73,8 @@ export const contentPhaseD = {
     deleteConfirmMessage: (name: string) => `Delete subscription ${name}? Its deliveries stop and its signing secret becomes useless. This cannot be undone.`,
     createdTitle: 'Subscription created — copy the signing secret now',
     createdWarning: 'This signing secret is shown once and never again. Receivers use it to verify the X-Envmgr-Signature header.',
+    // The only way out of the show-once dialog: it closes, it applies nothing.
+    createdCloseButton: 'Done, I have copied it',
     deliveriesDialogTitle: (name: string) => `Deliveries for ${name}`,
     deliveriesEmpty: 'No delivery attempts recorded for this subscription yet.',
     columnEvent: 'Event',
@@ -83,6 +87,9 @@ export const contentPhaseD = {
     nextRetry: (time: string) => `next attempt ${time}`,
     resendOf: (id: string) => `sent again from ${id}`,
     sendAgainButton: 'Send again',
+    // Accessible name of a row's Send again button: the visible text plus
+    // the delivery it sends, so the rows' buttons are told apart.
+    sendAgainLabel: (event: string, id: string) => `Send again ${event} delivery ${id}`,
     sendAgainQueued: (id: string) =>
       `Queued as a new delivery${id ? ` (${id})` : ''}. It shows up here after its first attempt; use Refresh to see it.`,
     refreshButton: 'Refresh',

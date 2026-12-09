@@ -213,7 +213,7 @@ export function Tokens() {
               </DialogContent>
               <DialogActions>
                 <Button onClick={closeDialog} variant="contained">
-                  {content.writes.confirmButton}
+                  {contentPhaseD.tokens.createdCloseButton}
                 </Button>
               </DialogActions>
             </>

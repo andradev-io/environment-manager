@@ -193,6 +193,7 @@ export function ProfileDetail() {
                                 <Button
                                   size="small"
                                   variant="outlined"
+                                  aria-label={content.profileDetail.hideLabel(varName, instance.machine)}
                                   onClick={() => setRevealedValues((prev) => withoutKey(prev, key))}
                                 >
                                   {content.profileDetail.hideButton}
@@ -201,6 +202,7 @@ export function ProfileDetail() {
                                 <Button
                                   size="small"
                                   variant="outlined"
+                                  aria-label={content.profileDetail.revealLabel(varName, instance.machine)}
                                   onClick={() => setRevealTarget({ machine: instance.machine, variable: varName })}
                                 >
                                   {content.profileDetail.revealButton}
@@ -209,6 +211,7 @@ export function ProfileDetail() {
                               <Button
                                 size="small"
                                 variant="outlined"
+                                aria-label={content.writes.unsetLabel(varName, instance.machine)}
                                 onClick={() => void handleUnset(instance.machine, varName)}
                                 disabled={unsetting === key}
                               >
@@ -246,7 +249,9 @@ export function ProfileDetail() {
           profile={profile.name}
           machine={setTarget.machine}
           onClose={() => setSetTarget(null)}
-          onApplied={afterWrite}
+          // After every attempt, failed ones too, like unset and delete: even
+          // a failed write (a relay timeout) may have changed the value.
+          onSettled={afterWrite}
         />
       )}
 
