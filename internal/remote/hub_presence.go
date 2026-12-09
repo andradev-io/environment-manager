@@ -78,14 +78,21 @@ func (h *Hub) cancelOfflineLocked(c *agentConn) {
 	}
 }
 
-// armOfflineLocked (re)starts the machine's single offline check.
+// armOfflineLocked (re)starts the machine's single offline check for the
+// whole grace window.
 func (h *Hub) armOfflineLocked(name string, c *agentConn) {
+	h.armOfflineAfterLocked(name, c, h.cfg.OfflineAfter)
+}
+
+// armOfflineAfterLocked (re)starts the machine's single offline check to run
+// after d.
+func (h *Hub) armOfflineAfterLocked(name string, c *agentConn, d time.Duration) {
 	h.cancelOfflineLocked(c)
 	if h.stopped {
 		return
 	}
 	gen := c.offlineGen
-	c.offline = h.cfg.afterFunc(h.cfg.OfflineAfter, func() { h.offlineDue(name, c, gen) })
+	c.offline = h.cfg.afterFunc(d, func() { h.offlineDue(name, c, gen) })
 }
 
 // offlineDue runs when a grace window ends. It emits machine.offline only for
@@ -104,24 +111,39 @@ func (h *Hub) offlineDue(name string, c *agentConn, gen uint64) {
 	h.emit("machine.offline", map[string]string{"machine": name})
 }
 
-// endDotfilesJob ends the dotfiles job id as c's job in hand (answered,
-// withdrawn or timed out), so name takes relays again. It then does what
-// pollEnds does when the last poll ends: the job counts as the last sign of
-// life (lastPoll), and with no open poll the offline check is armed, so a
-// child that died during the job is reported machine.offline once,
-// OfflineAfter after the job ended. A connection forgotten meanwhile
-// (forgetMachine) arms nothing.
-func (h *Hub) endDotfilesJob(name string, c *agentConn, id string) {
+// endDotfilesJob ends pj as c's dotfiles job in hand (answered, withdrawn or
+// timed out), so the machine takes relays again, and with no open poll arms
+// the offline check that offlineDue skipped while the job was in hand. A
+// connection forgotten meanwhile (forgetMachine) arms nothing.
+//
+// A job a poll handed over counts as the last sign of life, as pollEnds does
+// when the last poll ends: lastPoll is now, so a child that died during the
+// job is reported machine.offline once, OfflineAfter after the job ended. A
+// job no poll took (withdrawn after its queue wait, cancelled or refused
+// before delivery) is no sign of life: lastPoll stays the end of the last
+// real poll, and the check runs when the grace window from it ends (at once
+// when it ended during the queue wait). So dotfiles relays to a silent
+// machine never keep it online: once that window is over, the next relay
+// gets ErrAgentOffline.
+func (h *Hub) endDotfilesJob(c *agentConn, pj *pendingJob) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if c.dotfilesJob != id {
+	if c.dotfilesJob != pj.job.ID {
 		return
 	}
 	c.dotfilesJob = ""
-	c.lastPoll = h.now()
-	if c.polling == 0 && h.conns[name] == c {
-		h.armOfflineLocked(name, c)
+	if pj.delivered {
+		c.lastPoll = h.now()
 	}
+	if c.polling != 0 || h.conns[pj.agent] != c {
+		return
+	}
+	if pj.delivered {
+		h.armOfflineLocked(pj.agent, c)
+		return
+	}
+	left := c.lastPoll.Add(h.cfg.OfflineAfter).Sub(h.now())
+	h.armOfflineAfterLocked(pj.agent, c, max(left, 0))
 }
 
 // forgetMachine drops what the hub keeps in memory about a machine name, so a

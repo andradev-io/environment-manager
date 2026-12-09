@@ -280,13 +280,18 @@ func (d *dfHub) admitted(t *testing.T) {
 	}
 }
 
+// adminRelay posts job for kid to the loopback admin relay. The request ends
+// after 2 s, so a relay the hub wrongly queues (its timers are fired by hand)
+// fails the test at once instead of hanging it.
 func (d *dfHub) adminRelay(t *testing.T, job Job) (int, string) {
 	t.Helper()
 	b, err := json.Marshal(relayRequest{Agent: "kid", Job: job})
 	if err != nil {
 		t.Fatal(err)
 	}
-	req := httptest.NewRequest(http.MethodPost, "/admin/v1/relay", bytes.NewReader(b))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/admin/v1/relay", bytes.NewReader(b))
 	req.RemoteAddr = "127.0.0.1:5555"
 	req.Header.Set("Authorization", "Bearer admin-token")
 	rr := httptest.NewRecorder()
@@ -642,7 +647,7 @@ func TestDotfilesCheckOpListsCoverTheProto(t *testing.T) {
 // free of control characters; anything else gets one generic text.
 func TestDotfilesErrorTexts(t *testing.T) {
 	seen := map[string]string{}
-	codes := append(slices.Clone(dotfilesCodes), CodeInvalidAnswer, dotfilesCodeBusy, dotfilesCodeNotDelivered, dotfilesCodeTimeout)
+	codes := append(slices.Clone(dotfilesCodes), CodeInvalidAnswer, dotfilesCodeBusy, dotfilesCodeNotDelivered, dotfilesCodeTimeout, dotfilesCodeOffline, dotfilesCodeNotFound)
 	for _, code := range codes {
 		text := DotfilesErrorText(code)
 		if text == "" || text == dotfilesGenericError {
@@ -670,6 +675,11 @@ func TestDotfilesErrorTexts(t *testing.T) {
 	if !strings.Contains(DotfilesErrorText(CodeUnknownOperation), "update envmgr on this machine") ||
 		!strings.Contains(DotfilesErrorText(CodeNotGranted), "envmgr agent allow dotfiles") {
 		t.Fatal("texts lost their hint")
+	}
+	// The web layer's own codes for an offline or unknown machine have texts
+	// that say so, not the generic "failed on the machine" one.
+	if !strings.Contains(DotfilesErrorText("offline"), "offline") || !strings.Contains(DotfilesErrorText("not_found"), "not found") {
+		t.Fatalf("offline %q, not_found %q", DotfilesErrorText("offline"), DotfilesErrorText("not_found"))
 	}
 }
 
@@ -1054,6 +1064,71 @@ func TestDotfilesChildDiesDuringJob(t *testing.T) {
 	if st, _ := d.h.Status(); st[0].Online {
 		t.Fatal("still online")
 	}
+}
+
+// A job no poll took is no sign of life: a silent machine goes offline once
+// OfflineAfter has passed since its last real poll, whatever dotfiles relays
+// were withdrawn meanwhile, and the next relay, dotfiles or not, is refused
+// as offline (rather than kept online by each withdrawal until the queue is
+// full and everything answers busy).
+func TestDotfilesUndeliveredJobIsNoSignOfLife(t *testing.T) {
+	d := newDotfilesHub(t, dfOpts{mirror: true})
+	c := d.connect()
+	n0 := d.timerCount()
+	d.h.pollEnds("kid", c) // the last poll: the child goes silent
+	offline, _ := d.waitTimer(t, n0, 10*time.Second)
+
+	// Admitted inside the grace window; no poll ever takes it.
+	d.clock.add(5 * time.Second)
+	ch, queue, _ := d.queued(t, context.Background(), dfJob(OpDotfilesStatus))
+	d.clock.add(dotfilesQueueWait)
+	d.ft.fire(offline) // the window ended during the queue wait: skipped while the job is in hand
+	wantEvents(t, d.n, "kid", "machine.online")
+	n1 := d.timerCount()
+	d.ft.fire(queue)
+	if r := got(t, ch); !errors.Is(r.err, ErrNotDelivered) {
+		t.Fatalf("relay: %+v %v", r.res, r.err)
+	}
+	if st, err := d.h.Status(); err != nil || len(st) != 1 || st[0].Online {
+		t.Fatalf("status after a job no poll took: %+v %v", st, err)
+	}
+	// The window from the last poll is over, so the check runs at once.
+	atOnce, _ := d.waitTimer(t, n1, 0)
+	d.ft.fire(atOnce)
+	wantEvents(t, d.n, "kid", "machine.online", "machine.offline")
+	for _, j := range []Job{dfJob(OpDotfilesStatus), {Op: OpList}} {
+		if _, err := d.h.Relay(context.Background(), "kid", j); !errors.Is(err, ErrAgentOffline) {
+			t.Fatalf("%s after the window: %v, want ErrAgentOffline", j.Op, err)
+		}
+	}
+	if n := len(d.conn(t).queue); n != 1 {
+		t.Fatalf("queue %d, want only the withdrawn job", n)
+	}
+
+	// Withdrawn inside the window (the caller left 2 s after the last poll
+	// ended): online until the window from that poll ends, and the offline
+	// check runs then, not a whole window after the withdrawal.
+	d = newDotfilesHub(t, dfOpts{mirror: true})
+	c = d.connect()
+	d.h.pollEnds("kid", c)
+	d.clock.add(2 * time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	ch, _, _ = d.queued(t, ctx, dfJob(OpDotfilesPlan))
+	n2 := d.timerCount()
+	cancel()
+	if r := got(t, ch); !errors.Is(r.err, context.Canceled) {
+		t.Fatalf("cancelled relay: %v", r.err)
+	}
+	left, _ := d.waitTimer(t, n2, 8*time.Second)
+	if st, _ := d.h.Status(); !st[0].Online {
+		t.Fatal("offline inside the window from the last poll")
+	}
+	d.clock.add(8 * time.Second)
+	if st, _ := d.h.Status(); st[0].Online {
+		t.Fatal("online after the window from the last poll")
+	}
+	d.ft.fire(left)
+	wantEvents(t, d.n, "kid", "machine.online", "machine.offline")
 }
 
 // A machine forgotten during a job (its name enrolled again) arms nothing

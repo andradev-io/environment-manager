@@ -834,7 +834,7 @@ func (h *Hub) awaitDotfiles(ctx context.Context, c *agentConn, pj *pendingJob) (
 	defer func() {
 		if !handedOff {
 			h.abandon(pj) // no-op once the job was claimed
-			h.endDotfilesJob(pj.agent, c, pj.job.ID)
+			h.endDotfilesJob(c, pj)
 		}
 	}()
 	queued, stopQueue := h.relayTimer(dotfilesQueueWait)
@@ -916,7 +916,7 @@ func (h *Hub) dotfilesAnswered(pj *pendingJob, res Result) (Result, error) {
 // as the machine's job in hand until the child answers (the answer still
 // fires its events) or the run timeout ends it (timedOut).
 func (h *Hub) drainDotfiles(c *agentConn, pj *pendingJob, run <-chan struct{}, stopRun func()) {
-	defer h.endDotfilesJob(pj.agent, c, pj.job.ID)
+	defer h.endDotfilesJob(c, pj)
 	defer stopRun()
 	select {
 	case <-pj.done:

@@ -54,15 +54,38 @@ var (
 //   - known enums: state, op (per kind of run), reason, mode
 //   - planId 64-hex where required; Head, Pulled.From and Pulled.To 12-hex
 //     (Head and From may be "": an unborn branch has no commit)
-//   - Upstream without ':', '@' or '\' (never a URL)
+//   - Upstream without ':', '@' or '\' (never a URL); a repository block
+//     with git false carries no other repository field
 //   - Target "" or starting exactly with "~/" or "~\", with no ".." element
 //   - Name and Backup without '/', '\' or ':' and not "." or ".."; Name only
-//     when Target is ""
+//     when Target is "" (a destination at the root of a drive has no base
+//     name, so it cannot be sent)
 //   - Src not absolute (no leading '/' or '\', no drive letter, so no \\host
 //     form either) and with no ".." element
 //   - Dest printable and capped only (the manifest's own text, the documented
 //     exception), and "" for unlink
 //   - every count not negative; each field only on the ops it belongs to
+//
+// The block each answer carries, field by field (the executor must send
+// exactly this; a field outside its op is refused, not dropped):
+//
+//   - status, OK: repo optional; entries with a state and no op; no mode,
+//     planId, pulled or recorded
+//   - plan, OK: mode and planId required; repo optional; entries with a
+//     state and a plan op (would-linked, would-copied, would-complete, ok,
+//     skipped, failed)
+//   - pull, OK: pulled required (to required, from may be ""); repo
+//     optional; no entries, mode, planId or recorded
+//   - link, OK: mode and planId required; no repo; entries with a link op
+//     (linked, copied, completed, ok, skipped, failed), state optional
+//   - unlink, OK: recorded (0 or more); entries with an unlink op and no
+//     dest ("+restored" only in a real run, "+would-restore" only in a dry
+//     run); no mode, planId, repo or pulled; newerBackups on unlink entries
+//     only
+//   - link, plan_changed: the new plan as a plan answer (mode, planId, entries
+//     with a state and a plan op; repo optional)
+//   - stopped: the op's own block with what was done, its required fields
+//     optional; mode and planId still on plan and link only
 //
 // A failing answer becomes CodeInvalidAnswer (502). checkDotfilesAnswer adds
 // the checks against the job itself (mode, plan id, dry run).
@@ -398,6 +421,10 @@ const (
 	dotfilesCodeNotDelivered = "not_delivered"
 	// dotfilesCodeTimeout: ErrRelayTimeout after delivery.
 	dotfilesCodeTimeout = "timeout"
+	// dotfilesCodeOffline: ErrAgentOffline, nothing was queued.
+	dotfilesCodeOffline = "offline"
+	// dotfilesCodeNotFound: ErrAgentNotFound, an unknown or revoked machine.
+	dotfilesCodeNotFound = "not_found"
 )
 
 // dotfilesErrorTexts are the hub's fixed texts per code (section 9 of the
@@ -427,6 +454,8 @@ var dotfilesErrorTexts = map[string]string{
 	dotfilesCodeBusy:         "the machine is busy with a dotfiles change; try again",
 	dotfilesCodeNotDelivered: "the machine did not take the job in time; nothing was changed",
 	dotfilesCodeTimeout:      "the machine did not answer in time; the change may still have happened, check status",
+	dotfilesCodeOffline:      "the machine is offline; nothing was sent",
+	dotfilesCodeNotFound:     "machine not found",
 }
 
 // dotfilesGenericError is the text of a failure without a known code.
@@ -435,8 +464,9 @@ const dotfilesGenericError = "the dotfiles operation failed on the machine; see 
 // DotfilesErrorText is the hub's fixed text for a dotfiles result code; it
 // replaces the child's Error text, which never reaches the API, the audit
 // log, a webhook or the hub log. Every dotfiles code, CodeInvalidAnswer and
-// the relay outcomes "busy", "not_delivered" and "timeout" have their own
-// text; "" and any other code get one generic text.
+// the relay outcomes "busy", "not_delivered", "timeout", "offline" and
+// "not_found" have their own text, so a dotfiles route can take every error
+// text from here; "" and any other code get one generic text.
 func DotfilesErrorText(code string) string {
 	if t, ok := dotfilesErrorTexts[code]; ok {
 		return t
