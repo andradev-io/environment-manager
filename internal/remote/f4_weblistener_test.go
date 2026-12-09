@@ -21,7 +21,12 @@ import (
 // Test group 9: the report route is served on the child listener only. The
 // web listener (the admin panel's handler) answers 404 (or its page) for
 // POST /v1/agent/packages/report, with a valid credential, and changes
-// nothing; the child listener serves it (a bad body is its 400).
+// nothing; the child listener serves it (a bad body is its 400). The page is
+// accepted because the panel's handler (internal/web, spaHandler) answers
+// every path it does not route with index.html, as phase E's test of the
+// other /v1/agent routes on the web listener accepts too: what matters is
+// that no report is read, which the unchanged mirror and the `{}` body (a
+// 400 wherever the route is served) show.
 func TestF4ReportRouteNotOnTheWebListener(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "parent")
 	st := remote.NewHubState(dir)

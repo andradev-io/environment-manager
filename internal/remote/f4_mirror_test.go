@@ -46,7 +46,7 @@ func TestF4DraftLimits(t *testing.T) {
 	if err := d.h.CheckPackagesSend("kid", nil); err != nil {
 		t.Fatalf("send check with five drafts: %v", err)
 	}
-	d.sendPlanning(t, groups("base"))
+	sid := d.sendPlanning(t, groups("base"))
 	if d.mirrorSends(t) != 1 {
 		t.Fatalf("sends %d", d.mirrorSends(t))
 	}
@@ -75,6 +75,16 @@ func TestF4DraftLimits(t *testing.T) {
 	// the loop never touched the machine's rate
 	if d.mirrorSends(t) != 1 {
 		t.Fatalf("sends %d after the draft loop", d.mirrorSends(t))
+	}
+	// with the session's request ended, a session create after the loop is
+	// neither request_open nor rate_limited, and goes through
+	d.mustReport(t, rep(sid, 1, pkgrequest.StateCancelled, pkgrequest.ReasonByParent, false, nil, nil), http.StatusNoContent)
+	if err := d.h.CheckPackagesSend("kid", nil); err != nil {
+		t.Fatalf("send check after the draft loop: %v", err)
+	}
+	d.sendPlanning(t, groups("base"))
+	if d.mirrorSends(t) != 2 {
+		t.Fatalf("sends %d after the session's second request", d.mirrorSends(t))
 	}
 	// a day later the token drafts again
 	d.clock.add(pkgrequest.RateWindow)
@@ -382,5 +392,27 @@ func TestF4MirrorFileVersion(t *testing.T) {
 	// an invalid spec is refused before anything
 	if _, _, err := d.h.SendPackagesRequest(context.Background(), "kid", pkgrequest.Spec{}, nil); err == nil {
 		t.Fatal("an empty spec was accepted")
+	}
+}
+
+// A damaged mirror with null entries (a null machine, a null record) still
+// decodes and never panics: hub start, the report route and a send read it
+// as empty parts.
+func TestF4MirrorNullEntries(t *testing.T) {
+	d := newPkgHub(t, dfOpts{})
+	path := filepath.Join(d.st.Dir(), packagesMirrorFile)
+	if err := os.WriteFile(path, []byte(`{"version":1,"machines":{"kid":{"records":[null]},"other":null}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.st.packagesHubStart(); err != nil {
+		t.Fatalf("hub start: %v", err)
+	}
+	d.mustReport(t, rep(f4ReqID, 1, pkgrequest.StatePlanning, "", false, nil, nil), http.StatusNotFound)
+	if err := d.h.CheckPackagesSend("kid", nil); err != nil {
+		t.Fatalf("send check: %v", err)
+	}
+	id := d.sendPlanning(t, groups("base"))
+	if recs := d.mirrorRecords(t); len(recs) != 1 || recs[0] == nil || recs[0].ID != id {
+		t.Fatalf("records after the send: %+v", recs)
 	}
 }

@@ -247,6 +247,55 @@ func TestF4OverdueFromCreatedAtWithoutAnswer(t *testing.T) {
 	}
 }
 
+// The overdue clock counts from lastHeardAt, the later of the send, the
+// machine's answer and its last report, not from the creation: an answer an
+// hour after the send and a later report each restart the 25 hours.
+func TestF4OverdueCountsFromTheLastNews(t *testing.T) {
+	d := newPkgHub(t, dfOpts{})
+	n0 := d.timerCount()
+	ch := d.sendAsync(context.Background(), groups("base"))
+	d.waitTimer(t, n0, dotfilesQueueWait)
+	pj := d.take(t)
+	created := d.clock.Now().UTC()
+	d.clock.add(time.Hour) // the answer comes an hour after the send
+	if code := d.answer(pj.job.ID, pkgOKAnswer(pj.job)); code != http.StatusNoContent {
+		t.Fatalf("answer: %d", code)
+	}
+	s := gotSent(t, ch)
+	if s.err != nil || s.view.State != pkgrequest.StatePlanning || !s.view.CreatedAt.Equal(created) {
+		t.Fatalf("send: %+v %v", s.view, s.err)
+	}
+	id := s.view.ID
+	open := func(when string, want bool) {
+		t.Helper()
+		err := d.h.CheckPackagesSend("kid", nil)
+		if v := d.view(t, id); v.Overdue == want {
+			t.Fatalf("%s: overdue %v, want %v (%+v)", when, v.Overdue, !want, v)
+		}
+		if want && !errors.Is(err, ErrPackagesRequestOpen) || !want && err != nil {
+			t.Fatalf("%s: check %v", when, err)
+		}
+	}
+	// 25 h and 30 min after the creation, 24 h 30 min after the answer
+	d.clock.add(pkgrequest.OverdueAfter - time.Hour + 30*time.Minute)
+	if d.clock.Now().UTC().Sub(created) != pkgrequest.OverdueAfter+30*time.Minute {
+		t.Fatal("clock arithmetic")
+	}
+	open("25 h 30 min after the creation", true)
+
+	// a report restarts the clock: 49 h 30 min after the creation the
+	// request is still open, overdue only 25 h after the report
+	d.mustReport(t, rep(id, 1, pkgrequest.StateAwaitingApproval, "", false, f4Plan(), nil), http.StatusNoContent)
+	reported := d.clock.Now().UTC()
+	d.clock.add(pkgrequest.OverdueAfter - time.Minute)
+	open("24 h 59 min after the report", true)
+	d.clock.add(2 * time.Minute)
+	open("25 h 1 min after the report", false)
+	if v := d.view(t, id); !v.LastHeardAt.Equal(reported) || v.State != pkgrequest.StateAwaitingApproval {
+		t.Fatalf("view: %+v", v)
+	}
+}
+
 // At most pkgrequest.MaxPerDay requests are sent to a machine in any 24
 // hours, refused ones included; a request that never reached the machine
 // does not count. After the window, the machine takes requests again.

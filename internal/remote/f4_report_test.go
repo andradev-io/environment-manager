@@ -108,6 +108,45 @@ func TestF4ReportValidation(t *testing.T) {
 	d.noPkgChildText(t, f4Sentinel)
 }
 
+// The hub hands ValidateReport what its mirror saw last, approved and plan
+// included (test group 7): with a growing rev, approved going back to false
+// after the mirror saw true is 400, and so is another plan id after the
+// mirror stored a plan. Neither report changes the mirror or fires an event.
+func TestF4ReportFollowsTheMirrorsApprovalAndPlan(t *testing.T) {
+	d := newPkgHub(t, dfOpts{})
+	mirror := filepath.Join(d.st.Dir(), packagesMirrorFile)
+	other := &pkgrequest.Plan{PlanID: strings.Repeat("e", 64), Items: f4Plan().Items, Steps: f4Plan().Steps}
+
+	// a changed plan id after awaiting_approval
+	id := d.sendPlanning(t, groups("base"))
+	d.mustReport(t, rep(id, 1, pkgrequest.StateAwaitingApproval, "", false, f4Plan(), nil), http.StatusNoContent)
+	before, _ := os.ReadFile(mirror)
+	d.mustReport(t, rep(id, 2, pkgrequest.StateRunning, "", true, other, nil), http.StatusBadRequest)
+	if after, _ := os.ReadFile(mirror); !bytes.Equal(before, after) {
+		t.Fatal("a report with another plan id changed the mirror")
+	}
+	if v := d.view(t, id); v.State != pkgrequest.StateAwaitingApproval || v.Approved || v.Plan == nil || v.Plan.PlanID != f4PlanID {
+		t.Fatalf("after the changed plan id: %+v", v)
+	}
+	wantPkgEvents(t, d.n, "packages.requested:awaiting_approval")
+
+	// approved back to false after running (finished with needs_person may
+	// be reported unapproved on its own; after an approval it may not)
+	d.mustReport(t, rep(id, 2, pkgrequest.StateRunning, "", true, f4Plan(), nil), http.StatusNoContent)
+	before, _ = os.ReadFile(mirror)
+	d.mustReport(t, rep(id, 3, pkgrequest.StateFinished, pkgrequest.ReasonNeedsPerson, false, f4Plan(), nil), http.StatusBadRequest)
+	if after, _ := os.ReadFile(mirror); !bytes.Equal(before, after) {
+		t.Fatal("an unapproving report changed the mirror")
+	}
+	if v := d.view(t, id); v.State != pkgrequest.StateRunning || !v.Approved {
+		t.Fatalf("after approved went back: %+v", v)
+	}
+	wantPkgEvents(t, d.n, "packages.requested:awaiting_approval", "packages.approved:running")
+	if !strings.Contains(d.logs.String(), "report refused (400)") {
+		t.Fatalf("log:\n%s", d.logs.String())
+	}
+}
+
 // A body over pkgrequest.MaxReportBytes is refused (400) without being read
 // further; one just under the limit is read.
 func TestF4ReportBodyCap(t *testing.T) {
