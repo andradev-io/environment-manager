@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -29,7 +30,6 @@ type phaseCEnv struct {
 	sess    *admin.Session
 	parent  string
 	stores  map[string]*profile.Store
-	cancel  context.CancelFunc
 }
 
 // newPhaseCEnv starts an online executing agent per name. Names with the
@@ -51,9 +51,7 @@ func newPhaseCEnv(t *testing.T, names ...string) *phaseCEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	e := &phaseCEnv{hub: hub, state: state, parent: parent, stores: map[string]*profile.Store{}, cancel: cancel}
+	e := &phaseCEnv{hub: hub, state: state, parent: parent, stores: map[string]*profile.Store{}}
 	for _, spec := range names {
 		name, role, offline := spec, remote.RoleReadWrite, false
 		if strings.HasPrefix(spec, "offline:") {
@@ -73,7 +71,11 @@ func newPhaseCEnv(t *testing.T, names ...string) *phaseCEnv {
 		store := &profile.Store{Dir: t.TempDir()}
 		e.stores[name] = store
 		if !offline {
-			go runExecutingAgent(ctx, hub.PublicHandler(), cred, remote.Target{Store: store, Role: role})
+			// Registered after the store's TempDir, so the agent is stopped
+			// before its store folder is removed.
+			startAgent(t, func(ctx context.Context) {
+				runExecutingAgent(ctx, hub.PublicHandler(), cred, remote.Target{Store: store, Role: role})
+			})
 			if role == remote.RoleReadWrite {
 				waitOnline(t, hub, name)
 			}
@@ -269,8 +271,12 @@ func TestAuditRotation(t *testing.T) {
 	if st.Size() > 600 {
 		t.Fatalf("current file %d bytes exceeds the override", st.Size())
 	}
-	if st.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("audit file too open: %v", st.Mode().Perm())
+	// Windows has no POSIX permission bits (Stat reports 0666 for a normal
+	// file), so the owner-only mode is asserted on Unix only.
+	if runtime.GOOS != "windows" {
+		if st.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("audit file too open: %v", st.Mode().Perm())
+		}
 	}
 	for _, m := range matches {
 		if info, err := os.Stat(m); err != nil || info.Size() == 0 {
@@ -512,8 +518,16 @@ func TestTemplatesAndPush(t *testing.T) {
 	if !strings.Contains(string(tb), writeTestValue) {
 		t.Fatal("templates.json does not hold the value")
 	}
-	if info, err := os.Stat(tpath); err != nil || info.Mode().Perm()&0o077 != 0 {
-		t.Fatalf("templates.json mode %v err %v", info.Mode().Perm(), err)
+	info, err := os.Stat(tpath)
+	if err != nil {
+		t.Fatalf("templates.json stat: %v", err)
+	}
+	// Windows has no POSIX permission bits (Stat reports 0666 for a normal
+	// file), so the owner-only mode is asserted on Unix only.
+	if runtime.GOOS != "windows" {
+		if info.Mode().Perm()&0o077 != 0 {
+			t.Fatalf("templates.json mode %v", info.Mode().Perm())
+		}
 	}
 	// Push to the fleet: the online child's store shows the pushed values.
 	rec = e.req(t, http.MethodPost, "/api/v1/fanout/push-template", authFull,

@@ -66,10 +66,10 @@ func newHostsEnv(t *testing.T, caps ...string) *hostsEnv {
 	if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go runExecutingAgent(ctx, hub.PublicHandler(), cred, remote.Target{
-		Store: store, Role: remote.RoleReadWrite, Caps: caps, HostsFile: hostsPath,
+	startAgent(t, func(ctx context.Context) {
+		runExecutingAgent(ctx, hub.PublicHandler(), cred, remote.Target{
+			Store: store, Role: remote.RoleReadWrite, Caps: caps, HostsFile: hostsPath,
+		})
 	})
 	waitOnline(t, hub, "kid")
 

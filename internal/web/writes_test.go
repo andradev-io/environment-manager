@@ -59,9 +59,9 @@ func newWriteEnv(t *testing.T, role remote.Role) *writeEnv {
 	}
 	childDir := t.TempDir()
 	store := &profile.Store{Dir: childDir}
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	go runExecutingAgent(ctx, hub.PublicHandler(), cred, remote.Target{Store: store, Role: role})
+	startAgent(t, func(ctx context.Context) {
+		runExecutingAgent(ctx, hub.PublicHandler(), cred, remote.Target{Store: store, Role: role})
+	})
 	waitOnline(t, hub, "kid")
 
 	sessMgr := admin.NewSessionManager()
@@ -71,6 +71,38 @@ func newWriteEnv(t *testing.T, role remote.Role) *writeEnv {
 	}
 	h := NewHandler(hub, sessMgr, func() (*admin.AdminCreds, error) { return admin.LoadCreds(state.Dir()) }, state.Dir(), log.New(webLog, "", 0))
 	return &writeEnv{handler: h, hub: hub, state: state, sessMgr: sessMgr, sess: sess, webLog: webLog, hubLog: hubLog, childDir: childDir, store: store}
+}
+
+// startAgent runs a fake child (run) in its own goroutine for the life of the
+// test. The cleanup cancels it and waits until the goroutine has returned, so
+// no poll or job still touches the test's temp folders when they are removed,
+// and no agent keeps polling a hub whose state folder is gone. Cleanups run
+// last-in first-out: call this AFTER the t.TempDir calls the agent uses.
+func startAgent(t *testing.T, run func(ctx context.Context)) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		run(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(10 * time.Second):
+			t.Error("fake agent did not stop within 10s of the test ending")
+		}
+	})
+}
+
+// agentIdle pauses a fake agent between polls (no job, or the hub refused the
+// poll) so it never spins; it returns early when the test ends.
+func agentIdle(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(20 * time.Millisecond):
+	}
 }
 
 // runExecutingAgent polls the hub's public API and executes every job with
@@ -84,9 +116,11 @@ func runExecutingAgent(ctx context.Context, pub http.Handler, cred string, targe
 		if err != nil {
 			return
 		}
-		if resp.StatusCode == http.StatusNoContent {
+		// Only 200 carries a job: 204 is an empty long-poll, anything else a
+		// refusal (401, 429, 503) that must not become a busy loop.
+		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			time.Sleep(20 * time.Millisecond)
+			agentIdle(ctx)
 			continue
 		}
 		var job remote.Job
@@ -108,10 +142,10 @@ func runExecutingAgent(ctx context.Context, pub http.Handler, cred string, targe
 type authMode int
 
 const (
-	authFull authMode = iota // session cookie + CSRF cookie + header
-	authNone                 // no cookies at all
-	authNoCSRF               // session cookie only
-	authBadCSRF              // session + mismatching CSRF token
+	authFull    authMode = iota // session cookie + CSRF cookie + header
+	authNone                    // no cookies at all
+	authNoCSRF                  // session cookie only
+	authBadCSRF                 // session + mismatching CSRF token
 )
 
 // writeReq posts a write request as the given auth mode, always from the

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -151,8 +152,16 @@ func TestTokenFileStoresHashOnly(t *testing.T) {
 		t.Fatal(`plaintext found in tokens.json`)
 	}
 	st, err := os.Stat(filepath.Join(dir, tokensFile))
-	if err != nil || st.Mode().Perm() != 0600 {
-		t.Fatalf(`mode: %v %v`, err, st.Mode())
+	if err != nil {
+		t.Fatalf(`stat: %v`, err)
+	}
+	// Windows has no POSIX permission bits: Stat reports 0666 for a normal
+	// file regardless of the mode passed at creation, so the 0600 contract
+	// of tokens.json is asserted on Unix only.
+	if runtime.GOOS != "windows" {
+		if st.Mode().Perm() != 0600 {
+			t.Fatalf(`mode: %v`, st.Mode())
+		}
 	}
 	// Revoke and authenticate again.
 	if err := RevokeToken(dir, "secret-test"); err != nil {
