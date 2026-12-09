@@ -562,7 +562,8 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 }
 
 // once performs one poll and, if a job arrived, executes it under ctx and
-// posts the result. A refusal of the credential is checked again before it
+// posts the result (also when ctx ended during the job: postResult). A
+// refusal of the credential is checked again before it
 // counts as a revocation (confirmRevoked). A result whose post was refused
 // while the check passes is posted once more: the job ran here, and the
 // parent would otherwise report it (a change this machine applied) as
@@ -629,8 +630,17 @@ func (a *Agent) once(ctx context.Context) error {
 	return err
 }
 
-// postResult posts res as the answer to job id.
+// resultPostTimeout bounds the post of a job's answer.
+const resultPostTimeout = 5 * time.Second
+
+// postResult posts res as the answer to job id. The post has a short time of
+// its own that does not end with ctx: when `agent run` stops during a job (a
+// stop signal cancels the loop's context), the job ends part-way and its
+// answer still reaches the parent, which would otherwise wait out its run
+// timeout knowing nothing of what was applied (a stopped link's entries).
 func (a *Agent) postResult(ctx context.Context, id string, res Result) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resultPostTimeout)
+	defer cancel()
 	_, err := doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
 	return err
 }
