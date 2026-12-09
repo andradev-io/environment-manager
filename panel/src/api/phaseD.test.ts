@@ -101,10 +101,10 @@ describe('api/phaseD', () => {
 		})
 
 		it('createToken surfaces a duplicate name (409)', async () => {
-			mockFetchResponse({ error: 'token "ci" already exists' }, 409)
+			mockFetchResponse({ error: 'a token named "ci" already exists' }, 409)
 
 			await expect(createToken({ name: 'ci', scopes: ['read'], expires: '30d', totp: '123456' }))
-				.rejects.toThrow('token "ci" already exists')
+				.rejects.toThrow('a token named "ci" already exists')
 		})
 
 		it('revokeToken sends DELETE to the encoded name', async () => {
@@ -139,10 +139,10 @@ describe('api/phaseD', () => {
 		})
 
 		it('createSubscription surfaces a refused URL', async () => {
-			mockFetchResponse({ error: 'webhook URL must use https' }, 400)
+			mockFetchResponse({ error: 'webhooks: url must be https (plain http only to loopback hosts)' }, 400)
 
 			await expect(createSubscription({ name: 'ci', url: 'http://ci.example.com', events: ['machine.online'] }))
-				.rejects.toThrow('webhook URL must use https')
+				.rejects.toThrow('webhooks: url must be https (plain http only to loopback hosts)')
 		})
 
 		it('deleteSubscription sends DELETE to the encoded id', async () => {
@@ -171,10 +171,10 @@ describe('api/phaseD', () => {
 			expect(res.deliveryId).toBe('dl-0a1b2c3d4e5f')
 		})
 
-		it('resendDelivery surfaces a stopped dispatcher (503)', async () => {
-			mockFetchResponse({ error: 'webhook dispatcher is not running' }, 503)
+		it('resendDelivery surfaces webhook delivery that is not running (503)', async () => {
+			mockFetchResponse({ error: 'webhook delivery is not running' }, 503)
 
-			await expect(resendDelivery('dl-aaaaaaaaaaaa')).rejects.toThrow('webhook dispatcher is not running')
+			await expect(resendDelivery('dl-aaaaaaaaaaaa')).rejects.toThrow('webhook delivery is not running')
 		})
 	})
 })

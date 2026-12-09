@@ -140,7 +140,7 @@ describe('Webhooks', () => {
 	it('shows a refused create in the dialog', async () => {
 		mockUseSubscriptions()
 		mockUseDeliveries()
-		vi.mocked(api.createSubscription).mockRejectedValueOnce(new ApiError(409, 'subscription "ci-hook" already exists'))
+		vi.mocked(api.createSubscription).mockRejectedValueOnce(new ApiError(409, 'webhooks: a subscription with this name already exists: "ci-hook"'))
 
 		render(<Webhooks />)
 		fireEvent.click(screen.getByRole('button', { name: /new subscription/i }))
@@ -149,7 +149,7 @@ describe('Webhooks', () => {
 		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
 
 		await waitFor(() => {
-			expect(screen.getByText(/Subscription creation failed: subscription "ci-hook" already exists/)).toBeInTheDocument()
+			expect(screen.getByText('Subscription creation failed: webhooks: a subscription with this name already exists: "ci-hook"')).toBeInTheDocument()
 		})
 		expect(screen.getByRole('dialog')).toBeInTheDocument()
 	})
@@ -180,7 +180,11 @@ describe('Webhooks', () => {
 			expect(clipboard).toHaveBeenCalledWith('whsec_abc123')
 		})
 
-		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
+		// The only way out says that it closes: there is nothing to apply.
+		const dialog = screen.getByRole('dialog')
+		expect(within(dialog).queryByRole('button', { name: /apply/i })).not.toBeInTheDocument()
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Done, I have copied it' }))
+		expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 		expect(screen.queryByText('whsec_abc123')).not.toBeInTheDocument()
 	})
 
@@ -206,9 +210,11 @@ describe('Webhooks', () => {
 		})
 		expect(screen.getByText('whsec_inflight')).toBeInTheDocument()
 
-		mockUseSubscriptions({ subscriptions: [], error: 'hub storage unavailable' })
+		// The follow-up refresh fails (the hub answers a storage fault as 500
+		// "internal error").
+		mockUseSubscriptions({ subscriptions: [], error: 'internal error' })
 		rerender(<Webhooks />)
-		expect(screen.getByText('hub storage unavailable')).toBeInTheDocument()
+		expect(screen.getByText('internal error')).toBeInTheDocument()
 		expect(screen.getByText('whsec_inflight')).toBeInTheDocument()
 	})
 
@@ -271,6 +277,20 @@ describe('Webhooks', () => {
 		expect(within(rowOf(dialog, 'hosts.changed')).queryByRole('button', { name: /send again/i })).not.toBeInTheDocument()
 	})
 
+	it('names each Send again button after the delivery it sends, keeping the visible text', () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+		render(<Webhooks />)
+
+		const dialog = openDeliveries()
+		const failed = within(dialog).getByRole('button', { name: 'Send again profile.changed delivery dl-bbbbbbbbbbbb' })
+		const delivered = within(dialog).getByRole('button', { name: 'Send again machine.online delivery dl-aaaaaaaaaaaa' })
+		expect(rowOf(dialog, 'profile.changed')).toContainElement(failed)
+		expect(rowOf(dialog, 'machine.online')).toContainElement(delivered)
+		expect(failed).toHaveTextContent(/^Send again$/)
+		expect(delivered).toHaveTextContent(/^Send again$/)
+	})
+
 	it('Send again queues a new delivery, says so and reloads the list', async () => {
 		const refresh = vi.fn()
 		mockUseSubscriptions()
@@ -316,14 +336,14 @@ describe('Webhooks', () => {
 	it('surfaces Send again errors as failures', async () => {
 		mockUseSubscriptions()
 		mockUseDeliveries()
-		vi.mocked(api.resendDelivery).mockRejectedValueOnce(new ApiError(503, 'webhook dispatcher is not running'))
+		vi.mocked(api.resendDelivery).mockRejectedValueOnce(new ApiError(503, 'webhook delivery is not running'))
 
 		render(<Webhooks />)
 		const dialog = openDeliveries()
 		fireEvent.click(within(rowOf(dialog, 'profile.changed')).getByRole('button', { name: /send again/i }))
 
 		await waitFor(() => {
-			expect(screen.getByText(/Send again failed: webhook dispatcher is not running/)).toBeInTheDocument()
+			expect(screen.getByText(/Send again failed: webhook delivery is not running/)).toBeInTheDocument()
 		})
 		expect(screen.queryByText(/Queued as a new delivery/)).not.toBeInTheDocument()
 	})

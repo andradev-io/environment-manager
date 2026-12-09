@@ -15,6 +15,7 @@ export const contentPhaseC = {
     newerButton: 'Newer',
     olderButton: 'Older',
     pageLabel: (page: number) => `Page ${page}`,
+    pageLoading: 'Loading entries...',
     columnTime: 'Time',
     columnWho: 'Who',
     columnMachine: 'Machine',
@@ -42,6 +43,12 @@ export const contentPhaseC = {
     valueLabel: 'Value',
     addVariableButton: 'Add variable',
     removeVariableButton: 'Remove',
+    // Accessible names of a variable row's Value field and Remove button:
+    // the visible text plus the row's variable (or its position while the
+    // name is still empty), so each row's controls are told apart.
+    valueLabelFor: (row: string) => `Value for ${row}`,
+    removeVariableLabel: (row: string) => `Remove ${row}`,
+    unnamedRow: (position: number) => `row ${position}`,
     saveButton: 'Save',
     savedNote: 'Saved. Values are stored on the parent and never shown again.',
     editEmptyNote: 'Values are never shown again. Leave a value empty to keep the stored one; use Remove to delete a variable.',

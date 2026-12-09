@@ -73,7 +73,7 @@ describe('Templates', () => {
 	it('shows the 409 when a new template takes an existing name, and keeps the dialog', async () => {
 		const refresh = vi.fn()
 		mockUseTemplates({ refresh })
-		vi.mocked(api.putTemplate).mockRejectedValueOnce(new ApiError(409, 'template "dev-template" already exists'))
+		vi.mocked(api.putTemplate).mockRejectedValueOnce(new ApiError(409, 'template already exists'))
 
 		render(<Templates />)
 		fireEvent.click(screen.getByRole('button', { name: /new template/i }))
@@ -83,7 +83,7 @@ describe('Templates', () => {
 		fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
 		await waitFor(() => {
-			expect(screen.getByText('template "dev-template" already exists')).toBeInTheDocument()
+			expect(screen.getByText('template already exists')).toBeInTheDocument()
 		})
 		expect(screen.getByLabelText('Name')).toHaveValue('dev-template')
 		expect(refresh).not.toHaveBeenCalled()
@@ -149,12 +149,36 @@ describe('Templates', () => {
 		const varFields = screen.getAllByLabelText('Variable') as HTMLInputElement[]
 		expect(varFields.every((f) => f.disabled)).toBe(true)
 
-		fireEvent.click(screen.getAllByRole('button', { name: /remove/i })[1])
+		fireEvent.click(screen.getByRole('button', { name: 'Remove DB_HOST' }))
 		fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
 		await waitFor(() => {
 			expect(vi.mocked(api.putTemplate)).toHaveBeenCalledWith('dev-template', { API_URL: null }, { create: false })
 		})
+	})
+
+	it('names each row\'s Value field and Remove button after its variable, keeping the visible labels', () => {
+		mockUseTemplates()
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /edit/i }))
+		fireEvent.click(screen.getByRole('button', { name: /add variable/i }))
+
+		// The stored rows go by their variable; the new row, still unnamed, by
+		// its position.
+		const valueFields = screen.getAllByLabelText('Value')
+		expect(valueFields).toHaveLength(3)
+		expect(screen.getByLabelText('Value for API_URL')).toBe(valueFields[0])
+		expect(screen.getByLabelText('Value for DB_HOST')).toBe(valueFields[1])
+		expect(screen.getByLabelText('Value for row 3')).toBe(valueFields[2])
+		expect(screen.getByRole('button', { name: 'Remove API_URL' })).toHaveTextContent(/^Remove$/)
+		expect(screen.getByRole('button', { name: 'Remove DB_HOST' })).toHaveTextContent(/^Remove$/)
+		expect(screen.getByRole('button', { name: 'Remove row 3' })).toHaveTextContent(/^Remove$/)
+
+		// Naming the new row's variable names its controls too.
+		fireEvent.change(screen.getAllByLabelText('Variable')[2], { target: { value: 'LOG_LEVEL' } })
+		expect(screen.getByLabelText('Value for LOG_LEVEL')).toBe(valueFields[2])
+		expect(screen.getByRole('button', { name: 'Remove LOG_LEVEL' })).toBeInTheDocument()
 	})
 
 	it('refuses a variable listed twice instead of sending it', () => {
@@ -199,8 +223,10 @@ describe('Templates', () => {
 		mockUseTemplates()
 		vi.mocked(api.pushTemplate).mockResolvedValueOnce({
 			results: [
+				// As the hub answers: an offline machine is skipped, never an
+				// error; a relay failure carries the hub's message and code.
 				{ machine: 'laptop', ok: true },
-				{ machine: 'desktop', ok: false, error: 'agent offline', code: 'offline' },
+				{ machine: 'desktop', ok: false, error: 'agent did not answer in time', code: 'timeout' },
 				{ machine: 'old-box', ok: false, skipped: true, reason: 'offline' },
 			],
 		})

@@ -188,7 +188,7 @@ export function Webhooks() {
               </DialogContent>
               <DialogActions>
                 <Button onClick={closeDialog} variant="contained">
-                  {content.writes.confirmButton}
+                  {contentPhaseD.webhooks.createdCloseButton}
                 </Button>
               </DialogActions>
             </>
@@ -383,6 +383,7 @@ function DeliveriesDialog({ subscription, onClose }: { subscription: Subscriptio
                   <Button
                     size="small"
                     variant="outlined"
+                    aria-label={contentPhaseD.webhooks.sendAgainLabel(summary.event, summary.id)}
                     disabled={sending.has(summary.id)}
                     onClick={() => void handleSendAgain(summary)}
                   >

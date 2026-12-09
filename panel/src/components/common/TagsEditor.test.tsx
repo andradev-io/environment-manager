@@ -48,7 +48,9 @@ describe('TagsEditor', () => {
 	})
 
 	it('surfaces the server error and does not notify on failure', async () => {
-		vi.mocked(api.setTags).mockRejectedValueOnce(new Error('invalid tag name'))
+		vi.mocked(api.setTags).mockRejectedValueOnce(
+			new Error("invalid tag name (use letters, digits, '.', '_' or '-', starting with a letter or digit, at most 64 characters)"),
+		)
 
 		render(<TagsEditor {...defaultProps} />)
 		fireEvent.click(screen.getByRole('button', { name: /save/i }))

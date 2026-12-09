@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Chip,
+  LinearProgress,
   MenuItem,
   Table,
   TableBody,
@@ -45,6 +46,15 @@ export function Audit() {
   const { entries, next, loading, fetching, error, refresh } = useAudit(limit, before)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
+  // shownPage numbers the page whose rows are on screen. While another page
+  // loads, the previous page's rows stay (under a busy table), so the label
+  // follows the requested page only once its answer has arrived: page 1's
+  // entries are never labelled as page 2.
+  const requestedPage = cursors.length + 1
+  const [shownPage, setShownPage] = useState(requestedPage)
+  if (!fetching && shownPage !== requestedPage) {
+    setShownPage(requestedPage)
+  }
 
   const changeLimit = (value: number) => {
     setLimit(value)
@@ -97,24 +107,30 @@ export function Audit() {
           {exporting ? contentPhaseC.audit.exportingButton : contentPhaseC.audit.exportButton}
         </Button>
       </Box>
-      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 2 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
         {contentPhaseC.audit.exportHint}
       </Typography>
 
       {exportError && (
-        <Alert onClose={() => setExportError(null)} severity="error" sx={{ mb: 2 }}>
+        <Alert onClose={() => setExportError(null)} severity="error" sx={{ mt: 1, mb: 1 }}>
           {contentPhaseC.audit.exportError}: {exportError}
         </Alert>
       )}
+
+      {/* A page on its way shows a bar here; the box keeps its height, so
+          the rows below do not jump when it comes and goes. */}
+      <Box sx={{ height: 4, mb: 1 }}>
+        {fetching && <LinearProgress aria-label={contentPhaseC.audit.pageLoading} />}
+      </Box>
 
       {/* A failed page keeps the paging controls below, so a bad page can
           be left for the newest one instead of only retried. */}
       {error ? (
         <ErrorState message={error} onRetry={refresh} />
       ) : entries.length === 0 ? (
-        <EmptyState message={firstPage ? contentPhaseC.audit.empty : contentPhaseC.audit.emptyPage} />
+        <EmptyState message={shownPage === 1 ? contentPhaseC.audit.empty : contentPhaseC.audit.emptyPage} />
       ) : (
-        <Table size="small">
+        <Table size="small" aria-busy={fetching}>
           <TableHead>
             <TableRow>
               <TableCell>{contentPhaseC.audit.columnTime}</TableCell>
@@ -172,7 +188,7 @@ export function Audit() {
           {contentPhaseC.audit.newerButton}
         </Button>
         <Typography variant="body2" color="text.secondary">
-          {contentPhaseC.audit.pageLabel(cursors.length + 1)}
+          {contentPhaseC.audit.pageLabel(shownPage)}
         </Typography>
         <Button size="small" onClick={showOlder} disabled={fetching || !next || error !== null}>
           {contentPhaseC.audit.olderButton}

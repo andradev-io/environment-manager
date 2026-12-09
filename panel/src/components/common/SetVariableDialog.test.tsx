@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { SetVariableDialog } from './SetVariableDialog'
 import * as client from '../../api/client'
+import { ApiError } from '../../api/http'
 
 vi.mock('../../api/client', () => ({
 	setProfileVariable: vi.fn(),
@@ -66,5 +67,61 @@ describe('SetVariableDialog', () => {
 		render(<SetVariableDialog {...defaultProps} />)
 		fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
 		expect(defaultProps.onClose).toHaveBeenCalled()
+	})
+
+	it('reports a successful attempt through onSettled as well as onApplied', async () => {
+		vi.mocked(client.setProfileVariable).mockResolvedValueOnce({ ok: true })
+		const onSettled = vi.fn()
+
+		render(<SetVariableDialog {...defaultProps} onSettled={onSettled} />)
+		fireEvent.change(screen.getByLabelText('Variable'), { target: { value: 'API_URL' } })
+		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
+
+		await waitFor(() => {
+			expect(onSettled).toHaveBeenCalledTimes(1)
+		})
+		await waitFor(() => {
+			expect(defaultProps.onApplied).toHaveBeenCalledTimes(1)
+		})
+	})
+
+	it('reports a failed attempt through onSettled: the write may still have landed', async () => {
+		vi.mocked(client.setProfileVariable).mockRejectedValueOnce(new ApiError(504, 'agent did not answer in time'))
+		const onSettled = vi.fn()
+
+		render(<SetVariableDialog {...defaultProps} onSettled={onSettled} />)
+		fireEvent.change(screen.getByLabelText('Variable'), { target: { value: 'API_URL' } })
+		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
+
+		await waitFor(() => {
+			expect(screen.getByRole('alert')).toHaveTextContent('agent did not answer in time')
+		})
+		await waitFor(() => {
+			expect(onSettled).toHaveBeenCalledTimes(1)
+		})
+		expect(defaultProps.onApplied).not.toHaveBeenCalled()
+	})
+
+	it('reports an attempt cancelled by closing the dialog through onSettled', async () => {
+		// The request is still on its way when the dialog closes: the hub may
+		// still relay it, so the outcome is unknown.
+		vi.mocked(client.setProfileVariable).mockImplementationOnce((_profile, _machine, _variable, _value, signal) =>
+			new Promise<never>((_resolve, reject) => {
+				signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
+			}))
+		const onSettled = vi.fn()
+
+		render(<SetVariableDialog {...defaultProps} onSettled={onSettled} />)
+		fireEvent.change(screen.getByLabelText('Variable'), { target: { value: 'API_URL' } })
+		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
+		expect(onSettled).not.toHaveBeenCalled()
+
+		fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
+
+		expect(defaultProps.onClose).toHaveBeenCalled()
+		await waitFor(() => {
+			expect(onSettled).toHaveBeenCalledTimes(1)
+		})
+		expect(defaultProps.onApplied).not.toHaveBeenCalled()
 	})
 })

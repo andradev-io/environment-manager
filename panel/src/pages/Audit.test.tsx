@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { Audit } from './Audit'
 import * as api from '../api/phasec'
 import type { AuditEntry } from '../api/phasec'
+import { ApiError } from '../api/http'
 import { useAudit } from '../hooks/usePhaseC'
 
 vi.mock('../api/phasec', () => ({
@@ -13,6 +14,8 @@ vi.mock('../hooks/usePhaseC', () => ({
 	useAudit: vi.fn(),
 }))
 
+// Entries as the hub writes them: a relay to an offline machine is audited
+// with the short error "offline".
 const entries: AuditEntry[] = [
 	{
 		ts: '2026-12-07T10:00:00Z',
@@ -30,7 +33,19 @@ const entries: AuditEntry[] = [
 		op: 'profiles.delete',
 		profile: 'old',
 		result: 'error',
-		error: 'agent is offline',
+		error: 'offline',
+	},
+]
+
+// An entry of the next older page.
+const olderEntries: AuditEntry[] = [
+	{
+		ts: '2026-12-06T08:00:00Z',
+		who: 'admin',
+		machine: 'laptop',
+		op: 'hosts.apply',
+		profile: 'dev',
+		result: 'ok',
 	},
 ]
 
@@ -84,7 +99,7 @@ describe('Audit', () => {
 		expect(screen.getByText('profiles.set')).toBeInTheDocument()
 		expect(screen.getByText('profiles.delete')).toBeInTheDocument()
 		expect(screen.getByText('API_URL')).toBeInTheDocument()
-		expect(screen.getByText('agent is offline')).toBeInTheDocument()
+		expect(screen.getByText('offline')).toBeInTheDocument()
 		expect(screen.getByText('ok')).toBeInTheDocument()
 		expect(screen.getByText('error')).toBeInTheDocument()
 	})
@@ -97,10 +112,11 @@ describe('Audit', () => {
 	})
 
 	it('shows the error state with retry', () => {
-		mockUseAudit({ error: 'forbidden', entries: [] })
+		// The hub answers a failed audit read as 500 "internal error".
+		mockUseAudit({ error: 'internal error', entries: [] })
 		render(<Audit />)
 
-		expect(screen.getByText('forbidden')).toBeInTheDocument()
+		expect(screen.getByText('internal error')).toBeInTheDocument()
 		expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
 	})
 
@@ -152,6 +168,79 @@ describe('Audit', () => {
 		expect(screen.getByRole('button', { name: /^older$/i })).toBeDisabled()
 	})
 
+	it('keeps the shown page label and marks the rows busy until the requested page arrives', () => {
+		mockUseAudit({ next: 'cursor-1' })
+		const { rerender } = render(<Audit />)
+		expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+		expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'false')
+
+		// Older: while page 2 loads, the hook still holds page 1's rows.
+		mockUseAudit({ next: 'cursor-1', fetching: true })
+		fireEvent.click(screen.getByRole('button', { name: /^older$/i }))
+
+		expect(lastQuery()).toEqual([200, 'cursor-1'])
+		expect(screen.getByText('profiles.set')).toBeInTheDocument()
+		expect(screen.getByText('Page 1')).toBeInTheDocument()
+		expect(screen.queryByText('Page 2')).not.toBeInTheDocument()
+		expect(screen.getByRole('progressbar', { name: 'Loading entries...' })).toBeInTheDocument()
+		expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'true')
+
+		// Page 2's rows arrive: now the label names them.
+		mockUseAudit({ entries: olderEntries })
+		rerender(<Audit />)
+
+		expect(screen.getByText('hosts.apply')).toBeInTheDocument()
+		expect(screen.queryByText('profiles.set')).not.toBeInTheDocument()
+		expect(screen.getByText('Page 2')).toBeInTheDocument()
+		expect(screen.queryByText('Page 1')).not.toBeInTheDocument()
+		expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+		expect(screen.getByRole('table')).toHaveAttribute('aria-busy', 'false')
+	})
+
+	it('keeps the shown page label while going back to a newer page', () => {
+		mockUseAudit({ next: 'cursor-1' })
+		const { rerender } = render(<Audit />)
+		mockUseAudit({ entries: olderEntries })
+		fireEvent.click(screen.getByRole('button', { name: /^older$/i }))
+		expect(screen.getByText('Page 2')).toBeInTheDocument()
+
+		// Newer: page 2's rows stay under its own label until page 1 arrives.
+		mockUseAudit({ entries: olderEntries, fetching: true })
+		fireEvent.click(screen.getByRole('button', { name: /^newer$/i }))
+
+		expect(lastQuery()).toEqual([200, undefined])
+		expect(screen.getByText('hosts.apply')).toBeInTheDocument()
+		expect(screen.getByText('Page 2')).toBeInTheDocument()
+		expect(screen.getByRole('progressbar')).toBeInTheDocument()
+
+		mockUseAudit({ next: 'cursor-1' })
+		rerender(<Audit />)
+
+		expect(screen.getByText('profiles.set')).toBeInTheDocument()
+		expect(screen.getByText('Page 1')).toBeInTheDocument()
+		expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
+	})
+
+	it('keeps an empty older page\'s message until the newest page arrives', () => {
+		mockUseAudit({ next: 'cursor-1' })
+		const { rerender } = render(<Audit />)
+		mockUseAudit({ entries: [] })
+		fireEvent.click(screen.getByRole('button', { name: /^older$/i }))
+		expect(screen.getByText('No older entries.')).toBeInTheDocument()
+
+		// Back to the newest page: the empty older page keeps its own message
+		// until the newest page's rows arrive.
+		mockUseAudit({ entries: [], fetching: true })
+		fireEvent.click(screen.getByRole('button', { name: /^newest$/i }))
+		expect(screen.getByText('No older entries.')).toBeInTheDocument()
+		expect(screen.getByText('Page 2')).toBeInTheDocument()
+
+		mockUseAudit({ next: 'cursor-1' })
+		rerender(<Audit />)
+		expect(screen.getByText('Page 1')).toBeInTheDocument()
+		expect(screen.getByText('profiles.set')).toBeInTheDocument()
+	})
+
 	it('exports the whole log as JSON Lines', async () => {
 		mockUseAudit()
 		const jsonl = `${JSON.stringify(entries[1])}\n${JSON.stringify(entries[0])}\n`
@@ -176,7 +265,8 @@ describe('Audit', () => {
 
 	it('shows an error when the export request fails', async () => {
 		mockUseAudit()
-		vi.mocked(api.exportAuditJsonl).mockRejectedValueOnce(new Error('boom'))
+		// A page read failed on the hub (500 "internal error").
+		vi.mocked(api.exportAuditJsonl).mockRejectedValueOnce(new ApiError(500, 'internal error'))
 
 		render(<Audit />)
 		fireEvent.click(screen.getByRole('button', { name: /export/i }))
@@ -184,5 +274,6 @@ describe('Audit', () => {
 		await waitFor(() => {
 			expect(screen.getByText(/Export failed/)).toBeInTheDocument()
 		})
+		expect(screen.getByText('Export failed: internal error')).toBeInTheDocument()
 	})
 })
