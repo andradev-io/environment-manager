@@ -112,10 +112,14 @@ func TestJobAnswersLockedWhileAnAllowStaysUnderWay(t *testing.T) {
 	}
 	took := time.Since(start)
 	h.mu.Lock()
-	answer := h.results[0]
+	answer := string(h.results[0])
 	h.mu.Unlock()
+	logged := buf.String()
+	if strings.Contains(answer, a.b.Credential) || strings.Contains(logged, a.b.Credential) {
+		t.Fatal("the answer or the agent log holds the credential")
+	}
 	var res Result
-	if err := json.Unmarshal(answer, &res); err != nil {
+	if err := json.Unmarshal([]byte(answer), &res); err != nil {
 		t.Fatal(err)
 	}
 	if res.OK || res.Code != CodeLocked || res.Error != dotfilesTexts[CodeLocked] || res.Dotfiles != nil {
@@ -124,8 +128,8 @@ func TestJobAnswersLockedWhileAnAllowStaysUnderWay(t *testing.T) {
 	if took < allowSettleWait || took > 3*time.Second {
 		t.Fatalf("answered after %v", took)
 	}
-	if !strings.Contains(buf.String(), "answered locked") || !strings.Contains(buf.String(), "did not finish") {
-		t.Fatalf("agent log: %q", buf.String())
+	if !strings.Contains(logged, "answered locked") || !strings.Contains(logged, "did not finish") {
+		t.Fatalf("agent log: %q", logged)
 	}
 }
 

@@ -228,16 +228,25 @@ func TestUnreadableAllowanceLogged(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.mu.Lock()
-		answer := h.results[len(h.results)-1]
+		answer := string(h.results[len(h.results)-1])
 		h.mu.Unlock()
+		// first the values, without printing what holds them; every later
+		// message prints with them hidden
+		logged := buf.String()
+		for what, s := range map[string]string{"the agent log": logged, "the answer": answer} {
+			if strings.Contains(s, marker) || strings.Contains(s, a.b.Credential) {
+				t.Fatalf("%s: %s holds a value of parent.json", tc.name, what)
+			}
+		}
+		hide := strings.NewReplacer(marker, "<value>", a.b.Credential, "<credential>")
 		var res Result
-		if err := json.Unmarshal(answer, &res); err != nil {
+		if err := json.Unmarshal([]byte(answer), &res); err != nil {
 			t.Fatal(err)
 		}
 		if res.OK || res.Code != CodeLocked || res.Error != dotfilesTexts[CodeLocked] || res.Dotfiles != nil {
-			t.Fatalf("%s: the answer is more than the fixed refusal: %s", tc.name, answer)
+			t.Fatalf("%s: the answer is more than the fixed refusal: %s", tc.name, hide.Replace(answer))
 		}
-		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		lines := strings.Split(strings.TrimSpace(hide.Replace(logged)), "\n")
 		var why []string
 		for _, l := range lines {
 			if strings.Contains(l, "could not be read") {
@@ -247,11 +256,8 @@ func TestUnreadableAllowanceLogged(t *testing.T) {
 		if len(why) != 1 || !strings.Contains(why[0], "answered locked") || !strings.Contains(why[0], tc.want) {
 			t.Fatalf("%s: agent log %q", tc.name, lines)
 		}
-		if !strings.Contains(buf.String(), "code=locked") {
+		if !strings.Contains(logged, "code=locked") {
 			t.Fatalf("%s: no job line: %q", tc.name, lines)
-		}
-		if strings.Contains(buf.String(), marker) || strings.Contains(buf.String(), a.b.Credential) {
-			t.Fatalf("%s: the agent log holds a value of parent.json", tc.name)
 		}
 	}
 	// LoadBinding's own error (agent status, allow and deny show it) names
@@ -259,7 +265,13 @@ func TestUnreadableAllowanceLogged(t *testing.T) {
 	if err := os.WriteFile(path, with("credential", marker), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := LoadBinding(dir); err == nil || !strings.Contains(err.Error(), "Binding.credential") || strings.Contains(err.Error(), "plain") {
+	_, err = LoadBinding(dir)
+	switch {
+	case err == nil:
+		t.Fatal("LoadBinding read a credential of the wrong type")
+	case strings.Contains(err.Error(), marker):
+		t.Fatal("LoadBinding's error holds the value of the field")
+	case !strings.Contains(err.Error(), "Binding.credential") || strings.Contains(err.Error(), "plain"):
 		t.Fatalf("LoadBinding: %v", err)
 	}
 }
