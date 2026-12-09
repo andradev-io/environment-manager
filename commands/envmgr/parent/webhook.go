@@ -73,7 +73,8 @@ func createWebhookAddCommand(parent *cobra.Command) {
 	f := command.Flags()
 	f.StringVar(&name, "name", "", "subscription name (required)")
 	f.StringVar(&rawURL, "url", "", "webhook URL (required; https, or plain http only to loopback hosts)")
-	f.StringArrayVar(&events, "event", nil, "event to subscribe, repeatable (required; at least one)")
+	// The names come from the store's own vocabulary, in its order.
+	f.StringArrayVar(&events, "event", nil, "event to subscribe, repeatable (required; at least one): "+strings.Join(webhooks.Events, ", "))
 }
 
 // subView is the listing form of a subscription: the signing secret is never
