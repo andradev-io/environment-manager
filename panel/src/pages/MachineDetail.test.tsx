@@ -1,7 +1,8 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { MachineDetail } from './MachineDetail'
+import { SUMMARY_RELOAD_FIRST_MS, SUMMARY_RELOADS } from '../components/dotfiles/DotfilesTab'
 import { callsTo, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
 import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
@@ -81,6 +82,7 @@ function renderDetail(name: string) {
 
 describe('MachineDetail', () => {
 	afterEach(() => {
+		vi.useRealTimers()
 		vi.restoreAllMocks()
 	})
 
@@ -197,6 +199,51 @@ describe('MachineDetail', () => {
 		expect(screen.getByText('envmgr agent allow dotfiles')).toBeInTheDocument()
 	})
 
+	it('reloads the machine after a dotfiles pull until its fresh inventory replaces the summary', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.6' } } }
+		const fresh = { ...granted, inventory: { ...granted.inventory, dotfiles: { registered: true, linksOk: 6, linksBroken: 0 }, collectedAt: '2026-12-07T08:05:00Z' } }
+		let gets = 0
+		routeFetch({
+			// The page's load and the reload right after the pull get the
+			// inventory from before it; the machine's next upload comes later.
+			'GET /api/v1/machines/devbox': () => {
+				gets += 1
+				return jsonResponse(gets <= 2 ? granted : fresh)
+			},
+			'POST /api/v1/machines/devbox/dotfiles/pull': () => jsonResponse({
+				machine: 'devbox',
+				repo: { git: true, branch: 'main', head: '9b1c0d2e3f4a', upstream: 'origin/main', ahead: 0, behind: 0, dirty: 0 },
+				pulled: { from: '3f2a9c1d0e4b', to: '9b1c0d2e3f4a' },
+				changed: true,
+			}),
+		})
+
+		renderDetail('devbox')
+		await screen.findByText('ubuntu 24.04')
+		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Pull' }))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await screen.findByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')
+		await waitFor(() => expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(2))
+		// Let the effects run, as a browser does right after it paints.
+		await act(async () => {})
+		expect(screen.getByText(/Something changed on the machine since this summary/)).toBeInTheDocument()
+
+		act(() => {
+			vi.advanceTimersByTime(SUMMARY_RELOAD_FIRST_MS)
+		})
+
+		await waitFor(() => expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(3))
+		await waitFor(() => expect(screen.queryByText(/Something changed on the machine since this summary/)).not.toBeInTheDocument())
+		await act(async () => {})
+		expect(screen.getByText('6')).toBeInTheDocument()
+		act(() => {
+			vi.advanceTimersByTime(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
+		})
+		expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(3)
+	})
+
 	it('lists dotfiles among the removable grants', async () => {
 		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse({ ...windowsMachine, caps: ['inventory', 'hosts', 'dotfiles'] }) })
 
@@ -204,8 +251,10 @@ describe('MachineDetail', () => {
 		await screen.findByText('windows')
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
 
-		expect(screen.getByRole('row', { name: /dotfiles/ })).toBeInTheDocument()
-		expect(screen.getAllByRole('button', { name: 'Remove grant' })).toHaveLength(3)
+		const row = screen.getByRole('row', { name: /dotfiles/ })
+		// Each row's button is named after its grant (content.grants.removeLabel).
+		expect(screen.getAllByRole('button', { name: /^Remove grant / })).toHaveLength(3)
+		expect(row).toContainElement(screen.getByRole('button', { name: 'Remove grant dotfiles' }))
 	})
 
 	it('removes the dotfiles grant with a TOTP code', async () => {
@@ -222,8 +271,9 @@ describe('MachineDetail', () => {
 		await screen.findByText('windows')
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
 		const row = screen.getByRole('row', { name: /dotfiles/ })
-		fireEvent.click(within(row).getByRole('button', { name: 'Remove grant' }))
-		const dialog = screen.getByRole('dialog')
+		fireEvent.click(within(row).getByRole('button', { name: 'Remove grant dotfiles' }))
+		const dialog = screen.getByRole('dialog', { name: 'Remove dotfiles grant from winbox' })
+		// Only the dialog's confirm button is named plain 'Remove grant'.
 		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant' }))
 

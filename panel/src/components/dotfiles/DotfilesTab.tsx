@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Box, Button, Paper, Typography } from '@mui/material'
 import { content } from '../../content'
 import { ALLOW_DOTFILES_COMMAND, contentPhaseE, failureText } from '../../contentPhaseE'
@@ -18,7 +18,7 @@ import { PlanTable } from './PlanTable'
 import { PullDialog } from './PullDialog'
 import { RepoFacts } from './RepoFacts'
 import { UnlinkDialog } from './UnlinkDialog'
-import { dotfilesTabView } from './tabView'
+import { dotfilesTabView, failureInBanner, nextLastCode } from './tabView'
 import type { DotfilesBanner, DotfilesTabView } from './tabView'
 
 interface DotfilesTabProps {
@@ -36,8 +36,10 @@ type DialogName = 'pull' | 'plan' | 'unlink' | null
 
 // Failures after which the machine record may have changed (its grant, its
 // presence, its envmgr) or the machine may have changed in part: reload it.
-// A real write whose effect is unknown (a 5xx, no answer, git_failed, ...)
-// reloads too: its outcome says mayHaveChanged.
+// They say nothing about the machine's dotfiles, so they mark nothing shown
+// as out of date. A real write whose effect is unknown (a 5xx, no answer,
+// git_failed, ...) reloads too and does mark it: its outcome says
+// mayHaveChanged.
 const RELOAD_CODES: ReadonlySet<string> = new Set([
   'not_granted',
   'offline',
@@ -47,30 +49,54 @@ const RELOAD_CODES: ReadonlySet<string> = new Set([
   'stopped',
 ])
 
+// After something may have changed on the machine the summary shown
+// predates it: the machine sends its next inventory only after it answered.
+// The tab reloads the machine SUMMARY_RELOADS more times while the
+// inventory's collection time has not moved, the first after
+// SUMMARY_RELOAD_FIRST_MS and each next one twice as late (45 s in all).
+export const SUMMARY_RELOAD_FIRST_MS = 3_000
+export const SUMMARY_RELOADS = 4
+
+// SummaryWait is the collection time of the inventory shown when something
+// may have changed, and how many follow-up reloads were asked since.
+interface SummaryWait {
+  collectedAt: string | null
+  reloads: number
+}
+
 function nonNegative(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 }
 
 // Summary shows the dotfiles part of the last inventory: whether a
 // repository is registered, the recorded links, and the repository's git
-// state when the machine sent it.
-function Summary({ inventory }: { inventory: InventoryResult | null }) {
+// state when the machine sent it. stale says it predates a change there.
+function Summary({ inventory, stale }: { inventory: InventoryResult | null; stale: boolean }) {
   const s = contentPhaseE.summary
   if (!inventory) {
     return <Alert severity="info">{s.noInventory}</Alert>
   }
+  const notice = stale && <Alert severity="info">{s.changedSince}</Alert>
   const dotfiles = inventory.dotfiles
   if (!dotfiles) {
-    return <Typography variant="body2" color="text.secondary">{s.notConfigured}</Typography>
+    return (
+      <Box sx={{ display: 'grid', gap: 1 }}>
+        {notice}
+        <Typography variant="body2" color="text.secondary">{s.notConfigured}</Typography>
+      </Box>
+    )
   }
   const detail = dotfiles.detail ?? null
   const extra: [string, string][] = []
-  const notInPlace = detail ? nonNegative(detail.notInPlace) : undefined
-  if (notInPlace !== undefined) {
-    extra.push([s.notInPlace, String(notInPlace)])
+  if (detail) {
+    // The machine leaves the count out when it did not count the entries
+    // (too many of them, or its time ran out): not counted, never 0.
+    const notInPlace = nonNegative(detail.notInPlace)
+    extra.push([s.notInPlace, notInPlace === undefined ? s.notCounted : String(notInPlace)])
   }
   return (
     <Box sx={{ display: 'grid', gap: 1 }}>
+      {notice}
       <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 2, rowGap: 0.5 }}>
         <Typography variant="body2" color="text.secondary">{s.registered}</Typography>
         <Typography variant="body2">{dotfiles.registered ? s.yes : s.no}</Typography>
@@ -79,7 +105,15 @@ function Summary({ inventory }: { inventory: InventoryResult | null }) {
         <Typography variant="body2" color="text.secondary">{s.linksBroken}</Typography>
         <Typography variant="body2">{nonNegative(dotfiles.linksBroken) ?? 0}</Typography>
       </Box>
-      {detail && <RepoFacts repo={detail} extra={extra} />}
+      {/* A folder that is not a git repository has no git facts to show, whatever fields came with it. */}
+      {detail && (detail.notGit === true ? (
+        <>
+          <Typography variant="body2">{s.notGit}</Typography>
+          <RepoFacts repo={{}} extra={extra} />
+        </>
+      ) : (
+        <RepoFacts repo={detail} extra={extra} />
+      ))}
     </Box>
   )
 }
@@ -134,6 +168,23 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
   const unlink = useDotfilesUnlink(machine)
   const [lastCode, setLastCode] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogName>(null)
+  const [summaryWait, setSummaryWait] = useState<SummaryWait | null>(null)
+
+  // The summary predates a change on the machine while the inventory shown
+  // is the one that was shown when the change happened.
+  const collectedAt = typeof inventory?.collectedAt === 'string' ? inventory.collectedAt : null
+  const summaryStale = summaryWait !== null && summaryWait.collectedAt === collectedAt
+
+  useEffect(() => {
+    if (summaryWait === null || summaryWait.collectedAt !== collectedAt || summaryWait.reloads >= SUMMARY_RELOADS) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setSummaryWait((w) => (w === null ? w : { ...w, reloads: w.reloads + 1 }))
+      onChanged()
+    }, SUMMARY_RELOAD_FIRST_MS * 2 ** summaryWait.reloads)
+    return () => window.clearTimeout(timer)
+  }, [summaryWait, collectedAt, onChanged])
 
   const version = inventory?.system?.envmgrVersion
   const registered = status.status !== null
@@ -148,19 +199,29 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
     lastCode,
   })
   const running = status.loading || pull.loading || plan.loading !== null || unlink.loading !== null
+  const a = contentPhaseE.actions
   // Local changes from the last status, else from the inventory's detail.
   const dirty = nonNegative(status.status?.repo?.dirty) ?? nonNegative(inventory?.dotfiles?.detail?.dirty) ?? 0
+  // Whether the registered folder is not a git repository there: from the
+  // last status when it carried the repository, else from the inventory's
+  // detail (an older machine never says so, and keeps Pull).
+  const statusRepo = status.status?.repo
+  const notGit = statusRepo ? statusRepo.git === false : inventory?.dotfiles?.detail?.notGit === true
+  const pullHint = notGit ? a.pullNotGitHint : dirty > 0 ? a.pullDirtyHint : null
 
   const settle = (outcome: DotfilesOutcome | null) => {
     if (outcome === null) {
       return
     }
-    setLastCode(outcome.ok ? null : outcome.failure.code)
-    const reload = outcome.ok
-      ? outcome.changed
-      : outcome.mayHaveChanged || (outcome.failure.code !== null && RELOAD_CODES.has(outcome.failure.code))
-    if (reload) {
+    setLastCode((prev) => nextLastCode(prev, outcome.ok ? outcome : { ok: false, code: outcome.failure.code }))
+    // Something may have changed on the machine: a change, or a real write
+    // whose effect is unknown. A refusal or a failed read changed nothing.
+    const mayHaveChanged = outcome.ok ? outcome.changed : outcome.mayHaveChanged
+    if (mayHaveChanged) {
       status.markStale()
+      setSummaryWait({ collectedAt, reloads: 0 })
+    }
+    if (mayHaveChanged || (!outcome.ok && outcome.failure.code !== null && RELOAD_CODES.has(outcome.failure.code))) {
       onChanged()
     }
   }
@@ -189,11 +250,10 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
 
   const statusEntries = entriesOf(status.status)
   const actionsOff = view.actions === 'disabled' || running
-  const a = contentPhaseE.actions
 
   return (
     <Box sx={{ py: 2, display: 'grid', gap: 2 }}>
-      <Summary inventory={inventory} />
+      <Summary inventory={inventory} stale={summaryStale} />
       <Banner view={view} version={typeof version === 'string' ? version : undefined} />
 
       {view.actions !== 'none' && (
@@ -204,7 +264,7 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
             </Button>
             {(view.actions === 'all' || view.actions === 'disabled') && (
               <>
-                <Button variant="outlined" size="small" disabled={actionsOff || dirty > 0} onClick={openPull}>
+                <Button variant="outlined" size="small" disabled={actionsOff || pullHint !== null} onClick={openPull}>
                   {a.pull}
                 </Button>
                 <Button variant="contained" size="small" disabled={actionsOff} onClick={() => openPlan('link')}>
@@ -216,13 +276,16 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
               </>
             )}
           </Box>
-          {dirty > 0 && (view.actions === 'all' || view.actions === 'disabled') && (
-            <Typography variant="caption" color="text.secondary">{a.pullDirtyHint}</Typography>
+          {pullHint !== null && (view.actions === 'all' || view.actions === 'disabled') && (
+            <Typography variant="caption" color="text.secondary">{pullHint}</Typography>
           )}
         </Box>
       )}
 
-      {status.failure && <Alert severity="error">{failureText(status.failure)}</Alert>}
+      {/* A failure the banner already says (busy, locked, offline, a lasting refusal) is said once, there. */}
+      {status.failure && !failureInBanner(view, status.failure.code) && (
+        <Alert severity="error">{failureText(status.failure)}</Alert>
+      )}
 
       {status.status !== null && (
         <Paper variant="outlined" sx={{ p: 2, display: 'grid', gap: 1.5 }}>

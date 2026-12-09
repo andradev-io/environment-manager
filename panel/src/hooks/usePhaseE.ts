@@ -11,9 +11,11 @@ import {
   linkDotfiles,
   planChangedPlan,
   pullDotfiles,
+  stoppedEntries,
   unlinkDotfiles,
 } from '../api/phaseE'
 import type {
+  DotfilesEntry,
   DotfilesFailure,
   DotfilesLinkResponse,
   DotfilesMode,
@@ -42,15 +44,24 @@ export type DotfilesOutcome =
 const INVALID_ANSWER: DotfilesFailure = { status: 200, code: 'invalid_answer', message: '' }
 
 // Codes of a real write whose effect is unknown: the machine ran out of time
-// or was stopped (part may be done), sent an answer the hub refused, or git
-// pull failed or was killed part way.
-const UNKNOWN_OUTCOME_CODES: ReadonlySet<string> = new Set(['timeout', 'stopped', 'invalid_answer', 'git_failed', 'git_timeout'])
+// or was stopped (part may be done), sent an answer the hub refused or a
+// failure the hub has no code for, or git pull failed or was killed part way.
+const UNKNOWN_OUTCOME_CODES: ReadonlySet<string> = new Set(['timeout', 'stopped', 'invalid_answer', 'failed', 'git_failed', 'git_timeout'])
+
+// NOT_DELIVERED is the hub's 504 for a dotfiles job no poll took within its
+// queue wait: the hub claimed the job back before the machine saw it, so
+// nothing ran there (design note section 5, decision 29).
+const NOT_DELIVERED = 'not_delivered'
 
 // mayHaveRun reports whether a real write that failed this way may still
-// have changed the machine: one of the codes above, any 5xx answer, or no
-// answer at all (status 0: the request may have reached the hub). Every
-// other failure is a refusal before anything ran (a 4xx, a 409 with a code).
+// have changed the machine: one of the codes above, any other 5xx answer, or
+// no answer at all (status 0: the request may have reached the hub). Every
+// other failure is a refusal before anything ran (a 4xx, a 409 with a code,
+// a 504 not_delivered).
 function mayHaveRun(f: DotfilesFailure): boolean {
+  if (f.code === NOT_DELIVERED) {
+    return false
+  }
   return f.status === 0 || f.status >= 500 || (f.code !== null && UNKNOWN_OUTCOME_CODES.has(f.code))
 }
 
@@ -213,12 +224,16 @@ export interface DotfilesPlanFlow {
   result: DotfilesLinkResponse | null
   loading: 'plan' | 'link' | null
   failure: DotfilesFailure | null
+  // partial: what a link that was stopped (504 stopped) did before its time
+  // ran out, as far as its answer says; empty otherwise.
+  partial: readonly DotfilesEntry[]
   load: (mode: DotfilesMode) => Promise<DotfilesOutcome | null>
   link: (totpCode: string) => Promise<DotfilesOutcome | null>
   reset: () => void
 }
 
 const NO_KEYS: ReadonlySet<string> = new Set()
+const NO_ENTRIES: readonly DotfilesEntry[] = []
 
 export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
   const [mode, setMode] = useState<DotfilesMode>('link')
@@ -228,6 +243,7 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
   const [result, setResult] = useState<DotfilesLinkResponse | null>(null)
   const [loading, setLoading] = useState<'plan' | 'link' | null>(null)
   const [failure, setFailure] = useState<DotfilesFailure | null>(null)
+  const [partial, setPartial] = useState<readonly DotfilesEntry[]>(NO_ENTRIES)
   const { begin, isCurrent } = useRunGuard()
 
   const load = useCallback(async (next: DotfilesMode): Promise<DotfilesOutcome | null> => {
@@ -238,6 +254,7 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
     setNotice(null)
     setResult(null)
     setFailure(null)
+    setPartial(NO_ENTRIES)
     setLoading('plan')
     try {
       const res = await fetchDotfilesPlan(machine, next)
@@ -274,6 +291,7 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
     setLoading('link')
     setFailure(null)
     setNotice(null)
+    setPartial(NO_ENTRIES)
     try {
       const res = await linkDotfiles(machine, { planId: shown.planId, mode, totpCode })
       if (!isCurrent(id)) {
@@ -299,6 +317,7 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
         return readFailure(f)
       }
       setFailure(f)
+      setPartial(stoppedEntries(err))
       if (mayHaveRun(f) || f.code === 'plan_changed') {
         // The link may have run in part (or the plan changed and no usable
         // new plan came with it): the plan may no longer be the machine's,
@@ -318,10 +337,11 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
     setNotice(null)
     setResult(null)
     setFailure(null)
+    setPartial(NO_ENTRIES)
     setLoading(null)
   }, [begin])
 
-  return { mode, plan, changed, notice, result, loading, failure, load, link, reset }
+  return { mode, plan, changed, notice, result, loading, failure, partial, load, link, reset }
 }
 
 // ---------------------------------------------------------------------------
@@ -337,6 +357,9 @@ export interface DotfilesUnlinkFlow {
   loading: 'preview' | 'unlink' | null
   failure: DotfilesFailure | null
   notice: UnlinkNotice
+  // partial: what a real unlink that was stopped (504 stopped) did before
+  // its time ran out, as far as its answer says; empty otherwise.
+  partial: readonly DotfilesEntry[]
   // start runs the dry run; confirm the real unlink after it.
   start: () => Promise<DotfilesOutcome | null>
   confirm: () => Promise<DotfilesOutcome | null>
@@ -349,6 +372,7 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
   const [loading, setLoading] = useState<'preview' | 'unlink' | null>(null)
   const [failure, setFailure] = useState<DotfilesFailure | null>(null)
   const [notice, setNotice] = useState<UnlinkNotice>(null)
+  const [partial, setPartial] = useState<readonly DotfilesEntry[]>(NO_ENTRIES)
   const { begin, isCurrent } = useRunGuard()
 
   const start = useCallback(async (): Promise<DotfilesOutcome | null> => {
@@ -357,6 +381,7 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
     setResult(null)
     setFailure(null)
     setNotice(null)
+    setPartial(NO_ENTRIES)
     setLoading('preview')
     try {
       const res = await unlinkDotfiles(machine, true)
@@ -384,6 +409,7 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
     }
     const id = begin()
     setFailure(null)
+    setPartial(NO_ENTRIES)
     setLoading('unlink')
     try {
       const res = await unlinkDotfiles(machine, false)
@@ -399,6 +425,7 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
       }
       const f = dotfilesFailureOf(err)
       setFailure(f)
+      setPartial(stoppedEntries(err))
       setLoading(null)
       if (mayHaveRun(f)) {
         // The unlink may have run in part: the dry run no longer says what
@@ -416,8 +443,9 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
     setResult(null)
     setFailure(null)
     setNotice(null)
+    setPartial(NO_ENTRIES)
     setLoading(null)
   }, [begin])
 
-  return { preview, result, loading, failure, notice, start, confirm, reset }
+  return { preview, result, loading, failure, notice, partial, start, confirm, reset }
 }

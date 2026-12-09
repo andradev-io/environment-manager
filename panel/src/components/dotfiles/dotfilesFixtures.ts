@@ -144,6 +144,23 @@ export const touchedPlan = {
   counts: { change: 2, ok: 1, skipped: 0, refused: 1 },
 }
 
+// The new plan a plan_changed answer carries when the person at the machine
+// linked in the meantime: everything that can be linked is in place, so the
+// new plan has nothing to change.
+export const linkedMeanwhilePlan = {
+  machine: 'devbox',
+  mode: 'link',
+  planId: PLAN_B,
+  repo: repoClean,
+  entries: [
+    { src: 'bash/.bashrc', dest: '~/.bashrc', target: '~/.bashrc', state: 'ok', op: 'ok' },
+    { src: 'git/.gitconfig', dest: '$HOME/.gitconfig', target: '~/.gitconfig', state: 'ok', op: 'ok' },
+    { src: 'ssh/config', dest: '~/.ssh/config', target: '~/.ssh/config', state: 'ok', op: 'ok' },
+    { src: 'etc/motd', dest: '/etc/motd', name: 'motd', state: 'refused', op: 'failed', reason: 'refused', failed: true },
+  ],
+  counts: { change: 0, ok: 3, skipped: 0, refused: 1 },
+}
+
 export const inPlacePlan = {
   machine: 'devbox',
   mode: 'link',

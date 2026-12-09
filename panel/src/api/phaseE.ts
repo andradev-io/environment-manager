@@ -81,8 +81,9 @@ export type DotfilesReason = (typeof DOTFILES_REASONS)[number]
 
 // Error codes of the dotfiles routes ({"error": "<hub text>", "code": ...}):
 // the machine's refusals and the hub's own (offline, busy, not_found,
-// timeout, not_delivered, invalid_answer). not_implemented answers a hub
-// built before the dotfiles routes were.
+// timeout, not_delivered, invalid_answer, and failed: a failure whose code
+// the hub does not know, 502). not_implemented answers a hub built before
+// the dotfiles routes were.
 export const DOTFILES_ERROR_CODES = [
   'not_granted',
   'read_only',
@@ -104,6 +105,7 @@ export const DOTFILES_ERROR_CODES = [
   'hooks_dir_not_empty',
   'unknown_operation',
   'invalid_answer',
+  'failed',
   'not_delivered',
   'timeout',
   'stopped',
@@ -394,6 +396,17 @@ export function planChangedPlan(err: unknown, mode?: DotfilesMode): DotfilesPlan
 // and an omitted one as nothing; an item that is not an object is left out.
 export function entriesOf(answer: { entries?: DotfilesEntry[] | null } | null | undefined): DotfilesEntry[] {
   return answer && Array.isArray(answer.entries) ? answer.entries.filter((e) => isRecord(e)) : []
+}
+
+// stoppedEntries returns the entries a 504 stopped answer carries under
+// "result" (the route's own response shape, holding what the machine did
+// before its time ran out), or none when err is anything else or has none.
+export function stoppedEntries(err: unknown): DotfilesEntry[] {
+  if (!(err instanceof ApiError) || err.status !== 504 || err.code !== 'stopped' || !isRecord(err.body)) {
+    return []
+  }
+  const result = err.body.result
+  return isRecord(result) ? entriesOf(result as { entries?: DotfilesEntry[] | null }) : []
 }
 
 // dotfilesEntryKeys names each entry by where it points (src, dest, target,
