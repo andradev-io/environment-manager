@@ -45,7 +45,7 @@ func f4Options(mut func(o *pkgrequest.Options)) Result {
 func TestF4CheckPackagesAnswerAccepts(t *testing.T) {
 	ok := func(op string, in Result, want Result) {
 		t.Helper()
-		out, err := checkPackagesAnswer(f4Job(op), in)
+		out, err := checkHubPackagesAnswer(f4Job(op), in)
 		if err != nil || !reflect.DeepEqual(out, want) {
 			t.Fatalf("%s %+v: %+v %v, want %+v", op, in, out, err, want)
 		}
@@ -72,7 +72,7 @@ func TestF4CheckPackagesAnswerAccepts(t *testing.T) {
 			if code == CodeRequestFinal {
 				in.Packages = &pkgrequest.Answer{RequestID: f4ReqID, State: pkgrequest.StateFinished}
 			}
-			out, err := checkPackagesAnswer(f4Job(op), in)
+			out, err := checkHubPackagesAnswer(f4Job(op), in)
 			if err != nil || out.Code != code || out.Error != pkgrequest.ErrorText(code) || out.OK || strings.Contains(out.Error, "F4-CHILD") {
 				t.Fatalf("%s %s: %+v %v", op, code, out, err)
 			}
@@ -158,7 +158,7 @@ func TestF4CheckPackagesAnswerRefuses(t *testing.T) {
 		{"options: request-only code", OpPackagesOptions, Result{Code: CodeRequestOpen}},
 		{"options: invalid_answer from the child", OpPackagesOptions, Result{Code: CodeInvalidAnswer}},
 	} {
-		out, err := checkPackagesAnswer(f4Job(c.op), c.in)
+		out, err := checkHubPackagesAnswer(f4Job(c.op), c.in)
 		if err == nil {
 			t.Fatalf("%s: accepted as %+v", c.name, out)
 		}

@@ -80,7 +80,7 @@ var (
 	// person at the machine can stop it.
 	ErrPackagesRunning = newPackagesError(pkgrequest.CodeRunning)
 	// ErrPackagesInvalidAnswer: the machine's answer to a packages job failed
-	// the hub's check (checkPackagesAnswer); nothing of it was used. The web
+	// the hub's check (checkHubPackagesAnswer); nothing of it was used. The web
 	// layer answers 502 invalid_answer.
 	ErrPackagesInvalidAnswer error = &packagesError{code: CodeInvalidAnswer, text: "the machine sent an invalid answer"}
 	// ErrPackagesRequestNotFound: no such request of that machine in the
@@ -89,7 +89,7 @@ var (
 )
 
 // errInvalidPackagesAnswer is wrapped by every refusal of
-// checkPackagesAnswer; the texts name fields and positions only.
+// checkHubPackagesAnswer; the texts name fields and positions only.
 var errInvalidPackagesAnswer = errors.New("invalid packages answer")
 
 func invalidPackagesAnswer(format string, args ...any) error {
@@ -815,7 +815,8 @@ var packagesRefusalCodes = map[string][]string{
 	},
 }
 
-// checkPackagesAnswer is the hub's check of a machine's answer to the
+// checkHubPackagesAnswer (named apart from the child executor's own check of
+// what it sends) is the hub's check of a machine's answer to the
 // packages job job, before anything reads it. It returns what the hub passes
 // on: OK, the code, the fixed text of the code in place of the machine's
 // (pkgrequest.ErrorText), and the packages block rebuilt from its checked
@@ -833,15 +834,15 @@ var packagesRefusalCodes = map[string][]string{
 //     may come without one) or unknown_package (Name, kept only when it is
 //     one of the job's package names); any other block may name only the
 //     job's request id, and carries no options.
-func checkPackagesAnswer(job Job, res Result) (Result, error) {
-	out, err := packagesAnswer(job, res)
+func checkHubPackagesAnswer(job Job, res Result) (Result, error) {
+	out, err := packagesHubAnswer(job, res)
 	if err != nil {
 		return Result{Code: CodeInvalidAnswer, Error: ErrPackagesInvalidAnswer.Error()}, err
 	}
 	return out, nil
 }
 
-func packagesAnswer(job Job, res Result) (Result, error) {
+func packagesHubAnswer(job Job, res Result) (Result, error) {
 	if res.NotFound || res.Profiles != nil || res.Profile != nil || res.Hosts != nil || res.Inventory != nil || res.Value != "" || res.Dotfiles != nil {
 		return Result{}, invalidPackagesAnswer("the answer carries the block of another operation")
 	}

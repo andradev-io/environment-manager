@@ -616,7 +616,7 @@ func (h *Hub) refuseQueued(pj *pendingJob, err error) {
 // packages block on the answer to any job that is not a packages job, so
 // the hub passes on exactly what it accepted before phases E and F.
 //
-// The answer to a packages job is checked the same way (checkPackagesAnswer)
+// The answer to a packages job is checked the same way (checkHubPackagesAnswer)
 // and passed on with the hub's fixed text. One that fails is refused: the
 // relay returns ErrPackagesInvalidAnswer. The checked answer then moves the
 // hub's mirror (applyPackagesAnswer, outside h.mu, before the relay gets the
@@ -642,7 +642,7 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	case job.IsDotfiles():
 		res, invalid = checkDotfilesAnswer(job, res)
 	case job.IsPackages():
-		res, invalid = checkPackagesAnswer(job, res)
+		res, invalid = checkHubPackagesAnswer(job, res)
 	default:
 		res.Dotfiles = nil
 	}
@@ -984,7 +984,7 @@ func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	err := h.state.Revoke(a.Name)
 	switch {
 	case errors.Is(err, ErrCleanupIncomplete):
-		// The agent is gone; only its tags or inventory stayed behind.
+		// The agent is gone; only its tags, inventory or package requests stayed behind.
 		h.log.Printf("agent=%s left: %v", a.Name, err)
 		h.machineLeft(a.Name)
 		w.WriteHeader(http.StatusNoContent)
@@ -1110,7 +1110,7 @@ func (h *Hub) onlineLocked(name string) bool {
 // never becomes the job in hand (it is short).
 //
 // Package jobs (phase F): packages.options and packages.cancel are relayed
-// here; their answers are checked (checkPackagesAnswer) and an invalid one
+// here; their answers are checked (checkHubPackagesAnswer) and an invalid one
 // returns ErrPackagesInvalidAnswer. packages.request is refused here
 // (errPackagesRequestRelay): it is sent only by SendPackagesRequest and
 // SendPackagesDraft, which keep the hub's mirror (one open request per
