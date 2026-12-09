@@ -10,6 +10,7 @@ Add one line per file: `file — what it explains`.
 - `admin-tokens-webhooks.md` — use the admin panel's API tokens and outgoing webhooks: create/list/revoke scoped tokens with a required expiry, add webhook subscriptions and verify signatures, read and resend deliveries, safe trial with a temp home, troubleshooting
 - `e2e-demo.md` — run the two-machine end-to-end demo and negative checks
 - `connect-a-child.md` — connect a child machine to a parent (invite, join, operate, revoke, rotate)
+- `remote-dotfiles.md` — let a parent control a child's dotfiles (admin panel phase E): `envmgr agent allow dotfiles` on the child, status, pull, plan, link and unlink from the panel or the API, what each refusal means, taking it back
 - `install-shell-hook.md` — install/uninstall the prompt hook that follows the tray selection (PowerShell, bash, zsh, fish), try it with a temp home, troubleshooting
 - `edit-hosts.md` — edit the hosts file locally and from a parent (`--allow-hosts`), safely with a temp file, elevation on Windows and Linux/macOS
 - `profiles-with-hosts.md` — define a profile with environment and hosts entries, apply env / hosts / both (`use --hosts`, `--only`, `hosts apply`), elevation notes, safe trial with temp files

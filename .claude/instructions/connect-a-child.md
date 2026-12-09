@@ -38,8 +38,12 @@ envmgr parent invite --name laptop --addr-public parent.example.lan:7777
 envmgr join <code>                 # enroll, then stay connected (Ctrl+C stops)
 envmgr join <code> --no-run        # only enroll
 envmgr agent run                   # (re)connect later using the saved binding
-envmgr agent status                # parent, role, fingerprint, still accepted?
+envmgr agent status                # parent, role, local allowances, fingerprint, still accepted?
+envmgr agent allow dotfiles        # phase E (branch phase-e): let the parent control this machine's dotfiles; asks first
+envmgr agent deny dotfiles         # take that back (removed here first, then the parent is told)
 ```
+
+- `agent allow dotfiles` is only for the person at the child: it needs a terminal, shows what the parent may then do and asks (default no, no `--yes`). Run it as your own user, never with `sudo -E`, and not on an agent that runs as root, elevated or as a service (such an agent refuses every dotfiles job). Steps and what each refusal means: `remote-dotfiles.md`.
 
 - If the parent did not fix `--name`, the child may choose one: `envmgr join <code> --name laptop`.
 - A child that already has a parent refuses to join; add `--force` to switch parents.
@@ -78,7 +82,8 @@ envmgr parent delete laptop dev
   - The child's loop stops with "the parent revoked this machine's access".
 - **Rotate a child's credential**: revoke, re-invite with the same `--name`, and the child runs `envmgr join <code> --force`.
 - **Pending invites**: `envmgr parent invites` to list them, `envmgr parent cancel <invite-name>` to withdraw one.
-- **Child leaves on its own**: `envmgr agent leave`. It deletes `agent/parent.json` and tells the parent best-effort.
+- **Child leaves on its own**: `envmgr agent leave`. It deletes `agent/parent.json` and tells the parent best-effort. A dotfiles allowance goes with the binding: after a new `join`, allow it again if you want it.
+- **Dotfiles control** (phase E): the parent never gets it through an invite. Take it back on the child with `envmgr agent deny dotfiles`, or on the parent's panel with Remove grant (the child then deletes its allowance at its next check-in). Only `envmgr agent allow dotfiles` on the child gives it back.
 - **Rotate the parent identity**, for example if the key leaked:
   1. stop the hub;
   2. delete `<ENVMGR_HOME>/parent/server.crt` and `server.key`;
