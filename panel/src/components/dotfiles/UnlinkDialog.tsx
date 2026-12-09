@@ -20,6 +20,9 @@ interface UnlinkDialogProps {
   machine: string
   flow: DotfilesUnlinkFlow
   onConfirm: () => void
+  // onReload runs the dry run again after a real unlink that may have run in
+  // part dropped it.
+  onReload: () => void
   onClose: () => void
 }
 
@@ -35,15 +38,17 @@ function keepsCopies(entries: readonly DotfilesEntry[]): boolean {
 // runs when the dialog opens), then unlinks after a confirm: no TOTP
 // (decision 12). A remote unlink never forces and always restores, so
 // copies come back kept; the dialog says how to remove them on the machine.
-export function UnlinkDialog({ open, machine, flow, onConfirm, onClose }: UnlinkDialogProps) {
+// A real unlink that may have run in part (a timeout, no answer) drops the
+// dry run: another unlink needs a fresh one.
+export function UnlinkDialog({ open, machine, flow, onConfirm, onReload, onClose }: UnlinkDialogProps) {
   const t = contentPhaseE.unlink
-  const { preview, result, loading, failure } = flow
+  const { preview, result, loading, failure, notice } = flow
   const running = loading !== null
   const previewEntries = entriesOf(preview)
   const resultEntries = entriesOf(result)
-  // A preview that is not a dry run (a broken answer) never leads to a
-  // second, real unlink.
-  const wouldChange = preview !== null && preview.dryRun !== false &&
+  // Only a preview that says it is a dry run (dryRun exactly true) leads to
+  // a real unlink: a broken answer, or one without the flag, never does.
+  const wouldChange = preview !== null && preview.dryRun === true &&
     previewEntries.some((e) => typeof e.op === 'string' && WOULD_CHANGE.has(e.op))
   const copies = keepsCopies(result !== null ? resultEntries : previewEntries)
   const failed = result !== null && typeof result.counts?.failed === 'number' ? result.counts.failed : 0
@@ -62,14 +67,24 @@ export function UnlinkDialog({ open, machine, flow, onConfirm, onClose }: Unlink
       <DialogContent>
         <Box sx={{ display: 'grid', gap: 1.5 }}>
           {loading === 'preview' && <Typography variant="body2">{content.common.loading}</Typography>}
+          {notice === 'stale' && (
+            <Alert
+              severity="warning"
+              action={<Button size="small" onClick={onReload} disabled={running}>{t.reload}</Button>}
+            >
+              {t.stale}
+            </Alert>
+          )}
           {failure && <Alert severity="error">{failureText(failure)}</Alert>}
 
           {preview !== null && result === null && (
             <>
-              <Alert severity="info">{t.preview}</Alert>
-              <Typography variant="body2">{t.recorded(typeof preview?.recorded === 'number' ? preview.recorded : 0)}</Typography>
+              {preview.dryRun === true && <Alert severity="info">{t.preview}</Alert>}
+              <Typography variant="body2">{t.recorded(typeof preview.recorded === 'number' ? preview.recorded : 0)}</Typography>
               {previewEntries.length > 0 && <PlanTable entries={previewEntries} kind="unlinkDryRun" />}
-              {!wouldChange && <Alert severity="success">{t.nothing}</Alert>}
+              {preview.dryRun !== true
+                ? <Alert severity="error">{contentPhaseE.codes.invalid_answer}</Alert>
+                : !wouldChange && <Alert severity="success">{t.nothing}</Alert>}
             </>
           )}
 

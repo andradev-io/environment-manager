@@ -213,6 +213,11 @@ export const contentPhaseE = {
     link: 'Link',
     reload: 'Show the plan again',
     changed: 'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw. Enter a new code to link.',
+    // No listed row differs: what changed is something the rows do not show
+    // (a file in the way that was modified, an entry that left the
+    // manifest, envmgr's record, the repository's HEAD).
+    changedUnlisted:
+      'The plan changed; review the new plan. No row differs from the plan you saw: what changed is not listed (for example a file in the way was modified). Enter a new code to link.',
     stale: 'The plan you saw may no longer be current: show the plan again before linking.',
     linked: (changed: number, ok: number, skipped: number) =>
       `Done: ${changed} changed, ${ok} already in place, ${skipped} skipped.`,
@@ -225,6 +230,8 @@ export const contentPhaseE = {
     recorded: (n: number) => `${plural(n, 'destination', 'destinations')} recorded.`,
     nothing: 'Nothing to unlink: no destination recorded there would be removed.',
     confirm: 'Unlink',
+    stale: 'The unlink may have run in part: run the dry run again before unlinking.',
+    reload: 'Show the dry run again',
     done: (unlinked: number, restored: number, kept: number, gone: number) =>
       `Done: ${unlinked} removed, ${restored} backups put back, ${kept} kept, ${gone} already gone.`,
     doneWithFailures: (failed: number) =>

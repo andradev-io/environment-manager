@@ -9,15 +9,16 @@ import {
 	fetchDotfilesPlan,
 	fetchDotfilesStatus,
 	isPlanId,
+	isTotpCode,
 	isUsablePlan,
 	linkDotfiles,
 	planChangedPlan,
 	pullDotfiles,
 	unlinkDotfiles,
 } from './phaseE'
-import type { DotfilesMode } from './phaseE'
+import type { DotfilesEntry, DotfilesMode } from './phaseE'
 import { ApiError } from './http'
-import { PLAN_A, PLAN_B, changedPlan, planAnswer, planChangedAnswer, statusAnswer } from '../components/dotfiles/dotfilesFixtures'
+import { PLAN_A, PLAN_B, changedPlan, planAnswer, planChangedAnswer, statusAnswer, touchedPlan } from '../components/dotfiles/dotfilesFixtures'
 
 describe('api/phaseE versions', () => {
 	it('ranks a release above its prereleases', () => {
@@ -132,6 +133,30 @@ describe('api/phaseE answers', () => {
 		// A new entry counts as changed.
 		const added = [...after, { src: 'x/.inputrc', dest: '~/.inputrc', target: '~/.inputrc', state: 'missing', op: 'would-linked' }]
 		expect(changedDotfilesEntries(after, added).size).toBe(1)
+	})
+
+	it('never marks an entry whose backup differs only in the time in its name', () => {
+		// Every plan names its backups with the time it was made, so a second
+		// plan names the same backup anew: that alone is no change.
+		const before = planAnswer().entries
+		expect(changedDotfilesEntries(before, touchedPlan.entries).size).toBe(0)
+		const renamed = before.map((e) => ('backup' in e ? { ...e, backup: '.gitconfig.envmgr-bak-20261209-101530-2' } : e))
+		expect(changedDotfilesEntries(before, renamed).size).toBe(0)
+
+		// Whether something is moved aside is a change, both ways.
+		const keys = dotfilesEntryKeys(before)
+		const noBackup = before.map((e) => Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'backup')) as DotfilesEntry)
+		expect([...changedDotfilesEntries(before, noBackup)]).toEqual([keys[1]])
+		expect([...changedDotfilesEntries(noBackup, before)]).toEqual([keys[1]])
+		const emptyBackup = before.map((e) => ('backup' in e ? { ...e, backup: '' } : e))
+		expect([...changedDotfilesEntries(before, emptyBackup)]).toEqual([keys[1]])
+	})
+
+	it('accepts only 6 digits as a TOTP code', () => {
+		expect(isTotpCode('123456')).toBe(true)
+		for (const bad of ['12345', '1234567', '12345a', ' 123456', '', 123456, null]) {
+			expect(isTotpCode(bad), String(bad)).toBe(false)
+		}
 	})
 
 	it('keeps the status, code and message of a failure', () => {

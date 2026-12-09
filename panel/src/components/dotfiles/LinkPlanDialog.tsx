@@ -101,7 +101,9 @@ export function LinkPlanDialog({ open, machine, windows, flow, onMode, onLink, o
 
           {(windows || symlinkRefused) && flow.mode === 'link' && <Alert severity="info">{t.copyHint}</Alert>}
 
-          {notice === 'changed' && <Alert severity="warning">{t.changed}</Alert>}
+          {notice === 'changed' && (
+            <Alert severity="warning">{flow.changed.size > 0 ? t.changed : t.changedUnlisted}</Alert>
+          )}
           {notice === 'stale' && (
             <Alert
               severity="warning"

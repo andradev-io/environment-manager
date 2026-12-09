@@ -409,10 +409,19 @@ export function dotfilesEntryKeys(entries: readonly DotfilesEntry[]): string[] {
   })
 }
 
+// movesAside reports whether an entry moves something aside (has a backup).
+function movesAside(e: DotfilesEntry): boolean {
+  return typeof e.backup === 'string' && e.backup !== ''
+}
+
 // changedDotfilesEntries lists the keys of the entries of after that are new
-// or differ from before in what they say (state, op, backup, reason, failed).
+// or differ from before in what they say: state, op, reason, failed, and
+// whether something is moved aside. The backup's name is not compared: it
+// holds the time its plan was made ("<name>.envmgr-bak-YYYYMMDD-HHMMSS"), so
+// every new plan names it anew, and the plan id itself hashes only whether
+// there is a backup, never its name.
 export function changedDotfilesEntries(before: readonly DotfilesEntry[], after: readonly DotfilesEntry[]): Set<string> {
-  const said = (e: DotfilesEntry) => JSON.stringify([e.state ?? '', e.op ?? '', e.backup ?? '', e.reason ?? '', e.failed === true])
+  const said = (e: DotfilesEntry) => JSON.stringify([e.state ?? '', e.op ?? '', movesAside(e), e.reason ?? '', e.failed === true])
   const old = new Map<string, string>()
   dotfilesEntryKeys(before).forEach((key, i) => old.set(key, said(before[i])))
   const changed = new Set<string>()
@@ -451,6 +460,11 @@ function dotfilesPath(machine: string, op: string): string {
 
 const TOTP_CODE = /^\d{6}$/
 
+// isTotpCode reports whether s has a TOTP code's form: exactly 6 digits.
+export function isTotpCode(s: unknown): s is string {
+  return typeof s === 'string' && TOTP_CODE.test(s)
+}
+
 export async function fetchDotfilesStatus(machine: string, signal?: AbortSignal): Promise<DotfilesStatusResponse> {
   const body: DotfilesStatusRequest = {}
   return request<DotfilesStatusResponse>(dotfilesPath(machine, 'status'), { method: 'POST', body, signal })
@@ -480,7 +494,7 @@ export async function linkDotfiles(machine: string, req: DotfilesLinkRequest, si
   if (!isDotfilesMode(mode)) {
     throw new Error('invalid mode')
   }
-  if (!TOTP_CODE.test(req.totpCode)) {
+  if (!isTotpCode(req.totpCode)) {
     throw new Error('a 6-digit TOTP code is required')
   }
   const body: DotfilesLinkRequest = { planId: req.planId, mode, totpCode: req.totpCode }

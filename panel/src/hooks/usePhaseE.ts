@@ -6,6 +6,7 @@ import {
   entriesOf,
   fetchDotfilesPlan,
   fetchDotfilesStatus,
+  isTotpCode,
   isUsablePlan,
   linkDotfiles,
   planChangedPlan,
@@ -29,17 +30,39 @@ import type {
 // newer one replaced, or that ended after the tab went away, returns null and
 // changes nothing on screen.
 
+// A failed outcome says mayHaveChanged when a real write (link, pull,
+// unlink) failed in a way that leaves its effect unknown: the machine may
+// have changed in part, so the tab refreshes what it shows of it.
 export type DotfilesOutcome =
   | { ok: true; changed: boolean }
-  | { ok: false; failure: DotfilesFailure }
+  | { ok: false; failure: DotfilesFailure; mayHaveChanged: boolean }
 
 // The failure of an answer the panel refuses to read (a plan without a
 // usable plan id): shown as the hub's invalid_answer text.
 const INVALID_ANSWER: DotfilesFailure = { status: 200, code: 'invalid_answer', message: '' }
 
-// Codes after which the plan the admin saw may no longer be the machine's:
-// the link may have run in part.
-const STALE_PLAN_CODES: ReadonlySet<string> = new Set(['timeout', 'stopped', 'invalid_answer', 'plan_changed'])
+// Codes of a real write whose effect is unknown: the machine ran out of time
+// or was stopped (part may be done), sent an answer the hub refused, or git
+// pull failed or was killed part way.
+const UNKNOWN_OUTCOME_CODES: ReadonlySet<string> = new Set(['timeout', 'stopped', 'invalid_answer', 'git_failed', 'git_timeout'])
+
+// mayHaveRun reports whether a real write that failed this way may still
+// have changed the machine: one of the codes above, any 5xx answer, or no
+// answer at all (status 0: the request may have reached the hub). Every
+// other failure is a refusal before anything ran (a 4xx, a 409 with a code).
+function mayHaveRun(f: DotfilesFailure): boolean {
+  return f.status === 0 || f.status >= 500 || (f.code !== null && UNKNOWN_OUTCOME_CODES.has(f.code))
+}
+
+// A failure of a read (status, plan, a dry run): it changed nothing.
+function readFailure(f: DotfilesFailure): DotfilesOutcome {
+  return { ok: false, failure: f, mayHaveChanged: false }
+}
+
+// A failure of a real write.
+function writeFailure(f: DotfilesFailure): DotfilesOutcome {
+  return { ok: false, failure: f, mayHaveChanged: mayHaveRun(f) }
+}
 
 // useRunGuard numbers the runs of one hook: only the newest run of a mounted
 // hook may change its state.
@@ -108,7 +131,7 @@ export function useDotfilesStatus(machine: string): DotfilesStatusFlow {
       const f = dotfilesFailureOf(err)
       setFailure(f)
       setLoading(false)
-      return { ok: false, failure: f }
+      return readFailure(f)
     }
   }, [machine, begin, isCurrent])
 
@@ -158,7 +181,8 @@ export function useDotfilesPull(machine: string): DotfilesPullFlow {
       const f = dotfilesFailureOf(err)
       setFailure(f)
       setLoading(false)
-      return { ok: false, failure: f }
+      // git_failed, git_timeout, a timeout: the pull may have moved HEAD.
+      return writeFailure(f)
     }
   }, [machine, begin, isCurrent])
 
@@ -224,7 +248,7 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
       if (!isUsablePlan(res, next)) {
         // Never offer a link on a plan the panel cannot read.
         setFailure(INVALID_ANSWER)
-        return { ok: false, failure: INVALID_ANSWER }
+        return readFailure(INVALID_ANSWER)
       }
       setPlan(res)
       return { ok: true, changed: false }
@@ -235,13 +259,15 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
       const f = dotfilesFailureOf(err)
       setFailure(f)
       setLoading(null)
-      return { ok: false, failure: f }
+      return readFailure(f)
     }
   }, [machine, begin, isCurrent])
 
   const link = useCallback(async (totpCode: string): Promise<DotfilesOutcome | null> => {
     const shown = plan
-    if (shown === null || !isUsablePlan(shown, mode)) {
+    // Nothing is sent without a usable plan and a well-formed code, so every
+    // failure below comes from a request that was sent.
+    if (shown === null || !isUsablePlan(shown, mode) || !isTotpCode(totpCode)) {
       return null
     }
     const id = begin()
@@ -270,16 +296,18 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
         setChanged(changedDotfilesEntries(entriesOf(shown), entriesOf(next)))
         setPlan(next)
         setNotice('changed')
-        return { ok: false, failure: f }
+        return readFailure(f)
       }
       setFailure(f)
-      if ((f.code !== null && STALE_PLAN_CODES.has(f.code)) || f.status >= 500) {
-        // The plan may no longer be the machine's: drop it.
+      if (mayHaveRun(f) || f.code === 'plan_changed') {
+        // The link may have run in part (or the plan changed and no usable
+        // new plan came with it): the plan may no longer be the machine's,
+        // so drop it.
         setPlan(null)
         setChanged(NO_KEYS)
         setNotice('stale')
       }
-      return { ok: false, failure: f }
+      return writeFailure(f)
     }
   }, [machine, mode, plan, begin, isCurrent])
 
@@ -299,11 +327,16 @@ export function useDotfilesPlan(machine: string): DotfilesPlanFlow {
 // ---------------------------------------------------------------------------
 // Unlink
 
+// UnlinkNotice: 'stale' when the dry run was dropped because a real unlink
+// may have run in part (run the dry run again to unlink).
+export type UnlinkNotice = 'stale' | null
+
 export interface DotfilesUnlinkFlow {
   preview: DotfilesUnlinkResponse | null
   result: DotfilesUnlinkResponse | null
   loading: 'preview' | 'unlink' | null
   failure: DotfilesFailure | null
+  notice: UnlinkNotice
   // start runs the dry run; confirm the real unlink after it.
   start: () => Promise<DotfilesOutcome | null>
   confirm: () => Promise<DotfilesOutcome | null>
@@ -315,6 +348,7 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
   const [result, setResult] = useState<DotfilesUnlinkResponse | null>(null)
   const [loading, setLoading] = useState<'preview' | 'unlink' | null>(null)
   const [failure, setFailure] = useState<DotfilesFailure | null>(null)
+  const [notice, setNotice] = useState<UnlinkNotice>(null)
   const { begin, isCurrent } = useRunGuard()
 
   const start = useCallback(async (): Promise<DotfilesOutcome | null> => {
@@ -322,6 +356,7 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
     setPreview(null)
     setResult(null)
     setFailure(null)
+    setNotice(null)
     setLoading('preview')
     try {
       const res = await unlinkDotfiles(machine, true)
@@ -338,12 +373,13 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
       const f = dotfilesFailureOf(err)
       setFailure(f)
       setLoading(null)
-      return { ok: false, failure: f }
+      return readFailure(f)
     }
   }, [machine, begin, isCurrent])
 
   const confirm = useCallback(async (): Promise<DotfilesOutcome | null> => {
-    if (preview === null) {
+    // Only an answered dry run (dryRun exactly true) leads to a real unlink.
+    if (preview === null || preview.dryRun !== true) {
       return null
     }
     const id = begin()
@@ -364,7 +400,13 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
       const f = dotfilesFailureOf(err)
       setFailure(f)
       setLoading(null)
-      return { ok: false, failure: f }
+      if (mayHaveRun(f)) {
+        // The unlink may have run in part: the dry run no longer says what
+        // another unlink would do, so drop it.
+        setPreview(null)
+        setNotice('stale')
+      }
+      return writeFailure(f)
     }
   }, [machine, preview, begin, isCurrent])
 
@@ -373,8 +415,9 @@ export function useDotfilesUnlink(machine: string): DotfilesUnlinkFlow {
     setPreview(null)
     setResult(null)
     setFailure(null)
+    setNotice(null)
     setLoading(null)
   }, [begin])
 
-  return { preview, result, loading, failure, start, confirm, reset }
+  return { preview, result, loading, failure, notice, start, confirm, reset }
 }

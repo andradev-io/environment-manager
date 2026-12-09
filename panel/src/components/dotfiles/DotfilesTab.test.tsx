@@ -17,9 +17,11 @@ import {
 	pullAnswer,
 	pullUpToDate,
 	statusAnswer,
+	touchedPlan,
 	unlinkAnswer,
 	unlinkNothing,
 	unlinkPreview,
+	unlinkPreviewWithoutFlag,
 } from './dotfilesFixtures'
 
 const BASE = '/api/v1/machines/devbox/dotfiles'
@@ -337,6 +339,58 @@ describe('DotfilesTab pull', () => {
 		expect(screen.queryByText(/alice/)).not.toBeInTheDocument()
 	})
 
+	it('reloads nothing after a refused pull: nothing ran', async () => {
+		routeFetch({ [PULL]: () => jsonResponse(errorAnswer('pull refused: the branch has no upstream', 'no_upstream'), 409) })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('Pull refused: the branch has no upstream branch.')).toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
+	it.each([
+		['git_failed', 502, 'git pull failed; see the agent log on that machine.'],
+		['git_timeout', 502, 'git pull did not finish; see the agent log on that machine.'],
+		['invalid_answer', 502, 'The machine sent an invalid answer.'],
+	])('marks the status stale and reloads the machine after a pull answered %s', async (code, status, text) => {
+		routeFetch({
+			[STATUS]: () => jsonResponse(statusAnswer),
+			[PULL]: () => jsonResponse(errorAnswer('git pull failed', code), status),
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+		expect(screen.queryByText(/Something changed on the machine since this status/)).not.toBeInTheDocument()
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText(text)).toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+		expect(screen.getByText(/Something changed on the machine since this status/)).toBeInTheDocument()
+	})
+
+	it('marks the status stale and reloads the machine when a pull got no answer', async () => {
+		routeFetch({
+			[STATUS]: () => jsonResponse(statusAnswer),
+			[PULL]: () => {
+				throw new TypeError('Failed to fetch')
+			},
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('Failed to fetch')).toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+		expect(screen.getByText(/Something changed on the machine since this status/)).toBeInTheDocument()
+	})
+
 	it('turns Pull off with a hint while the repository has local changes', () => {
 		routeFetch({})
 		renderTab({ inventory: withDetail({ dirty: 2 }) })
@@ -407,6 +461,11 @@ describe('DotfilesTab plan and link', () => {
 		expect(rows.map((r) => r.getAttribute('data-changed'))).toEqual([null, null, 'true', null])
 		expect(within(rows[2]).getByText('Changed')).toBeInTheDocument()
 		expect(within(rows[2]).getByText('✓ config.envmgr-bak-20261209-101530')).toBeInTheDocument()
+		// ~/.gitconfig's backup carries the new plan's time, yet nothing about
+		// it changed: it is not marked.
+		expect(within(rows[1]).getByText('✓ .gitconfig.envmgr-bak-20261209-101530')).toBeInTheDocument()
+		expect(within(rows[1]).queryByText('Changed')).not.toBeInTheDocument()
+		expect(within(dialog).getByText(/Rows marked Changed differ from the plan you saw/)).toBeInTheDocument()
 
 		const totp = within(dialog).getByLabelText('TOTP Code')
 		expect(totp).toHaveValue('')
@@ -420,6 +479,27 @@ describe('DotfilesTab plan and link', () => {
 			{ planId: PLAN_A, mode: 'link', totpCode: '111111' },
 			{ planId: PLAN_B, mode: 'link', totpCode: '222222' },
 		])
+	})
+
+	it('marks no row and says the change is not listed when only backup times differ', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(planChangedAnswer(touchedPlan), 409),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(/No row differs from the plan you saw: what changed is not listed/)).toBeInTheDocument()
+		expect(within(dialog).queryByText(/Rows marked Changed/)).not.toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_B)
+		const rows = within(dialog).getAllByRole('row').slice(1)
+		expect(rows.map((r) => r.getAttribute('data-changed'))).toEqual([null, null, null, null])
+		expect(within(dialog).queryByText('Changed')).not.toBeInTheDocument()
+		expect(within(rows[1]).getByText('✓ .gitconfig.envmgr-bak-20261209-101530')).toBeInTheDocument()
+		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
+		// Nothing was written: the machine is not reloaded.
+		expect(onChanged).not.toHaveBeenCalled()
 	})
 
 	it('drops the plan when a plan_changed answer carries no usable plan', async () => {
@@ -456,9 +536,58 @@ describe('DotfilesTab plan and link', () => {
 		expect(onChanged).toHaveBeenCalledTimes(1)
 	})
 
+	it('drops the plan and reloads the machine when the link got no answer', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => {
+				throw new TypeError('Failed to fetch')
+			},
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(/show the plan again before linking/)).toBeInTheDocument()
+		expect(within(dialog).getByText('Failed to fetch')).toBeInTheDocument()
+		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it('drops the plan and reloads the machine after an invalid answer to a link', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(errorAnswer('the machine sent an invalid answer', 'invalid_answer'), 502),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('The machine sent an invalid answer.')).toBeInTheDocument()
+		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
+		expect(within(dialog).getByRole('button', { name: 'Show the plan again' })).toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it('keeps the plan and reloads nothing when the machine was busy', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(/Another dotfiles change or operation is running there/)).toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
+		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
 	it('shows a wrong TOTP code as an error, not a logout, and keeps the plan', async () => {
 		const location = stubLocation()
-		const { dialog } = await openPlan({
+		const { dialog, onChanged } = await openPlan({
 			[PLAN]: () => jsonResponse(planAnswer()),
 			[LINK]: () => jsonResponse({ error: 'invalid TOTP code' }, 401),
 		})
@@ -470,6 +599,7 @@ describe('DotfilesTab plan and link', () => {
 		expect(location.href).toBe('')
 		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
 		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
+		expect(onChanged).not.toHaveBeenCalled()
 	})
 
 	it('shows the lockout text on 429', async () => {
@@ -667,6 +797,85 @@ describe('DotfilesTab unlink', () => {
 
 		await within(dialog).findByText('3 destinations recorded.')
 		expect(within(dialog).queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument()
+		expect(within(dialog).getByText('The machine sent an invalid answer.')).toBeInTheDocument()
+		expect(within(dialog).queryByText(/This is a dry run/)).not.toBeInTheDocument()
+		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }])
+	})
+
+	it('never reads a preview without the dryRun flag as a dry run', async () => {
+		routeFetch({ [UNLINK]: () => jsonResponse(unlinkPreviewWithoutFlag) })
+		renderTab()
+
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+
+		await within(dialog).findByText('3 destinations recorded.')
+		expect(within(dialog).queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument()
+		expect(within(dialog).getByText('The machine sent an invalid answer.')).toBeInTheDocument()
+		expect(within(dialog).queryByText(/This is a dry run/)).not.toBeInTheDocument()
+		expect(within(dialog).queryByText(/Nothing to unlink/)).not.toBeInTheDocument()
+		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }])
+	})
+
+	// unlinkRoutes answers the dry run with unlinkPreview and the real unlink
+	// with real().
+	function unlinkRoutes(real: () => Response | Promise<Response>) {
+		routeFetch({
+			[UNLINK]: (init) => {
+				const { dryRun } = JSON.parse(init?.body as string) as { dryRun: boolean }
+				return dryRun ? jsonResponse(unlinkPreview) : real()
+			},
+		})
+	}
+
+	it.each([
+		['a timeout', () => jsonResponse(errorAnswer('the machine did not answer in time', 'timeout'), 504), 'Time limit hit; part may be done; check status.'],
+		['a stop', () => jsonResponse(errorAnswer('stopped', 'stopped'), 504), 'Time limit hit; part may be done; check status.'],
+		['an invalid answer', () => jsonResponse(errorAnswer('invalid', 'invalid_answer'), 502), 'The machine sent an invalid answer.'],
+		['a 500', () => jsonResponse({ error: 'internal error' }, 500), 'internal error'],
+		['no answer', () => {
+			throw new TypeError('Failed to fetch')
+		}, 'Failed to fetch'],
+	])('drops the dry run after %s to a real unlink and runs it again before another', async (_name, real, text) => {
+		unlinkRoutes(real)
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+		await within(dialog).findByText('Will remove')
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+
+		expect(await within(dialog).findByText(text)).toBeInTheDocument()
+		expect(within(dialog).getByText('The unlink may have run in part: run the dry run again before unlinking.')).toBeInTheDocument()
+		expect(within(dialog).queryByText('Will remove')).not.toBeInTheDocument()
+		expect(within(dialog).queryByText(/This is a dry run/)).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }, { dryRun: false }])
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Show the dry run again' }))
+
+		expect(await within(dialog).findByText('Will remove')).toBeInTheDocument()
+		expect(within(dialog).queryByText(/The unlink may have run in part/)).not.toBeInTheDocument()
+		expect(within(dialog).queryByText(text)).not.toBeInTheDocument()
+		expect(within(dialog).getByRole('button', { name: 'Unlink' })).toBeEnabled()
+		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }, { dryRun: false }, { dryRun: true }])
+	})
+
+	it('keeps the dry run and reloads nothing after a refused unlink: nothing ran', async () => {
+		unlinkRoutes(() => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409))
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+		await within(dialog).findByText('Will remove')
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+
+		expect(await within(dialog).findByText(/Another dotfiles change or operation is running there/)).toBeInTheDocument()
+		expect(within(dialog).getByText('Will remove')).toBeInTheDocument()
+		expect(within(dialog).queryByText(/The unlink may have run in part/)).not.toBeInTheDocument()
+		expect(within(dialog).getByRole('button', { name: 'Unlink' })).toBeEnabled()
+		expect(onChanged).not.toHaveBeenCalled()
 	})
 })
 

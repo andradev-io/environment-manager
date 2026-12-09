@@ -36,6 +36,8 @@ type DialogName = 'pull' | 'plan' | 'unlink' | null
 
 // Failures after which the machine record may have changed (its grant, its
 // presence, its envmgr) or the machine may have changed in part: reload it.
+// A real write whose effect is unknown (a 5xx, no answer, git_failed, ...)
+// reloads too: its outcome says mayHaveChanged.
 const RELOAD_CODES: ReadonlySet<string> = new Set([
   'not_granted',
   'offline',
@@ -154,7 +156,9 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
       return
     }
     setLastCode(outcome.ok ? null : outcome.failure.code)
-    const reload = outcome.ok ? outcome.changed : outcome.failure.code !== null && RELOAD_CODES.has(outcome.failure.code)
+    const reload = outcome.ok
+      ? outcome.changed
+      : outcome.mayHaveChanged || (outcome.failure.code !== null && RELOAD_CODES.has(outcome.failure.code))
     if (reload) {
       status.markStale()
       onChanged()
@@ -274,6 +278,7 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
         machine={machine}
         flow={unlink}
         onConfirm={() => void unlink.confirm().then(settle)}
+        onReload={() => void unlink.start().then(settle)}
         onClose={closeDialog}
       />
     </Box>

@@ -87,7 +87,10 @@ export function planAnswer(planId = PLAN_A, mode: 'link' | 'copy' = 'link') {
 }
 
 // The new plan a plan_changed answer carries: ~/.ssh/config appeared in the
-// meantime, so it is now in the way and would be moved aside.
+// meantime, so it is now in the way and would be moved aside. The machine
+// made this plan at link time, 30 s after the first: every backup name holds
+// that time (internal/dotfiles backupName), so ~/.gitconfig's backup is named
+// anew although nothing about it changed.
 export const changedPlan = {
   machine: 'devbox',
   mode: 'link',
@@ -101,7 +104,7 @@ export const changedPlan = {
       target: '~/.gitconfig',
       state: 'conflict',
       op: 'would-linked',
-      backup: '.gitconfig.envmgr-bak-20261209-101500',
+      backup: '.gitconfig.envmgr-bak-20261209-101530',
     },
     {
       src: 'ssh/config',
@@ -111,6 +114,31 @@ export const changedPlan = {
       op: 'would-linked',
       backup: 'config.envmgr-bak-20261209-101530',
     },
+    { src: 'etc/motd', dest: '/etc/motd', name: 'motd', state: 'refused', op: 'failed', reason: 'refused', failed: true },
+  ],
+  counts: { change: 2, ok: 1, skipped: 0, refused: 1 },
+}
+
+// The new plan a plan_changed answer carries when only something the rows do
+// not show changed: the ~/.gitconfig in the way was modified (its size and
+// mtime are in the plan id), so the id moved, and the plan, made 30 s later,
+// names the same backup with its own time.
+export const touchedPlan = {
+  machine: 'devbox',
+  mode: 'link',
+  planId: PLAN_B,
+  repo: repoClean,
+  entries: [
+    { src: 'bash/.bashrc', dest: '~/.bashrc', target: '~/.bashrc', state: 'ok', op: 'ok' },
+    {
+      src: 'git/.gitconfig',
+      dest: '$HOME/.gitconfig',
+      target: '~/.gitconfig',
+      state: 'conflict',
+      op: 'would-linked',
+      backup: '.gitconfig.envmgr-bak-20261209-101530',
+    },
+    { src: 'ssh/config', dest: '~/.ssh/config', target: '~/.ssh/config', state: 'missing', op: 'would-linked' },
     { src: 'etc/motd', dest: '/etc/motd', name: 'motd', state: 'refused', op: 'failed', reason: 'refused', failed: true },
   ],
   counts: { change: 2, ok: 1, skipped: 0, refused: 1 },
@@ -174,6 +202,15 @@ export const unlinkAnswer = {
     { src: 'vim/.vimrc', target: '~/.vimrc', op: 'kept', reason: 'copy_kept' },
   ],
   counts: { unlinked: 2, restored: 1, kept: 1, gone: 0, failed: 0 },
+}
+
+// A broken dry-run answer without the dryRun flag (the hub always sends it):
+// the panel must not read it as a dry run.
+export const unlinkPreviewWithoutFlag = {
+  machine: 'devbox',
+  recorded: 3,
+  entries: unlinkPreview.entries,
+  counts: unlinkPreview.counts,
 }
 
 export const unlinkNothing = {
