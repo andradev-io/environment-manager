@@ -632,6 +632,22 @@ describe('DotfilesTab pull', () => {
 		expect(callsTo(PLAN)).toEqual([{ mode: 'link' }])
 	})
 
+	// A branch with no commit before the pull: HEAD was empty, which the
+	// machine may send as is or as git's null id.
+	it.each([
+		['empty', ''],
+		["git's null id", '000000000000'],
+	])('says the branch had no commit yet when the pull started from none (%s)', async (_name, from) => {
+		routeFetch({ [PULL]: () => jsonResponse({ ...pullAnswer, pulled: { from, to: '9b1c0d2e3f4a' } }) })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('Pulled: (no commit yet) → 9b1c0d2e3f4a')).toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
 	it('says already up to date and reloads nothing when HEAD did not move', async () => {
 		routeFetch({ [PULL]: () => jsonResponse(pullUpToDate) })
 		const { onChanged } = renderTab()
