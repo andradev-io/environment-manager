@@ -106,7 +106,7 @@ func TestValidateReportAccepts(t *testing.T) {
 		"nothing_to_install":            {RequestID: testRequestID, Rev: 2, State: StateFinished, Reason: ReasonNothingToInstall, Plan: zeroStepPlan(StatusSkipped)},
 		"check_failed":                  {RequestID: testRequestID, Rev: 2, State: StateFailed, Reason: ReasonCheckFailed, Plan: zeroStepPlan(StatusFailed)},
 		"an empty plan of a final":      {RequestID: testRequestID, Rev: 2, State: StateFinished, Reason: ReasonNothingToInstall, Plan: &Plan{PlanID: testPlanA}},
-		"1000 steps":                    {RequestID: testRequestID, Rev: 2, State: StateAwaitingApproval, Plan: &Plan{PlanID: testPlanA, Steps: PlanSteps{Install: 997, SudoValidate: true, Refresh: true, SudoDrop: true}}},
+		"every step of 500 items":       withSudoAptItems(MaxPlanItems),
 		"a 255-byte flatpak id":         withPlanItem(PlanItem{Name: "app", Status: StatusInstall, Manager: "flatpak", ID: "org.example." + strings.Repeat("a", 243)}),
 		"500 plan and 500 result items": withItems(MaxPlanItems, MaxPlanItems),
 	} {
@@ -119,7 +119,23 @@ func TestValidateReportAccepts(t *testing.T) {
 func withPlanItem(it PlanItem) Report {
 	r := rep(StateAwaitingApproval, "")
 	r.Plan.Items = []PlanItem{it}
-	r.Plan.Steps = PlanSteps{Install: 1}
+	r.Plan.Steps = PlanSteps{}
+	if it.Status == StatusInstall {
+		r.Plan.Steps = PlanSteps{Install: 1, SudoValidate: it.Sudo, SudoDrop: it.Sudo}
+	}
+	return r
+}
+
+// withSudoAptItems is a report waiting for approval whose plan has n apt
+// installs through sudo: every step a plan can have (n installs, the sudo
+// validation, the refresh and the sudo drop).
+func withSudoAptItems(n int) Report {
+	r := rep(StateAwaitingApproval, "")
+	r.Plan.Items = nil
+	for i := range n {
+		r.Plan.Items = append(r.Plan.Items, PlanItem{Name: fmt.Sprintf("p%d", i), Status: StatusInstall, Manager: "apt", ID: fmt.Sprintf("p%d", i), Elevated: true, Sudo: true})
+	}
+	r.Plan.Steps = PlanSteps{Install: n, SudoValidate: true, Refresh: true, SudoDrop: true}
 	return r
 }
 
@@ -333,15 +349,21 @@ func TestValidateReportFollowsPrev(t *testing.T) {
 		r.Rev = rev
 		return r
 	}
+	// approvedAt is a report of a run that ended with state and reason.
+	approvedAt := func(state, reason string, rev int64) Report {
+		r := at(state, reason, rev)
+		r.Approved = true
+		r.Result = resultWith(runExitCodes[[2]string{state, reason}])
+		return r
+	}
 	requested := Report{RequestID: testRequestID, State: StateRequested}
 	for name, c := range map[string]struct{ r, prev Report }{
 		"requested to planning":          {at(StatePlanning, "", 1), requested},
 		"requested to awaiting_approval": {at(StateAwaitingApproval, "", 2), requested},
-		"requested to finished":          {at(StateFinished, "", 5), requested},
 		"planning to awaiting_approval":  {at(StateAwaitingApproval, "", 2), at(StatePlanning, "", 1)},
 		"planning to rejected":           {at(StateRejected, "", 2), at(StatePlanning, "", 1)},
 		"awaiting_approval to running":   {at(StateRunning, "", 3), at(StateAwaitingApproval, "", 2)},
-		"awaiting_approval to finished":  {at(StateFinished, ReasonNeedsPerson, 4), at(StateAwaitingApproval, "", 2)},
+		"awaiting_approval to finished":  {approvedAt(StateFinished, ReasonNeedsPerson, 4), at(StateAwaitingApproval, "", 2)},
 		"awaiting_approval to cancelled": {at(StateCancelled, ReasonByParent, 3), at(StateAwaitingApproval, "", 2)},
 		"awaiting_approval, a later rev": {at(StateAwaitingApproval, "", 3), at(StateAwaitingApproval, "", 2)},
 		"running to stopped_unknown":     {at(StateFailed, ReasonStoppedUnknown, 4), at(StateRunning, "", 3)},
@@ -369,6 +391,20 @@ func TestValidateReportFollowsPrev(t *testing.T) {
 		"the same rev":                {at(StateRunning, "", 3), at(StateAwaitingApproval, "", 3)},
 		"a lower rev":                 {at(StateRunning, "", 2), at(StateAwaitingApproval, "", 3)},
 		"a lower rev, the same state": {at(StateAwaitingApproval, "", 1), at(StateAwaitingApproval, "", 2)},
+		// decision 13: an approval follows a plan the parent saw waiting
+		"requested to finished":          {at(StateFinished, "", 5), requested},
+		"requested to running":           {at(StateRunning, "", 3), requested},
+		"planning to finished, approved": {approvedAt(StateFinished, ReasonNeedsPerson, 3), at(StatePlanning, "", 1)},
+		"planning to failed, approved":   {at(StateFailed, ReasonInstallFailed, 3), at(StatePlanning, "", 1)},
+		"planning to stopped_unknown":    {at(StateFailed, ReasonStoppedUnknown, 3), at(StatePlanning, "", 1)},
+		"awaiting_approval without plan": {at(StateRunning, "", 3), Report{RequestID: testRequestID, Rev: 2, State: StateAwaitingApproval}},
+		// a planning outcome after the plan waited for approval
+		"awaiting to nothing_to_install":  {at(StateFinished, ReasonNothingToInstall, 3), at(StateAwaitingApproval, "", 2)},
+		"awaiting to needs_person, unrun": {at(StateFinished, ReasonNeedsPerson, 3), at(StateAwaitingApproval, "", 2)},
+		"awaiting to check_failed":        {at(StateFailed, ReasonCheckFailed, 3), at(StateAwaitingApproval, "", 2)},
+		"awaiting to plan_failed":         {at(StateFailed, ReasonPlanFailed, 3), at(StateAwaitingApproval, "", 2)},
+		"awaiting to needs_review":        {at(StateFailed, ReasonNeedsReview, 3), at(StateAwaitingApproval, "", 2)},
+		"awaiting to plan_interrupted":    {at(StateFailed, ReasonPlanInterrupted, 3), at(StateAwaitingApproval, "", 2)},
 	} {
 		wantConflict(t, name, ValidateReport(c.r, &c.prev))
 	}

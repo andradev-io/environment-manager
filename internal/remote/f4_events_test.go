@@ -23,7 +23,12 @@ type f4Step struct {
 
 func (s f4Step) report(id string, rev int64) pkgrequest.Report {
 	r := rep(id, rev, s.state, s.reason, s.approved, nil, nil)
-	if s.state == pkgrequest.StateAwaitingApproval || s.state == pkgrequest.StateRunning || s.approved {
+	// A record keeps its plan once stored, and the hub refuses a later
+	// report without it but for an expiry or a cancel; a rejected or
+	// plan_changed report carries it (a reject while planning has none to
+	// keep, and carries one the hub has not seen, which it takes).
+	if s.state == pkgrequest.StateAwaitingApproval || s.state == pkgrequest.StateRunning || s.approved ||
+		s.state == pkgrequest.StateRejected || s.state == pkgrequest.StatePlanChanged {
 		r.Plan = f4Plan()
 	}
 	if s.approved && pkgrequest.IsFinal(s.state) && s.reason != pkgrequest.ReasonStoppedUnknown {
