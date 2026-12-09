@@ -51,7 +51,7 @@ func createWebhookAddCommand(parent *cobra.Command) {
 			if len(events) == 0 {
 				// Name every event, as the unknown-event error does, so nobody
 				// needs the docs to pick one.
-				return fmt.Errorf("at least one --event is required (valid: %s)", eventChoices())
+				return fmt.Errorf("at least one --event is required (valid: %s)", webhooks.EventChoices())
 			}
 			st, err := webhookStore()
 			if err != nil {
@@ -80,18 +80,7 @@ func createWebhookAddCommand(parent *cobra.Command) {
 	f.StringVar(&name, "name", "", "subscription name (required)")
 	f.StringVar(&rawURL, "url", "", "webhook URL (required; https, or plain http only to loopback hosts)")
 	// The names come from the store's own vocabulary, in its order.
-	f.StringArrayVar(&events, "event", nil, "event to subscribe, repeatable (required; at least one): "+eventChoices())
-}
-
-// eventChoices names every event a subscription accepts, in the order of
-// webhooks.Events: the emitted ones, then the reserved ones under a marker,
-// since nothing emits those yet.
-func eventChoices() string {
-	text := strings.Join(webhooks.EmittedEvents(), ", ")
-	if reserved := webhooks.ReservedEvents(); len(reserved) > 0 {
-		text += "; not emitted yet: " + strings.Join(reserved, ", ")
-	}
-	return text
+	f.StringArrayVar(&events, "event", nil, "event to subscribe, repeatable (required; at least one): "+webhooks.EventChoices())
 }
 
 // reservedOf returns the events of events that nothing emits yet.

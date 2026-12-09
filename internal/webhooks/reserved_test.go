@@ -149,3 +149,28 @@ func TestPanelOffersTheEmittedEvents(t *testing.T) {
 		t.Fatalf("the panel offers %v, the hub emits %v: update WEBHOOK_EVENTS in panel/src/contentPhaseD.ts", panel, want)
 	}
 }
+
+// EventChoices lists the emitted events, then the reserved ones after one
+// marker, and the store's errors (so the HTTP API's 400 answers) carry that
+// same list, as the CLI does: nobody is told a reserved event is emitted.
+func TestEventChoicesMarksReservedEvents(t *testing.T) {
+	const marker = "; not emitted yet: "
+	choices := EventChoices()
+	want := strings.Join(EmittedEvents(), ", ")
+	if reserved := ReservedEvents(); len(reserved) > 0 {
+		want += marker + strings.Join(reserved, ", ")
+	}
+	if choices != want {
+		t.Fatalf("EventChoices() = %q, want %q", choices, want)
+	}
+	if strings.Count(choices, marker) > 1 {
+		t.Fatalf("more than one marker: %q", choices)
+	}
+	if !strings.HasSuffix(ErrNoEvents.Error(), "(valid: "+choices+")") {
+		t.Fatalf("ErrNoEvents %q does not end in the marked list %q", ErrNoEvents, choices)
+	}
+	err := validateEvents([]string{"machine.exploded"})
+	if want := `webhooks: unknown event: "machine.exploded" (valid: ` + choices + ")"; err == nil || err.Error() != want {
+		t.Fatalf("unknown event: %v, want %q", err, want)
+	}
+}

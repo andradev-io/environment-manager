@@ -182,8 +182,19 @@ func TestNoEventsErrorNamesValidEvents(t *testing.T) {
 		if !ok || !strings.HasSuffix(list, ")") {
 			t.Fatalf("events %#v: error %q, want %q, the valid events and \")\"", events, msg, prefix)
 		}
-		if got := strings.Split(strings.TrimSuffix(list, ")"), ", "); strings.Join(got, "\n") != strings.Join(Events, "\n") {
-			t.Fatalf("events %#v: the error names %q, want every event of Events in order %q", events, got, Events)
+		// The emitted events, then the reserved ones after the marker: all of
+		// Events, in order, each in its own part.
+		emitted, reserved, marked := strings.Cut(strings.TrimSuffix(list, ")"), "; not emitted yet: ")
+		if marked != (len(ReservedEvents()) > 0) {
+			t.Fatalf("events %#v: marker present %v with reserved events %v: %q", events, marked, ReservedEvents(), msg)
+		}
+		if got := strings.Split(emitted, ", "); strings.Join(got, "\n") != strings.Join(EmittedEvents(), "\n") {
+			t.Fatalf("events %#v: the error names %q before the marker, want the emitted events in order %q", events, got, EmittedEvents())
+		}
+		if marked {
+			if got := strings.Split(reserved, ", "); strings.Join(got, "\n") != strings.Join(ReservedEvents(), "\n") {
+				t.Fatalf("events %#v: the error names %q after the marker, want the reserved events in order %q", events, got, ReservedEvents())
+			}
 		}
 	}
 	if _, err := os.Stat(filepath.Join(dir, subsFile)); !os.IsNotExist(err) {
