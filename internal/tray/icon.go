@@ -7,7 +7,7 @@ import (
 )
 
 // Icon returns the tray icon for a dark taskbar as .ico bytes.
-func Icon(hasSelection bool) []byte { return IconFor(hasSelection, false) }
+func Icon(hasSelection bool) []byte { return IconFor(hasSelection, false, false) }
 
 // IconFor returns the tray icon as .ico bytes (16x16 and 32x32, 32-bit BGRA),
 // drawn in code so no binary asset is needed. The mark is a pair of braces
@@ -15,11 +15,21 @@ func Icon(hasSelection bool) []byte { return IconFor(hasSelection, false) }
 // left brace and lower chevron in olive, the right brace and upper chevron in
 // white, the white layer drawn over the olive one. With no selected profile
 // every stroke is gray. On a light taskbar the white layer turns dark.
-func IconFor(hasSelection, lightTaskbar bool) []byte {
+//
+// With attention (a package request waits for approval on this machine,
+// admin panel phase F) a small accent dot is drawn over the top right corner,
+// in a colour for each taskbar theme. Without it the bytes are exactly those
+// of the icon before the dot existed.
+func IconFor(hasSelection, lightTaskbar, attention bool) []byte {
 	sizes := []int{16, 32}
 	images := make([][]byte, len(sizes))
+	var dot *rgb
+	if attention {
+		c := attentionColor(lightTaskbar)
+		dot = &c
+	}
 	for i, s := range sizes {
-		images[i] = iconImage(s, paletteFor(hasSelection, lightTaskbar))
+		images[i] = iconImage(s, paletteFor(hasSelection, lightTaskbar), dot)
 	}
 	var b bytes.Buffer
 	le := binary.LittleEndian
@@ -66,6 +76,22 @@ func paletteFor(active, light bool) palette {
 		return palette{rgb{0x9A, 0xA0, 0xA9}, rgb{0x6B, 0x70, 0x78}, 0.85}
 	}
 }
+
+// attentionColor is the accent dot's colour: a warm orange that stands out
+// from the olive and gray strokes, lighter on a dark taskbar and darker on a
+// light one.
+func attentionColor(light bool) rgb {
+	if light {
+		return rgb{0xC2, 0x41, 0x0C}
+	}
+	return rgb{0xFF, 0x9F, 0x1C}
+}
+
+// The attention dot, in the 32x32 box: a disc in the top right corner.
+var (
+	dotCenter = pt{26, 6}
+	dotRadius = 5.0
+)
 
 type pt struct{ x, y float64 }
 
@@ -149,9 +175,16 @@ func covers(layer []stroke, p pt, small bool) bool {
 	return false
 }
 
+// inDot reports whether p lies in the attention dot.
+func inDot(p pt) bool {
+	dx, dy := p.x-dotCenter.x, p.y-dotCenter.y
+	return dx*dx+dy*dy <= dotRadius*dotRadius
+}
+
 // iconImage returns one BMP-format icon image: BITMAPINFOHEADER, BGRA pixels
-// bottom-up, then an all-zero AND mask (transparency comes from alpha).
-func iconImage(size int, pal palette) []byte {
+// bottom-up, then an all-zero AND mask (transparency comes from alpha). A
+// non-nil dot is drawn opaque over the strokes.
+func iconImage(size int, pal palette, dot *rgb) []byte {
 	var b bytes.Buffer
 	le := binary.LittleEndian
 	maskRow := ((size + 31) / 32) * 4
@@ -189,6 +222,9 @@ func iconImage(size int, pal palette) []byte {
 						a = fa + a*(1-fa)
 					} else {
 						r, g, bl = r*a, g*a, bl*a
+					}
+					if dot != nil && inDot(p) {
+						r, g, bl, a = dot.r, dot.g, dot.b, 1
 					}
 					pr += r
 					pg += g
