@@ -313,6 +313,11 @@ const errPrivilegeNotHeld = syscall.Errno(1314)
 // rest go on. Each entry is checked again right before it is written, and the
 // record is saved (opt.Save) before and after each write, so an interrupted
 // run leaves an intent that the next link completes or unlink undoes.
+//
+// A dry run writes nothing and leaves applied as it is. It reports each entry
+// as planned, with the op, the backup and the reason the real run would give;
+// an interrupted entry is settled on a copy of the record and looked at again
+// for that, as the real run does, without touching the disk.
 func Apply(items []Item, applied *Applied, opt Options) []Action {
 	now := opt.Now
 	if now == nil {
@@ -339,6 +344,9 @@ func Apply(items []Item, applied *Applied, opt Options) []Action {
 			a.Op = "ok"
 		default:
 			a = (&linker{opt: opt, applied: applied, now: now()}).place(it)
+			if opt.DryRun {
+				a.Item = it // as planned: an interrupted entry stays shown as interrupted
+			}
 		}
 		acts = append(acts, a)
 		if errors.Is(a.Err, errStop) {
@@ -379,34 +387,43 @@ func (l *linker) place(it Item) Action {
 	}
 	var note string // what settling an interrupted link left alone
 	if it.State == StateInterrupted {
+		// A dry run does the same on a copy of the record and settles
+		// without touching the disk (settle with dry), so that it gives the
+		// op, the backup and the reason the real run would give (Apply then
+		// shows the entry as planned).
+		applied := l.applied
 		if l.opt.DryRun {
-			return Action{Item: it, Op: "would-complete"}
+			c := l.applied.clone()
+			applied = &c
 		}
 		previewed := it.Real
-		if i := l.applied.find(it.Dest); i >= 0 && l.applied.Links[i].Intent != nil {
-			if r := l.applied.Links[i].Intent.Real; r != "" && !samePath(r, it.Real) {
+		if i := applied.find(it.Dest); i >= 0 && applied.Links[i].Intent != nil {
+			if r := applied.Links[i].Intent.Real; r != "" && !samePath(r, it.Real) {
 				return fail(it, "", withReason(ReasonParentChanged, fmt.Errorf("a parent folder now leads to %s, not to %s as when the link started; leaving it alone", it.Real, r)))
 			}
-			rec, keep, n, err := settle(g, l.applied.Links[i], false)
+			rec, keep, n, err := settle(g, applied.Links[i], l.opt.DryRun)
 			if err != nil {
 				return fail(it, "", fmt.Errorf("completing the interrupted link: %w", err))
 			}
 			note = n
 			if keep {
-				l.applied.Links[i] = rec
+				applied.Links[i] = rec
 			} else {
-				l.applied.drop(it.Dest)
+				applied.drop(it.Dest)
 			}
 			if err := l.save(); err != nil {
 				return fail(it, "", fmt.Errorf("saving the record: %w", err))
 			}
 		}
-		g.examine(&it, *l.applied)
+		g.examine(&it, *applied)
 		if !samePath(it.Real, previewed) {
 			return Action{Item: it, Op: "failed", Note: note, Err: fmt.Errorf("changed since it was checked: now leads to %s", it.Real), Reason: ReasonParentChanged}
 		}
 		switch it.State {
 		case StateOK, StateCopied:
+			if l.opt.DryRun {
+				return Action{Item: it, Op: "would-complete", Note: note}
+			}
 			return Action{Item: it, Op: "completed", Note: note}
 		case StateMissing, StateConflict, StateWrongLink:
 		default:
@@ -429,7 +446,7 @@ func (l *linker) place(it Item) Action {
 		backup = backupName(it.Dest, l.now)
 	}
 	if l.opt.DryRun {
-		return Action{Item: it, Op: "would-" + op, Backup: backup}
+		return Action{Item: it, Op: "would-" + op, Backup: backup, Note: note}
 	}
 	tmp := ""
 	if l.opt.Copy {
