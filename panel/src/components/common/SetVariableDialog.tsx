@@ -35,9 +35,9 @@ interface SetVariableDialogProps {
   // onApplied runs once per successful write, with the variable written. A
   // page closes the dialog here, so the typed value leaves the screen.
   onApplied?: (variable: string) => void
-  // onSettled runs once per finished write attempt, failed or cancelled
-  // ones included: a failed write (a relay timeout) may still have changed
-  // the value on the machine.
+  // onSettled runs once per finished write attempt, failed ones included: a
+  // failed write (a relay timeout) may still have changed the value on the
+  // machine. The dialog cannot be closed while an attempt runs.
   onSettled?: () => void
 }
 
@@ -52,7 +52,16 @@ export function SetVariableDialog({ open, profile, machine, onClose, onApplied, 
     onSettled?.()
   }
 
+  // handleClose does nothing while a write runs: the hub relays a write it
+  // received whatever the browser does next, so closing (Cancel, Escape, the
+  // backdrop) would only hide the outcome of a change that may still land.
+  // The hub answers within its relay timeout, and the answer says what
+  // happened: onApplied on success (the page closes the dialog there), the
+  // error here on a failure.
   const handleClose = () => {
+    if (loading) {
+      return
+    }
     setVariable('')
     setValue('')
     clear()
@@ -102,7 +111,7 @@ export function SetVariableDialog({ open, profile, machine, onClose, onApplied, 
         </Alert>
       )}
       <DialogActions>
-        <Button onClick={handleClose} variant="outlined">
+        <Button onClick={handleClose} variant="outlined" disabled={loading}>
           {content.writes.cancelButton}
         </Button>
         <Button
