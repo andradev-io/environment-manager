@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/packages/install"
 	"github.com/andradev-io/environment-manager/internal/packages/manager"
@@ -109,7 +111,8 @@ func (f *fakePrepared) Close() error          { f.closed++; return nil }
 
 const someID = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
 
-// basePrepared: jq installs with apt through sudo, git was found installed.
+// basePrepared: jq installs with apt through sudo, git was found installed
+// by apt, its chosen source (the engine's presence step 1 reason).
 func basePrepared() *fakePrepared {
 	jq := plan.Entry{Name: "jq", Status: plan.Install, Manager: pkgid.Apt, ID: "jq"}
 	git := plan.Entry{Name: "git", Status: plan.Install, Manager: pkgid.Apt, ID: "git"}
@@ -121,7 +124,7 @@ func basePrepared() *fakePrepared {
 			{Kind: install.StepInstall, Entry: jq, Elevated: true, Sudo: true},
 			{Kind: install.StepSudoDrop, Sudo: true},
 		},
-		items: []install.Item{{Name: "git", Outcome: install.Already, Manager: pkgid.Apt}},
+		items: []install.Item{{Name: "git", Outcome: install.Already, Manager: pkgid.Apt, Reason: "installed with apt"}},
 	}
 }
 
@@ -319,7 +322,19 @@ func TestSummarizeRefusesWhatItCannotDescribe(t *testing.T) {
 			p.items[0].Name = "Git"
 		}},
 		{name: "install step without a manager", change: func(p *fakePrepared) { p.steps[1].Entry.Manager, p.steps[1].Entry.ID = "", "" }},
-		{name: "decided item with an id and no manager", change: func(p *fakePrepared) { p.plan.Entries[1].Manager = "" }},
+		{name: "decided item with an id and no manager", change: func(p *fakePrepared) {
+			p.plan.Entries[1].Manager = ""
+			p.items[0].Outcome = install.NeedsPerson
+		}},
+		{name: "decided item with a manager and no id", change: func(p *fakePrepared) {
+			p.plan.Entries[1].ID = ""
+			p.items[0].Outcome = install.NeedsPerson
+		}},
+		{name: "bucket on an apt install step", change: func(p *fakePrepared) { p.steps[1].Entry.Bucket = "main" }},
+		{name: "bucket on a decided apt item", change: func(p *fakePrepared) {
+			p.plan.Entries[1].Bucket = "main"
+			p.items[0].Outcome = install.Failed
+		}},
 		{name: "string over the limit", change: func(p *fakePrepared) { p.steps[1].Entry.ID = strings.Repeat("a", 257) },
 			refusal: pkgrequest.CodePlanTooLarge},
 		{name: "items over the limit", change: func(p *fakePrepared) { p.plan.Entries = append(p.plan.Entries, many(499)...) },
@@ -500,11 +515,25 @@ func TestPlanTakesNoInstallLock(t *testing.T) {
 // even in the hands of code that gets it before the planner closes it: it is
 // not runnable, its Run starts nothing and reports every step not run, its
 // RecordApproval records nothing, and the plan writes no file in any of the
-// person's folders (envmgr home, home, XDG, APPDATA, temp).
+// person's folders (envmgr home, home, XDG, APPDATA, temp). The package file
+// is in a registered dotfiles repository (a repository file, whose reviewed
+// install steps an attended run records), so only the plan-only options keep
+// RecordApproval from writing: the control at the end records with an
+// attended Prepare of the same request.
 func TestPlansPreparedCannotRunOrRecord(t *testing.T) {
 	w := debianWorld(t)
-	w.writeFile("version: 1\ngroups:\n  base: [jq, ripgrep]\n")
-	folders := filepath.Dir(w.home) // every folder isolate made
+	repo := t.TempDir()
+	if err := (dotfiles.Store{Dir: w.home}).SaveConfig(dotfiles.Config{Dir: repo}); err != nil {
+		t.Fatal("control: the dotfiles repository could not be registered")
+	}
+	if err := os.WriteFile(filepath.Join(repo, pkgfile.FileName), []byte("version: 1\ngroups:\n  base: [jq, ripgrep]\n"), 0o600); err != nil {
+		t.Fatal("control: the repository's package file could not be written")
+	}
+	approvals := filepath.Join(w.home, install.ApprovalsFile)
+	folders := filepath.Dir(w.home) // every folder isolate made, and the repository
+	if rel, err := filepath.Rel(folders, repo); err != nil || strings.HasPrefix(rel, "..") {
+		t.Fatal("control: the repository is outside the folders the test lists")
+	}
 	before := treeOf(t, folders)
 	seen := 0
 	w.planner.prepare = func(ctx context.Context, h *install.Host, svc *packages.Service, req packages.Request, o install.Options) (preparedPlan, error) {
@@ -519,6 +548,9 @@ func TestPlansPreparedCannotRunOrRecord(t *testing.T) {
 		}
 		if len(p.Steps()) == 0 {
 			t.Fatal("control: the plan has no step to run")
+		}
+		if !p.Plan().RepoFile || p.NeedsReview() || p.Plan().FilePath == "" || p.Plan().FileHash == "" {
+			t.Fatalf("control: not a reviewed repository file (repository file %v, needs review %v)", p.Plan().RepoFile, p.NeedsReview())
 		}
 		if p.Runnable() {
 			t.Error("the plan's Prepared is runnable")
@@ -542,6 +574,21 @@ func TestPlansPreparedCannotRunOrRecord(t *testing.T) {
 	}
 	if after := treeOf(t, folders); !slices.Equal(before, after) {
 		t.Errorf("planning changed the person's folders (%d entries before, %d after)", len(before), len(after))
+	}
+	if _, err := os.Lstat(approvals); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatal("the plan's RecordApproval wrote the approvals file")
+	}
+
+	// Control: an attended Prepare of the same request records its approval.
+	held := w.prepareAttended(groups("base"))
+	if held.ID() != pl.PlanID {
+		t.Errorf("the attended plan id %s, the agent's %s", held.ID(), pl.PlanID)
+	}
+	if err := held.RecordApproval(); err != nil {
+		t.Fatal("control: the attended RecordApproval failed")
+	}
+	if _, err := os.Lstat(approvals); err != nil {
+		t.Fatal("control: the attended RecordApproval wrote no approvals file, so the plan's check proves nothing")
 	}
 }
 
@@ -885,9 +932,11 @@ func refusalName(err error) string {
 	return ""
 }
 
-// The unknown-group code depends on the text of pkgfile's error (it has no
-// sentinel): this pins the two together through the service a check uses.
-// A missing group whose name starts another group's name is still missing.
+// The unknown-group code is pkgfile's sentinel (pkgfile.ErrUnknownGroup),
+// which the service's error for a missing group wraps: this pins the two
+// together through the service a check uses. A missing group whose name
+// starts another group's name is still missing; a file whose groups conflict
+// is not a missing group.
 func TestUnknownGroupIsRecognised(t *testing.T) {
 	w := debianWorld(t)
 	w.writeFile("version: 1\ngroups:\n  base: [jq]\n  base-extra: [git]\n")
@@ -895,13 +944,26 @@ func TestUnknownGroupIsRecognised(t *testing.T) {
 	if err == nil || errors.Is(err, pkgfile.ErrInvalid) || errors.Is(err, pkgfile.ErrNoFile) {
 		t.Fatalf("control: the service did not refuse the missing group as such (an error: %v)", err != nil)
 	}
-	if !unknownGroup(err, []string{"bas"}) {
-		t.Fatal("the service's error for a missing group is not recognised")
+	if !errors.Is(err, pkgfile.ErrUnknownGroup) {
+		t.Fatal("the service's error for a missing group does not match pkgfile.ErrUnknownGroup")
 	}
-	if unknownGroup(err, []string{"ba", "base", "base-extra"}) {
-		t.Fatal("the error matched another group name")
+	for _, g := range [][]string{{"base-extra", "bas"}, {"bas"}, {"base", "ba"}} {
+		if err := w.planner.Check(context.Background(), groups(g...)); refusalCode(err) != pkgrequest.CodeUnknownGroup {
+			t.Fatalf("Check %v: %s, want unknown_group", g, describe(err))
+		}
 	}
-	if err := w.planner.Check(context.Background(), groups("base-extra", "bas")); refusalCode(err) != pkgrequest.CodeUnknownGroup {
-		t.Fatalf("Check: %s, want unknown_group", describe(err))
+	for _, g := range [][]string{{"base"}, {"base-extra"}, {"base", "base-extra"}} {
+		if err := w.planner.Check(context.Background(), groups(g...)); err != nil {
+			t.Fatalf("Check %v: %s, want no refusal", g, describe(err))
+		}
+	}
+
+	w.writeFile("version: 1\ngroups:\n  base:\n    - jq\n  work:\n    - jq: {via: brew}\n")
+	_, _, err = w.planner.Service.PlanBasis(context.Background(), RequestFor(groups("base", "work")), manager.Mode{})
+	if err == nil || errors.Is(err, pkgfile.ErrUnknownGroup) {
+		t.Fatalf("conflicting groups: %v matches pkgfile.ErrUnknownGroup", err != nil)
+	}
+	if err := w.planner.Check(context.Background(), groups("base", "work")); refusalCode(err) != pkgrequest.CodeFileInvalid {
+		t.Fatalf("Check of conflicting groups: %s, want file_invalid", describe(err))
 	}
 }

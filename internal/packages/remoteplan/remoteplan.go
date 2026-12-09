@@ -26,7 +26,6 @@ import (
 	"errors"
 	"os"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/packages"
@@ -119,14 +118,21 @@ func planOptions() install.Options { return install.Options{PlanOnly: true} }
 // the groups of its package file, located as for a plan, with their item
 // counts and whether the file is someone else's (needsReview), and the
 // built-in catalog's id, revision and package names. It plans without the
-// engine (packages.Service.PlanBasis): no process, no write. No package file
-// gives file.found false; a file that cannot be used as a whole (invalid, or
-// any other reason planning it fails) gives found and invalid, with no
-// group. An answer over pkgrequest.MaxOptionGroups groups or MaxCatalogNames
-// names is refused with plan_too_large, never cut.
+// engine (packages.Service.PlanBasis): no process, no write.
+//
+// The groups offered are the ones a request can name, as Check decides: a
+// file that plans as a whole offers every group; a file that parses but does
+// not plan as a whole (two groups define one package differently, say)
+// offers each group that plans on its own (usableGroups), so a conflict
+// shows only when one request names groups that conflict. No package file
+// gives file.found false; a file that does not parse, or of which no group
+// plans on its own (Check refuses each with file_invalid), gives found and
+// invalid, with no group. An answer over pkgrequest.MaxOptionGroups groups or
+// MaxCatalogNames names is refused with plan_too_large, never cut.
 func (p *Planner) Options(ctx context.Context) (pkgrequest.Options, error) {
 	var out pkgrequest.Options
-	res, basis, err := p.service().PlanBasis(ctx, packages.Request{}, manager.Mode{})
+	svc := p.service()
+	res, basis, err := svc.PlanBasis(ctx, packages.Request{}, manager.Mode{})
 	switch {
 	case err == nil && basis.Input.File != nil:
 		out.File = optionsFile(basis.Input.File, res.Plan.NeedsReview())
@@ -136,8 +142,14 @@ func (p *Planner) Options(ctx context.Context) (pkgrequest.Options, error) {
 		return pkgrequest.Options{}, ctx.Err()
 	case errors.Is(err, pkgfile.ErrNoFile):
 		// No package file: no groups to offer.
-	default:
+	case errors.Is(err, pkgfile.ErrInvalid):
 		out.File = pkgrequest.OptionsFile{Found: true, Invalid: true}
+	default:
+		f, ferr := usableGroups(ctx, svc)
+		if ferr != nil {
+			return pkgrequest.Options{}, ferr
+		}
+		out.File = f
 	}
 	if len(out.File.Groups) > pkgrequest.MaxOptionGroups {
 		return pkgrequest.Options{}, refusal(pkgrequest.CodePlanTooLarge)
@@ -173,6 +185,63 @@ func optionsFile(f *pkgfile.File, review bool) pkgrequest.OptionsFile {
 		out.Groups = append(out.Groups, pkgrequest.OptionGroup{Name: g.Name, Items: len(g.Items)})
 	}
 	return out
+}
+
+// usableGroups describes a package file that did not plan as a whole: the
+// groups that plan on their own, each planned by svc exactly as Check plans
+// a request of that one group (RequestFor), in file order with their item
+// counts. The file is the one svc locates (packages.Service.Check, which
+// reads only), parsed under the rules of a located file. It answers invalid
+// when the file cannot be located again, does not parse, has a group name
+// that is not a valid name or has no group that plans; plan_too_large over
+// pkgrequest.MaxOptionGroups groups, before any is planned; and the
+// context's error when it ends.
+func usableGroups(ctx context.Context, svc *packages.Service) (pkgrequest.OptionsFile, error) {
+	invalid := pkgrequest.OptionsFile{Found: true, Invalid: true}
+	rep, err := svc.Check(ctx, packages.CheckRequest{})
+	if cerr := ctx.Err(); cerr != nil {
+		return pkgrequest.OptionsFile{}, cerr
+	}
+	if errors.Is(err, pkgfile.ErrNoFile) {
+		return pkgrequest.OptionsFile{}, nil // gone since the plan looked
+	}
+	if err != nil || !rep.Parsed || rep.Path == "" {
+		return invalid, nil
+	}
+	loc, err := pkgfile.Locate(rep.Path, "", "")
+	if err != nil {
+		return invalid, nil
+	}
+	data, err := pkgfile.Read(loc)
+	if err != nil {
+		return invalid, nil
+	}
+	f, err := pkgfile.Parse(data, pkgfile.Private)
+	if err != nil {
+		return invalid, nil
+	}
+	if len(f.Groups) > pkgrequest.MaxOptionGroups {
+		return pkgrequest.OptionsFile{}, refusal(pkgrequest.CodePlanTooLarge)
+	}
+	out := pkgrequest.OptionsFile{Found: true}
+	for _, g := range f.Groups {
+		if !pkgid.ValidName(g.Name) {
+			return invalid, nil
+		}
+		res, _, err := svc.PlanBasis(ctx, RequestFor(pkgrequest.Spec{Groups: []string{g.Name}}), manager.Mode{})
+		if cerr := ctx.Err(); cerr != nil {
+			return pkgrequest.OptionsFile{}, cerr
+		}
+		if err != nil {
+			continue // Check refuses this group: file_invalid
+		}
+		out.NeedsReview = out.NeedsReview || res.Plan.NeedsReview()
+		out.Groups = append(out.Groups, pkgrequest.OptionGroup{Name: g.Name, Items: len(g.Items)})
+	}
+	if len(out.Groups) == 0 {
+		return invalid, nil
+	}
+	return out, nil
 }
 
 // Check decides, before a request is stored (packages.request, step 3),
@@ -217,34 +286,21 @@ func (p *Planner) Check(ctx context.Context, s pkgrequest.Spec) error {
 	return nil
 }
 
-// checkCode maps a planning error of s to its check code. The service's
-// errors are matched by their sentinels; an unknown group has none, so it is
-// matched by the text pkgfile.File.Select gives it (a test pins the two).
+// checkCode maps a planning error of s to its check code by the service's
+// sentinels: pkgfile.ErrNoFile, pkgfile.ErrInvalid, and pkgfile.Select's
+// pkgfile.ErrUnknownGroup for a group the file does not have.
 func checkCode(err error, s pkgrequest.Spec) string {
 	switch {
 	case errors.Is(err, pkgfile.ErrNoFile):
 		return pkgrequest.CodeNoPackageFile
 	case errors.Is(err, pkgfile.ErrInvalid):
 		return pkgrequest.CodeFileInvalid
-	case unknownGroup(err, s.Groups):
+	case len(s.Groups) > 0 && errors.Is(err, pkgfile.ErrUnknownGroup):
 		return pkgrequest.CodeUnknownGroup
 	case len(s.Groups) > 0:
 		return pkgrequest.CodeFileInvalid
 	}
 	return pkgrequest.CodePackagesUnavailable
-}
-
-// unknownGroup reports whether err, or an error it wraps, is Select's
-// "unknown group" error for one of groups.
-func unknownGroup(err error, groups []string) bool {
-	for e := err; e != nil; e = errors.Unwrap(e) {
-		for _, g := range groups {
-			if strings.HasPrefix(e.Error(), "unknown group "+strconv.Quote(g)) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // firstUnknown is the first entry of pl, in plan (request) order, that is
@@ -313,7 +369,8 @@ func enginePrepare(ctx context.Context, h *install.Host, svc *packages.Service, 
 // package id, bucket and sudo flags of its step; an entry the engine decided
 // gets its outcome (present, needs_person, failed or skipped) and the
 // manager, package id and bucket of the source the plan had chosen for it,
-// if it had one. The plan's own statuses manual, blocked and unknown never
+// if it had one, a present entry only when that source found it
+// (namesChosenSource). The plan's own statuses manual, blocked and unknown never
 // appear: the engine decides them as needing a person or failed. An empty
 // or malformed plan id, a plan made as root or in an elevated Windows
 // terminal (decision 7) and anything the summary cannot describe exactly
@@ -352,18 +409,18 @@ func summarize(pp preparedPlan) (pkgrequest.Plan, error) {
 			return pkgrequest.Plan{}, ErrPlanFailed
 		}
 	}
-	outcomes := map[string]install.Outcome{}
+	outcomes := map[string]install.Item{}
 	for _, it := range decided {
 		if _, twice := outcomes[it.Name]; twice {
 			return pkgrequest.Plan{}, ErrPlanFailed
 		}
-		outcomes[it.Name] = it.Outcome
+		outcomes[it.Name] = it
 	}
 
 	items := make([]pkgrequest.PlanItem, 0, len(pl.Entries))
 	for _, e := range pl.Entries {
 		st, isStep := installs[e.Name]
-		outcome, isDecided := outcomes[e.Name]
+		dec, isDecided := outcomes[e.Name]
 		var it pkgrequest.PlanItem
 		switch {
 		case isStep && !isDecided:
@@ -372,12 +429,12 @@ func summarize(pp preparedPlan) (pkgrequest.Plan, error) {
 				Elevated: st.Elevated, Sudo: st.Sudo}
 			delete(installs, e.Name)
 		case isDecided && !isStep:
-			status, ok := decidedStatus(outcome)
+			status, ok := decidedStatus(dec.Outcome)
 			if !ok {
 				return pkgrequest.Plan{}, ErrPlanFailed
 			}
 			it = pkgrequest.PlanItem{Name: e.Name, Status: status}
-			if e.Status == plan.Install {
+			if namesChosenSource(e, status, dec) {
 				it.Manager, it.ID, it.Bucket = string(e.Manager), e.ID, e.Bucket
 			}
 			delete(outcomes, e.Name)
@@ -395,6 +452,36 @@ func summarize(pp preparedPlan) (pkgrequest.Plan, error) {
 		return pkgrequest.Plan{}, ErrPlanFailed
 	}
 	return pkgrequest.Plan{PlanID: id, Items: items, Steps: counts}, nil
+}
+
+// namesChosenSource reports whether the summary item of e, an entry the
+// engine decided with dec (summary status status), names the source the plan
+// chose for it (e's manager, package id and bucket). Only an entry the plan
+// would install has one. A present entry names it only when the engine found
+// the package with that very source (its presence step 1): when another
+// manager found it (step 2), the summary cannot say with which of that
+// manager's ids, and the chosen source did not find it, so it names none;
+// neither does an entry found by its binary on PATH. needs_person, failed and
+// skipped name the chosen source: the manager the person at the machine
+// would use.
+func namesChosenSource(e plan.Entry, status string, dec install.Item) bool {
+	if e.Status != plan.Install {
+		return false
+	}
+	return status != pkgrequest.StatusPresent || foundBy(dec) == e.Manager
+}
+
+// foundBy is the manager whose query found a decided entry installed: the
+// engine decides such an entry Already with the reason "installed with
+// <manager>", for the chosen manager (presence step 1) and for another one
+// (step 2) alike. "" for any other decision, such as a binary found on PATH.
+// The reason itself never leaves the machine.
+func foundBy(dec install.Item) pkgid.Manager {
+	m, ok := strings.CutPrefix(dec.Reason, "installed with ")
+	if dec.Outcome != install.Already || !ok || !pkgid.Known(pkgid.Manager(m)) {
+		return ""
+	}
+	return pkgid.Manager(m)
 }
 
 // decidedStatus is the summary status of an entry the engine decided while
@@ -423,9 +510,11 @@ func privileged(m platform.Machine) bool {
 }
 
 // checkItem checks one summary item as the hub will (pkgrequest's closed
-// lists, the pkgid rules, the string limit): a valid name and status; a
-// manager of pkgrequest.Managers with a valid package id and bucket, or no
-// manager, id or bucket at all; the sudo flags only on an install item,
+// lists, the pkgid rules, the string limit; pkgrequest.ValidateReport, which
+// a test runs on every shape of summary this package builds): a valid name
+// and status; no manager, id or bucket at all (never on an install item), or
+// a manager of pkgrequest.Managers with a package id valid for it and, on a
+// scoop item only, a valid bucket; the sudo flags only on an install item,
 // and elevated exactly when it runs through sudo.
 func checkItem(it pkgrequest.PlanItem) error {
 	for _, s := range []string{it.Name, it.Status, it.Manager, it.ID, it.Bucket} {
@@ -442,7 +531,7 @@ func checkItem(it pkgrequest.PlanItem) error {
 	default:
 		ok = slices.Contains(pkgrequest.Managers, it.Manager) &&
 			pkgid.CheckID(pkgid.Manager(it.Manager), it.ID) == nil &&
-			(it.Bucket == "" || pkgid.CheckBucket(it.Bucket) == nil)
+			(it.Bucket == "" || it.Manager == string(pkgid.Scoop) && pkgid.CheckBucket(it.Bucket) == nil)
 	}
 	if !ok {
 		return ErrPlanFailed
