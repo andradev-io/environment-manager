@@ -376,10 +376,16 @@ type Plan struct {
 }
 
 // PlanItem is one entry of a plan summary. Manager, ID and Bucket come from
-// the item's install step (checked with pkgid.CheckID and pkgid.CheckBucket);
-// Elevated and Sudo mark an install step that runs as root through sudo
-// (Unix only; a remote plan on Windows never has one), and decided items
-// carry neither.
+// the item's install step, or, for a decided item (present, needs_person,
+// failed, skipped), from the source the plan had chosen for it: a present
+// item names that source only when its manager found it installed, and an
+// item the plan chose no source for (a binary found on PATH, a manual,
+// blocked, skipped or unknown entry) names none. Either all three are empty,
+// or Manager is one of Managers with an ID valid for it (pkgid.CheckID) and,
+// on a scoop item only, a Bucket (pkgid.CheckBucket). Elevated and Sudo mark
+// an install step that runs as root through sudo, both or neither (Unix
+// only; a remote plan on Windows never has one), and decided items carry
+// neither.
 type PlanItem struct {
 	Name     string `json:"name"`
 	Status   string `json:"status"`
