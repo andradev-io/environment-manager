@@ -17,8 +17,9 @@ interface RevealTarget {
   variable: string
 }
 
-// A revealed value is masked again after this long (two minutes), so it
-// does not stay on an unattended screen or past the session's idle timeout.
+// A revealed value is masked again this long (two minutes) after its own
+// reveal, so it does not stay on an unattended screen or past the session's
+// idle timeout. The Reveal dialog closes after the same time.
 export const REVEAL_VISIBLE_MS = 120_000
 
 // revealKey names one revealed value: profile, machine and variable.
@@ -26,10 +27,23 @@ function revealKey(profile: string, machine: string, variable: string): string {
   return JSON.stringify([profile, machine, variable])
 }
 
-function withoutKey(values: Record<string, string>, key: string): Record<string, string> {
+interface RevealedValue {
+  value: string
+  // expiresAt is when the value is masked again (a Date.now() time).
+  expiresAt: number
+}
+
+function withoutKey<T>(values: Record<string, T>, key: string): Record<string, T> {
   const next = { ...values }
   delete next[key]
   return next
+}
+
+// withoutExpired keeps the values whose time has not come yet. It returns a
+// new map even when none expired, so the timer that calls it is set again
+// for the rest (a timer may fire a little early).
+function withoutExpired(values: Record<string, RevealedValue>, now: number): Record<string, RevealedValue> {
+  return Object.fromEntries(Object.entries(values).filter(([, revealed]) => revealed.expiresAt > now))
 }
 
 function withItem(items: ReadonlySet<string>, item: string): ReadonlySet<string> {
@@ -50,8 +64,8 @@ export function ProfileDetail() {
   const { profile, loading, error, refresh, noteWrite, forgetWrites } = useProfile(name)
   const [revealTarget, setRevealTarget] = useState<RevealTarget | null>(null)
   // Revealed values live only here, keyed by revealKey; they are dropped on
-  // Hide, after any write and after REVEAL_VISIBLE_MS.
-  const [revealedValues, setRevealedValues] = useState<Record<string, string>>({})
+  // Hide, after any write and REVEAL_VISIBLE_MS after their own reveal.
+  const [revealedValues, setRevealedValues] = useState<Record<string, RevealedValue>>({})
   const [setTarget, setSetTarget] = useState<RevealTarget | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
   // writeNotice says what the last successful set, unset or delete wrote.
@@ -63,11 +77,18 @@ export function ProfileDetail() {
   // button stays off until its own write is answered.
   const [unsetting, setUnsetting] = useState<ReadonlySet<string>>(new Set())
 
+  // One timer, for the value whose time comes first, set again whenever the
+  // values change. Each value keeps its own expiry, so a later reveal or a
+  // Hide never keeps an earlier value on screen longer.
   useEffect(() => {
-    if (Object.keys(revealedValues).length === 0) {
+    const expiries = Object.values(revealedValues).map((revealed) => revealed.expiresAt)
+    if (expiries.length === 0) {
       return
     }
-    const timer = window.setTimeout(() => setRevealedValues({}), REVEAL_VISIBLE_MS)
+    const timer = window.setTimeout(
+      () => setRevealedValues((prev) => withoutExpired(prev, Date.now())),
+      Math.max(0, Math.min(...expiries) - Date.now()),
+    )
     return () => window.clearTimeout(timer)
   }, [revealedValues])
 
@@ -88,7 +109,8 @@ export function ProfileDetail() {
   const handleRevealed = (value: string) => {
     if (revealTarget) {
       const key = revealKey(profile.name, revealTarget.machine, revealTarget.variable)
-      setRevealedValues((prev) => ({ ...prev, [key]: value }))
+      const expiresAt = Date.now() + REVEAL_VISIBLE_MS
+      setRevealedValues((prev) => ({ ...prev, [key]: { value, expiresAt } }))
     }
   }
 
@@ -247,7 +269,7 @@ export function ProfileDetail() {
                   <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 1, alignItems: 'center' }}>
                     {varNames.map((varName) => {
                       const key = revealKey(profile.name, instance.machine, varName)
-                      const revealed = revealedValues[key]
+                      const revealed = revealedValues[key]?.value
                       // An empty string is a revealed value too.
                       const isRevealed = revealed !== undefined
 
@@ -317,6 +339,7 @@ export function ProfileDetail() {
           profile={profile.name}
           machine={revealTarget.machine}
           variable={revealTarget.variable}
+          visibleMs={REVEAL_VISIBLE_MS}
           onClose={() => setRevealTarget(null)}
           onRevealed={handleRevealed}
         />

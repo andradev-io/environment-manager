@@ -658,4 +658,91 @@ describe('ProfileDetail', () => {
 
 		expect(screen.queryByText(/sk-test-123/)).not.toBeInTheDocument()
 	})
+
+	// revealRoute answers each reveal with the value of its variable.
+	const revealRoute = (init?: RequestInit) => jsonResponse({ value: JSON.parse(init?.body as string).variable === 'API_KEY' ? 'sk-test-123' : '' })
+
+	it('masks each revealed value two minutes after its own reveal, also when another one is revealed later', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		renderDetail({ 'POST /api/v1/profiles/dev/reveal': revealRoute })
+		await screen.findByText('API_KEY')
+		await reveal('API_KEY', 'sk-test-123')
+
+		act(() => {
+			vi.advanceTimersByTime(100_000)
+		})
+		await reveal('EMPTY_VAR', '')
+		expect(screen.getByText(/sk-test-123/)).toBeInTheDocument()
+
+		// Two minutes after API_KEY's reveal: API_KEY is masked, EMPTY_VAR not yet.
+		act(() => {
+			vi.advanceTimersByTime(REVEAL_VISIBLE_MS - 100_000)
+		})
+		expect(screen.queryByText(/sk-test-123/)).not.toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Reveal API_KEY on laptop' })).toBeInTheDocument()
+		expect(screen.getByText('(empty)')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Hide EMPTY_VAR on laptop' })).toBeInTheDocument()
+
+		// Two minutes after EMPTY_VAR's.
+		act(() => {
+			vi.advanceTimersByTime(100_000)
+		})
+		expect(screen.queryByText('(empty)')).not.toBeInTheDocument()
+		expect(screen.getAllByText(/••••••••/)).toHaveLength(2)
+	})
+
+	it('does not keep a revealed value longer when another one is hidden', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		renderDetail({ 'POST /api/v1/profiles/dev/reveal': revealRoute })
+		await screen.findByText('API_KEY')
+		await reveal('API_KEY', 'sk-test-123')
+		act(() => {
+			vi.advanceTimersByTime(10_000)
+		})
+		await reveal('EMPTY_VAR', '')
+
+		act(() => {
+			vi.advanceTimersByTime(90_000)
+		})
+		fireEvent.click(screen.getByRole('button', { name: 'Hide EMPTY_VAR on laptop' }))
+		expect(screen.getByText(/sk-test-123/)).toBeInTheDocument()
+
+		act(() => {
+			vi.advanceTimersByTime(REVEAL_VISIBLE_MS - 100_000)
+		})
+		expect(screen.queryByText(/sk-test-123/)).not.toBeInTheDocument()
+	})
+
+	it('takes a revealed value out of a Reveal dialog left open, after the same two minutes', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		renderDetail({ 'POST /api/v1/profiles/dev/reveal': revealRoute })
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Reveal API_KEY on laptop' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Reveal' }))
+		expect(await within(dialog).findByText('sk-test-123')).toBeInTheDocument()
+		// Shown on the page too once the reveal's effects have run (the clock
+		// counts from there), and the page's own timer is set.
+		await waitFor(() => {
+			expect(screen.getAllByText(/sk-test-123/)).toHaveLength(2)
+		})
+		await act(async () => {})
+
+		act(() => {
+			vi.advanceTimersByTime(REVEAL_VISIBLE_MS - 1_000)
+		})
+		expect(within(dialog).getByText('sk-test-123')).toBeInTheDocument()
+
+		act(() => {
+			vi.advanceTimersByTime(1_000)
+		})
+
+		// Neither the dialog nor the page shows it any more.
+		expect(screen.queryByText(/sk-test-123/)).not.toBeInTheDocument()
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+		expect(screen.getByRole('button', { name: 'Reveal API_KEY on laptop' })).toBeInTheDocument()
+	})
 })
