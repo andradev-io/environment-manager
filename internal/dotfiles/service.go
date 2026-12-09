@@ -84,8 +84,15 @@ type Plan struct {
 	Applied Applied // the record the plan was made against
 }
 
+// ErrManifestInvalid matches (errors.Is) Plan's error when the repository's
+// manifest is missing, is not valid, or cannot be resolved for this machine
+// (destinations inside each other, a destination that cannot be expanded).
+// The message is the manifest error's own.
+var ErrManifestInvalid = errors.New("the dotfiles manifest is missing or invalid")
+
 // Plan loads the manifest of the repository (dir, else the registered one)
-// and resolves every entry. It writes nothing.
+// and resolves every entry. It writes nothing. A manifest error also matches
+// ErrManifestInvalid.
 func (s Service) Plan(dir string) (Plan, error) {
 	repo, err := s.RepoDir(dir)
 	if err != nil {
@@ -98,13 +105,16 @@ func (s Service) Plan(dir string) (Plan, error) {
 	p := Plan{Repo: repo, Home: home, Guard: s.Guard(repo, home)}
 	m, err := LoadManifest(repo)
 	if err != nil {
-		return p, err
+		return p, &kindError{ErrManifestInvalid, err}
 	}
 	if p.Applied, err = s.Store.LoadApplied(); err != nil {
 		return p, err
 	}
 	p.Items, err = BuildPlan(m, runtime.GOOS, p.Guard, s.Env, p.Applied)
-	return p, err
+	if err != nil {
+		return p, &kindError{ErrManifestInvalid, err}
+	}
+	return p, nil
 }
 
 // InsideHome reports whether the real destination of it (its parents
@@ -244,11 +254,32 @@ func (s Service) saveConfig(c Config) error {
 }
 
 // Pull runs git pull --ff-only in the repository (dir, else the registered
-// one) and returns which one it was. It does not link.
+// one) and returns which one it was. It does not link and takes no lock (the
+// remote executor holds Store.Lock around it).
+//
+// With opt.Hardened (a pull a parent started) it first checks the empty
+// hooks folder and reads RepoState, and refuses, running nothing more, when
+// the folder is not a work tree (ErrNotGit), git is missing (ErrGitMissing),
+// the hooks folder is not empty (ErrHooksDirNotEmpty), the branch has no
+// upstream (ErrNoUpstream) or tracked files changed (ErrRepoDirty); then a
+// remote URL in remote-helper form refuses it (ErrRemoteHelperRemote), and
+// every git run is hardened (GitOptions.Hardened). git's failures match
+// ErrGitFailed, its deadline ErrGitTimeout.
 func (s Service) Pull(ctx context.Context, dir string, out io.Writer, opt GitOptions) (string, error) {
 	repo, err := s.RepoDir(dir)
 	if err != nil {
 		return "", err
+	}
+	opt.hooksDir = ""
+	if opt.Hardened {
+		st, hooks, err := s.repoState(ctx, repo, opt)
+		if err != nil {
+			return repo, err
+		}
+		if err := st.CheckPull(); err != nil {
+			return repo, err
+		}
+		opt.hooksDir = hooks
 	}
 	var sources []string // the registered source is redacted in git's output too
 	if cfg, ok, _ := s.Store.LoadConfig(); ok && samePath(cfg.Dir, repo) && cfg.Source != "" {
@@ -269,10 +300,13 @@ type LinkOptions struct {
 	// is this one: under the lock Link plans, makes the dry-run pass, computes
 	// the id and compares; on a mismatch nothing is written and the error
 	// wraps ErrPlanChanged, with the new plan, its dry-run actions and its id
-	// in the result. It cannot be used with DryRun.
+	// in the result. It cannot be used with DryRun or Only, and must have
+	// the form of a plan id (ValidPlanID).
 	ExpectPlan string
 	// WantPlanID computes LinkResult.PlanID (`envmgr dotfiles link --dry-run`,
-	// the remote plan). A plain Link computes no id and runs no extra git.
+	// the remote plan) from a dry-run pass before anything is written. A
+	// plain Link computes no id and runs no git. It cannot be used with Only
+	// (an id covers every entry).
 	WantPlanID bool
 }
 
@@ -295,6 +329,14 @@ func (r LinkResult) Failed() int { return failedCount(r.Actions) }
 // stops the whole run: no repository, an invalid or refused manifest, the
 // lock, saving the record, or ctx (a cancelled ctx starts no further entry,
 // the result holds what was done, and the error wraps ctx.Err()).
+//
+// With WantPlanID or ExpectPlan, a dry-run pass over every entry comes
+// first, on a copy of the record, and its plan id goes into the result (a
+// failure to compute it stops the run before anything is written). With
+// ExpectPlan, a different id stops the run there: the result holds the new
+// plan, its dry-run actions and its id, the error wraps ErrPlanChanged, and
+// nothing was written; the same id applies the plan under the same lock
+// hold.
 func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -305,8 +347,12 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 	if opt.ExpectPlan != "" && opt.DryRun {
 		return LinkResult{}, errors.New("dotfiles: ExpectPlan cannot be used with DryRun")
 	}
-	if opt.ExpectPlan != "" || opt.WantPlanID {
-		return LinkResult{}, errPlanIDNotImplemented // no lock taken, nothing written
+	wantID := opt.ExpectPlan != "" || opt.WantPlanID
+	if wantID && opt.Only != nil {
+		return LinkResult{}, errors.New("dotfiles: a plan id covers every entry; it cannot be used with Only")
+	}
+	if opt.ExpectPlan != "" && !ValidPlanID(opt.ExpectPlan) {
+		return LinkResult{}, errors.New("dotfiles: the expected plan id is not a plan id (64 lower-case hex digits)")
 	}
 	if !opt.DryRun {
 		unlock, err := s.Store.Lock()
@@ -329,6 +375,24 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 			}
 		}
 	}
+	if wantID {
+		dry, id, err := s.dryRunID(ctx, p, opt.Copy)
+		if err != nil {
+			if opt.DryRun {
+				res.Actions = dry
+			}
+			return res, err
+		}
+		res.PlanID = id
+		if opt.DryRun {
+			res.Actions = dry
+			return res, nil
+		}
+		if opt.ExpectPlan != "" && id != opt.ExpectPlan {
+			res.Actions = dry
+			return res, fmt.Errorf("%w; review the new plan", ErrPlanChanged)
+		}
+	}
 	applied := p.Applied
 	o := Options{DryRun: opt.DryRun, Copy: opt.Copy, Now: s.Now, Guard: p.Guard, ctx: ctx}
 	if !opt.DryRun {
@@ -345,6 +409,43 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 		return res, fmt.Errorf("stopped after %d of %d entries: %w", len(res.Actions), len(items), err)
 	}
 	return res, nil
+}
+
+// dryRunID makes the dry-run pass over every entry of p, on a copy of its
+// record, and computes the plan id of p for it. A pass that ctx stopped
+// before the last entry gives no id.
+func (s Service) dryRunID(ctx context.Context, p Plan, copyMode bool) ([]Action, string, error) {
+	rec := p.Applied.clone()
+	dry := Apply(p.Items, &rec, Options{DryRun: true, Copy: copyMode, Now: s.Now, Guard: p.Guard, ctx: ctx})
+	if len(dry) < len(p.Items) {
+		err := ctx.Err()
+		if err == nil {
+			err = errors.New("the dry run ended early")
+		}
+		return dry, "", fmt.Errorf("stopped after %d of %d entries, before anything was written: %w", len(dry), len(p.Items), err)
+	}
+	id, err := s.planID(ctx, p, dry, copyMode, runtime.GOOS)
+	if err != nil {
+		return dry, "", fmt.Errorf("computing the plan id: %w", err)
+	}
+	return dry, id, nil
+}
+
+// clone is a deep copy of a.
+func (a Applied) clone() Applied {
+	if a.Links == nil {
+		return Applied{}
+	}
+	out := Applied{Links: make([]AppliedLink, len(a.Links))}
+	for i, l := range a.Links {
+		l.Others = append([]string(nil), l.Others...)
+		if l.Intent != nil {
+			in := *l.Intent
+			l.Intent = &in
+		}
+		out.Links[i] = l
+	}
+	return out
 }
 
 // UnlinkOptions change what Unlink does.

@@ -28,16 +28,32 @@ type GitOptions struct {
 	// run ssh, runs ssh in batch mode, so a passphrase or host key question
 	// fails instead of waiting. A time limit is the caller's context.
 	NoPrompt bool
-	// Hardened is for the remote pull and RepoState (admin panel phase E):
-	// every git invocation of the call carries command-line overrides (-c
-	// core.hooksPath=<ENVMGR_HOME>/dotfiles/no-hooks, core.fsmonitor=false,
-	// submodule.recurse=false, fetch.recurseSubmodules=false, core.askPass=),
-	// and Env should come from RemoteGitEnv. The local pull and clone leave it
-	// off.
-	//
-	// Until the hardening is built (phase E, E-1) a call with Hardened set is
-	// refused before git starts.
+	// Hardened is for git runs a parent starts (admin panel phase E): the
+	// remote pull (Service.Pull) and everything that reads the repository
+	// for it (Service.RepoState, the plan id's HEAD). Every git invocation of
+	// the call then
+	//   - starts with the command-line overrides of hardenArgs (-c
+	//     core.hooksPath=<ENVMGR_HOME>/dotfiles/no-hooks, an empty folder
+	//     envmgr makes and checks before each use; core.fsmonitor= (off);
+	//     submodule.recurse=false; fetch.recurseSubmodules=false;
+	//     core.askPass=), which have the highest precedence on every git
+	//     version;
+	//   - runs only with a fixed argument list (status, rev-parse, the two
+	//     config queries, pull --ff-only; never --progress);
+	//   - gets RemoteGitEnv of Env (applied here as well, so a caller cannot
+	//     forget it), GIT_TERMINAL_PROMPT=0 and GIT_CEILING_DIRECTORIES set to
+	//     the repository's parent folder (git finds only a repository at the
+	//     folder itself, never one around it);
+	//   - reads the null device as stdin, and NoPrompt is implied.
+	// Only Service methods can run it: they check the hooks folder and pass
+	// it on. Pull and Clone called directly refuse it before git starts, and
+	// a hardened run never clones. The local pull and clone leave it off and
+	// behave as before.
 	Hardened bool
+
+	// hooksDir is the checked empty hooks folder of a hardened run, set by
+	// the Service (noHooksDir); a hardened run without it is refused.
+	hooksDir string
 }
 
 // gitWaitDelay bounds the wait for git's output after a cancelled context has
@@ -48,8 +64,157 @@ const gitWaitDelay = 10 * time.Second
 // git run (the remote pull's deadline is its time limit plus this).
 const GitWaitDelay = gitWaitDelay
 
-// errHardenedNotImplemented refuses GitOptions.Hardened until it is built.
-var errHardenedNotImplemented = errors.New("dotfiles: hardened git runs are not implemented in this build")
+// ErrGitMissing is returned (wrapped) when git is not on PATH.
+var ErrGitMissing = errors.New("git is not installed or not in PATH")
+
+// ErrGitFailed matches (errors.Is) the error of a git run that failed: git
+// could not start, exited with an error, or printed what envmgr could not
+// read. The message is the run's own ("git pull: exit status 1").
+var ErrGitFailed = errors.New("git failed")
+
+// ErrGitTimeout matches (errors.Is) the error of a git run stopped by its
+// context's deadline. The message is the run's own ("git pull: context
+// deadline exceeded"); it also matches context.DeadlineExceeded.
+var ErrGitTimeout = errors.New("git did not finish in time")
+
+// errHardenedNeedsService refuses a hardened run that did not come through a
+// Service method, which checks the empty hooks folder first.
+var errHardenedNeedsService = errors.New("dotfiles: a hardened git run goes through the dotfiles service, which checks its empty hooks folder first")
+
+// errHardenedClone refuses a hardened clone: a parent never clones.
+var errHardenedClone = errors.New("dotfiles: a hardened git run never clones")
+
+// kindError gives err a second identity (kind) for errors.Is without
+// changing its message.
+type kindError struct{ kind, err error }
+
+func (e *kindError) Error() string   { return e.err.Error() }
+func (e *kindError) Unwrap() []error { return []error{e.kind, e.err} }
+
+// gitRunError is the error of the git run name that ended with err: ctx's
+// error when ctx is done (matching ErrGitTimeout too when its deadline
+// passed), else err (matching ErrGitFailed). The message is "git <name>: "
+// and the cause, as before.
+func gitRunError(ctx context.Context, name string, err error) error {
+	if cerr := ctx.Err(); cerr != nil {
+		e := fmt.Errorf("git %s: %w", name, cerr)
+		if errors.Is(cerr, context.DeadlineExceeded) {
+			return &kindError{ErrGitTimeout, e}
+		}
+		return e
+	}
+	return &kindError{ErrGitFailed, fmt.Errorf("git %s: %w", name, err)}
+}
+
+// hardenArgs are the command-line overrides that start every hardened git
+// invocation: no hooks (an empty folder instead of .git/hooks or a
+// core.hooksPath the repository names, also one inside the pulled work
+// tree), no fsmonitor program, no submodule recursion and no askpass
+// program. core.fsmonitor is given empty, not "false": git 2.36 and later
+// read the empty value as false, and before 2.36 (Debian 11, Ubuntu 20.04
+// and 22.04) the value is a program to run and only the empty one turns it
+// off (there "false" would run a program named false).
+func hardenArgs(hooksDir string) []string {
+	return []string{
+		"-c", "core.hooksPath=" + hooksDir,
+		"-c", "core.fsmonitor=",
+		"-c", "submodule.recurse=false",
+		"-c", "fetch.recurseSubmodules=false",
+		"-c", "core.askPass=",
+	}
+}
+
+// hardenEnv is the environment of a hardened git run in repo ("" for none):
+// RemoteGitEnv of env, no terminal prompt, and a ceiling at the
+// repository's parent folder so git never takes a repository around it.
+func hardenEnv(env []string, repo string) []string {
+	out := setEnv(RemoteGitEnv(env), "GIT_TERMINAL_PROMPT", "0")
+	if repo != "" {
+		out = setEnv(out, "GIT_CEILING_DIRECTORIES", filepath.Dir(filepath.Clean(repo)))
+	}
+	return out
+}
+
+// ErrHooksDirNotEmpty is returned (wrapped) when envmgr's empty git hooks
+// folder, <ENVMGR_HOME>/dotfiles/no-hooks, holds anything, is not a plain
+// folder (a link or junction), is writable by others, or lies inside the
+// repository. No hardened git run starts then.
+var ErrHooksDirNotEmpty = errors.New("envmgr's empty git hooks folder is not empty")
+
+// NoHooksDir is the empty folder, relative to ENVMGR_HOME, that hardened git
+// runs name as core.hooksPath.
+var NoHooksDir = filepath.Join("dotfiles", "no-hooks")
+
+// noHooksDir makes (0700) and checks the empty hooks folder of envmgrHome
+// for a hardened run in repo and returns its absolute path. The folder and
+// its parent must be plain folders (not links or junctions; ENVMGR_HOME
+// itself may be one), it must hold nothing, not be writable by group or
+// others (not on Windows), and not lie inside repo.
+func noHooksDir(envmgrHome, repo string) (string, error) {
+	if envmgrHome == "" {
+		return "", errors.New("dotfiles: no envmgr home folder for the empty git hooks folder")
+	}
+	base, err := filepath.Abs(envmgrHome)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(base, NoHooksDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	for _, p := range []string{filepath.Dir(dir), dir} {
+		fi, err := os.Lstat(p)
+		if err != nil {
+			return "", err
+		}
+		if !fi.IsDir() || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
+			return "", fmt.Errorf("%w: %s is not a plain folder", ErrHooksDirNotEmpty, p)
+		}
+		if runtime.GOOS != "windows" && fi.Mode().Perm()&0o022 != 0 {
+			return "", fmt.Errorf("%w: %s is writable by others", ErrHooksDirNotEmpty, p)
+		}
+	}
+	f, err := os.Open(dir)
+	if err != nil {
+		return "", err
+	}
+	names, err := f.Readdirnames(1)
+	f.Close()
+	if len(names) > 0 {
+		return "", fmt.Errorf("%w: %s holds %s", ErrHooksDirNotEmpty, dir, Printable(names[0]))
+	}
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	if repo != "" {
+		if r, err := filepath.Abs(repo); err == nil && insidePath(dir, r) {
+			return "", fmt.Errorf("%w: %s lies inside the repository", ErrHooksDirNotEmpty, dir)
+		}
+	}
+	return dir, nil
+}
+
+// insidePath reports whether p is dir or lies below it (names compared as
+// the OS does; no link is followed).
+func insidePath(p, dir string) bool {
+	rel, err := filepath.Rel(dir, p)
+	if err != nil {
+		return false
+	}
+	if runtime.GOOS == "windows" && !strings.EqualFold(filepath.VolumeName(p), filepath.VolumeName(dir)) {
+		return false
+	}
+	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
+}
+
+// gitPrefix is what opt puts before git's own arguments: the hardening
+// overrides, or nothing.
+func gitPrefix(opt GitOptions) []string {
+	if !opt.Hardened {
+		return nil
+	}
+	return hardenArgs(opt.hooksDir)
+}
 
 // remoteGitDrop are the variables RemoteGitEnv removes: inherited
 // configuration given through the environment (git reads it with the highest
@@ -135,6 +300,9 @@ var ErrRemoteHelper = errors.New(`the clone source uses a git remote helper ("<n
 // source's credentials, query values and fragment redacted. A cancelled ctx
 // stops git; whatever git left in dest stays (envmgr never deletes it).
 func Clone(ctx context.Context, source, dest string, out io.Writer, opt GitOptions) error {
+	if opt.Hardened {
+		return errHardenedClone // before anything is looked at
+	}
 	if IsRemoteHelper(source) {
 		return ErrRemoteHelper
 	}
@@ -158,27 +326,41 @@ var ErrRemoteHelperRemote = errors.New(`a remote of the repository uses a git re
 // Everything git writes reaches out with the credentials, query values and
 // fragments of the repository's remote URLs redacted. A remote URL in git's
 // remote-helper form (remote.<name>.url, pushurl, or a URL given as
-// branch.<name>.remote) refuses the pull before git pull runs.
+// branch.<name>.remote) refuses the pull before git pull runs. A hardened
+// pull goes through Service.Pull; here it is refused before git starts.
 func Pull(ctx context.Context, dir string, out io.Writer, opt GitOptions) error {
+	opt.hooksDir = "" // only a Service sets it, after checking the folder
 	return pull(ctx, dir, out, opt)
 }
 
 // pull is Pull with more sources to redact (the registered clone source).
+// Hardened, it runs exactly `git <overrides> -C dir config -z --get-regexp
+// <remote URLs>`, `... config --get core.sshCommand` (unless the
+// environment names an ssh command) and `... pull --ff-only`, and refuses
+// when the remote URLs cannot be read.
 func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, sources ...string) error {
-	if opt.Hardened {
-		return errHardenedNotImplemented // before any git query runs
+	if opt.Hardened && opt.hooksDir == "" {
+		return errHardenedNeedsService // before any git query runs
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	for _, r := range remoteURLs(ctx, gitEnviron(opt), dir) {
+	env := gitEnviron(opt)
+	if opt.Hardened {
+		env = hardenEnv(env, dir)
+	}
+	urls, err := remoteURLsChecked(ctx, env, dir, gitPrefix(opt))
+	if err != nil && opt.Hardened {
+		return err // unread remotes are never pulled from unattended
+	}
+	for _, r := range urls {
 		if IsRemoteHelper(r.value) {
 			return fmt.Errorf("%w: %s is %s", ErrRemoteHelperRemote, Printable(r.key), Printable(RedactSource(r.value)))
 		}
 		sources = append(sources, r.value)
 	}
 	args := []string{"-C", dir, "pull", "--ff-only"}
-	if isTerminal(out) {
+	if !opt.Hardened && isTerminal(out) {
 		args = append(args, "--progress")
 	}
 	return git(ctx, out, opt, dir, sources, args...)
@@ -192,16 +374,29 @@ type configEntry struct{ key, value string }
 // may hold a URL instead of a remote's name; reading configuration runs no
 // program); none when git cannot read it.
 func remoteURLs(ctx context.Context, env []string, dir string) []configEntry {
+	urls, _ := remoteURLsChecked(ctx, env, dir, nil)
+	return urls
+}
+
+// remoteURLsChecked is remoteURLs with prefix (the hardening overrides)
+// before git's arguments and an error when git is missing, fails or cannot
+// be read; "no such entry" (exit status 1) is no error.
+func remoteURLsChecked(ctx context.Context, env []string, dir string, prefix []string) ([]configEntry, error) {
 	if _, err := exec.LookPath("git"); err != nil {
-		return nil
+		return nil, ErrGitMissing
 	}
 	// -z: "key\nvalue\0" per entry, so a value holding a newline stays whole
-	q := exec.CommandContext(ctx, "git", "-C", dir, "config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl)|branch\..*\.remote)$`)
+	args := append(append([]string(nil), prefix...), "-C", dir, "config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl)|branch\..*\.remote)$`)
+	q := exec.CommandContext(ctx, "git", args...)
 	q.Env = env
 	q.WaitDelay = gitWaitDelay
 	b, err := q.Output()
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(b) == 0 && ctx.Err() == nil {
+		return nil, nil // no remote configured
+	}
 	if err != nil {
-		return nil
+		return nil, gitRunError(ctx, "config", err)
 	}
 	var urls []configEntry
 	for _, entry := range strings.Split(string(b), "\x00") {
@@ -209,7 +404,7 @@ func remoteURLs(ctx context.Context, env []string, dir string) []configEntry {
 			urls = append(urls, configEntry{k, v})
 		}
 	}
-	return urls
+	return urls, nil
 }
 
 // isTerminal reports whether out is a terminal. git shows progress only on a
@@ -233,39 +428,43 @@ func gitEnviron(opt GitOptions) []string {
 // opt.Stdin (git and ssh ask their questions on the terminal itself, not on
 // these streams, so prompting is unchanged).
 func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, sources []string, args ...string) error {
-	if opt.Hardened {
-		return errHardenedNotImplemented
+	if opt.Hardened && opt.hooksDir == "" {
+		return errHardenedNeedsService
 	}
 	if _, err := exec.LookPath("git"); err != nil {
-		return errors.New("git is not installed or not in PATH")
+		return ErrGitMissing
 	}
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	env := gitEnviron(opt)
-	if opt.NoPrompt {
-		env = noPromptEnv(ctx, env, repo)
-	}
-	w := newRedactWriter(out, sources...)
-	cmd := exec.CommandContext(ctx, "git", args...)
-	cmd.Env = env
-	cmd.Stdin = opt.Stdin
-	cmd.Stdout = w
-	cmd.Stderr = w
-	cmd.WaitDelay = gitWaitDelay
 	name := args[0]
 	if name == "-C" && len(args) > 2 {
 		name = args[2]
 	}
+	env := gitEnviron(opt)
+	stdin := opt.Stdin
+	if opt.Hardened {
+		env = hardenEnv(env, repo)
+		args = append(gitPrefix(opt), args...)
+		stdin = nil // the null device
+		opt.NoPrompt = true
+	}
+	if opt.NoPrompt {
+		env = noPromptEnvWith(ctx, env, repo, gitPrefix(opt))
+	}
+	w := newRedactWriter(out, sources...)
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = env
+	cmd.Stdin = stdin
+	cmd.Stdout = w
+	cmd.Stderr = w
+	cmd.WaitDelay = gitWaitDelay
 	err := cmd.Run()
 	if cerr := w.Close(); err == nil && cerr != nil {
 		err = cerr
 	}
 	if err != nil {
-		if ctx.Err() != nil {
-			return fmt.Errorf("git %s: %w", name, ctx.Err())
-		}
-		return fmt.Errorf("git %s: %w", name, err)
+		return gitRunError(ctx, name, err)
 	}
 	return nil
 }
@@ -273,11 +472,17 @@ func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, source
 // noPromptEnv returns env with git's terminal prompt off and, when nothing
 // else says how to run ssh, ssh in batch mode.
 func noPromptEnv(ctx context.Context, env []string, repo string) []string {
+	return noPromptEnvWith(ctx, env, repo, nil)
+}
+
+// noPromptEnvWith is noPromptEnv whose configuration query starts with
+// prefix (the hardening overrides).
+func noPromptEnvWith(ctx context.Context, env []string, repo string, prefix []string) []string {
 	out := setEnv(env, "GIT_TERMINAL_PROMPT", "0")
 	if lookupEnv(env, "GIT_SSH_COMMAND") != "" || lookupEnv(env, "GIT_SSH") != "" {
 		return out
 	}
-	if sshConfigured(ctx, env, repo) {
+	if sshConfigured(ctx, env, repo, prefix) {
 		return out // the user's own ssh command stays
 	}
 	return setEnv(out, "GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
@@ -287,10 +492,12 @@ func noPromptEnv(ctx context.Context, env []string, repo string) []string {
 // a command in repo: its own configuration included, or for a clone (repo "")
 // only the system, global and command-line ones. The clone query runs in a
 // new empty folder that git may not search above, so a repository around the
-// current folder is not read. Reading configuration runs no program.
-func sshConfigured(ctx context.Context, env []string, repo string) bool {
+// current folder is not read. Reading configuration runs no program. prefix
+// (the hardening overrides) goes before git's arguments.
+func sshConfigured(ctx context.Context, env []string, repo string, prefix []string) bool {
 	args := []string{"config", "--get", "core.sshCommand"}
 	q := exec.CommandContext(ctx, "git")
+	q.Args = append(q.Args, prefix...)
 	if repo != "" {
 		args = append([]string{"-C", repo}, args...)
 		q.Env = env
