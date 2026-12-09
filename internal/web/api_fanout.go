@@ -2,6 +2,7 @@ package web
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 
@@ -16,6 +17,17 @@ import (
 // others. Offline machines are listed as skipped (owner decision: skip
 // first, queue later). Values travel to the children only; they are never
 // logged, never audited, never echoed back.
+
+// hdlMaxFanoutTags bounds the tags of one fan-out request. A machine holds
+// at most 8 tags, but a fleet may use more, so a request may name a few
+// more than one machine can hold; every tag is a validated name, so an
+// audit line stays small.
+const hdlMaxFanoutTags = 16
+
+// hdlMaxMachineTags is the hub's limit on the tag set of one machine
+// (remote.HubState.SetTags refuses more); the tags endpoint checks it first
+// so the answer is a safe 400, never the store's error text.
+const hdlMaxMachineTags = 8
 
 // fanoutRequest is the shared shape of the fan-out endpoints. Variable and
 // Value are set per op (use: variable+value; unset: variable; delete: none;
@@ -41,6 +53,21 @@ type fanoutResult struct {
 
 type fanoutResponse struct {
 	Results []fanoutResult `json:"results"`
+}
+
+// hdlCheckTags validates a tag list against the tag-name rule (the profile
+// name rule SetTags applies) and a count limit; the error text is safe to
+// answer with (it never echoes the input).
+func hdlCheckTags(tags []string, maxTags int) error {
+	if len(tags) > maxTags {
+		return fmt.Errorf("at most %d tags", maxTags)
+	}
+	for _, tag := range tags {
+		if !profile.ValidName(tag) {
+			return errors.New("invalid tag name (use letters, digits, '.', '_' or '-', starting with a letter or digit, at most 64 characters)")
+		}
+	}
+	return nil
 }
 
 // machinesForTags resolves tags to machine names (sorted, deduplicated).
@@ -71,16 +98,21 @@ func (h *apiHandlers) machinesForTags(tags []string) ([]string, error) {
 }
 
 // runFanout relays the job built by jobFor to every machine matching
-// req.Tags, auditing one line per machine, and answers with the per-machine
-// results. variable is the audit NAME only; the value never reaches this
-// code path's output.
-func (h *apiHandlers) runFanout(w http.ResponseWriter, req fanoutRequest, op string, variable string, jobFor func(machine string) remote.Job) {
-	if req.Profile == "" || !profile.ValidName(req.Profile) {
+// req.Tags, auditing one line per machine as the request's caller (one line
+// with no machine when no machine matched), and answers with the
+// per-machine results. variable is the audit NAME only; the value never
+// reaches this code path's output.
+func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, req fanoutRequest, op string, variable string, jobFor func(machine string) remote.Job) {
+	if !profile.ValidName(req.Profile) {
 		writeJSONError(w, http.StatusBadRequest, "invalid profile name")
 		return
 	}
 	if len(req.Tags) == 0 {
 		writeJSONError(w, http.StatusBadRequest, "at least one tag is required")
+		return
+	}
+	if err := hdlCheckTags(req.Tags, hdlMaxFanoutTags); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
 	machines, err := h.machinesForTags(req.Tags)
@@ -89,40 +121,40 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, req fanoutRequest, op str
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	base := auditEntry{Op: op, Profile: req.Profile, Variable: variable, Tags: req.Tags}
+	if len(machines) == 0 {
+		h.hdlAuditResult(r, &base, true, "")
+	}
 	results := make([]fanoutResult, 0, len(machines))
 	for _, machine := range machines {
+		entry := base
+		entry.Machine = machine
 		// Per-machine secret-reference check from cached inventory BEFORE its
 		// relay (mirror the single-machine write handlers; the child refuses
 		// independently — defense in depth).
 		refs, rerr := h.profileHasReferences(machine, req.Profile)
 		if rerr != nil {
-			h.log.Printf("fanout: machine=%s inventory error: %v", machine, rerr)
+			h.log.Printf("fanout: machine=%q inventory error: %v", machine, rerr)
 			results = append(results, fanoutResult{Machine: machine, Code: "relay_error", Error: "internal error"})
-			h.record(auditEntry{Machine: machine, Op: op, Profile: req.Profile, Variable: variable, Tags: req.Tags, Result: "error", Error: "internal error"})
+			h.hdlAuditResult(r, &entry, false, "internal error")
 			continue
 		}
 		if refs {
 			msg := "profile has secret references; the panel cannot change it (manage it on the machine)"
 			results = append(results, fanoutResult{Machine: machine, Code: remote.CodeSecretProfile, Error: msg})
-			h.record(auditEntry{Machine: machine, Op: op, Profile: req.Profile, Variable: variable, Tags: req.Tags, Result: "error", Error: "profile has secret references"})
+			h.hdlAuditResult(r, &entry, false, "profile has secret references")
 			continue
 		}
 		out := h.relayOnce(machine, jobFor(machine))
-		entry := auditEntry{Machine: machine, Op: op, Profile: req.Profile, Variable: variable, Tags: req.Tags}
+		h.hdlAuditResult(r, &entry, out.OK, out.Audit)
 		switch {
 		case out.OK:
-			entry.Result = "ok"
 			results = append(results, fanoutResult{Machine: machine, OK: true})
 		case out.Offline:
-			entry.Result = "error"
-			entry.Error = out.Audit
 			results = append(results, fanoutResult{Machine: machine, Skipped: true, Reason: "offline"})
 		default:
-			entry.Result = "error"
-			entry.Error = out.Audit
 			results = append(results, fanoutResult{Machine: machine, Error: out.Message, Code: out.Code})
 		}
-		h.record(entry)
 	}
 	writeJSON(w, http.StatusOK, fanoutResponse{Results: results})
 }
@@ -134,12 +166,12 @@ func (h *apiHandlers) fanoutUse(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Variable == "" || !profile.ValidVar(req.Variable) {
+	if !profile.ValidVar(req.Variable) {
 		writeJSONError(w, http.StatusBadRequest, "invalid or missing variable name")
 		return
 	}
 	value := req.Value
-	h.runFanout(w, req, "fanout.set", req.Variable, func(string) remote.Job {
+	h.runFanout(w, r, req, "fanout.set", req.Variable, func(string) remote.Job {
 		return remote.Job{Op: remote.OpSet, Args: remote.JobArgs{Profile: req.Profile, Var: req.Variable, Value: &value}}
 	})
 }
@@ -150,11 +182,11 @@ func (h *apiHandlers) fanoutUnset(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	if req.Variable == "" || !profile.ValidVar(req.Variable) {
+	if !profile.ValidVar(req.Variable) {
 		writeJSONError(w, http.StatusBadRequest, "invalid or missing variable name")
 		return
 	}
-	h.runFanout(w, req, "fanout.unset", req.Variable, func(string) remote.Job {
+	h.runFanout(w, r, req, "fanout.unset", req.Variable, func(string) remote.Job {
 		return remote.Job{Op: remote.OpUnset, Args: remote.JobArgs{Profile: req.Profile, Var: req.Variable}}
 	})
 }
@@ -165,7 +197,7 @@ func (h *apiHandlers) fanoutDelete(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	h.runFanout(w, req, "fanout.delete", "", func(string) remote.Job {
+	h.runFanout(w, r, req, "fanout.delete", "", func(string) remote.Job {
 		return remote.Job{Op: remote.OpDelete, Args: remote.JobArgs{Profile: req.Profile}}
 	})
 }
@@ -174,13 +206,19 @@ func (h *apiHandlers) fanoutDelete(w http.ResponseWriter, r *http.Request) {
 // sees them. Stored by HubState.SetTags in <parent>/tags.json.
 
 // setMachineTags handles POST /api/v1/tags {machine, tags}: replaces the
-// machine's tag set.
+// machine's tag set. Session-only (D11): tags decide where a fan-out lands,
+// so a token cannot redirect one by retagging machines. Validation errors
+// answer 400 with a fixed text; any other store error is logged and
+// answered 500 without its text (it may hold the hub's paths).
 type setTagsRequest struct {
 	Machine string   `json:"machine"`
 	Tags    []string `json:"tags"`
 }
 
 func (h *apiHandlers) setMachineTags(w http.ResponseWriter, r *http.Request) {
+	if !hdlSessionOnly(w, r) {
+		return
+	}
 	var req setTagsRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -189,14 +227,26 @@ func (h *apiHandlers) setMachineTags(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "machine is required")
 		return
 	}
-	if err := h.hub.State().SetTags(req.Machine, req.Tags); err != nil {
-		if errors.Is(err, remote.ErrAgentNotFound) {
-			writeJSONError(w, http.StatusNotFound, "machine not found")
-			return
-		}
+	if !hdlValidMachine(w, req.Machine) {
+		return
+	}
+	if err := hdlCheckTags(req.Tags, hdlMaxMachineTags); err != nil {
 		writeJSONError(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	ae := &auditEntry{Machine: req.Machine, Op: "tags.set", Tags: req.Tags}
+	if err := h.hub.State().SetTags(req.Machine, req.Tags); err != nil {
+		if errors.Is(err, remote.ErrAgentNotFound) {
+			h.hdlAuditResult(r, ae, false, "machine not found")
+			writeJSONError(w, http.StatusNotFound, "machine not found")
+			return
+		}
+		h.log.Printf("tags: machine=%q set failed: %v", req.Machine, err)
+		h.hdlAuditResult(r, ae, false, "internal error")
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return
+	}
+	h.hdlAuditResult(r, ae, true, "")
 	writeJSON(w, http.StatusOK, writeResponse{OK: true})
 }
 

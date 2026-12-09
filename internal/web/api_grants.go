@@ -20,16 +20,16 @@ var removableCaps = map[string]bool{
 
 // removeGrant handles DELETE /api/v1/machines/{machine}/grants/{cap}.
 // Body: {"totpCode": "..."}. The TOTP re-check (same limiter + replay
-// prevention as reveal) protects against a hostile session blinding the
-// admin by silently dropping a machine's grants. The child learns the
-// change on its next poll; no push is needed.
+// prevention as reveal, session-only) protects against a hostile session
+// blinding the admin by silently dropping a machine's grants. The child
+// learns the change on its next poll; no push is needed. Every removal
+// attempt that passes the TOTP re-check is audited (D12).
 func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
-	capName := r.PathValue("cap")
-	if machine == "" || capName == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing machine or capability")
+	if !hdlValidMachine(w, machine) {
 		return
 	}
+	capName := r.PathValue("cap")
 	if !removableCaps[capName] {
 		writeJSONError(w, http.StatusBadRequest, "this grant cannot be removed from the panel (only hosts and inventory)")
 		return
@@ -43,19 +43,24 @@ func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 	if !h.checkTOTP(w, r, req.TOTPCode) {
 		return
 	}
+	ae := &auditEntry{Machine: machine, Op: "grants.remove", Target: capName}
 	if err := h.hub.State().RemoveAgentCap(machine, capName); err != nil {
 		switch {
 		case errors.Is(err, remote.ErrAgentNotFound):
+			h.hdlAuditResult(r, ae, false, "machine not found")
 			writeJSONError(w, http.StatusNotFound, "machine not found")
 		case errors.Is(err, remote.ErrCapNotGranted):
-			writeJSONError(w, http.StatusNotFound, err.Error())
+			h.hdlAuditResult(r, ae, false, "grant not held")
+			writeJSONError(w, http.StatusNotFound, "the machine does not hold this grant")
 		default:
-			h.log.Printf("grant removal: machine=%s cap=%s error: %v", machine, capName, err)
+			h.log.Printf("grant removal: machine=%q cap=%s error: %v", machine, capName, err)
+			h.hdlAuditResult(r, ae, false, "internal error")
 			writeJSONError(w, http.StatusInternalServerError, "internal error")
 		}
 		return
 	}
 	// Names only, never anything secret.
-	h.log.Printf("grant removed: machine=%s cap=%s", machine, capName)
+	h.log.Printf("grant removed: machine=%q cap=%s", machine, capName)
+	h.hdlAuditResult(r, ae, true, "")
 	writeJSON(w, http.StatusOK, writeResponse{OK: true})
 }

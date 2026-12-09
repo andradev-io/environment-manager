@@ -2,8 +2,9 @@ package web
 
 import (
 	"context"
-	"errors"
 	"net/http"
+	"strconv"
+	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/hosts"
@@ -14,24 +15,62 @@ import (
 // Hosts write endpoints (phase C3). Every handler builds the same Job the
 // `envmgr parent hosts` CLI builds and relays it through Hub.Relay; the
 // child re-checks the hosts grant and its own guards. Apply/unapply change
-// DNS resolution machine-wide, so they re-ask TOTP like reveal.
+// DNS resolution machine-wide, so they re-ask TOTP like reveal and are
+// session-only (D11). Every real write is audited (D12); dry runs change
+// nothing and are not.
 
-// checkTOTP is the shared TOTP re-check for dangerous panel actions (reveal,
-// hosts apply/unapply, grant removal): rate-limited like reveal, verified
-// with admin.VerifyCode and replay-protected by ClaimTOTPStep BEFORE any
-// work. On failure the response is already written and it returns false.
-func (h *apiHandlers) checkTOTP(w http.ResponseWriter, r *http.Request, code string) bool {
+// hdlNotForTokens is the answer an API-token request gets on a session-only
+// action (D11).
+const hdlNotForTokens = "not available to API tokens"
+
+// hdlSessionOf returns the admin session behind r, or nil for an API-token
+// request. The token check comes first, so getSession is never asked on the
+// token path.
+func hdlSessionOf(r *http.Request) *admin.Session {
+	if getToken(r) != nil {
+		return nil
+	}
+	if s := getSession(r); s != nil && s.ID != "" {
+		return s
+	}
+	return nil
+}
+
+// hdlSessionOnly answers 403 {"error":"not available to API tokens"} for a
+// request without an admin session and reports whether r may go on. The
+// route-scope table already keeps tokens off these routes; this is the
+// handler's own guard (defence in depth).
+func hdlSessionOnly(w http.ResponseWriter, r *http.Request) bool {
+	if hdlSessionOf(r) != nil {
+		return true
+	}
+	writeJSONError(w, http.StatusForbidden, hdlNotForTokens)
+	return false
+}
+
+// hdlTOTPGate is the TOTP re-check behind every dangerous session action
+// (reveal, hosts apply/unapply, grant removal, token create): session-only,
+// rate-limited per session and client IP, verified with admin.VerifyCode
+// and replay-protected by ClaimTOTPStep BEFORE any work. field names the
+// body field in the "is required" answer. On failure the response is
+// already written and it returns false.
+//
+// A request without a session (an API token) is refused before the limiter
+// is consulted or charged: a token can never lock the admin out of these
+// actions, and its attempts never count as TOTP failures (D11).
+func (h *apiHandlers) hdlTOTPGate(w http.ResponseWriter, r *http.Request, code, field string) bool {
+	sess := hdlSessionOf(r)
+	if sess == nil {
+		writeJSONError(w, http.StatusForbidden, hdlNotForTokens)
+		return false
+	}
 	if code == "" {
-		writeJSONError(w, http.StatusBadRequest, "totpCode is required")
+		writeJSONError(w, http.StatusBadRequest, field+" is required")
 		return false
 	}
-	sess := getSession(r)
 	ip := clientIP(r)
-	if retry := h.revealLimiter.check(sess.ID); retry > 0 {
-		writeJSONError(w, http.StatusTooManyRequests, revealFailureMessage)
-		return false
-	}
-	if retry := h.revealLimiter.check(ip); retry > 0 {
+	if retry := max(h.revealLimiter.check(sess.ID), h.revealLimiter.check(ip)); retry > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(retry.Seconds())+1))
 		writeJSONError(w, http.StatusTooManyRequests, revealFailureMessage)
 		return false
 	}
@@ -42,17 +81,19 @@ func (h *apiHandlers) checkTOTP(w http.ResponseWriter, r *http.Request, code str
 		return false
 	}
 	step, err := admin.VerifyCode(creds.TOTPSecret, code)
-	if err != nil {
-		failReveal(h, sess, ip, w)
-		return false
-	}
-	if !h.sessMgr.ClaimTOTPStep(sess.ID, step) {
+	if err != nil || !h.sessMgr.ClaimTOTPStep(sess.ID, step) {
 		failReveal(h, sess, ip, w)
 		return false
 	}
 	h.revealLimiter.success(sess.ID)
 	h.revealLimiter.success(ip)
 	return true
+}
+
+// checkTOTP is the TOTP re-check of the hosts and grant endpoints, whose
+// bodies carry the code as "totpCode" (see hdlTOTPGate).
+func (h *apiHandlers) checkTOTP(w http.ResponseWriter, r *http.Request, code string) bool {
+	return h.hdlTOTPGate(w, r, code, "totpCode")
 }
 
 // hostsWriteResponse carries the child's HostsResult (path, changed, diff,
@@ -65,45 +106,32 @@ type hostsWriteResponse struct {
 
 // relayWriteHosts relays a hosts job and maps relay/child failures onto HTTP
 // responses like relayWrite, but returns the child's HostsResult on success.
-func (h *apiHandlers) relayWriteHosts(w http.ResponseWriter, machine string, job remote.Job) {
+// The outcome is audited as the request's caller when ae is not nil.
+func (h *apiHandlers) relayWriteHosts(w http.ResponseWriter, r *http.Request, machine string, job remote.Job, ae *auditEntry) {
 	res, err := h.hub.Relay(context.Background(), machine, job)
 	if err != nil {
-		h.mapRelayError(w, machine, job, err)
+		out := h.hdlRelayErr(machine, job, err)
+		h.hdlAuditResult(r, ae, false, out.Audit)
+		writeJSONError(w, out.Status, out.Message)
 		return
 	}
 	if !res.OK {
-		if res.Code == remote.CodeNotGranted {
-			writeJSONError(w, http.StatusForbidden, res.Error)
-			return
-		}
-		if res.NotFound {
-			writeJSONError(w, http.StatusNotFound, res.Error)
-			return
-		}
-		writeJSONError(w, http.StatusBadRequest, res.Error)
+		out := hdlChildRefusal(res)
+		h.hdlAuditResult(r, ae, false, out.Audit)
+		writeJSONError(w, out.Status, out.Message)
 		return
 	}
+	h.hdlAuditResult(r, ae, true, "")
 	writeJSON(w, http.StatusOK, hostsWriteResponse{OK: true, Hosts: res.Hosts})
 }
 
-// mapRelayError writes the HTTP response for a Relay error (mirrors
-// relayWrite's mapping).
-func (h *apiHandlers) mapRelayError(w http.ResponseWriter, machine string, job remote.Job, err error) {
-	switch {
-	case errors.Is(err, remote.ErrAgentNotFound):
-		writeJSONError(w, http.StatusNotFound, "machine not found")
-	case errors.Is(err, remote.ErrAgentOffline):
-		writeJSONError(w, http.StatusConflict, "agent is offline")
-	case errors.Is(err, remote.ErrAgentReadOnly):
-		writeJSONError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, remote.ErrAgentNoHosts):
-		writeJSONError(w, http.StatusForbidden, err.Error())
-	case errors.Is(err, remote.ErrRelayTimeout):
-		writeJSONError(w, http.StatusGatewayTimeout, "agent did not answer in time")
-	default:
-		h.log.Printf("hosts relay: machine=%s op=%s error: %v", machine, job.Op, err)
-		writeJSONError(w, http.StatusInternalServerError, "internal error")
+// hdlAuditUnlessDry returns e, or nil for a dry run (nothing changes, so
+// nothing is audited).
+func hdlAuditUnlessDry(dryRun bool, e auditEntry) *auditEntry {
+	if dryRun {
+		return nil
 	}
+	return &e
 }
 
 // hostsDryRunRequest is the body of the hosts mutation endpoints that support
@@ -118,12 +146,19 @@ type hostsDryRunRequest struct {
 // applyProfileHosts handles POST /api/v1/machines/{machine}/profiles/{profile}/apply.
 // Body: {"totpCode": "...", "dryRun": false}. The child applies the hosts
 // entries of ITS OWN profile; only the name travels. Requires the hosts
-// grant (hub and child) and, for the real write, a TOTP re-check.
+// grant (hub and child), an admin session (D11) and, for the real write, a
+// TOTP re-check.
 func (h *apiHandlers) applyProfileHosts(w http.ResponseWriter, r *http.Request) {
+	if !hdlSessionOnly(w, r) {
+		return
+	}
 	machine := r.PathValue("machine")
+	if !hdlValidMachine(w, machine) {
+		return
+	}
 	name := r.PathValue("profile")
-	if machine == "" || name == "" || !profile.ValidName(name) {
-		writeJSONError(w, http.StatusBadRequest, "invalid machine or profile name")
+	if !profile.ValidName(name) {
+		writeJSONError(w, http.StatusBadRequest, "invalid profile name")
 		return
 	}
 	var req hostsDryRunRequest
@@ -133,24 +168,27 @@ func (h *apiHandlers) applyProfileHosts(w http.ResponseWriter, r *http.Request) 
 	if !req.DryRun && !h.checkTOTP(w, r, req.TOTPCode) {
 		return
 	}
+	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.apply-profile", Profile: name})
 	// Hub-side fast rejection: a profile the inventory marks as holding
 	// secret references is refused before relaying (the child refuses again).
-	if h.writeRefused(w, machine, name) {
+	if h.writeRefused(w, r, machine, name, ae) {
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsApplyProfile, Args: remote.JobArgs{Profile: name, DryRun: req.DryRun}}
-	h.log.Printf("hosts: machine=%s op=hosts.apply-profile profile=%q dryRun=%v", machine, name, req.DryRun)
-	h.relayWriteHosts(w, machine, job)
+	h.log.Printf("hosts: machine=%q op=hosts.apply-profile profile=%q dryRun=%v", machine, name, req.DryRun)
+	h.relayWriteHosts(w, r, machine, job, ae)
 }
 
 // hostsUnapply handles POST /api/v1/machines/{machine}/hosts/apply (the
 // unapply operation: it removes the applied profile's group). Body:
 // {"totpCode": "...", "dryRun": false}. Takes no profile: the child removes
-// whatever its hosts-applied state records.
+// whatever its hosts-applied state records. Session-only (D11).
 func (h *apiHandlers) hostsUnapply(w http.ResponseWriter, r *http.Request) {
+	if !hdlSessionOnly(w, r) {
+		return
+	}
 	machine := r.PathValue("machine")
-	if machine == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing machine")
+	if !hdlValidMachine(w, machine) {
 		return
 	}
 	var req hostsDryRunRequest
@@ -161,16 +199,17 @@ func (h *apiHandlers) hostsUnapply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsUnapply, Args: remote.JobArgs{DryRun: req.DryRun}}
-	h.log.Printf("hosts: machine=%s op=hosts.unapply dryRun=%v", machine, req.DryRun)
-	h.relayWriteHosts(w, machine, job)
+	h.log.Printf("hosts: machine=%q op=hosts.unapply dryRun=%v", machine, req.DryRun)
+	h.relayWriteHosts(w, r, machine, job, hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.unapply"}))
 }
 
 // hostsAdd handles POST /api/v1/machines/{machine}/hosts.
 // Body: {"ip": "...", "hostnames": ["..."], "group": "...", "dryRun": false}.
+// The audit entry names the group and the hostnames; the IP stays out of it
+// like every other value.
 func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
-	if machine == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing machine")
+	if !hdlValidMachine(w, machine) {
 		return
 	}
 	var req struct {
@@ -185,20 +224,23 @@ func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 	// Validate with the same rules the job carries, so bad input answers 400
 	// instead of surfacing later as a relay failure.
 	if _, err := hosts.ParseIP(req.IP); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 		return
 	}
-	if _, err := hosts.NormalizeHostnames(req.Hostnames); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+	names, err := hosts.NormalizeHostnames(req.Hostnames)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 		return
 	}
-	if _, err := hosts.CheckGroup(req.Group); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+	group, err := hosts.CheckGroup(req.Group)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsAdd, Args: remote.JobArgs{IP: req.IP, Hostnames: req.Hostnames, Group: req.Group, DryRun: req.DryRun}}
-	h.log.Printf("hosts: machine=%s op=hosts.add group=%q hostnames=%v dryRun=%v", machine, req.Group, req.Hostnames, req.DryRun)
-	h.relayWriteHosts(w, machine, job)
+	h.log.Printf("hosts: machine=%q op=hosts.add group=%q hostnames=%v dryRun=%v", machine, group, names, req.DryRun)
+	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.add", Group: group, Target: strings.Join(names, ",")})
+	h.relayWriteHosts(w, r, machine, job, ae)
 }
 
 // hostsRemove handles DELETE /api/v1/machines/{machine}/hosts/{hostname}.
@@ -206,9 +248,12 @@ func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 // every user group.
 func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
+	if !hdlValidMachine(w, machine) {
+		return
+	}
 	hostname := r.PathValue("hostname")
-	if machine == "" || hostname == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing machine or hostname")
+	if hostname == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing hostname")
 		return
 	}
 	var req struct {
@@ -219,7 +264,7 @@ func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := hosts.ValidHostname(hostname); err != nil {
-		writeJSONError(w, http.StatusBadRequest, err.Error())
+		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 		return
 	}
 	if req.Group != "" && !hosts.ValidGroup(req.Group) {
@@ -227,8 +272,9 @@ func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsRemove, Args: remote.JobArgs{Hostnames: []string{hostname}, Group: req.Group, DryRun: req.DryRun}}
-	h.log.Printf("hosts: machine=%s op=hosts.remove hostname=%q group=%q dryRun=%v", machine, hostname, req.Group, req.DryRun)
-	h.relayWriteHosts(w, machine, job)
+	h.log.Printf("hosts: machine=%q op=hosts.remove hostname=%q group=%q dryRun=%v", machine, hostname, req.Group, req.DryRun)
+	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.remove", Group: req.Group, Target: hostname})
+	h.relayWriteHosts(w, r, machine, job, ae)
 }
 
 // hostsSetGroup handles POST /api/v1/machines/{machine}/hosts/{group}/enabled.
@@ -236,9 +282,12 @@ func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 // in the child's managed block, commented out.
 func (h *apiHandlers) hostsSetGroup(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
+	if !hdlValidMachine(w, machine) {
+		return
+	}
 	group := r.PathValue("group")
-	if machine == "" || group == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing machine or group")
+	if group == "" {
+		writeJSONError(w, http.StatusBadRequest, "missing group")
 		return
 	}
 	var req struct {
@@ -257,6 +306,10 @@ func (h *apiHandlers) hostsSetGroup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsGroup, Args: remote.JobArgs{Group: group, Enable: req.Enable, DryRun: req.DryRun}}
-	h.log.Printf("hosts: machine=%s op=hosts.group group=%q enable=%v dryRun=%v", machine, group, *req.Enable, req.DryRun)
-	h.relayWriteHosts(w, machine, job)
+	h.log.Printf("hosts: machine=%q op=hosts.group group=%q enable=%v dryRun=%v", machine, group, *req.Enable, req.DryRun)
+	op := "hosts.group.disable"
+	if *req.Enable {
+		op = "hosts.group.enable"
+	}
+	h.relayWriteHosts(w, r, machine, job, hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: op, Group: group}))
 }

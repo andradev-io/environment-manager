@@ -7,10 +7,13 @@ import (
 	"github.com/andradev-io/environment-manager/internal/remote"
 )
 
+// machineSummary and machineDetail always carry "caps": [] when the
+// machine holds no grant, so a client never has to tell a missing field
+// from an empty grant set.
 type machineSummary struct {
 	Name       string                  `json:"name"`
 	Role       remote.Role             `json:"role"`
-	Caps       []string                `json:"caps,omitempty"`
+	Caps       []string                `json:"caps"`
 	EnrolledAt string                  `json:"enrolledAt"`
 	LastSeen   *string                 `json:"lastSeen,omitempty"`
 	Online     bool                    `json:"online"`
@@ -38,7 +41,7 @@ func (h *apiHandlers) listMachines(w http.ResponseWriter, r *http.Request) {
 		ms := machineSummary{
 			Name:       s.Name,
 			Role:       s.Role,
-			Caps:       s.Caps,
+			Caps:       hdlCaps(s.Caps),
 			EnrolledAt: s.EnrolledAt.UTC().Format("2006-01-02T15:04:05Z"),
 			Online:     s.Online,
 		}
@@ -61,7 +64,7 @@ func (h *apiHandlers) listMachines(w http.ResponseWriter, r *http.Request) {
 type machineDetail struct {
 	Name       string                  `json:"name"`
 	Role       remote.Role             `json:"role"`
-	Caps       []string                `json:"caps,omitempty"`
+	Caps       []string                `json:"caps"`
 	EnrolledAt string                  `json:"enrolledAt"`
 	LastSeen   *string                 `json:"lastSeen,omitempty"`
 	Online     bool                    `json:"online"`
@@ -70,8 +73,7 @@ type machineDetail struct {
 
 func (h *apiHandlers) getMachine(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing machine name")
+	if !hdlValidMachine(w, name) {
 		return
 	}
 	statuses, err := h.hub.Status()
@@ -94,7 +96,7 @@ func (h *apiHandlers) getMachine(w http.ResponseWriter, r *http.Request) {
 	detail := machineDetail{
 		Name:       found.Name,
 		Role:       found.Role,
-		Caps:       found.Caps,
+		Caps:       hdlCaps(found.Caps),
 		EnrolledAt: found.EnrolledAt.UTC().Format("2006-01-02T15:04:05Z"),
 		Online:     found.Online,
 	}
@@ -113,8 +115,7 @@ func (h *apiHandlers) getMachine(w http.ResponseWriter, r *http.Request) {
 
 func (h *apiHandlers) getMachineInventory(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
-	if name == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing machine name")
+	if !hdlValidMachine(w, name) {
 		return
 	}
 	invMap, err := h.hub.State().LoadInventory()
@@ -128,4 +129,12 @@ func (h *apiHandlers) getMachineInventory(w http.ResponseWriter, r *http.Request
 		return
 	}
 	writeJSON(w, http.StatusOK, inv)
+}
+
+// hdlCaps returns caps, or an empty list instead of nil.
+func hdlCaps(caps []string) []string {
+	if caps == nil {
+		return []string{}
+	}
+	return caps
 }

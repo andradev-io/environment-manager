@@ -2,11 +2,10 @@ package web
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"sort"
 
-	"github.com/andradev-io/environment-manager/internal/admin"
+	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/remote"
 )
 
@@ -127,12 +126,16 @@ type revealResponse struct {
 	Value string `json:"value"`
 }
 
+// revealProfile handles POST /api/v1/profiles/{name}/reveal {machine,
+// variable, totpCode}. Session-only. Invalid input answers 400 before the
+// TOTP re-check (so a typo never burns the admin's TOTP step); an unknown
+// or revoked machine answers 404; no internal error text ever reaches the
+// caller, and the revealed value is never logged or audited.
 func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
-	profileName := r.PathValue("name")
-	if profileName == "" {
-		writeJSONError(w, http.StatusBadRequest, "missing profile name")
+	if !hdlSessionOnly(w, r) {
 		return
 	}
+	profileName := r.PathValue("name")
 	var req revealRequest
 	if !decodeJSON(w, r, &req) {
 		return
@@ -141,39 +144,22 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "machine, variable and totpCode are required")
 		return
 	}
-	// Rate-limit TOTP verification on reveal, keyed by session id and client IP.
-	sess := getSession(r)
-	ip := clientIP(r)
-	if retry := h.revealLimiter.check(sess.ID); retry > 0 {
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(retry.Seconds())+1))
-		writeJSONError(w, http.StatusTooManyRequests, "invalid TOTP code")
+	if !hdlValidMachine(w, req.Machine) {
 		return
 	}
-	if retry := h.revealLimiter.check(ip); retry > 0 {
-		w.Header().Set("Retry-After", fmt.Sprintf("%d", int(retry.Seconds())+1))
-		writeJSONError(w, http.StatusTooManyRequests, "invalid TOTP code")
+	if !profile.ValidName(profileName) || !profile.ValidVar(req.Variable) {
+		writeJSONError(w, http.StatusBadRequest, "invalid profile or variable name")
 		return
 	}
-	creds, err := h.credsLoader()
-	if err != nil {
-		h.log.Printf("reveal: could not load admin creds: %v", err)
-		writeJSONError(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	step, err := admin.VerifyCode(creds.TOTPSecret, req.TOTPCode)
-	if err != nil {
-		failReveal(h, sess, ip, w)
-		return
-	}
-	// Atomically claim the step BEFORE any work, so two concurrent requests
-	// carrying the same code cannot both pass (replay prevention).
-	if !h.sessMgr.ClaimTOTPStep(sess.ID, step) {
-		failReveal(h, sess, ip, w)
+	// Rate-limited per session id and client IP, verified and claimed
+	// (replay prevention) BEFORE any work.
+	if !h.hdlTOTPGate(w, r, req.TOTPCode, "totpCode") {
 		return
 	}
 	// Check profile is not locked (has references) from inventory cache.
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
+		h.log.Printf("reveal: inventory read: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
@@ -208,45 +194,31 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := h.hub.Relay(context.Background(), req.Machine, job)
 	if err != nil {
-		revealAudit(h, req, profileName, "error", relayAuditMessage(err))
-		switch {
-		case err == remote.ErrAgentOffline:
-			writeJSONError(w, http.StatusConflict, "agent is offline")
-		case err == remote.ErrRelayTimeout:
-			writeJSONError(w, http.StatusGatewayTimeout, "agent did not answer in time")
-		default:
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-		}
+		out := h.hdlRelayErr(req.Machine, job, err)
+		revealAudit(h, r, req, profileName, false, out.Audit)
+		writeJSONError(w, out.Status, out.Message)
 		return
 	}
 	if !res.OK {
-		revealAudit(h, req, profileName, "error", res.Error)
 		if res.Code == remote.CodeSecretProfile {
+			revealAudit(h, r, req, profileName, false, "profile has secret references")
 			writeJSONError(w, http.StatusBadRequest, "profile has secret references; values cannot be revealed")
 			return
 		}
-		if res.NotFound {
-			writeJSONError(w, http.StatusNotFound, res.Error)
-			return
-		}
-		writeJSONError(w, http.StatusBadRequest, res.Error)
+		out := hdlChildRefusal(res)
+		revealAudit(h, r, req, profileName, false, out.Audit)
+		writeJSONError(w, out.Status, out.Message)
 		return
 	}
-	// A successful reveal resets the reveal TOTP failure counters.
-	h.revealLimiter.success(sess.ID)
-	h.revealLimiter.success(ip)
 	w.Header().Set("Cache-Control", "no-store, no-cache")
 	w.Header().Set("Pragma", "no-cache")
-	revealAudit(h, req, profileName, "ok", "")
+	revealAudit(h, r, req, profileName, true, "")
 	writeJSON(w, http.StatusOK, revealResponse{Value: res.Value})
 }
 
-// revealAudit records one profiles.reveal audit line (names and result
-// only — the revealed value itself is never audited).
-func revealAudit(h *apiHandlers, req revealRequest, profileName, result, errText string) {
-	e := auditEntry{Op: "profiles.reveal", Machine: req.Machine, Profile: profileName, Variable: req.Variable, Result: result}
-	if errText != "" {
-		e.Error = errText
-	}
-	h.record(e)
+// revealAudit records one profiles.reveal audit line as the request's
+// caller (names and result only — the revealed value itself is never
+// audited).
+func revealAudit(h *apiHandlers, r *http.Request, req revealRequest, profileName string, ok bool, errText string) {
+	h.hdlAuditResult(r, &auditEntry{Op: "profiles.reveal", Machine: req.Machine, Profile: profileName, Variable: req.Variable}, ok, errText)
 }
