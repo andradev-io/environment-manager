@@ -11,7 +11,7 @@ make panel
 The target runs, in order:
 
 1. `cd panel && npm ci` — exact install from `panel/package-lock.json` (Node 22).
-2. `npm run build` — production build into `panel/dist/` (typecheck and lint run separately; see below).
+2. `npm run build` — production build into `panel/dist/` (`tsc -b && vite build`, so it typechecks too; lint and the tests run separately, see below).
 3. copy `panel/dist/*` into `internal/web/dist/` — the directory `go:embed` picks up.
 
 Then build and run as usual:
@@ -21,7 +21,15 @@ make build
 .bin//envmgr parent serve --web   # default --web-addr 127.0.0.1:7780
 ```
 
-To rebuild the UI after a change, re-run `make panel` and `make build`. To go back to the placeholder, restore the committed `internal/web/dist/index.html` with git.
+To rebuild the UI after a change, re-run `make panel` and `make build`.
+
+The build output is never committed: `panel/dist/` and `internal/web/dist/assets/` are git-ignored, and only the placeholder `internal/web/dist/index.html` is committed. `make panel` overwrites that file, so git shows it as modified afterwards; do not commit it. To go back to the placeholder, restore it:
+
+```sh
+git checkout -- internal/web/dist/index.html
+```
+
+The ignored files stay on disk (a later `go build` embeds them too); the placeholder page loads none of them.
 
 ## Without building the UI
 
@@ -41,6 +49,8 @@ npm run build     # production build into panel/dist/
 ## CI
 
 The `ci.yml` test job builds the panel before vet/test: setup-node 22 with the npm cache keyed on `panel/package-lock.json`, then the same steps as `make panel`. A change that only touches Markdown still skips CI (the rule is unchanged).
+
+The release workflow (`release.yml`) builds the panel too, so release archives embed the real UI. Its `panel` job (setup-node 22, the same npm cache, `npm ci`, `npm run build` in `panel/`) uploads `panel/dist` as the artifact `panel-dist`; since `npm run build` runs `tsc -b`, it typechecks, while lint and the vitest run stay `ci.yml`-only. Each of the six build jobs downloads that artifact, replaces `internal/web/dist` with it and runs `scripts/package.sh` with `ENVMGR_REQUIRE_PANEL=1`, which refuses (exit 1, no archive) a missing or placeholder `index.html`, one that loads nothing from `assets/`, a missing or empty asset, and a binary that does not embed the assets. The release job takes only the `envmgr_*` artifacts, so `panel-dist` never becomes a release asset. Details and messages: `.claude/docs/releases.md` and `.claude/instructions/cut-a-release.md`. None of this has run on GitHub yet: only a tag push proves the `panel` job, the artifact hand-off and the release.
 
 ## Troubleshooting
 
