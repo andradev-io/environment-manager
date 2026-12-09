@@ -1,6 +1,9 @@
 package remote
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
@@ -344,14 +348,15 @@ func (h *HubState) CancelInvite(name string) error {
 
 // ErrCleanupIncomplete marks a revoke or a grant removal that took effect
 // (agents.json was rewritten, and the hub enforces it from then on) but could
-// not remove all of the records that go with it: the machine's tags or its
-// stored inventory. The change stands: callers report it as made, with a
-// warning, not as a failure.
+// not remove all of the records that go with it: the machine's tags, its
+// stored inventory or its package requests. The change stands: callers
+// report it as made, with a warning, not as a failure.
 var ErrCleanupIncomplete = errors.New("the machine's tags or stored inventory could not all be removed")
 
 // Revoke removes an enrolled agent; its credential stops working on its next
-// request. Its tags and stored inventory go with it, so a machine enrolled
-// later under the same name starts clean. agents.json is written first: a
+// request. Its tags, stored inventory and package requests go with it, so a
+// machine enrolled later under the same name starts clean. agents.json is
+// written first: a
 // failure to clean the other records never keeps a revoked credential
 // working; it is reported wrapped in ErrCleanupIncomplete.
 func (h *HubState) Revoke(name string) error {
@@ -382,13 +387,15 @@ func (h *HubState) Revoke(name string) error {
 	})
 }
 
-// dropMachineRecordsLocked removes name's entries from tags.json and
-// inventory.json, rewriting a file only when it held one. agents-seen.json is
-// left alone: only the running hub writes it (it forgets the name when a
-// machine enrolls under it), and Status ignores a last-seen time older than
-// the enrollment. The caller holds the state lock.
+// dropMachineRecordsLocked removes name's entries from tags.json,
+// inventory.json and the package request mirror (package-requests.json:
+// its requests, held drafts and send counts), rewriting a file only when it
+// held one, so a machine enrolled later under the name never inherits them.
+// agents-seen.json is left alone: only the running hub writes it (it forgets
+// the name when a machine enrolls under it), and Status ignores a last-seen
+// time older than the enrollment. The caller holds the state lock.
 func (h *HubState) dropMachineRecordsLocked(name string) error {
-	return errors.Join(h.dropTagsLocked(name), h.dropInventoryLocked(name))
+	return errors.Join(h.dropTagsLocked(name), h.dropInventoryLocked(name), h.dropPackagesLocked(name))
 }
 
 func (h *HubState) dropTagsLocked(name string) error {
@@ -436,17 +443,21 @@ var ErrCapNotGranted = errors.New("cap not granted")
 // ErrAgentNotFound for an unknown agent and ErrCapNotGranted when the agent
 // does not hold the cap. The hub enforces the removal from then on: every
 // agent request and every relay re-reads agents.json, so the hub refuses the
-// capability's jobs (ErrAgentNoHosts, ErrAgentNoInventory, ErrAgentNoDotfiles)
-// and inventory uploads (403) at once, and removing the inventory grant also
-// removes the stored inventory. When that last step fails, the grant is
-// removed all the same and the error wraps ErrCleanupIncomplete. For an
-// invite grant (hosts, inventory) the child is not told: it keeps the grant
-// recorded in its binding (parent.json) and keeps offering it until it is
-// revoked and joins again. Removing the dotfiles mirror (a LocalCaps entry)
-// does reach the child: its next ping lists the caps without dotfiles, and
-// its reconcile (reconcileAllowances) deletes the person's local allowance
-// recorded before that ping, which only `envmgr agent allow dotfiles` on the
-// machine records again.
+// capability's jobs (ErrAgentNoHosts, ErrAgentNoInventory, ErrAgentNoDotfiles,
+// ErrAgentNoPackages; packages.cancel never needs the grant) and inventory
+// uploads (403) at once, and removing the inventory grant also removes the
+// stored inventory. When that last step fails, the grant is removed all the
+// same and the error wraps ErrCleanupIncomplete. For an invite grant (hosts,
+// inventory) the child is not told: it keeps the grant recorded in its
+// binding (parent.json) and keeps offering it until it is revoked and joins
+// again. Removing the mirror of a child-local allowance (LocalCaps: dotfiles
+// or packages) does reach the child: its next ping lists the caps without
+// it, and its reconcile (reconcileAllowances) deletes the person's local
+// allowance recorded before that ping, which only `envmgr agent allow
+// <cap>` on the machine records again. Removing the packages mirror leaves
+// the machine's package requests alone: the caller cancels its held drafts
+// (Hub.CancelPackagesDrafts) and relays packages.cancel, and a running
+// request still reports to the end (the report route has no cap check).
 func (h *HubState) RemoveAgentCap(name, capName string) error {
 	return h.withLock(func() error {
 		agents, err := h.readAgents()
@@ -489,9 +500,10 @@ var errNotLocalCap = errors.New("not a capability the child allows itself")
 
 // SetLocalCap records in the hub's mirror (agents.json) that the person at
 // the machine of a allowed (allowed true) or took back a child-local
-// capability (LocalCaps only; dotfiles). It is called for the child's own
-// announcement (POST /v1/agent/caps) and, with allowed false, when a
-// dotfiles answer says not_granted. Under the state lock the enrollment is
+// capability (LocalCaps only: dotfiles or packages). It is called for the
+// child's own announcement (POST /v1/agent/caps) and, with allowed false,
+// when a dotfiles or packages answer says not_granted (dropLocalCapMirror).
+// Under the state lock the enrollment is
 // checked again: ErrUnauthorized when a was revoked, or its name enrolled
 // again (another credential), since a was authenticated; nothing changes
 // then. Adding a held cap and removing an absent one change nothing and
@@ -740,4 +752,211 @@ func (h *HubState) readInventory() (map[string]InventoryResult, error) {
 		m = map[string]InventoryResult{}
 	}
 	return m, nil
+}
+
+// ---------------------------------------------------------------------------
+// The package request mirror (admin panel phase F, section 11)
+
+// packagesMirrorFile is the hub's mirror of every machine's package requests,
+// 0600, written atomically under the state lock. It holds names, ids, states
+// and the plan and result summaries the machines reported (already checked),
+// never a command line, a path, a reason text or a value.
+const packagesMirrorFile = "package-requests.json"
+
+// packagesMirrorVersion is the mirror file's format; a newer one is refused
+// (readPackagesMirror), never rewritten.
+const packagesMirrorVersion = 1
+
+// errPackagesMirrorNewer refuses a mirror an envmgr with a newer format
+// wrote.
+var errPackagesMirrorNewer = errors.New("the package request mirror was written by a newer envmgr")
+
+// pkgMirror is the content of package-requests.json: per machine its
+// records and the times it was sent requests, and per API token (its store
+// id, never shown) the times it drafted one.
+type pkgMirror struct {
+	Version  int                    `json:"version"`
+	Machines map[string]*pkgMachine `json:"machines,omitempty"`
+	// Drafts holds, per drafting token's store id, when it created drafts
+	// within pkgrequest.RateWindow (pkgrequest.MaxDraftsPerToken).
+	Drafts map[string][]time.Time `json:"drafts,omitempty"`
+}
+
+// pkgMachine is one machine's part of the mirror.
+type pkgMachine struct {
+	// Records are the machine's requests: every open record and held draft
+	// and the newest final ones, up to pkgrequest.MaxFinalRecords.
+	Records []*pkgRecord `json:"records,omitempty"`
+	// Sends are the requests sent to the machine within
+	// pkgrequest.RateWindow (pkgrequest.MaxPerDay). A request that never
+	// reached the machine (not delivered, offline, refused by the hub) is
+	// taken back out.
+	Sends []pkgSend `json:"sends,omitempty"`
+}
+
+// pkgSend is one request sent to a machine.
+type pkgSend struct {
+	Request string    `json:"request"`
+	At      time.Time `json:"at"`
+}
+
+// pkgRecord is one request in the hub's mirror. The child is the authority
+// on its state from the first answer on; the hub moves a record only for its
+// own states (held, requested), its hub-final closings (a held draft that
+// expired or was cancelled, a request the machine does not have) and the
+// machine's checked answers and reports. Times are the hub's own.
+type pkgRecord struct {
+	ID string `json:"id"`
+	// Enrollment ties the record to the machine's enrollment it was made
+	// for (enrollmentOf): a report of another enrollment finds nothing.
+	Enrollment  string          `json:"enrollment"`
+	State       string          `json:"state"`
+	Reason      string          `json:"reason,omitempty"`
+	Spec        pkgrequest.Spec `json:"spec"`
+	RequestedBy string          `json:"requestedBy"`
+	// DraftedBy ("token:<name>") and DraftToken (the token's store id,
+	// never shown) are set on a draft an API token made.
+	DraftedBy  string    `json:"draftedBy,omitempty"`
+	DraftToken string    `json:"draftToken,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
+	// SentAt is when the request was sent to the machine (zero while held).
+	SentAt time.Time `json:"sentAt,omitzero"`
+	// LastHeardAt is the later of the send, the relay's answer and the last
+	// accepted report: the overdue clock (pkgrequest.OverdueAfter).
+	LastHeardAt time.Time `json:"lastHeardAt,omitzero"`
+	// StateTimes is when the hub first saw each state.
+	StateTimes map[string]time.Time `json:"stateTimes,omitempty"`
+	// Unconfirmed: the relay ended without an answer after the machine may
+	// have stored the request (a timeout after delivery, a hub restart).
+	Unconfirmed bool `json:"unconfirmed,omitempty"`
+	// Approved: a report said a person at the machine approved it.
+	Approved bool `json:"approved,omitempty"`
+	// Rev and ReportHash are the last accepted report's rev and the SHA-256
+	// of its JSON: an exact repeat changes nothing.
+	Rev        int64                 `json:"rev,omitempty"`
+	ReportHash string                `json:"reportHash,omitempty"`
+	Plan       *pkgrequest.Plan      `json:"plan,omitempty"`
+	Result     *pkgrequest.RunResult `json:"result,omitempty"`
+	// Events are the packages.* events already emitted for the record (at
+	// most once each).
+	Events pkgEvents `json:"events,omitzero"`
+}
+
+// pkgEvents flags the packages.* events emitted for one record.
+type pkgEvents struct {
+	Requested bool `json:"requested,omitempty"`
+	Approved  bool `json:"approved,omitempty"`
+	Ended     bool `json:"ended,omitempty"` // packages.finished or packages.failed
+}
+
+// enrollmentOf identifies the enrollment of a: the first 16 hex digits of
+// SHA-256 over its credential hash, so a record made for one enrollment is
+// never matched by a machine enrolled later under the same name.
+func enrollmentOf(a AgentRecord) string {
+	sum := sha256.Sum256([]byte("envmgr-enrollment\x00" + a.CredentialHash))
+	return hex.EncodeToString(sum[:8])
+}
+
+// readPackagesMirror reads package-requests.json: a missing file is an empty
+// mirror; a file that does not decode strictly, or of a newer version, is an
+// error (the hub then answers 503 and writes nothing).
+func (h *HubState) readPackagesMirror() (*pkgMirror, error) {
+	b, err := readStateFile(filepath.Join(h.dir, packagesMirrorFile))
+	if errors.Is(err, os.ErrNotExist) {
+		return &pkgMirror{Version: packagesMirrorVersion, Machines: map[string]*pkgMachine{}, Drafts: map[string][]time.Time{}}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var m pkgMirror
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&m); err != nil {
+		return nil, fmt.Errorf("%s: %w", packagesMirrorFile, err)
+	}
+	switch {
+	case m.Version > packagesMirrorVersion:
+		return nil, errPackagesMirrorNewer
+	case m.Version < 1:
+		return nil, fmt.Errorf("%s: no version", packagesMirrorFile)
+	}
+	if m.Machines == nil {
+		m.Machines = map[string]*pkgMachine{}
+	}
+	if m.Drafts == nil {
+		m.Drafts = map[string][]time.Time{}
+	}
+	for name, pm := range m.Machines {
+		if pm == nil {
+			m.Machines[name] = &pkgMachine{}
+		}
+	}
+	return &m, nil
+}
+
+// writePackagesMirror writes m (the caller holds the state lock), dropping
+// the empty parts.
+func (h *HubState) writePackagesMirror(m *pkgMirror) error {
+	m.Version = packagesMirrorVersion
+	for name, pm := range m.Machines {
+		if len(pm.Records) == 0 && len(pm.Sends) == 0 {
+			delete(m.Machines, name)
+		}
+	}
+	for id, at := range m.Drafts {
+		if len(at) == 0 {
+			delete(m.Drafts, id)
+		}
+	}
+	return writeJSONFile(filepath.Join(h.dir, packagesMirrorFile), m)
+}
+
+// dropPackagesLocked removes name's package requests, held drafts and send
+// counts from the mirror, rewriting it only when it held them. The caller
+// holds the state lock.
+func (h *HubState) dropPackagesLocked(name string) error {
+	m, err := h.readPackagesMirror()
+	if err != nil {
+		return err
+	}
+	if _, ok := m.Machines[name]; !ok {
+		return nil
+	}
+	delete(m.Machines, name)
+	return h.writePackagesMirror(m)
+}
+
+// packagesHubStart marks every requested record unconfirmed: no relay
+// survives a restart, so whether the machine stored it is known only when it
+// reports (section 3, "Hub start"). Its overdue clock keeps running from
+// lastHeardAt. The mirror is read first without the state lock, so a hub
+// with nothing to mark takes no lock.
+func (h *HubState) packagesHubStart() error {
+	m, err := h.readPackagesMirror()
+	if err != nil || !markUnconfirmed(m) {
+		return err
+	}
+	return h.withLock(func() error {
+		m, err := h.readPackagesMirror()
+		if err != nil || !markUnconfirmed(m) {
+			return err
+		}
+		return h.writePackagesMirror(m)
+	})
+}
+
+// markUnconfirmed sets unconfirmed on every requested record of m and
+// reports whether it changed one.
+func markUnconfirmed(m *pkgMirror) bool {
+	changed := false
+	for _, pm := range m.Machines {
+		for _, r := range pm.Records {
+			if r.State == pkgrequest.StateRequested && !r.Unconfirmed {
+				r.Unconfirmed = true
+				changed = true
+			}
+		}
+	}
+	return changed
 }
