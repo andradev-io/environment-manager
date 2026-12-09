@@ -1130,7 +1130,8 @@ func TestDotfilesExecPullReal(t *testing.T) {
 func TestDotfilesExecPullCredentialURL(t *testing.T) {
 	w, _ := gitDotWorld(t)
 	const secret = "s3cr3tvalue"
-	gitRun(t, w.repo, "remote", "set-url", "origin", "https://user:"+secret+"@127.0.0.1:1/x.git")
+	addr := refusedAddr(t) // refused at once (127.0.0.1:1 hangs in WSL)
+	gitRun(t, w.repo, "remote", "set-url", "origin", "https://user:"+secret+"@"+addr+"/x.git")
 	h := newFakeHub(t)
 	b := h.binding()
 	dir := bound(t, b)
@@ -1153,17 +1154,18 @@ func TestDotfilesExecPullCredentialURL(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
 		t.Fatal(err)
 	}
-	if res.OK || (res.Code != CodeGitFailed && res.Code != CodeGitTimeout) {
-		t.Fatalf("pull from an unreachable remote: %s", raw)
+	hide := strings.NewReplacer(secret, "<credential>") // never in a failure message
+	if res.OK || res.Code != CodeGitFailed {
+		t.Fatalf("pull from an unreachable remote: %s", hide.Replace(raw))
 	}
 	if strings.Contains(raw, secret) || strings.Contains(raw, "127.0.0.1") {
-		t.Fatalf("the answer carries the remote: %s", raw)
+		t.Fatalf("the answer carries the remote: %s", hide.Replace(raw))
 	}
 	if strings.Contains(buf.String(), secret) {
-		t.Fatalf("the agent log carries the credential:\n%s", buf.String())
+		t.Fatalf("the agent log carries the credential:\n%s", hide.Replace(buf.String()))
 	}
-	if !strings.Contains(buf.String(), "parent op=dotfiles.pull plan=- mode=- changed=0 failed=0 code=git_") {
-		t.Fatalf("no job line:\n%s", buf.String())
+	if !strings.Contains(buf.String(), "parent op=dotfiles.pull plan=- mode=- changed=0 failed=0 code=git_failed") {
+		t.Fatalf("no job line:\n%s", hide.Replace(buf.String()))
 	}
 }
 

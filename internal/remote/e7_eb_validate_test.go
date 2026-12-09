@@ -255,7 +255,7 @@ func TestExecutorAnswersPassHubCheck(t *testing.T) {
 
 	gitRun(t, g.repo, "remote", "set-url", "origin", "ext::false")
 	c.run("pull from a remote helper", bg, gtg, pull, CodeRemoteRefused)
-	gitRun(t, g.repo, "remote", "set-url", "origin", "https://127.0.0.1:1/x.git")
+	gitRun(t, g.repo, "remote", "set-url", "origin", "https://"+refusedAddr(t)+"/x.git")
 	c.run("pull from an unreachable remote", bg, gtg, pull, CodeGitFailed)
 	gitRun(t, g.repo, "remote", "set-url", "origin", upstream)
 
@@ -281,6 +281,23 @@ func TestExecutorAnswersPassHubCheck(t *testing.T) {
 			t.Errorf("no answer with %s", code)
 		}
 	}
+}
+
+// refusedAddr is a loopback address that refuses a connection at once on
+// every system the tests run on: a port that was just listened on and closed.
+// A fixed low port is not enough: in WSL a connect to 127.0.0.1:1 is neither
+// refused nor answered, so git would wait for the pull's deadline.
+func refusedAddr(t *testing.T) string {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := ln.Addr().String()
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return addr
 }
 
 // hangingServer accepts connections and never answers; it returns its
