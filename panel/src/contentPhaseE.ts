@@ -9,7 +9,10 @@ import type { DotfilesErrorCode, DotfilesFailure, DotfilesReason, DotfilesState 
 
 export const ALLOW_DOTFILES_COMMAND = 'envmgr agent allow dotfiles'
 
-const TRY_AGAIN = 'Another dotfiles change or operation is running there; try again.'
+// busy and locked: the hub answers busy while the machine has a dotfiles job
+// in hand and while its job queue is full; the machine answers locked while
+// another dotfiles change runs there. The code alone cannot tell them apart.
+const TRY_AGAIN = 'The machine is busy with another dotfiles change or other jobs; try again.'
 const UPDATE_MACHINE = 'Update envmgr on this machine.'
 const CHECK_STATUS = 'Time limit hit; part may be done; check status.'
 

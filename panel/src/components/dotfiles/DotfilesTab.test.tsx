@@ -227,17 +227,20 @@ describe('DotfilesTab banners', () => {
 		expect(screen.queryByRole('button', { name: 'Show plan / Link' })).not.toBeInTheDocument()
 	})
 
+	// The hub answers busy both while the machine has a dotfiles job in hand
+	// and while its job queue is full: the one text says either.
 	it.each([
-		['busy', 'the machine is busy with a dotfiles change; try again'],
-		['locked', 'another dotfiles operation is running there'],
-	])('says try again once while the machine is %s and keeps the actions', async (code, hubText) => {
+		['busy with a dotfiles change', 'busy', 'the machine is busy with a dotfiles change; try again'],
+		['busy with a full job queue', 'busy', 'the machine is busy; try again'],
+		['locked', 'locked', 'another dotfiles operation is running there'],
+	])('says try again once while the machine is %s and keeps the actions', async (_name, code, hubText) => {
 		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer(hubText, code), 409) })
 		renderTab()
 
 		fireEvent.click(button('Check status'))
 
 		// The banner says it; the status failure does not say it again.
-		expect(await screen.findAllByText(/Another dotfiles change or operation is running there; try again/)).toHaveLength(1)
+		expect(await screen.findAllByText(/The machine is busy with another dotfiles change or other jobs; try again\./)).toHaveLength(1)
 		expect(screen.getAllByRole('alert')).toHaveLength(1)
 		expect(button('Pull')).toBeEnabled()
 		expect(button('Show plan / Link')).toBeEnabled()
@@ -278,7 +281,7 @@ describe('DotfilesTab banners', () => {
 
 		fireEvent.click(button('Check status'))
 
-		expect(await screen.findAllByText('Another dotfiles change or operation is running there; try again.')).toHaveLength(1)
+		expect(await screen.findAllByText('The machine is busy with another dotfiles change or other jobs; try again.')).toHaveLength(1)
 		expect(screen.getByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
 	})
 
@@ -1134,7 +1137,7 @@ describe('DotfilesTab plan and link', () => {
 		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
 
-		expect(await within(dialog).findByText(/Another dotfiles change or operation is running there/)).toBeInTheDocument()
+		expect(await within(dialog).findByText(/The machine is busy with another dotfiles change or other jobs/)).toBeInTheDocument()
 		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
 		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
 		expect(onChanged).not.toHaveBeenCalled()
@@ -1470,7 +1473,7 @@ describe('DotfilesTab unlink', () => {
 	})
 
 	it.each([
-		['refused (busy)', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409), 'Another dotfiles change or operation is running there; try again.'],
+		['refused (busy)', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409), 'The machine is busy with another dotfiles change or other jobs; try again.'],
 		['never delivered', () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504), 'The machine did not take the job in time; nothing was changed.'],
 	])('keeps the dry run and reloads nothing after an unlink %s: nothing ran', async (_name, real, text) => {
 		unlinkRoutes(real)
