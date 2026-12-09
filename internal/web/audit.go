@@ -225,8 +225,15 @@ func (a *auditLogger) Append(e auditEntry) error {
 	return nil
 }
 
-// hdlAppendLine appends one line to path, creating it 0600.
+// hdlAppendLine appends one line to path, creating it 0600. When the file
+// does not end in a newline (a crash or a full disk cut its last entry
+// short), the line starts with one: the entry is never glued onto the
+// fragment, which stays a line of its own that paging skips. Line indexes
+// do not move, so cursors stay valid.
 func hdlAppendLine(path string, line []byte) error {
+	if hdlEndsMidLine(path) {
+		line = append([]byte{'\n'}, line...)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -237,6 +244,26 @@ func hdlAppendLine(path string, line []byte) error {
 		return werr
 	}
 	return cerr
+}
+
+// hdlEndsMidLine reports whether path is a file that is not empty and whose
+// last byte is not a newline. A file it cannot read counts as ending in one,
+// so the append goes ahead as it always did.
+func hdlEndsMidLine(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() == 0 {
+		return false
+	}
+	var last [1]byte
+	if _, err := f.ReadAt(last[:], st.Size()-1); err != nil {
+		return false
+	}
+	return last[0] != '\n'
 }
 
 func (a *auditLogger) hdlRename(oldPath, newPath string) error {
@@ -491,7 +518,9 @@ func (a *auditLogger) hdlPage(before string, limit int) ([]auditEntry, string, e
 		for j := end - 1; j >= 0; j-- {
 			var e auditEntry
 			if json.Unmarshal(lines[j], &e) != nil {
-				continue // a line cut short by a crash; its neighbours still count
+				// A line cut short by a crash or a full disk; its neighbours
+				// still count (the next append started a new line).
+				continue
 			}
 			if len(out) == limit {
 				// The page is full and an older entry exists.
