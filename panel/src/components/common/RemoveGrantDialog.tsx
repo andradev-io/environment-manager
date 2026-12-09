@@ -10,6 +10,7 @@ import {
 } from '@mui/material'
 import { content } from '../../content'
 import { removeGrant } from '../../api/client'
+import { errorText } from './errorText'
 
 interface RemoveGrantDialogProps {
   open: boolean
@@ -28,16 +29,21 @@ export function RemoveGrantDialog({ open, machine, cap, onClose, onRemoved }: Re
   const [error, setError] = useState<string | null>(null)
 
   const handleSubmit = async () => {
+    // A code is good for one attempt: the hub claims its time step before
+    // any work. The dialog stays mounted between uses, so the field is
+    // cleared now, or a reopened dialog would offer the spent code again.
+    const code = totpCode
+    setTotpCode('')
     setLoading(true)
     setError(null)
     try {
-      await removeGrant(machine, cap, totpCode)
+      await removeGrant(machine, cap, code)
       setLoading(false)
       onRemoved?.()
       onClose()
     } catch (err) {
       setLoading(false)
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     }
   }
 

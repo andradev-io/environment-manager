@@ -75,6 +75,21 @@ describe('RevealDialog', () => {
 		})
 	})
 
+	it('clears the spent code after a failed attempt', async () => {
+		vi.mocked(client.revealValue).mockRejectedValueOnce(new Error('invalid TOTP code'))
+
+		render(<RevealDialog {...defaultProps} />)
+		const input = screen.getByLabelText(/totp/i)
+		fireEvent.change(input, { target: { value: '000000' } })
+		fireEvent.click(screen.getByRole('button', { name: /reveal/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText(/invalid totp/i)).toBeInTheDocument()
+		})
+		expect(screen.getByLabelText(/totp/i)).toHaveValue('')
+		expect(screen.getByRole('button', { name: /reveal/i })).toBeDisabled()
+	})
+
 	it('calls onClose when cancel clicked', () => {
 		render(<RevealDialog {...defaultProps} />)
 		const cancelButton = screen.getByRole('button', { name: /cancel/i })

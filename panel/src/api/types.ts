@@ -1,20 +1,37 @@
+// Wire types of the hub's /api/v1 answers. They follow the Go JSON encoding
+// exactly: a field tagged omitempty may be missing, and a Go nil slice
+// arrives as null. An inventory comes from a child the hub does not fully
+// trust, so its arrays are typed nullable and every reader guards them.
+
+export interface InventoryShell {
+  kind: string
+  path: string
+  hookInstalled: boolean
+}
+
 export interface MachineSystem {
   os: string
   arch: string
-  distroId: string
-  distroVersion: string
+  // Missing on Windows and macOS (omitempty): only Linux reports a distro.
+  distroId?: string
+  distroVersion?: string
+  wsl?: boolean
   hostname: string
   envmgrVersion: string
+  shells?: InventoryShell[] | null
+  selectedProfile?: string
 }
 
 export interface Machine {
   name: string
   role: string
-  caps: string[]
+  // A current hub always sends an array; an older one omits the field when
+  // the machine holds no grant, so readers use `caps ?? []`.
+  caps?: string[] | null
   enrolledAt: string
   lastSeen?: string
   online: boolean
-  system: MachineSystem | null
+  system?: MachineSystem | null
 }
 
 export interface MachinesResponse {
@@ -23,7 +40,7 @@ export interface MachinesResponse {
 
 export interface InventoryProfile {
   name: string
-  varNames: string[]
+  varNames: string[] | null
   hostsEntryCount: number
   remoteWritten: boolean
   hasReferences: boolean
@@ -47,27 +64,29 @@ export interface InventoryPackages {
 
 export interface InventoryResult {
   system: MachineSystem
-  profiles: InventoryProfile[]
-  hosts: InventoryHosts | null
-  dotfiles: InventoryDotfiles | null
-  packages: InventoryPackages | null
+  profiles: InventoryProfile[] | null
+  hosts?: InventoryHosts | null
+  dotfiles?: InventoryDotfiles | null
+  packages?: InventoryPackages | null
+  hash?: string
   collectedAt: string
 }
 
 export interface MachineDetail {
   name: string
   role: string
-  caps: string[]
+  caps?: string[] | null
   enrolledAt: string
   lastSeen?: string
   online: boolean
-  inventory: InventoryResult | null
+  // Missing until the machine uploaded an inventory (or without the grant).
+  inventory?: InventoryResult | null
 }
 
 export interface ProfileSummary {
   machine: string
   name: string
-  varNames: string[]
+  varNames: string[] | null
   hostsEntryCount: number
   remoteWritten: boolean
   hasReferences: boolean
@@ -80,7 +99,7 @@ export interface ProfilesResponse {
 
 export interface ProfileInstance {
   machine: string
-  varNames: string[]
+  varNames: string[] | null
   hostsEntryCount: number
   remoteWritten: boolean
   hasReferences: boolean
@@ -92,8 +111,18 @@ export interface ProfileDetailResponse {
   instances: ProfileInstance[]
 }
 
+// RevealRequest is what the reveal dialog knows; the profile travels in the
+// URL path only.
 export interface RevealRequest {
   profile: string
+  machine: string
+  variable: string
+  totpCode: string
+}
+
+// RevealBody is exactly the hub's reveal request struct: its strict decoder
+// refuses any other field.
+export interface RevealBody {
   machine: string
   variable: string
   totpCode: string
@@ -124,10 +153,6 @@ export interface LoginRequest {
 
 export interface LoginResponse {
   csrfToken: string
-}
-
-export interface ApiError {
-  error: string
 }
 
 // Hosts write results (phase C3): the child's own answer for a hosts

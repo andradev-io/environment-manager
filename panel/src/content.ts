@@ -18,6 +18,7 @@ export const content = {
     statusOffline: 'Offline',
     lastSeen: (time: string) => `Last seen: ${time}`,
     lastSeenNever: 'Last seen: never',
+    tagsLoadError: (message: string) => `Tags could not be loaded (${message}). Editing tags stays off until they load.`,
   },
   machineDetail: {
     tabSystem: 'System',
@@ -25,8 +26,11 @@ export const content = {
     tabHosts: 'Hosts',
     tabDotfiles: 'Dotfiles',
     tabPackages: 'Packages',
+    tabGrants: 'Grants',
     noInventory: 'No inventory collected yet. Wait for the next sync or check child connectivity.',
     notConfigured: 'Not configured',
+    noProfiles: 'No profiles on this machine',
+    noRemovableGrants: 'No removable grants on this machine',
     hostsBlock: 'Managed Hosts Block',
     appliedProfile: (name: string) => `Applied: ${name}`,
   },
@@ -42,7 +46,10 @@ export const content = {
   profileDetail: {
     lockedBanner: 'This profile contains secret references. Values cannot be viewed from the panel.',
     revealButton: 'Reveal',
+    hideButton: 'Hide',
     maskedValue: '••••••••',
+    emptyValue: '(empty)',
+    noVariables: 'No variables',
     hostsEntries: (count: number) => `${count} hosts entries`,
     remoteWritten: 'Remote written',
   },
@@ -51,8 +58,14 @@ export const content = {
     totpLabel: 'TOTP Code',
     confirmButton: 'Reveal',
     cancelButton: 'Cancel',
-    errorInvalidTotp: 'Invalid TOTP code',
     copyButton: 'Copy',
+  },
+  // A failed TOTP re-check: the hub says only "invalid TOTP code" (it never
+  // tells a wrong code from a replayed one), as a 401 or, once locked out
+  // for a while, as a 429.
+  totp: {
+    invalid: 'Wrong or already used code (invalid TOTP code). Each code works once: wait for the next one and try again.',
+    lockedOut: 'Too many wrong codes (invalid TOTP code). Wait a minute, then try again with a new code.',
   },
   writes: {
     setButton: 'Set variable',
@@ -90,8 +103,14 @@ export const content = {
   common: {
     loading: 'Loading...',
     error: 'An error occurred',
+    pageError: 'This page failed to show. Try again, or open another page.',
     retry: 'Retry',
     logout: 'Logout',
     back: 'Back',
+  },
+  copy: {
+    copied: 'Copied',
+    failed: 'Copying failed. The text is selected: press Ctrl+C (Cmd+C on a Mac) to copy it, or select it by hand.',
+    selectAll: 'Select all',
   },
 } as const

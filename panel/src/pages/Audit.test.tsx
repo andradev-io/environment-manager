@@ -6,7 +6,7 @@ import type { AuditEntry } from '../api/phasec'
 import { useAudit } from '../hooks/usePhaseC'
 
 vi.mock('../api/phasec', () => ({
-	fetchAuditRaw: vi.fn(),
+	exportAuditJsonl: vi.fn(),
 }))
 
 vi.mock('../hooks/usePhaseC', () => ({
@@ -47,10 +47,33 @@ describe('Audit', () => {
 		vi.mocked(useAudit).mockReturnValue({
 			entries,
 			loading: false,
+			fetching: false,
 			error: null,
 			refresh: vi.fn(),
 			...overrides,
 		})
+	}
+
+	// lastQuery is the (limit, before) the page asked useAudit for last.
+	function lastQuery(): unknown[] {
+		const calls = vi.mocked(useAudit).mock.calls
+		return calls[calls.length - 1]
+	}
+
+	function stubDownload() {
+		const blobs: Blob[] = []
+		const createObjectURL = vi.fn((blob: Blob) => {
+			blobs.push(blob)
+			return 'blob:test'
+		})
+		const revokeObjectURL = vi.fn()
+		Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true })
+		Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true })
+		const fileNames: string[] = []
+		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+			fileNames.push(this.download)
+		})
+		return { blobs, fileNames, createObjectURL, revokeObjectURL, clickSpy }
 	}
 
 	it('renders audit entries with result and error text', () => {
@@ -81,32 +104,79 @@ describe('Audit', () => {
 		expect(screen.getByRole('button', { name: /retry/i })).toBeInTheDocument()
 	})
 
-	it('downloads the raw audit JSON when Export is clicked', async () => {
-		mockUseAudit()
-		vi.mocked(api.fetchAuditRaw).mockResolvedValueOnce('[{"result":"ok"}]')
+	it('starts on the newest page and pages back with the next cursor', () => {
+		mockUseAudit({ next: 'cursor-1' })
+		render(<Audit />)
 
-		const createObjectURL = vi.fn(() => 'blob:test')
-		const revokeObjectURL = vi.fn()
-		Object.defineProperty(URL, 'createObjectURL', { value: createObjectURL, configurable: true })
-		Object.defineProperty(URL, 'revokeObjectURL', { value: revokeObjectURL, configurable: true })
-		const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+		expect(lastQuery()).toEqual([200, undefined])
+		expect(screen.getByText('Page 1')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: /^newer$/i })).toBeDisabled()
+		expect(screen.getByRole('button', { name: /^newest$/i })).toBeDisabled()
+
+		mockUseAudit({ next: 'cursor-2' })
+		fireEvent.click(screen.getByRole('button', { name: /^older$/i }))
+		expect(lastQuery()).toEqual([200, 'cursor-1'])
+		expect(screen.getByText('Page 2')).toBeInTheDocument()
+
+		mockUseAudit({ next: undefined })
+		fireEvent.click(screen.getByRole('button', { name: /^older$/i }))
+		expect(lastQuery()).toEqual([200, 'cursor-2'])
+		expect(screen.getByText('Page 3')).toBeInTheDocument()
+		// The last page: nothing older.
+		expect(screen.getByRole('button', { name: /^older$/i })).toBeDisabled()
+
+		fireEvent.click(screen.getByRole('button', { name: /^newer$/i }))
+		expect(lastQuery()).toEqual([200, 'cursor-1'])
+
+		fireEvent.click(screen.getByRole('button', { name: /^newest$/i }))
+		expect(lastQuery()).toEqual([200, undefined])
+		expect(screen.getByText('Page 1')).toBeInTheDocument()
+	})
+
+	it('goes back to the newest page when the page size changes', () => {
+		mockUseAudit({ next: 'cursor-1' })
+		render(<Audit />)
+		fireEvent.click(screen.getByRole('button', { name: /^older$/i }))
+		expect(lastQuery()).toEqual([200, 'cursor-1'])
+
+		fireEvent.mouseDown(screen.getByRole('combobox', { name: /per page/i }))
+		fireEvent.click(screen.getByRole('option', { name: '50' }))
+
+		expect(lastQuery()).toEqual([50, undefined])
+	})
+
+	it('turns paging off while a page loads', () => {
+		mockUseAudit({ next: 'cursor-1', fetching: true })
+		render(<Audit />)
+
+		expect(screen.getByRole('button', { name: /^older$/i })).toBeDisabled()
+	})
+
+	it('exports the whole log as JSON Lines', async () => {
+		mockUseAudit()
+		const jsonl = `${JSON.stringify(entries[1])}\n${JSON.stringify(entries[0])}\n`
+		vi.mocked(api.exportAuditJsonl).mockResolvedValueOnce(jsonl)
+		const download = stubDownload()
 
 		render(<Audit />)
 		fireEvent.click(screen.getByRole('button', { name: /export/i }))
 
 		await waitFor(() => {
-			expect(vi.mocked(api.fetchAuditRaw)).toHaveBeenCalledWith(200)
+			expect(vi.mocked(api.exportAuditJsonl)).toHaveBeenCalledTimes(1)
 		})
 		await waitFor(() => {
-			expect(clickSpy).toHaveBeenCalledTimes(1)
+			expect(download.clickSpy).toHaveBeenCalledTimes(1)
 		})
-		expect(createObjectURL).toHaveBeenCalledTimes(1)
-		expect(revokeObjectURL).toHaveBeenCalledTimes(1)
+		expect(download.createObjectURL).toHaveBeenCalledTimes(1)
+		expect(download.revokeObjectURL).toHaveBeenCalledTimes(1)
+		expect(download.fileNames).toEqual(['envmgr-audit.jsonl'])
+		expect(download.blobs[0].type).toBe('application/x-ndjson')
+		expect(await download.blobs[0].text()).toBe(jsonl)
 	})
 
 	it('shows an error when the export request fails', async () => {
 		mockUseAudit()
-		vi.mocked(api.fetchAuditRaw).mockRejectedValueOnce(new Error('boom'))
+		vi.mocked(api.exportAuditJsonl).mockRejectedValueOnce(new Error('boom'))
 
 		render(<Audit />)
 		fireEvent.click(screen.getByRole('button', { name: /export/i }))

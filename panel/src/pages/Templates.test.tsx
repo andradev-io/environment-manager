@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { Templates } from './Templates'
 import * as api from '../api/phasec'
+import { ApiError } from '../api/http'
 import { useTemplates } from '../hooks/usePhaseC'
 
 vi.mock('../api/phasec', () => ({
@@ -56,8 +57,9 @@ describe('Templates', () => {
 		fireEvent.change(screen.getByLabelText('Value'), { target: { value: 's3cret' } })
 		fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
+		// A new template is created with ?create=1: it never overwrites.
 		await waitFor(() => {
-			expect(vi.mocked(api.putTemplate)).toHaveBeenCalledWith('dev-template', { API_URL: 's3cret' })
+			expect(vi.mocked(api.putTemplate)).toHaveBeenCalledWith('dev-template', { API_URL: 's3cret' }, { create: true })
 		})
 		await waitFor(() => {
 			expect(refresh).toHaveBeenCalledTimes(1)
@@ -66,6 +68,26 @@ describe('Templates', () => {
 		expect(screen.queryByLabelText('Name')).not.toBeInTheDocument()
 		expect(screen.queryByDisplayValue('s3cret')).not.toBeInTheDocument()
 		expect(screen.getByText(/never shown again/)).toBeInTheDocument()
+	})
+
+	it('shows the 409 when a new template takes an existing name, and keeps the dialog', async () => {
+		const refresh = vi.fn()
+		mockUseTemplates({ refresh })
+		vi.mocked(api.putTemplate).mockRejectedValueOnce(new ApiError(409, 'template "dev-template" already exists'))
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /new template/i }))
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'dev-template' } })
+		fireEvent.change(screen.getByLabelText('Variable'), { target: { value: 'API_URL' } })
+		fireEvent.change(screen.getByLabelText('Value'), { target: { value: 'x' } })
+		fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText('template "dev-template" already exists')).toBeInTheDocument()
+		})
+		expect(screen.getByLabelText('Name')).toHaveValue('dev-template')
+		expect(refresh).not.toHaveBeenCalled()
+		expect(screen.queryByText(/never shown again/)).not.toBeInTheDocument()
 	})
 
 	it('edits a template keeping the name and starting values empty', async () => {
@@ -84,20 +106,69 @@ describe('Templates', () => {
 		expect(varFields.map((f) => f.value)).toEqual(['API_URL', 'DB_HOST'])
 		const valueFields = screen.getAllByLabelText('Value') as HTMLInputElement[]
 		expect(valueFields.every((f) => f.value === '')).toBe(true)
-		// The edit dialog notes that a variable left without a value is removed
-		// on save (values are never echoed back, so empty must not mean "keep").
-		expect(screen.getByText(/removed when you save/)).toBeInTheDocument()
+		// The edit dialog notes that a value left empty keeps the stored one,
+		// and that Remove deletes a variable.
+		expect(screen.getByText(/Leave a value empty to keep the stored one/)).toBeInTheDocument()
 
 		fireEvent.change(valueFields[0], { target: { value: 'new-secret' } })
 		fireEvent.click(screen.getByRole('button', { name: /save/i }))
 
-		// PUT replaces the whole var set: the retyped value goes in, and the row
-		// left empty is excluded (a silent '' would overwrite the stored value).
+		// The retyped value goes in; the row left empty is sent as null, which
+		// keeps the stored value on the parent (nothing is dropped).
 		await waitFor(() => {
 			expect(vi.mocked(api.putTemplate)).toHaveBeenCalledWith('dev-template', {
 				API_URL: 'new-secret',
-			})
+				DB_HOST: null,
+			}, { create: false })
 		})
+	})
+
+	it('Edit then Save without typing keeps every stored variable', async () => {
+		mockUseTemplates()
+		vi.mocked(api.putTemplate).mockResolvedValueOnce({ ok: true })
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /edit/i }))
+		fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+		await waitFor(() => {
+			expect(vi.mocked(api.putTemplate)).toHaveBeenCalledWith('dev-template', {
+				API_URL: null,
+				DB_HOST: null,
+			}, { create: false })
+		})
+	})
+
+	it('removes a variable only through its Remove button', async () => {
+		mockUseTemplates()
+		vi.mocked(api.putTemplate).mockResolvedValueOnce({ ok: true })
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /edit/i }))
+		// Stored names are fixed: a rename would drop the stored value.
+		const varFields = screen.getAllByLabelText('Variable') as HTMLInputElement[]
+		expect(varFields.every((f) => f.disabled)).toBe(true)
+
+		fireEvent.click(screen.getAllByRole('button', { name: /remove/i })[1])
+		fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+		await waitFor(() => {
+			expect(vi.mocked(api.putTemplate)).toHaveBeenCalledWith('dev-template', { API_URL: null }, { create: false })
+		})
+	})
+
+	it('refuses a variable listed twice instead of sending it', () => {
+		mockUseTemplates()
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /edit/i }))
+		fireEvent.click(screen.getByRole('button', { name: /add variable/i }))
+		const varFields = screen.getAllByLabelText('Variable')
+		fireEvent.change(varFields[2], { target: { value: 'API_URL' } })
+		fireEvent.click(screen.getByRole('button', { name: /save/i }))
+
+		expect(screen.getByText('Variable API_URL appears twice.')).toBeInTheDocument()
+		expect(vi.mocked(api.putTemplate)).not.toHaveBeenCalled()
 	})
 
 	it('deletes a template after confirmation', async () => {

@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { Tokens } from './Tokens'
 import * as api from '../api/phaseD'
-import type { TokenInfo } from '../api/phaseD'
+import type { CreateTokenResponse, TokenInfo } from '../api/phaseD'
+import { ApiError } from '../api/http'
 import { useTokens } from '../hooks/usePhaseD'
 
 vi.mock('../api/phaseD', () => ({
@@ -14,6 +15,7 @@ vi.mock('../hooks/usePhaseD', () => ({
 	useTokens: vi.fn(),
 }))
 
+// Shaped like GET /api/v1/tokens: lastUsedAt is left out until first use.
 const tokens: TokenInfo[] = [
 	{
 		name: 'ci-token',
@@ -24,6 +26,13 @@ const tokens: TokenInfo[] = [
 		lastUsedAt: '2026-12-06T09:00:00Z',
 	},
 ]
+
+function setClipboard(writeText: ((text: string) => Promise<void>) | undefined) {
+	Object.defineProperty(navigator, 'clipboard', {
+		value: writeText ? { writeText } : undefined,
+		configurable: true,
+	})
+}
 
 describe('Tokens', () => {
 	beforeEach(() => {
@@ -44,6 +53,24 @@ describe('Tokens', () => {
 		})
 	}
 
+	function chooseExpiry(option: string) {
+		const expiry = screen.getByRole('combobox', { name: /expires/i })
+		fireEvent.mouseDown(expiry)
+		fireEvent.click(screen.getByRole('option', { name: option }))
+	}
+
+	// fillCreateForm opens the dialog and fills a valid form.
+	function fillCreateForm(totp = '123456') {
+		fireEvent.click(screen.getByRole('button', { name: /new token/i }))
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+		chooseExpiry('30 days')
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: totp } })
+	}
+
+	function created(token: string): CreateTokenResponse {
+		return { token, info: { ...tokens[0], name: 'ci' } }
+	}
+
 	it('lists tokens with prefix, scopes and last used', () => {
 		mockUseTokens()
 		render(<Tokens />)
@@ -60,8 +87,10 @@ describe('Tokens', () => {
 		fireEvent.click(screen.getByRole('button', { name: /new token/i }))
 
 		const save = screen.getByRole('button', { name: /^create$/i })
-		// No expiry chosen yet: save stays disabled even with a name filled in.
+		// No expiry chosen yet: save stays disabled even with a name (and the
+		// TOTP code creating a token asks for) filled in.
 		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
 		expect(save).toBeDisabled()
 		expect(screen.getByText(/expiry is required/i)).toBeInTheDocument()
 
@@ -80,7 +109,42 @@ describe('Tokens', () => {
 		expect(save).toBeEnabled()
 	})
 
-	it('creates a token: POST with name, scopes and expiry; token shown once with copy button', async () => {
+	it('needs a 6-digit TOTP code before save unlocks', () => {
+		mockUseTokens()
+		render(<Tokens />)
+		fireEvent.click(screen.getByRole('button', { name: /new token/i }))
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci' } })
+		chooseExpiry('30 days')
+
+		const save = screen.getByRole('button', { name: /^create$/i })
+		expect(save).toBeDisabled()
+		const totp = screen.getByLabelText('TOTP Code')
+		fireEvent.change(totp, { target: { value: '12a345' } })
+		expect(totp).toHaveValue('12345')
+		expect(save).toBeDisabled()
+		fireEvent.change(totp, { target: { value: '123456' } })
+		expect(save).toBeEnabled()
+	})
+
+	it('refuses a name outside the hub rule (D8)', () => {
+		mockUseTokens()
+		render(<Tokens />)
+		fillCreateForm()
+
+		const save = screen.getByRole('button', { name: /^create$/i })
+		const name = screen.getByLabelText('Name')
+		fireEvent.change(name, { target: { value: 'ci token' } })
+		expect(save).toBeDisabled()
+		expect(name).toHaveAttribute('aria-invalid', 'true')
+
+		fireEvent.change(name, { target: { value: '.ci' } })
+		expect(save).toBeDisabled()
+
+		fireEvent.change(name, { target: { value: 'ci_token-1.prod' } })
+		expect(save).toBeEnabled()
+	})
+
+	it('creates a token: POST with name, scopes, expiry and TOTP; token shown once with copy button', async () => {
 		const refresh = vi.fn()
 		mockUseTokens({ refresh })
 		vi.mocked(api.createToken).mockResolvedValueOnce({
@@ -97,11 +161,12 @@ describe('Tokens', () => {
 		const expiry = screen.getByRole('combobox', { name: /expires/i })
 		fireEvent.mouseDown(expiry)
 		fireEvent.click(screen.getByRole('option', { name: '30 days' }))
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
 		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
 
 		await waitFor(() => {
 			expect(vi.mocked(api.createToken)).toHaveBeenCalledWith(
-				{ name: 'ci', scopes: ['read', 'webhooks:admin'], expires: '30d' },
+				{ name: 'ci', scopes: ['read', 'webhooks:admin'], expires: '30d', totp: '123456' },
 			)
 		})
 		await waitFor(() => {
@@ -114,6 +179,114 @@ describe('Tokens', () => {
 		fireEvent.click(screen.getByRole('button', { name: /copy/i }))
 		await waitFor(() => {
 			expect(clipboard).toHaveBeenCalledWith('envmgr_' + 'a'.repeat(64))
+		})
+		await waitFor(() => {
+			expect(screen.getByText('Copied')).toBeInTheDocument()
+		})
+	})
+
+	it('shows a wrong TOTP code in the dialog, clears the code and keeps the form', async () => {
+		mockUseTokens()
+		vi.mocked(api.createToken).mockRejectedValueOnce(new ApiError(401, 'invalid TOTP code'))
+
+		render(<Tokens />)
+		fillCreateForm('000000')
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText(/Token creation failed: Wrong or already used code/)).toBeInTheDocument()
+		})
+		expect(screen.getByLabelText('TOTP Code')).toHaveValue('')
+		expect(screen.getByLabelText('Name')).toHaveValue('ci')
+		expect(screen.getByRole('button', { name: /^create$/i })).toBeDisabled()
+	})
+
+	it('cannot be dismissed while the create request runs or while the token is shown', async () => {
+		mockUseTokens()
+		let resolveCreate: (value: CreateTokenResponse) => void = () => {}
+		vi.mocked(api.createToken).mockReturnValueOnce(new Promise<CreateTokenResponse>((resolve) => {
+			resolveCreate = resolve
+		}))
+
+		render(<Tokens />)
+		fillCreateForm()
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+
+		// Escape while the request runs: the dialog stays (the answer holds
+		// the only copy of the token).
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+		expect(screen.getByRole('dialog')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDisabled()
+
+		await act(async () => {
+			resolveCreate(created('envmgr_' + 'd'.repeat(64)))
+		})
+		expect(screen.getByText('envmgr_' + 'd'.repeat(64))).toBeInTheDocument()
+
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+		expect(screen.getByText('envmgr_' + 'd'.repeat(64))).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
+		expect(screen.queryByText('envmgr_' + 'd'.repeat(64))).not.toBeInTheDocument()
+	})
+
+	it('keeps the token on screen when the list refresh after create fails', async () => {
+		mockUseTokens()
+		vi.mocked(api.createToken).mockResolvedValueOnce(created('envmgr_' + 'e'.repeat(64)))
+
+		const { rerender } = render(<Tokens />)
+		fillCreateForm()
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+		await waitFor(() => {
+			expect(screen.getByText('envmgr_' + 'e'.repeat(64))).toBeInTheDocument()
+		})
+
+		// The follow-up refresh fails.
+		mockUseTokens({ tokens: [], error: 'hub storage unavailable' })
+		rerender(<Tokens />)
+
+		expect(screen.getByText('hub storage unavailable')).toBeInTheDocument()
+		expect(screen.getByText('envmgr_' + 'e'.repeat(64))).toBeInTheDocument()
+	})
+
+	it('says when copying fails and selects the token for a manual copy', async () => {
+		mockUseTokens()
+		vi.mocked(api.createToken).mockResolvedValueOnce(created('envmgr_' + 'f'.repeat(64)))
+		setClipboard(vi.fn().mockRejectedValue(new DOMException('Document is not focused.', 'NotAllowedError')))
+
+		render(<Tokens />)
+		fillCreateForm()
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+		await waitFor(() => {
+			expect(screen.getByText('envmgr_' + 'f'.repeat(64))).toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: /^copy$/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText(/Copying failed/)).toBeInTheDocument()
+		})
+		expect(screen.queryByText('Copied')).not.toBeInTheDocument()
+		expect(window.getSelection()?.toString()).toBe('envmgr_' + 'f'.repeat(64))
+		expect(screen.getByRole('button', { name: /select all/i })).toBeInTheDocument()
+	})
+
+	it('says when there is no clipboard at all', async () => {
+		mockUseTokens()
+		vi.mocked(api.createToken).mockResolvedValueOnce(created('envmgr_' + '1'.repeat(64)))
+		setClipboard(undefined)
+
+		render(<Tokens />)
+		fillCreateForm()
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+		await waitFor(() => {
+			expect(screen.getByText('envmgr_' + '1'.repeat(64))).toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: /^copy$/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText(/Copying failed/)).toBeInTheDocument()
 		})
 	})
 
@@ -130,6 +303,7 @@ describe('Tokens', () => {
 		const expiry = screen.getByRole('combobox', { name: /expires/i })
 		fireEvent.mouseDown(expiry)
 		fireEvent.click(screen.getByRole('option', { name: '30 days' }))
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
 		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
 
 		await waitFor(() => {

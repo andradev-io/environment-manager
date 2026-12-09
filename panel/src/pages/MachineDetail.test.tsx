@@ -1,0 +1,224 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { MachineDetail } from './MachineDetail'
+import { callsTo, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
+
+// GET /api/v1/machines/{name} exactly as the hub writes it: `caps` and
+// `inventory` are left out when empty (omitempty); inside an inventory a Go
+// nil slice arrives as null and the distro fields are left out off Linux.
+
+// A machine with no grant and no inventory (invited with --no-inventory, or
+// after its last grant was removed from the panel).
+const bareMachine = {
+	name: 'laptop',
+	role: 'rw',
+	enrolledAt: '2026-12-01T10:00:00Z',
+	lastSeen: '2026-12-08T09:00:00Z',
+	online: true,
+}
+
+// A Windows machine: no distro, no profiles yet, nothing configured.
+const windowsMachine = {
+	name: 'winbox',
+	role: 'rw',
+	caps: ['inventory', 'hosts'],
+	enrolledAt: '2026-12-01T10:00:00Z',
+	lastSeen: '2026-12-08T09:00:00Z',
+	online: true,
+	inventory: {
+		system: { os: 'windows', arch: 'amd64', hostname: 'WINBOX', envmgrVersion: '1.0.0-beta.5', shells: null },
+		profiles: null,
+		hash: '9f2c4e',
+		collectedAt: '2026-12-08T08:59:00Z',
+	},
+}
+
+// A Linux machine with a distro, a profile whose varNames is null, and the
+// hosts part of the inventory.
+const linuxMachine = {
+	name: 'devbox',
+	role: 'rw',
+	caps: ['inventory', 'hosts'],
+	enrolledAt: '2026-12-01T10:00:00Z',
+	online: false,
+	inventory: {
+		system: {
+			os: 'linux',
+			arch: 'arm64',
+			distroId: 'ubuntu',
+			distroVersion: '24.04',
+			wsl: true,
+			hostname: 'devbox',
+			envmgrVersion: '1.0.0-beta.5',
+			shells: [{ kind: 'bash', path: '/home/dev/.bashrc', hookInstalled: true }],
+			selectedProfile: 'dev',
+		},
+		profiles: [
+			{ name: 'dev', varNames: ['API_URL', 'API_KEY'], hostsEntryCount: 2, remoteWritten: true, hasReferences: false },
+			{ name: 'empty', varNames: null, hostsEntryCount: 0, remoteWritten: false, hasReferences: false },
+		],
+		hosts: { hasManagedBlock: true, groupCount: 1, appliedProfile: 'dev' },
+		dotfiles: { registered: true, linksOk: 4, linksBroken: 0 },
+		packages: { packageFileExists: false },
+		hash: '1a2b3c',
+		collectedAt: '2026-12-07T08:00:00Z',
+	},
+}
+
+function renderDetail(name: string) {
+	return render(
+		<MemoryRouter initialEntries={[`/machines/${name}`]}>
+			<Routes>
+				<Route path="/machines/:name" element={<MachineDetail />} />
+			</Routes>
+		</MemoryRouter>,
+	)
+}
+
+describe('MachineDetail', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it('shows every tab for a machine with no grant and no inventory', async () => {
+		routeFetch({ 'GET /api/v1/machines/laptop': () => jsonResponse(bareMachine) })
+
+		renderDetail('laptop')
+
+		expect(await screen.findByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+		const tabs = screen.getAllByRole('tab').map((tab) => tab.textContent)
+		expect(tabs).toEqual(['System', 'Profiles', 'Hosts', 'Dotfiles', 'Packages', 'Grants'])
+		expect(screen.getByText(/No inventory collected yet/)).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		expect(screen.getByText(/No inventory collected yet/)).toBeInTheDocument()
+		expect(screen.getByText(/Hosts editing is not granted/)).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+		expect(screen.getByText('No removable grants on this machine')).toBeInTheDocument()
+	})
+
+	it('leaves the distro out on Windows and copes with a null profile list', async () => {
+		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine) })
+
+		renderDetail('winbox')
+
+		expect(await screen.findByText('windows')).toBeInTheDocument()
+		expect(screen.getByText('WINBOX')).toBeInTheDocument()
+		expect(screen.queryByText('Distro')).not.toBeInTheDocument()
+		expect(screen.queryByText(/undefined/)).not.toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+		expect(screen.getByText('No profiles on this machine')).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		expect(screen.getByText('Not configured')).toBeInTheDocument()
+		// The hosts forms follow the grant, not the inventory.
+		expect(screen.getByRole('button', { name: 'Add entry' })).toBeInTheDocument()
+	})
+
+	it('shows the distro, the profiles (null variable lists as none) and the hosts summary', async () => {
+		routeFetch({ 'GET /api/v1/machines/devbox': () => jsonResponse(linuxMachine) })
+
+		renderDetail('devbox')
+
+		expect(await screen.findByText('ubuntu 24.04')).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('tab', { name: 'Profiles' }))
+		const devRow = screen.getByRole('row', { name: /^dev / })
+		expect(within(devRow).getByText('2', { selector: 'td:nth-child(2)' })).toBeInTheDocument()
+		const emptyRow = screen.getByRole('row', { name: /^empty / })
+		expect(within(emptyRow).getByText('0', { selector: 'td:nth-child(2)' })).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		expect(screen.getByText('Applied: dev')).toBeInTheDocument()
+		expect(screen.getByText('Managed Hosts Block')).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
+		expect(screen.getByText('4')).toBeInTheDocument()
+	})
+
+	it('lists a Remove grant action per removable grant', async () => {
+		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine) })
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+
+		expect(screen.getByRole('row', { name: /inventory/ })).toBeInTheDocument()
+		expect(screen.getByRole('row', { name: /hosts/ })).toBeInTheDocument()
+		expect(screen.getAllByRole('button', { name: 'Remove grant' })).toHaveLength(2)
+	})
+
+	it('survives removing the last grant: the refreshed machine has no caps field', async () => {
+		// After the removal the hub leaves `caps` out (omitempty).
+		const withoutCaps: Record<string, unknown> = { ...windowsMachine }
+		delete withoutCaps.caps
+		let removed = false
+		routeFetch({
+			'GET /api/v1/machines/winbox': () => jsonResponse(
+				removed ? withoutCaps : { ...windowsMachine, caps: ['inventory'] },
+			),
+			'DELETE /api/v1/machines/winbox/grants/inventory': () => {
+				removed = true
+				return jsonResponse({ ok: true })
+			},
+		})
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Remove grant' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant' }))
+
+		await waitFor(() => {
+			expect(screen.getByText('No removable grants on this machine')).toBeInTheDocument()
+		})
+		expect(callsTo('DELETE /api/v1/machines/winbox/grants/inventory')).toEqual([{ totpCode: '123456' }])
+	})
+
+	it('clears the TOTP code after a real hosts apply and posts it once', async () => {
+		routeFetch({
+			'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine),
+			'POST /api/v1/machines/winbox/profiles/dev/apply': () => jsonResponse({
+				ok: true,
+				hosts: { path: 'C:\\Windows\\System32\\drivers\\etc\\hosts', changed: true, diff: '+ 10.0.0.5 api.local' },
+			}),
+		})
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		fireEvent.change(screen.getByLabelText('Profile'), { target: { value: 'dev' } })
+		const totp = screen.getByLabelText('TOTP Code')
+		fireEvent.change(totp, { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Apply profile hosts' }))
+
+		expect(totp).toHaveValue('')
+		expect(await screen.findByText('+ 10.0.0.5 api.local')).toBeInTheDocument()
+		expect(callsTo('POST /api/v1/machines/winbox/profiles/dev/apply')).toEqual([{ totpCode: '123456', dryRun: false }])
+		expect(screen.getByRole('button', { name: 'Apply profile hosts' })).toBeDisabled()
+	})
+
+	it('shows a wrong TOTP code on hosts unapply as an error, not a logout', async () => {
+		const fakeLocation = { ...window.location, href: '' } as Location
+		vi.spyOn(window, 'location', 'get').mockReturnValue(fakeLocation)
+		routeFetch({
+			'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine),
+			'POST /api/v1/machines/winbox/hosts/apply': () => jsonResponse({ error: 'invalid TOTP code' }, 401),
+		})
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '654321' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Unapply' }))
+
+		expect(await screen.findByText(/Wrong or already used code \(invalid TOTP code\)/)).toBeInTheDocument()
+		expect(fakeLocation.href).toBe('')
+		expect(screen.getByLabelText('TOTP Code')).toHaveValue('')
+	})
+})

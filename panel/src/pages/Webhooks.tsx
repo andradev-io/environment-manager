@@ -24,11 +24,16 @@ import { contentPhaseD, WEBHOOK_EVENTS } from '../contentPhaseD'
 import { content } from '../content'
 import { useSubscriptions, useDeliveries } from '../hooks/usePhaseD'
 import { createSubscription, deleteSubscription, resendDelivery } from '../api/phaseD'
-import type { Subscription, Delivery } from '../api/phaseD'
+import type { Subscription } from '../api/phaseD'
+import { canSendAgain, groupDeliveries } from '../api/deliveries'
+import type { DeliverySummary } from '../api/deliveries'
+import { isValidResourceName } from '../api/names'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { ConfirmDialog } from '../components/common/ConfirmDialog'
+import { ShowOnceSecret } from '../components/common/ShowOnceSecret'
+import { errorText } from '../components/common/errorText'
 
 interface CreateDialogState {
   name: string
@@ -47,9 +52,10 @@ export function Webhooks() {
   const [deleteError, setDeleteError] = useState<string | null>(null)
   const [deliveriesFor, setDeliveriesFor] = useState<Subscription | null>(null)
 
+  const nameValid = dialog !== null && isValidResourceName(dialog.name.trim())
   const canSave =
     dialog !== null &&
-    dialog.name.trim() !== '' &&
+    nameValid &&
     dialog.url.trim() !== '' &&
     dialog.events.length > 0
 
@@ -77,7 +83,7 @@ export function Webhooks() {
       refresh()
     } catch (err) {
       setSaving(false)
-      setDialogError(err instanceof Error ? err.message : String(err))
+      setDialogError(errorText(err))
     }
   }
 
@@ -85,6 +91,14 @@ export function Webhooks() {
     setDialog(null)
     setCreatedSecret(null)
     setDialogError(null)
+  }
+
+  // Escape and backdrop clicks never close the dialog while the create
+  // request runs (its answer holds the only copy of the secret) or while
+  // the secret is on screen: only the explicit button does.
+  const handleDialogClose = () => {
+    if (saving || createdSecret !== null) return
+    closeDialog()
   }
 
   const handleDeleteConfirmed = async (id: string) => {
@@ -102,8 +116,46 @@ export function Webhooks() {
     }
   }
 
-  if (loading) return <LoadingState />
-  if (error) return <ErrorState message={error} onRetry={refresh} />
+  // The list's own loading and error states replace only the list: the
+  // dialogs below stay mounted, so a failed refresh right after a create
+  // cannot take the one-time secret off the screen.
+  const renderList = () => {
+    if (loading) return <LoadingState />
+    if (error) return <ErrorState message={error} onRetry={refresh} />
+    if (subscriptions.length === 0) return <EmptyState message={contentPhaseD.webhooks.empty} />
+    return (
+      <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {subscriptions.map((subscription) => (
+          <Card key={subscription.id}>
+            <CardContent>
+              <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
+                <Typography variant="h6">{subscription.name}</Typography>
+                <Box sx={{ flex: 1 }} />
+                <Button size="small" variant="outlined" onClick={() => setDeliveriesFor(subscription)}>
+                  {contentPhaseD.webhooks.deliveriesButton}
+                </Button>
+                <Button size="small" variant="outlined" color="error" onClick={() => setDeleteTarget(subscription)}>
+                  {contentPhaseD.webhooks.deleteButton}
+                </Button>
+              </Box>
+              <Typography
+                variant="body2"
+                color="text.secondary"
+                sx={{ fontFamily: '"JetBrains Mono", monospace', mb: 1, wordBreak: 'break-all' }}
+              >
+                {subscription.url}
+              </Typography>
+              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                {(subscription.events ?? []).map((event) => (
+                  <Chip key={event} label={event} size="small" variant="outlined" />
+                ))}
+              </Box>
+            </CardContent>
+          </Card>
+        ))}
+      </Box>
+    )
+  }
 
   return (
     <Box>
@@ -121,43 +173,10 @@ export function Webhooks() {
         </Alert>
       )}
 
-      {subscriptions.length === 0 ? (
-        <EmptyState message={contentPhaseD.webhooks.empty} />
-      ) : (
-        <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {subscriptions.map((subscription) => (
-            <Card key={subscription.id}>
-              <CardContent>
-                <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
-                  <Typography variant="h6">{subscription.name}</Typography>
-                  <Box sx={{ flex: 1 }} />
-                  <Button size="small" variant="outlined" onClick={() => setDeliveriesFor(subscription)}>
-                    {contentPhaseD.webhooks.deliveriesButton}
-                  </Button>
-                  <Button size="small" variant="outlined" color="error" onClick={() => setDeleteTarget(subscription)}>
-                    {contentPhaseD.webhooks.deleteButton}
-                  </Button>
-                </Box>
-                <Typography
-                  variant="body2"
-                  color="text.secondary"
-                  sx={{ fontFamily: '"JetBrains Mono", monospace', mb: 1, wordBreak: 'break-all' }}
-                >
-                  {subscription.url}
-                </Typography>
-                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                  {subscription.events.map((event) => (
-                    <Chip key={event} label={event} size="small" variant="outlined" />
-                  ))}
-                </Box>
-              </CardContent>
-            </Card>
-          ))}
-        </Box>
-      )}
+      {renderList()}
 
       {dialog && (
-        <Dialog open onClose={createdSecret ? undefined : closeDialog} maxWidth="xs" fullWidth>
+        <Dialog open onClose={handleDialogClose} maxWidth="xs" fullWidth>
           {createdSecret ? (
             <>
               <DialogTitle>{contentPhaseD.webhooks.createdTitle}</DialogTitle>
@@ -165,25 +184,7 @@ export function Webhooks() {
                 <Alert severity="warning" sx={{ mb: 2 }}>
                   {contentPhaseD.webhooks.createdWarning}
                 </Alert>
-                <Box
-                  sx={{
-                    fontFamily: '"JetBrains Mono", monospace',
-                    p: 1.5,
-                    border: '1px solid rgba(255,255,255,0.12)',
-                    borderRadius: 1,
-                    wordBreak: 'break-all',
-                  }}
-                >
-                  {createdSecret}
-                </Box>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  sx={{ mt: 1 }}
-                  onClick={() => void navigator.clipboard.writeText(createdSecret).catch(() => {})}
-                >
-                  {content.reveal.copyButton}
-                </Button>
+                <ShowOnceSecret secret={createdSecret} />
               </DialogContent>
               <DialogActions>
                 <Button onClick={closeDialog} variant="contained">
@@ -203,6 +204,8 @@ export function Webhooks() {
                   value={dialog.name}
                   onChange={(e) => setDialog({ ...dialog, name: e.target.value })}
                   disabled={saving}
+                  error={dialog.name.trim() !== '' && !nameValid}
+                  helperText={contentPhaseD.webhooks.nameRule}
                 />
                 <TextField
                   margin="dense"
@@ -281,82 +284,136 @@ export function Webhooks() {
   )
 }
 
-function DeliveriesDialog({ subscription, onClose }: { subscription: Subscription; onClose: () => void }) {
-  const { deliveries, loading, error, refresh } = useDeliveries(subscription.id)
-  const [resendError, setResendError] = useState<string | null>(null)
+type Notice = { severity: 'success' | 'error'; text: string }
 
-  const handleResend = async (delivery: Delivery) => {
-    setResendError(null)
+function statusColor(status: string): 'success' | 'error' | 'default' {
+  if (status === 'delivered') return 'success'
+  if (status === 'failed') return 'error'
+  return 'default'
+}
+
+function DeliveriesDialog({ subscription, onClose }: { subscription: Subscription; onClose: () => void }) {
+  const { deliveries, loading, fetching, error, refresh } = useDeliveries(subscription.id)
+  // Delivery ids whose send-again request is on its way: their button is
+  // off until the hub answers, so one click queues one delivery.
+  const [sending, setSending] = useState<ReadonlySet<string>>(() => new Set())
+  const [notice, setNotice] = useState<Notice | null>(null)
+  const summaries = groupDeliveries(deliveries)
+
+  const markSending = (id: string, on: boolean) => {
+    setSending((prev) => {
+      const next = new Set(prev)
+      if (on) {
+        next.add(id)
+      } else {
+        next.delete(id)
+      }
+      return next
+    })
+  }
+
+  const handleSendAgain = async (summary: DeliverySummary) => {
+    if (sending.has(summary.id)) return
+    markSending(summary.id, true)
+    setNotice(null)
     try {
-      // The resend response carries the refreshed delivery row; the table
-      // reloads from the server so the new attempt shows up.
-      await resendDelivery(delivery.id)
+      // 202: the hub queued the stored payload as a NEW delivery and runs
+      // its attempts in the background; the answer only says it is queued.
+      const res = await resendDelivery(summary.id)
+      const queuedId = typeof res?.deliveryId === 'string' ? res.deliveryId : ''
+      setNotice({ severity: 'success', text: contentPhaseD.webhooks.sendAgainQueued(queuedId) })
       refresh()
     } catch (err) {
-      setResendError(err instanceof Error ? err.message : String(err))
+      setNotice({ severity: 'error', text: `${contentPhaseD.webhooks.resendError}: ${errorText(err)}` })
+    } finally {
+      markSending(summary.id, false)
     }
+  }
+
+  const renderTable = () => {
+    if (loading) return <LoadingState />
+    if (error) return <ErrorState message={`${contentPhaseD.webhooks.deliveriesError}: ${error}`} onRetry={refresh} />
+    if (summaries.length === 0) {
+      return (
+        <Typography variant="body2" color="text.secondary">
+          {contentPhaseD.webhooks.deliveriesEmpty}
+        </Typography>
+      )
+    }
+    return (
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell>{contentPhaseD.webhooks.columnEvent}</TableCell>
+            <TableCell>{contentPhaseD.webhooks.columnAttempts}</TableCell>
+            <TableCell>{contentPhaseD.webhooks.columnStatus}</TableCell>
+            <TableCell>{contentPhaseD.webhooks.columnHttpStatus}</TableCell>
+            <TableCell>{contentPhaseD.webhooks.columnLastError}</TableCell>
+            <TableCell>{contentPhaseD.webhooks.columnTime}</TableCell>
+            <TableCell>{contentPhaseD.webhooks.columnActions}</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {summaries.map((summary) => (
+            <TableRow key={summary.id}>
+              <TableCell>
+                <Typography variant="body2" sx={{ fontFamily: '"JetBrains Mono", monospace' }}>
+                  {summary.event}
+                </Typography>
+                {summary.resendOf && (
+                  <Typography variant="caption" color="text.secondary">
+                    {contentPhaseD.webhooks.resendOf(summary.resendOf)}
+                  </Typography>
+                )}
+              </TableCell>
+              <TableCell>{summary.attempts}</TableCell>
+              <TableCell>
+                <Chip label={summary.status} size="small" variant="outlined" color={statusColor(summary.status)} />
+                {summary.nextRetryAt && (
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    {contentPhaseD.webhooks.nextRetry(new Date(summary.nextRetryAt).toLocaleString())}
+                  </Typography>
+                )}
+              </TableCell>
+              <TableCell>{summary.httpStatus ?? ''}</TableCell>
+              <TableCell>{summary.lastError ?? ''}</TableCell>
+              <TableCell>{new Date(summary.ts).toLocaleString()}</TableCell>
+              <TableCell>
+                {canSendAgain(summary) && (
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    disabled={sending.has(summary.id)}
+                    onClick={() => void handleSendAgain(summary)}
+                  >
+                    {contentPhaseD.webhooks.sendAgainButton}
+                  </Button>
+                )}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    )
   }
 
   return (
     <Dialog open onClose={onClose} maxWidth="md" fullWidth>
       <DialogTitle>{contentPhaseD.webhooks.deliveriesDialogTitle(subscription.name)}</DialogTitle>
       <DialogContent>
-        {loading ? (
-          <LoadingState />
-        ) : error ? (
-          <ErrorState message={`${contentPhaseD.webhooks.deliveriesError}: ${error}`} onRetry={refresh} />
-        ) : deliveries.length === 0 ? (
-          <Typography variant="body2" color="text.secondary">
-            {contentPhaseD.webhooks.deliveriesEmpty}
-          </Typography>
-        ) : (
-          <Table size="small">
-            <TableHead>
-              <TableRow>
-                <TableCell>{contentPhaseD.webhooks.columnEvent}</TableCell>
-                <TableCell>{contentPhaseD.webhooks.columnAttempt}</TableCell>
-                <TableCell>{contentPhaseD.webhooks.columnStatus}</TableCell>
-                <TableCell>{contentPhaseD.webhooks.columnHttpStatus}</TableCell>
-                <TableCell>{contentPhaseD.webhooks.columnTime}</TableCell>
-                <TableCell>{contentPhaseD.webhooks.columnActions}</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {deliveries.map((delivery) => (
-                <TableRow key={delivery.id}>
-                  <TableCell sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{delivery.event}</TableCell>
-                  <TableCell>{delivery.attempt}</TableCell>
-                  <TableCell>
-                    <Chip
-                      label={delivery.status}
-                      size="small"
-                      variant="outlined"
-                      color={delivery.status === 'delivered' ? 'success' : 'error'}
-                    />
-                  </TableCell>
-                  <TableCell>{delivery.httpStatus}</TableCell>
-                  <TableCell>{new Date(delivery.ts).toLocaleString()}</TableCell>
-                  <TableCell>
-                    {delivery.status !== 'delivered' && (
-                      <Button size="small" variant="outlined" onClick={() => void handleResend(delivery)}>
-                        {contentPhaseD.webhooks.resendButton}
-                      </Button>
-                    )}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        )}
-        {resendError && (
-          <Alert severity="error" sx={{ mt: 2 }}>
-            {contentPhaseD.webhooks.resendError}: {resendError}
+        {notice && (
+          <Alert severity={notice.severity} sx={{ mb: 2 }} onClose={() => setNotice(null)}>
+            {notice.text}
           </Alert>
         )}
+        {renderTable()}
       </DialogContent>
       <DialogActions>
+        <Button onClick={refresh} disabled={fetching}>
+          {contentPhaseD.webhooks.refreshButton}
+        </Button>
         <Button onClick={onClose} variant="outlined">
-          {content.writes.cancelButton}
+          {contentPhaseD.webhooks.closeButton}
         </Button>
       </DialogActions>
     </Dialog>

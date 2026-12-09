@@ -1,8 +1,7 @@
+import { request } from './http'
 import type { WriteResponse } from './types'
 
-// Phase C endpoints (audit, tags, fan-out, templates). Self-contained on
-// purpose: client.ts is owned by another work package, so the CSRF cookie
-// read and fetch conventions are re-implemented here with the same shape.
+// Phase C endpoints (audit, tags, fan-out, templates).
 
 export interface AuditEntry {
   ts: string
@@ -16,8 +15,20 @@ export interface AuditEntry {
   error?: string
 }
 
+// AuditPage is one page of GET /api/v1/audit: entries newest first, and
+// `next`, the cursor for the page of older entries (missing on the last page).
+export interface AuditPage {
+  entries: AuditEntry[]
+  next?: string
+}
+
+export interface AuditQuery {
+  limit: number
+  before?: string
+}
+
 export interface TagsResponse {
-  tags: Record<string, string[]>
+  tags: Record<string, string[] | null>
 }
 
 export interface SetTagsRequest {
@@ -55,118 +66,107 @@ export interface TemplatesResponse {
   templates: TemplateSummary[]
 }
 
+// TemplateVars is the PUT body's variable set: a string sets the value, null
+// keeps the value stored on the parent (the panel never sees stored values,
+// so it cannot send them back). A variable left out is removed.
+export type TemplateVars = Record<string, string | null>
+
 export interface PutTemplateRequest {
-  vars: Record<string, string>
+  vars: TemplateVars
 }
 
-function getCsrfToken(): string {
-  const match = document.cookie.match(/(?:^|;\s*)envmgr_csrf=([^;]*)/)
-  return match ? decodeURIComponent(match[1]) : ''
+export interface PutTemplateOptions {
+  // create makes the PUT a create-only call (?create=1): the hub answers 409
+  // instead of overwriting a template that already exists.
+  create?: boolean
 }
 
-async function handleResponse<T>(response: Response): Promise<T> {
-  if (response.status === 401) {
-    window.location.href = '/login'
-    throw new Error('Unauthorized')
+export async function fetchAudit({ limit, before }: AuditQuery, signal?: AbortSignal): Promise<AuditPage> {
+  const params = new URLSearchParams({ limit: String(limit) })
+  if (before) {
+    params.set('before', before)
   }
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({ error: response.statusText })) as { error?: string }
-    throw new Error(body.error || response.statusText)
-  }
-
-  return response.json() as Promise<T>
+  const page = await request<AuditPage>(`/api/v1/audit?${params.toString()}`, { signal })
+  return { entries: page.entries ?? [], next: page.next || undefined }
 }
 
-function buildHeaders(method: string): HeadersInit {
-  const headers: HeadersInit = {
-    'Content-Type': 'application/json',
-  }
+// The largest page the hub serves; export reads the whole log with it.
+const EXPORT_PAGE_SIZE = 1000
 
-  if (method !== 'GET' && method !== 'HEAD') {
-    const token = getCsrfToken()
-    if (token) {
-      headers['X-CSRF-Token'] = token
+// fetchAllAuditEntries pages through the whole audit log (the current file
+// and the rotated ones) and returns it oldest first. It stops with an error
+// instead of looping when the hub hands back a cursor it already gave.
+export async function fetchAllAuditEntries(signal?: AbortSignal): Promise<AuditEntry[]> {
+  const pages: AuditEntry[][] = []
+  const seen = new Set<string>()
+  let before: string | undefined
+  for (;;) {
+    const page = await fetchAudit({ limit: EXPORT_PAGE_SIZE, before }, signal)
+    pages.push(page.entries)
+    if (!page.next || page.entries.length === 0) {
+      break
     }
+    if (seen.has(page.next)) {
+      throw new Error('the audit log did not advance while paging; export stopped')
+    }
+    seen.add(page.next)
+    before = page.next
   }
-
-  return headers
+  return pages.flat().reverse()
 }
 
-async function request<T>(
-  path: string,
-  method: string,
-  body?: unknown,
-  signal?: AbortSignal,
-): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    headers: buildHeaders(method),
-    signal,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    credentials: 'same-origin',
-  })
-
-  return handleResponse<T>(response)
+// toJsonLines renders entries as JSON Lines: one entry per line.
+export function toJsonLines(entries: readonly AuditEntry[]): string {
+  return entries.map((entry) => `${JSON.stringify(entry)}\n`).join('')
 }
 
-export async function fetchAudit(limit: number, signal?: AbortSignal): Promise<AuditEntry[]> {
-  // The backend wraps the list: {"entries": [...]}.
-  const res = await request<{ entries: AuditEntry[] }>(`/api/v1/audit?limit=${limit}`, 'GET', undefined, signal)
-  return res.entries
-}
-
-// Raw audit export: the JSON as-is from the server, for a client-side blob
-// download (Audit page Export button). Unlike fetchAudit it never redirects
-// on 401; the caller surfaces the error.
-export async function fetchAuditRaw(limit: number, signal?: AbortSignal): Promise<string> {
-  const response = await fetch(`/api/v1/audit?limit=${limit}`, {
-    method: 'GET',
-    signal,
-    credentials: 'same-origin',
-  })
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({ error: response.statusText })) as { error?: string }
-    throw new Error(body.error || response.statusText)
-  }
-  return response.text()
+// exportAuditJsonl is the Audit page's Export: every entry, oldest first,
+// as JSON Lines.
+export async function exportAuditJsonl(signal?: AbortSignal): Promise<string> {
+  return toJsonLines(await fetchAllAuditEntries(signal))
 }
 
 export async function fetchTags(signal?: AbortSignal): Promise<TagsResponse> {
-  return request<TagsResponse>('/api/v1/tags', 'GET', undefined, signal)
+  return request<TagsResponse>('/api/v1/tags', { signal })
 }
 
 export async function setTags(machine: string, tags: string[], signal?: AbortSignal): Promise<WriteResponse> {
-  const data: SetTagsRequest = { machine, tags }
-  return request<WriteResponse>('/api/v1/tags', 'POST', data, signal)
+  const body: SetTagsRequest = { machine, tags }
+  return request<WriteResponse>('/api/v1/tags', { method: 'POST', body, signal })
 }
 
 export async function fanoutUse(data: FanoutRequest, signal?: AbortSignal): Promise<FanoutResponse> {
-  return request<FanoutResponse>('/api/v1/fanout/use', 'POST', data, signal)
+  return request<FanoutResponse>('/api/v1/fanout/use', { method: 'POST', body: data, signal })
 }
 
 export async function fanoutUnset(data: FanoutRequest, signal?: AbortSignal): Promise<FanoutResponse> {
-  return request<FanoutResponse>('/api/v1/fanout/unset', 'POST', data, signal)
+  return request<FanoutResponse>('/api/v1/fanout/unset', { method: 'POST', body: data, signal })
 }
 
 export async function fanoutDelete(data: FanoutRequest, signal?: AbortSignal): Promise<FanoutResponse> {
-  return request<FanoutResponse>('/api/v1/fanout/delete', 'POST', data, signal)
+  return request<FanoutResponse>('/api/v1/fanout/delete', { method: 'POST', body: data, signal })
 }
 
 export async function fetchTemplates(signal?: AbortSignal): Promise<TemplatesResponse> {
-  return request<TemplatesResponse>('/api/v1/templates', 'GET', undefined, signal)
+  return request<TemplatesResponse>('/api/v1/templates', { signal })
 }
 
-export async function putTemplate(name: string, vars: Record<string, string>, signal?: AbortSignal): Promise<WriteResponse> {
-  const data: PutTemplateRequest = { vars }
-  return request<WriteResponse>(`/api/v1/templates/${encodeURIComponent(name)}`, 'PUT', data, signal)
+export async function putTemplate(
+  name: string,
+  vars: TemplateVars,
+  options: PutTemplateOptions = {},
+  signal?: AbortSignal,
+): Promise<WriteResponse> {
+  const body: PutTemplateRequest = { vars }
+  const query = options.create ? '?create=1' : ''
+  return request<WriteResponse>(`/api/v1/templates/${encodeURIComponent(name)}${query}`, { method: 'PUT', body, signal })
 }
 
 export async function deleteTemplate(name: string, signal?: AbortSignal): Promise<WriteResponse> {
-  return request<WriteResponse>(`/api/v1/templates/${encodeURIComponent(name)}`, 'DELETE', undefined, signal)
+  return request<WriteResponse>(`/api/v1/templates/${encodeURIComponent(name)}`, { method: 'DELETE', signal })
 }
 
 export async function pushTemplate(tags: string[], template: string, signal?: AbortSignal): Promise<FanoutResponse> {
-  const data: FanoutRequest = { tags, template }
-  return request<FanoutResponse>('/api/v1/fanout/push-template', 'POST', data, signal)
+  const body: FanoutRequest = { tags, template }
+  return request<FanoutResponse>('/api/v1/fanout/push-template', { method: 'POST', body, signal })
 }

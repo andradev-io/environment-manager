@@ -17,14 +17,36 @@ import { contentPhaseC } from '../contentPhaseC'
 import { content } from '../content'
 import { useTemplates } from '../hooks/usePhaseC'
 import { putTemplate, deleteTemplate, pushTemplate } from '../api/phasec'
-import type { FanoutResult } from '../api/phasec'
+import type { FanoutResult, TemplateVars } from '../api/phasec'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
+import { errorText } from '../components/common/errorText'
 
 interface VarRow {
   variable: string
   value: string
+  // stored marks a variable the parent already holds: its name is fixed and
+  // an empty value keeps the stored one (the panel never sees it).
+  stored: boolean
+}
+
+// buildVars turns the dialog rows into the PUT body. A stored variable left
+// empty is sent as null (keep the stored value); a typed value replaces it;
+// a variable that is not listed is removed by the PUT.
+function buildVars(rows: readonly VarRow[]): { vars: TemplateVars } | { error: string } {
+  const vars: TemplateVars = {}
+  for (const row of rows) {
+    const key = row.variable.trim()
+    if (key === '') {
+      continue
+    }
+    if (Object.hasOwn(vars, key)) {
+      return { error: contentPhaseC.templates.duplicateVariable(key) }
+    }
+    vars[key] = row.stored && row.value === '' ? null : row.value
+  }
+  return { vars }
 }
 
 interface TemplateDialogState {
@@ -53,15 +75,15 @@ export function Templates() {
   const openNew = () => {
     setDialogError(null)
     setSaved(false)
-    setDialog({ name: '', isNew: true, rows: [{ variable: '', value: '' }] })
+    setDialog({ name: '', isNew: true, rows: [{ variable: '', value: '', stored: false }] })
   }
 
   const openEdit = (name: string, varNames: string[]) => {
     setDialogError(null)
     setSaved(false)
     // Values are never echoed back by the API: the edit dialog starts with
-    // the variable NAMES only and empty values.
-    setDialog({ name, isNew: false, rows: varNames.map((v) => ({ variable: v, value: '' })) })
+    // the variable NAMES only and empty values, which keep what is stored.
+    setDialog({ name, isNew: false, rows: varNames.map((v) => ({ variable: v, value: '', stored: true })) })
   }
 
   const handleSave = async () => {
@@ -71,25 +93,18 @@ export function Templates() {
       setDialogError('Name is required')
       return
     }
-    const vars: Record<string, string> = {}
-    for (const row of dialog.rows) {
-      const key = row.variable.trim()
-      if (key !== '') {
-        // In edit mode an empty value is ambiguous: the API never echoes
-        // values back, so an empty field may mean "kept as is" — storing ''
-        // would silently overwrite the stored value. The row is excluded
-        // (the full-replace PUT removes the variable) and the dialog notes it.
-        if (!dialog.isNew && row.value === '') {
-          continue
-        }
-        vars[key] = row.value
-      }
+    const built = buildVars(dialog.rows)
+    if ('error' in built) {
+      setDialogError(built.error)
+      return
     }
     setSaving(true)
     setDialogError(null)
     setSaved(false)
     try {
-      await putTemplate(name, vars)
+      // A new template is created with ?create=1, so an existing template of
+      // the same name is refused (409) instead of silently replaced.
+      await putTemplate(name, built.vars, { create: dialog.isNew })
       // Values are typed once and never shown again: clear the form and
       // refresh from the server (which returns names only).
       setSaving(false)
@@ -98,8 +113,12 @@ export function Templates() {
       refresh()
     } catch (err) {
       setSaving(false)
-      setDialogError(err instanceof Error ? err.message : String(err))
+      setDialogError(errorText(err))
     }
+  }
+
+  const closeTemplateDialog = () => {
+    if (!saving) setDialog(null)
   }
 
   const handleDelete = async (name: string) => {
@@ -191,7 +210,7 @@ export function Templates() {
       )}
 
       {dialog && (
-        <Dialog open onClose={() => setDialog(null)} maxWidth="xs" fullWidth>
+        <Dialog open onClose={closeTemplateDialog} maxWidth="xs" fullWidth>
           <DialogTitle>
             {dialog.isNew ? contentPhaseC.templates.dialogTitleNew : contentPhaseC.templates.dialogTitleEdit(dialog.name)}
           </DialogTitle>
@@ -217,7 +236,7 @@ export function Templates() {
                     rows[index] = { ...row, variable: e.target.value }
                     setDialog({ ...dialog, rows })
                   }}
-                  disabled={saving}
+                  disabled={saving || row.stored}
                   sx={{ flex: 1 }}
                 />
                 <TextField
@@ -226,6 +245,7 @@ export function Templates() {
                   label={contentPhaseC.templates.valueLabel}
                   type="password"
                   autoComplete="off"
+                  placeholder={row.stored ? contentPhaseC.templates.keepPlaceholder : undefined}
                   value={row.value}
                   onChange={(e) => {
                     const rows = [...dialog.rows]
@@ -247,7 +267,7 @@ export function Templates() {
             ))}
             <Button
               size="small"
-              onClick={() => setDialog({ ...dialog, rows: [...dialog.rows, { variable: '', value: '' }] })}
+              onClick={() => setDialog({ ...dialog, rows: [...dialog.rows, { variable: '', value: '', stored: false }] })}
               disabled={saving}
               sx={{ mt: 1 }}
             >
@@ -265,7 +285,7 @@ export function Templates() {
             )}
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setDialog(null)} variant="outlined" disabled={saving}>
+            <Button onClick={closeTemplateDialog} variant="outlined" disabled={saving}>
               {content.writes.cancelButton}
             </Button>
             <Button onClick={() => void handleSave()} variant="contained" disabled={saving || dialog.name.trim() === ''}>

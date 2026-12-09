@@ -14,6 +14,8 @@ export const WEBHOOK_EVENTS = [
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]
 
+const NAME_RULE = '1 to 64 characters: letters, digits, dot, underscore or dash, starting with a letter or digit.'
+
 export const contentPhaseD = {
   nav: {
     tokens: 'Tokens',
@@ -36,14 +38,16 @@ export const contentPhaseD = {
     revokeConfirmMessage: (name: string) => `Revoke token ${name}? Requests using it fail immediately. This cannot be undone.`,
     dialogTitle: 'New API token',
     nameLabel: 'Name',
+    nameRule: NAME_RULE,
     scopesLabel: 'Scopes',
     expiryLabel: 'Expires',
     expiry30: '30 days',
     expiry90: '90 days',
     expiry365: '365 days',
     expiryDate: 'Custom date',
-    expiryDateHelper: 'ISO date, e.g. 2027-03-01',
+    expiryDateHelper: 'ISO date, e.g. 2027-03-01: valid through that day (UTC), at most 366 days ahead',
     expiryRequired: 'Expiry is required: tokens always expire.',
+    totpHelper: 'Creating a token asks for a fresh TOTP code.',
     saveButton: 'Create',
     createdTitle: 'Token created — copy it now',
     createdWarning: 'This token is shown once and never again. Store it somewhere safe before closing this dialog.',
@@ -55,6 +59,7 @@ export const contentPhaseD = {
     createButton: 'New subscription',
     empty: 'No webhook subscriptions yet. Create one to receive signed events from the parent.',
     nameLabel: 'Name',
+    nameRule: NAME_RULE,
     urlLabel: 'URL',
     urlHelper: 'HTTPS only; plain HTTP is allowed only to loopback targets.',
     eventsLabel: 'Events',
@@ -69,15 +74,22 @@ export const contentPhaseD = {
     deliveriesDialogTitle: (name: string) => `Deliveries for ${name}`,
     deliveriesEmpty: 'No delivery attempts recorded for this subscription yet.',
     columnEvent: 'Event',
-    columnAttempt: 'Attempt',
+    columnAttempts: 'Attempts',
     columnStatus: 'Status',
     columnHttpStatus: 'HTTP',
-    columnTime: 'Time',
+    columnLastError: 'Last error',
+    columnTime: 'Last attempt',
     columnActions: '',
-    resendButton: 'Resend',
+    nextRetry: (time: string) => `next attempt ${time}`,
+    resendOf: (id: string) => `sent again from ${id}`,
+    sendAgainButton: 'Send again',
+    sendAgainQueued: (id: string) =>
+      `Queued as a new delivery${id ? ` (${id})` : ''}. It shows up here after its first attempt; use Refresh to see it.`,
+    refreshButton: 'Refresh',
+    closeButton: 'Close',
     createError: 'Subscription creation failed',
     deleteError: 'Subscription deletion failed',
     deliveriesError: 'Deliveries failed to load',
-    resendError: 'Resend failed',
+    resendError: 'Send again failed',
   },
 } as const

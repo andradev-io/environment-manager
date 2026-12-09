@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchProfile, fetchProfiles, revealValue } from '../api/client'
 import type { ProfileDetailResponse, ProfileSummary, RevealRequest } from '../api/types'
+import { errorText } from '../components/common/errorText'
 
 interface UseProfilesResult {
 	profiles: ProfileSummary[]
@@ -143,7 +144,8 @@ export function useReveal(): UseRevealResult {
 			}
 		} catch (err) {
 			if (!controller.signal.aborted) {
-				setError(err instanceof Error ? err.message : String(err))
+				// A wrong or replayed code is a dialog message, not a logout.
+				setError(errorText(err))
 				setLoading(false)
 			}
 		}

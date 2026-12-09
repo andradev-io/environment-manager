@@ -1,8 +1,8 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { Alert, Box, Button, Card, CardContent, Chip, Typography } from '@mui/material'
 import { useNavigate, useParams } from 'react-router-dom'
 import { content } from '../content'
-import { useProfile, useProfileWrite } from '../hooks/useProfiles'
+import { useProfile } from '../hooks/useProfiles'
 import { unsetProfileVariable, deleteProfile } from '../api/client'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
@@ -17,38 +17,75 @@ interface RevealTarget {
   variable: string
 }
 
+// A revealed value is masked again after this long (two minutes), so it
+// does not stay on an unattended screen or past the session's idle timeout.
+export const REVEAL_VISIBLE_MS = 120_000
+
+// revealKey names one revealed value: profile, machine and variable.
+function revealKey(profile: string, machine: string, variable: string): string {
+  return JSON.stringify([profile, machine, variable])
+}
+
+function withoutKey(values: Record<string, string>, key: string): Record<string, string> {
+  const next = { ...values }
+  delete next[key]
+  return next
+}
+
 export function ProfileDetail() {
-  const { name } = useParams<{ name: string }>()
+  const { name = '' } = useParams<{ name: string }>()
   const navigate = useNavigate()
-  const { profile, loading, error, refresh } = useProfile(name || '')
+  const { profile, loading, error, refresh } = useProfile(name)
   const [revealTarget, setRevealTarget] = useState<RevealTarget | null>(null)
+  // Revealed values live only here, keyed by revealKey; they are dropped on
+  // Hide, after any write and after REVEAL_VISIBLE_MS.
   const [revealedValues, setRevealedValues] = useState<Record<string, string>>({})
   const [setTarget, setSetTarget] = useState<RevealTarget | null>(null)
   const [writeError, setWriteError] = useState<string | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [deleting, setDeleting] = useState(false)
-  const writer = useProfileWrite()
+  const [unsetting, setUnsetting] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (Object.keys(revealedValues).length === 0) {
+      return
+    }
+    const timer = window.setTimeout(() => setRevealedValues({}), REVEAL_VISIBLE_MS)
+    return () => window.clearTimeout(timer)
+  }, [revealedValues])
 
   if (loading) return <LoadingState />
   if (error) return <ErrorState message={error} onRetry={refresh} />
   if (!profile) return <EmptyState message="Profile not found" />
 
-  const isLocked = profile.instances.some((i) => i.locked)
+  const instances = profile.instances ?? []
+  const isLocked = instances.some((i) => i.locked)
+
+  // afterWrite drops every revealed value (it may be stale now) and reloads
+  // the profile from the hub.
+  const afterWrite = () => {
+    setRevealedValues({})
+    refresh()
+  }
 
   const handleRevealed = (value: string) => {
     if (revealTarget) {
-      const key = `${revealTarget.machine}:${revealTarget.variable}`
+      const key = revealKey(profile.name, revealTarget.machine, revealTarget.variable)
       setRevealedValues((prev) => ({ ...prev, [key]: value }))
     }
   }
 
   const handleUnset = async (machine: string, variable: string) => {
     setWriteError(null)
+    setUnsetting(revealKey(profile.name, machine, variable))
     try {
-      await unsetProfileVariable(profile!.name, machine, variable)
-      refresh()
+      await unsetProfileVariable(profile.name, machine, variable)
     } catch (err) {
       setWriteError(err instanceof Error ? err.message : String(err))
+    } finally {
+      // Even a failed write (a relay timeout) may have changed the value.
+      setUnsetting(null)
+      afterWrite()
     }
   }
 
@@ -56,13 +93,13 @@ export function ProfileDetail() {
     setWriteError(null)
     setDeleting(true)
     try {
-      await deleteProfile(profile!.name, machine)
-      refresh()
+      await deleteProfile(profile.name, machine)
     } catch (err) {
       setWriteError(err instanceof Error ? err.message : String(err))
     } finally {
       setDeleting(false)
       setDeleteTarget(null)
+      afterWrite()
     }
   }
 
@@ -87,94 +124,109 @@ export function ProfileDetail() {
         </Alert>
       )}
 
+      {writeError && (
+        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setWriteError(null)}>
+          {writeError}
+        </Alert>
+      )}
+
       <Box sx={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-        {profile.instances.map((instance) => (
-          <Card key={instance.machine}>
-            <CardContent>
-              <Typography variant="h6" gutterBottom>{instance.machine}</Typography>
+        {instances.map((instance) => {
+          const varNames = instance.varNames ?? []
+          return (
+            <Card key={instance.machine}>
+              <CardContent>
+                <Typography variant="h6" gutterBottom>{instance.machine}</Typography>
 
-              <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
-                <Chip label={content.profileDetail.hostsEntries(instance.hostsEntryCount)} size="small" variant="outlined" />
-                {instance.remoteWritten && (
-                  <Chip label={content.profileDetail.remoteWritten} size="small" variant="outlined" color="primary" />
-                )}
-                {!instance.locked && (
-                  <>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      onClick={() => setSetTarget({ machine: instance.machine, variable: '' })}
-                    >
-                      {content.writes.setButton}
-                    </Button>
-                    <Button
-                      size="small"
-                      variant="outlined"
-                      color="error"
-                      onClick={() => setDeleteTarget(instance.machine)}
-                    >
-                      {content.writes.deleteButton}
-                    </Button>
-                  </>
-                )}
-              </Box>
-              {writeError && (
-                <Alert severity="error" sx={{ mb: 2 }} onClose={() => setWriteError(null)}>
-                  {writeError}
-                </Alert>
-              )}
+                <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
+                  <Chip label={content.profileDetail.hostsEntries(instance.hostsEntryCount)} size="small" variant="outlined" />
+                  {instance.remoteWritten && (
+                    <Chip label={content.profileDetail.remoteWritten} size="small" variant="outlined" color="primary" />
+                  )}
+                  {!instance.locked && (
+                    <>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        onClick={() => setSetTarget({ machine: instance.machine, variable: '' })}
+                      >
+                        {content.writes.setButton}
+                      </Button>
+                      <Button
+                        size="small"
+                        variant="outlined"
+                        color="error"
+                        onClick={() => setDeleteTarget(instance.machine)}
+                      >
+                        {content.writes.deleteButton}
+                      </Button>
+                    </>
+                  )}
+                </Box>
 
-              {instance.varNames.length > 0 ? (
-                <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 1, alignItems: 'center' }}>
-                  {instance.varNames.map((varName) => {
-                    const key = `${instance.machine}:${varName}`
-                    const revealed = revealedValues[key]
+                {varNames.length > 0 ? (
+                  <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 1, alignItems: 'center' }}>
+                    {varNames.map((varName) => {
+                      const key = revealKey(profile.name, instance.machine, varName)
+                      const revealed = revealedValues[key]
+                      // An empty string is a revealed value too.
+                      const isRevealed = revealed !== undefined
 
-                    return (
-                      <Fragment key={varName}>
-                        <Typography variant="body2" sx={{ fontFamily: '"JetBrains Mono", monospace' }}>
-                          {varName}
-                        </Typography>
-                        <Typography
-                          variant="body2"
-                          sx={{
-                            fontFamily: '"JetBrains Mono", monospace',
-                            color: revealed ? 'text.primary' : 'text.secondary',
-                          }}
-                        >
-                          = {revealed || content.profileDetail.maskedValue}
-                        </Typography>
-                        {!instance.locked && (
-                          <Box sx={{ display: 'flex', gap: 1 }}>
-                            {!revealed && (
+                      return (
+                        <Fragment key={varName}>
+                          <Typography variant="body2" sx={{ fontFamily: '"JetBrains Mono", monospace' }}>
+                            {varName}
+                          </Typography>
+                          <Typography
+                            variant="body2"
+                            sx={{
+                              fontFamily: '"JetBrains Mono", monospace',
+                              color: isRevealed ? 'text.primary' : 'text.secondary',
+                              wordBreak: 'break-all',
+                            }}
+                          >
+                            = {isRevealed ? (revealed === '' ? <em>{content.profileDetail.emptyValue}</em> : revealed) : content.profileDetail.maskedValue}
+                          </Typography>
+                          {!instance.locked && (
+                            <Box sx={{ display: 'flex', gap: 1 }}>
+                              {isRevealed ? (
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  onClick={() => setRevealedValues((prev) => withoutKey(prev, key))}
+                                >
+                                  {content.profileDetail.hideButton}
+                                </Button>
+                              ) : (
+                                <Button
+                                  size="small"
+                                  variant="outlined"
+                                  onClick={() => setRevealTarget({ machine: instance.machine, variable: varName })}
+                                >
+                                  {content.profileDetail.revealButton}
+                                </Button>
+                              )}
                               <Button
                                 size="small"
                                 variant="outlined"
-                                onClick={() => setRevealTarget({ machine: instance.machine, variable: varName })}
+                                onClick={() => void handleUnset(instance.machine, varName)}
+                                disabled={unsetting === key}
                               >
-                                {content.profileDetail.revealButton}
+                                {content.writes.unsetButton}
                               </Button>
-                            )}
-                            <Button
-                              size="small"
-                              variant="outlined"
-                              onClick={() => void handleUnset(instance.machine, varName)}
-                              disabled={writer.loading}
-                            >
-                              {content.writes.unsetButton}
-                            </Button>
-                          </Box>
-                        )}
-                      </Fragment>
-                    )
-                  })}
-                </Box>
-              ) : (
-                <Typography variant="body2" color="text.secondary">No variables</Typography>
-              )}
-            </CardContent>
-          </Card>
-        ))}
+                            </Box>
+                          )}
+                        </Fragment>
+                      )
+                    })}
+                  </Box>
+                ) : (
+                  <Typography variant="body2" color="text.secondary">{content.profileDetail.noVariables}</Typography>
+                )}
+              </CardContent>
+            </Card>
+          )
+        })}
       </Box>
 
       {revealTarget && (
@@ -194,7 +246,7 @@ export function ProfileDetail() {
           profile={profile.name}
           machine={setTarget.machine}
           onClose={() => setSetTarget(null)}
-          onApplied={() => refresh()}
+          onApplied={afterWrite}
         />
       )}
 
@@ -216,4 +268,3 @@ export function ProfileDetail() {
     </Box>
   )
 }
-

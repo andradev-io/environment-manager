@@ -1,8 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { Webhooks } from './Webhooks'
 import * as api from '../api/phaseD'
-import type { Subscription, Delivery } from '../api/phaseD'
+import type { CreateSubscriptionResponse, Subscription, Delivery, ResendResponse } from '../api/phaseD'
+import { ApiError } from '../api/http'
 import { useSubscriptions, useDeliveries } from '../hooks/usePhaseD'
 
 vi.mock('../api/phaseD', () => ({
@@ -27,27 +28,15 @@ const subscriptions: Subscription[] = [
 	},
 ]
 
+// Shaped exactly like GET .../deliveries: one record per ATTEMPT, newest
+// first, every attempt of a delivery sharing its id, the statuses
+// delivered/pending/failed, and empty optional fields left out.
 const deliveries: Delivery[] = [
-	{
-		id: 'd-1',
-		subscription: 'sub-1',
-		event: 'machine.online',
-		attempt: 1,
-		status: 'delivered',
-		httpStatus: 200,
-		nextRetryAt: '',
-		ts: '2026-12-06T09:00:00Z',
-	},
-	{
-		id: 'd-2',
-		subscription: 'sub-1',
-		event: 'profile.changed',
-		attempt: 3,
-		status: 'retrying',
-		httpStatus: 500,
-		nextRetryAt: '2026-12-06T09:05:00Z',
-		ts: '2026-12-06T09:00:10Z',
-	},
+	{ id: 'dl-cccccccccccc', subscription: 'sub-1', event: 'hosts.changed', attempt: 1, status: 'pending', httpStatus: 503, nextRetryAt: '2026-12-06T09:20:10Z', ts: '2026-12-06T09:20:00Z', error: 'HTTP 503' },
+	{ id: 'dl-bbbbbbbbbbbb', subscription: 'sub-1', event: 'profile.changed', attempt: 3, status: 'failed', httpStatus: 500, ts: '2026-12-06T09:10:00Z', error: 'HTTP 500' },
+	{ id: 'dl-bbbbbbbbbbbb', subscription: 'sub-1', event: 'profile.changed', attempt: 2, status: 'pending', httpStatus: 500, nextRetryAt: '2026-12-06T09:10:00Z', ts: '2026-12-06T09:09:40Z', error: 'HTTP 500' },
+	{ id: 'dl-bbbbbbbbbbbb', subscription: 'sub-1', event: 'profile.changed', attempt: 1, status: 'pending', httpStatus: 500, nextRetryAt: '2026-12-06T09:09:40Z', ts: '2026-12-06T09:09:30Z', error: 'HTTP 500' },
+	{ id: 'dl-aaaaaaaaaaaa', subscription: 'sub-1', event: 'machine.online', attempt: 1, status: 'delivered', httpStatus: 200, ts: '2026-12-06T09:00:00Z' },
 ]
 
 describe('Webhooks', () => {
@@ -73,10 +62,25 @@ describe('Webhooks', () => {
 		vi.mocked(useDeliveries).mockReturnValue({
 			deliveries,
 			loading: false,
+			fetching: false,
 			error: null,
 			refresh: vi.fn(),
 			...overrides,
 		})
+	}
+
+	function openDeliveries(): HTMLElement {
+		fireEvent.click(screen.getByRole('button', { name: /deliveries/i }))
+		return screen.getByRole('dialog')
+	}
+
+	// rowOf returns the delivery table row that shows the given event.
+	function rowOf(dialog: HTMLElement, event: string): HTMLElement {
+		const row = within(dialog).getAllByRole('row').find((r) => within(r).queryByText(event) !== null)
+		if (!row) {
+			throw new Error(`no row for ${event}`)
+		}
+		return row
 	}
 
 	it('lists subscriptions with url and event chips', () => {
@@ -116,6 +120,40 @@ describe('Webhooks', () => {
 		expect(refresh).toHaveBeenCalledTimes(1)
 	})
 
+	it('refuses a name outside the hub rule (D8)', () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+
+		render(<Webhooks />)
+		fireEvent.click(screen.getByRole('button', { name: /new subscription/i }))
+		fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://ci.example.com/hook' } })
+		const save = screen.getByRole('button', { name: /^create$/i })
+
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci hook' } })
+		expect(save).toBeDisabled()
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'x'.repeat(65) } })
+		expect(save).toBeDisabled()
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci-hook' } })
+		expect(save).toBeEnabled()
+	})
+
+	it('shows a refused create in the dialog', async () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+		vi.mocked(api.createSubscription).mockRejectedValueOnce(new ApiError(409, 'subscription "ci-hook" already exists'))
+
+		render(<Webhooks />)
+		fireEvent.click(screen.getByRole('button', { name: /new subscription/i }))
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci-hook' } })
+		fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://ci.example.com/hook' } })
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText(/Subscription creation failed: subscription "ci-hook" already exists/)).toBeInTheDocument()
+		})
+		expect(screen.getByRole('dialog')).toBeInTheDocument()
+	})
+
 	it('shows the signing secret once with copy button and clears it on close', async () => {
 		mockUseSubscriptions()
 		mockUseDeliveries()
@@ -146,6 +184,34 @@ describe('Webhooks', () => {
 		expect(screen.queryByText('whsec_abc123')).not.toBeInTheDocument()
 	})
 
+	it('keeps the secret dialog open while creating and when the list refresh fails', async () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+		let resolveCreate: (value: CreateSubscriptionResponse) => void = () => {}
+		vi.mocked(api.createSubscription).mockReturnValueOnce(new Promise<CreateSubscriptionResponse>((resolve) => {
+			resolveCreate = resolve
+		}))
+
+		const { rerender } = render(<Webhooks />)
+		fireEvent.click(screen.getByRole('button', { name: /new subscription/i }))
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'ci-hook' } })
+		fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://ci.example.com/hook' } })
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+		expect(screen.getByRole('dialog')).toBeInTheDocument()
+
+		await act(async () => {
+			resolveCreate({ subscription: subscriptions[0], secret: 'whsec_inflight' })
+		})
+		expect(screen.getByText('whsec_inflight')).toBeInTheDocument()
+
+		mockUseSubscriptions({ subscriptions: [], error: 'hub storage unavailable' })
+		rerender(<Webhooks />)
+		expect(screen.getByText('hub storage unavailable')).toBeInTheDocument()
+		expect(screen.getByText('whsec_inflight')).toBeInTheDocument()
+	})
+
 	it('deletes a subscription through ConfirmDialog', async () => {
 		const refresh = vi.fn()
 		mockUseSubscriptions({ refresh })
@@ -166,49 +232,99 @@ describe('Webhooks', () => {
 		})
 	})
 
-	it('renders the delivery table rows and offers resend only for failed deliveries', () => {
+	it('shows one row per delivery (not per attempt) with unique keys', () => {
+		const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
 		mockUseSubscriptions()
 		mockUseDeliveries()
 		render(<Webhooks />)
-		fireEvent.click(screen.getByRole('button', { name: /deliveries/i }))
 
-		const dialog = screen.getByRole('dialog')
+		const dialog = openDeliveries()
 		expect(within(dialog).getByText(/Deliveries for ci-hook/)).toBeInTheDocument()
-		// Event names also appear as chips on the subscription card behind the
-		// dialog, so the delivery rows are asserted inside the dialog only.
-		expect(within(dialog).getAllByText('machine.online').length).toBeGreaterThan(0)
-		expect(within(dialog).getAllByText('profile.changed').length).toBeGreaterThan(0)
-		expect(within(dialog).getByText('retrying')).toBeInTheDocument()
-		// The delivered row has no resend button; the failed one does.
-		const resendButtons = within(dialog).getAllByRole('button', { name: /resend/i })
-		expect(resendButtons).toHaveLength(1)
+		// Header row plus one row per delivery id: five attempt records, three deliveries.
+		expect(within(dialog).getAllByRole('row')).toHaveLength(4)
+		const duplicateKeyWarnings = consoleError.mock.calls.filter((call) => call.some((arg) => String(arg).includes('same key')))
+		expect(duplicateKeyWarnings).toEqual([])
+
+		// The failed delivery: three attempts, its latest status and error.
+		const failed = rowOf(dialog, 'profile.changed')
+		expect(within(failed).getByText('3')).toBeInTheDocument()
+		expect(within(failed).getByText('failed')).toBeInTheDocument()
+		expect(within(failed).getByText('HTTP 500')).toBeInTheDocument()
+
+		// The pending one shows when it is tried next.
+		const pending = rowOf(dialog, 'hosts.changed')
+		expect(within(pending).getByText('pending')).toBeInTheDocument()
+		expect(within(pending).getByText(/next attempt/)).toBeInTheDocument()
+
+		expect(within(rowOf(dialog, 'machine.online')).getByText('delivered')).toBeInTheDocument()
 	})
 
-	it('resend calls the endpoint', async () => {
+	it('offers Send again for finished deliveries only, never for one still retrying', () => {
 		mockUseSubscriptions()
 		mockUseDeliveries()
-		vi.mocked(api.resendDelivery).mockResolvedValueOnce({ ok: true, delivery: deliveries[1] })
-
 		render(<Webhooks />)
-		fireEvent.click(screen.getByRole('button', { name: /deliveries/i }))
-		fireEvent.click(screen.getByRole('button', { name: /resend/i }))
 
-		await waitFor(() => {
-			expect(vi.mocked(api.resendDelivery)).toHaveBeenCalledWith('d-2')
-		})
+		const dialog = openDeliveries()
+		expect(within(dialog).getAllByRole('button', { name: /send again/i })).toHaveLength(2)
+		expect(within(rowOf(dialog, 'profile.changed')).getByRole('button', { name: /send again/i })).toBeInTheDocument()
+		expect(within(rowOf(dialog, 'machine.online')).getByRole('button', { name: /send again/i })).toBeInTheDocument()
+		expect(within(rowOf(dialog, 'hosts.changed')).queryByRole('button', { name: /send again/i })).not.toBeInTheDocument()
 	})
 
-	it('surfaces resend errors', async () => {
+	it('Send again queues a new delivery, says so and reloads the list', async () => {
+		const refresh = vi.fn()
 		mockUseSubscriptions()
-		mockUseDeliveries()
-		vi.mocked(api.resendDelivery).mockRejectedValueOnce(new Error('boom'))
+		mockUseDeliveries({ refresh })
+		vi.mocked(api.resendDelivery).mockResolvedValueOnce({ deliveryId: 'dl-dddddddddddd' })
 
 		render(<Webhooks />)
-		fireEvent.click(screen.getByRole('button', { name: /deliveries/i }))
-		fireEvent.click(screen.getByRole('button', { name: /resend/i }))
+		const dialog = openDeliveries()
+		fireEvent.click(within(rowOf(dialog, 'profile.changed')).getByRole('button', { name: /send again/i }))
 
 		await waitFor(() => {
-			expect(screen.getByText(/Resend failed/)).toBeInTheDocument()
+			expect(vi.mocked(api.resendDelivery)).toHaveBeenCalledWith('dl-bbbbbbbbbbbb')
 		})
+		await waitFor(() => {
+			expect(within(dialog).getByText(/Queued as a new delivery \(dl-dddddddddddd\)/)).toBeInTheDocument()
+		})
+		expect(refresh).toHaveBeenCalledTimes(1)
+	})
+
+	it('disables Send again while its request runs', async () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+		let resolveResend: (value: ResendResponse) => void = () => {}
+		vi.mocked(api.resendDelivery).mockReturnValueOnce(new Promise<ResendResponse>((resolve) => {
+			resolveResend = resolve
+		}))
+
+		render(<Webhooks />)
+		const dialog = openDeliveries()
+		const button = within(rowOf(dialog, 'profile.changed')).getByRole('button', { name: /send again/i })
+		fireEvent.click(button)
+
+		expect(button).toBeDisabled()
+		fireEvent.click(button)
+		expect(vi.mocked(api.resendDelivery)).toHaveBeenCalledTimes(1)
+
+		await act(async () => {
+			resolveResend({ deliveryId: 'dl-eeeeeeeeeeee' })
+		})
+		expect(button).toBeEnabled()
+	})
+
+	it('surfaces Send again errors as failures', async () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+		vi.mocked(api.resendDelivery).mockRejectedValueOnce(new ApiError(503, 'webhook dispatcher is not running'))
+
+		render(<Webhooks />)
+		const dialog = openDeliveries()
+		fireEvent.click(within(rowOf(dialog, 'profile.changed')).getByRole('button', { name: /send again/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText(/Send again failed: webhook dispatcher is not running/)).toBeInTheDocument()
+		})
+		expect(screen.queryByText(/Queued as a new delivery/)).not.toBeInTheDocument()
 	})
 })

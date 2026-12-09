@@ -55,7 +55,8 @@ export function Profiles() {
           <TableBody>
             {Array.from(grouped.entries()).map(([name, instances]) => {
               const locked = instances.some((i) => i.locked)
-              const totalVars = instances.reduce((sum, i) => sum + i.varNames.length, 0)
+              // varNames comes from a child's inventory as uploaded: null reads as none.
+              const totalVars = instances.reduce((sum, i) => sum + (i.varNames ?? []).length, 0)
               const machineNames = instances.map((i) => i.machine).join(', ')
 
               return (

@@ -1,14 +1,16 @@
 import { AppBar, Box, Button, Container, Toolbar, Typography } from '@mui/material'
-import { Outlet, useNavigate } from 'react-router-dom'
+import { Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { content } from '../../content'
 import { contentPhaseC } from '../../contentPhaseC'
 import { contentPhaseD } from '../../contentPhaseD'
 import { useAuth } from '../../hooks/useAuth'
 import { layout } from '../../theme'
+import { RouteErrorBoundary } from './RouteErrorBoundary'
 
 export function Shell() {
   const { logout } = useAuth()
   const navigate = useNavigate()
+  const { pathname } = useLocation()
 
   const handleLogout = () => {
     logout()
@@ -50,7 +52,11 @@ export function Shell() {
         </Container>
       </AppBar>
       <Container component="main" sx={{ flex: 1, py: 4, maxWidth: `${layout.maxWidth}px !important` }}>
-        <Outlet />
+        {/* A page that fails to render shows an error here; the bar above
+            stays usable. Keyed by path: another page starts clean. */}
+        <RouteErrorBoundary key={pathname}>
+          <Outlet />
+        </RouteErrorBoundary>
       </Container>
     </Box>
   )
