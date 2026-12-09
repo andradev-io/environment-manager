@@ -548,14 +548,6 @@ func gitVersionAtLeast(v string, major, minor int) bool {
 // configEntry is one key and value of git's configuration.
 type configEntry struct{ key, value string }
 
-// remoteURLs reads the URLs of the repository's remotes from its
-// configuration (remoteURLKeys; reading configuration runs no program); none
-// when git cannot read it.
-func remoteURLs(ctx context.Context, env []string, dir string) []configEntry {
-	urls, _ := configEntries(ctx, env, dir, nil, remoteURLKeys)
-	return urls
-}
-
 // configEntries reads the configuration entries of the repository at dir
 // whose keys match the regular expression keys, with prefix (the hardening
 // overrides of a hardened run, which then runs as a process tree: runTree;
@@ -657,14 +649,10 @@ func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, source
 	return nil
 }
 
-// noPromptEnv returns env with git's terminal prompt off and, when nothing
-// else says how to run ssh, ssh in batch mode.
-func noPromptEnv(ctx context.Context, env []string, repo string) []string {
-	return noPromptEnvWith(ctx, env, repo, nil)
-}
-
-// noPromptEnvWith is noPromptEnv whose configuration query starts with
-// prefix (the hardening overrides).
+// noPromptEnvWith returns env with git's terminal prompt off and, when
+// nothing else says how to run ssh, ssh in batch mode. Its configuration
+// query (sshConfigured) starts with prefix: the hardening overrides of a
+// hardened run, nil for any other.
 func noPromptEnvWith(ctx context.Context, env []string, repo string, prefix []string) []string {
 	out := setEnv(env, "GIT_TERMINAL_PROMPT", "0")
 	if lookupEnv(env, "GIT_SSH_COMMAND") != "" || lookupEnv(env, "GIT_SSH") != "" {

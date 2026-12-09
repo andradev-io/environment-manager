@@ -110,6 +110,12 @@ func TestCloneExtSourceRunsNothing(t *testing.T) {
 	}
 }
 
+// noPromptEnv is noPromptEnvWith for a run that is not hardened (no
+// prefix): what an unattended local clone or pull gets.
+func noPromptEnv(ctx context.Context, env []string, repo string) []string {
+	return noPromptEnvWith(ctx, env, repo, nil)
+}
+
 func TestNoPromptEnv(t *testing.T) {
 	env := gitEnv(t, "")
 	got := noPromptEnv(context.Background(), env, "")
