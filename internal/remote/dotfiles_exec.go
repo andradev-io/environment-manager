@@ -22,10 +22,12 @@ import (
 //
 //  1. j.Validate (ExecuteJobContext ran it: known op, argument allow-list,
 //     plan id form);
-//  2. the local allowance (t.Allowance, re-reading agent/parent.json), else
-//     CodeNotGranted; a file that cannot be read answers CodeLocked instead
-//     (a not_granted makes the parent drop its mirror of the allowance, and
-//     the next reconcile then removes the allowance itself);
+//  2. the local allowance (t.Allowance, re-reading agent/parent.json and
+//     waiting for an `agent allow` under way: allowanceSettled), else
+//     CodeNotGranted; a file that cannot be read, or an allow still under
+//     way after the wait, answers CodeLocked instead (a not_granted makes
+//     the parent drop its mirror of the allowance, and the next reconcile
+//     then removes the allowance itself);
 //  3. the role: an op that Mutates needs RoleReadWrite, else CodeReadOnly;
 //  4. the privilege: t.Privileged answers CodePrivileged;
 //  5. the registered repository only (Dir is always ""), re-checked with

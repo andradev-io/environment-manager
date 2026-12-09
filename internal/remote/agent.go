@@ -242,9 +242,9 @@ type Agent struct {
 	HomeDir string
 	// BindingDir is the folder of parent.json (the agent folder), set by
 	// `envmgr agent run`. Every dotfiles job reads parent.json there again
-	// and needs this agent's credential plus a dotfiles allowance in it;
-	// empty means every dotfiles job answers CodeNotGranted. The reconcile
-	// narrows the allowances there.
+	// (waiting for an `agent allow` under way) and needs this agent's
+	// credential plus a dotfiles allowance in it; empty means every dotfiles
+	// job answers CodeNotGranted. The reconcile narrows the allowances there.
 	BindingDir string
 	// Privileged is true when the agent runs as root (Unix), elevated or as a
 	// service (Windows); every dotfiles job then answers CodePrivileged and
@@ -329,7 +329,7 @@ func (a *Agent) target() Target {
 		Role:       a.b.Role,
 		Caps:       a.b.Caps,
 		HostsFile:  a.HostsFile,
-		Allowance:  func() (bool, error) { return allowedNow(dir, cred, CapDotfiles) },
+		Allowance:  func() (bool, error) { return allowanceSettled(dir, cred, CapDotfiles) },
 		Privileged: a.Privileged,
 		Dotfiles:   a.dotfiles,
 	}

@@ -26,13 +26,18 @@ import (
 // `envmgr agent deny <cap>` removes it locally first and then tells the
 // parent. The running agent narrows (never widens) the local allowances to
 // what its parent still lists (reconcile), and checks the file again for
-// every dotfiles job (allowedNow).
+// every dotfiles job (allowanceSettled).
 //
 // Every read-modify-write of parent.json runs under <agent dir>/parent.lock
 // (lockBinding), an operating system lock that is never held across a
 // network call and only for one read and one write of the file. Under the
 // lock the file is read again: nothing is ever written from an in-memory
-// binding.
+// binding. An allow also holds <agent dir>/parent.allow.lock from before its
+// announce until its write: the parent relays dotfiles jobs as soon as it
+// took the announce, and a job that reads the file before the allowance is
+// in it waits for the allow (allowanceSettled) instead of answering
+// not_granted, which would make the parent drop its mirror and the next
+// reconcile the allowance itself.
 
 // LocalAllowance is one child-local grant in parent.json: the capability
 // (one of LocalCaps) and when the person at this machine allowed it (the
@@ -46,6 +51,12 @@ type LocalAllowance struct {
 // never removed.
 const bindingLockFile = "parent.lock"
 
+// allowLockFile is held by an allow from before it announces the allowance
+// until it has written it (or failed), in the same folder. Only allows take
+// it for good; a dotfiles job only looks at it (allowanceSettled). It is
+// never removed.
+const allowLockFile = "parent.allow.lock"
+
 // How long the binding lock is waited for. allow, deny and reconcile wait the
 // short time (a busy lock fails them, or skips the reconcile round); join and
 // leave wait longer because their network part has already happened.
@@ -53,6 +64,12 @@ var (
 	bindingLockWait     = 2 * time.Second
 	bindingLockWaitLong = 10 * time.Second
 )
+
+// allowSettleWait is how long a dotfiles job waits for an allow under way
+// (allowanceSettled). A job reaches this machine only once the parent took
+// the announce, so the allow has its binding lock wait (bindingLockWait) and
+// one write of the file left.
+var allowSettleWait = 3 * time.Second
 
 var (
 	// ErrBindingBusy means the binding lock stayed busy for the whole wait;
@@ -66,6 +83,9 @@ var (
 	// ErrParentTooOld means the parent does not know /v1/agent/caps (it
 	// answered 404); nothing was written.
 	ErrParentTooOld = errors.New("the parent runs an older envmgr; update it first")
+	// errAllowUnderway means an allow of this machine still held the allow
+	// lock after allowSettleWait; the dotfiles job is answered locked.
+	errAllowUnderway = errors.New("an `envmgr agent allow` on this machine did not finish in time")
 )
 
 // bindingBusyError is ErrBindingBusy with the message of the step that met
@@ -85,6 +105,11 @@ func errUnknownLocalCap(c string) error {
 // create it makes dir (0700) first (join); without, a missing dir is
 // ErrNotBound and nothing is created.
 func lockBinding(dir string, wait time.Duration, create bool) (unlock func(), err error) {
+	return lockAgentFile(dir, bindingLockFile, wait, create)
+}
+
+// lockAgentFile is lockBinding for the lock file name in the agent folder.
+func lockAgentFile(dir, name string, wait time.Duration, create bool) (unlock func(), err error) {
 	if dir == "" {
 		return nil, ErrNotBound
 	}
@@ -99,7 +124,7 @@ func lockBinding(dir string, wait time.Duration, create bool) (unlock func(), er
 	} else if !fi.IsDir() {
 		return nil, fmt.Errorf("%s is not a folder", dir)
 	}
-	unlock, err = filelock.TryLockFor(filepath.Join(dir, bindingLockFile), wait)
+	unlock, err = filelock.TryLockFor(filepath.Join(dir, name), wait)
 	if errors.Is(err, filelock.ErrBusy) {
 		return nil, ErrBindingBusy
 	}
@@ -295,7 +320,10 @@ func hubText(s string) string {
 // the allowance with Since the time after the 204, only when the file still
 // holds b's credential (else ErrBindingChanged). Nothing is written when the
 // announce fails (ErrParentTooOld, ErrRevoked, a network error) or the lock
-// stays busy (ErrBindingBusy). It prints nothing.
+// stays busy (ErrBindingBusy). From before the announce until the end it
+// holds the allow lock (allowLockFile; another allow under way makes it
+// ErrBindingBusy before anything is sent), so a dotfiles job the parent
+// relays once it took the announce waits for the write. It prints nothing.
 func AllowLocalCap(ctx context.Context, dir string, b *Binding, c string) (LocalAllowance, error) {
 	if !IsLocalCap(c) {
 		return LocalAllowance{}, errUnknownLocalCap(c)
@@ -307,6 +335,11 @@ func AllowLocalCap(ctx context.Context, dir string, b *Binding, c string) (Local
 	if err != nil {
 		return LocalAllowance{}, err
 	}
+	release, err := lockAgentFile(dir, allowLockFile, bindingLockWait, false)
+	if err != nil {
+		return LocalAllowance{}, err
+	}
+	defer release()
 	if err := a.AnnounceLocalCap(ctx, c, true); err != nil {
 		return LocalAllowance{}, err
 	}
@@ -406,17 +439,55 @@ func newLink(b *Binding) (*Agent, error) {
 // credential or no entry is false; a file that cannot be read is an error
 // (the caller refuses then too).
 func allowedNow(dir, credential, c string) (bool, error) {
+	ok, _, err := allowanceOf(dir, credential, c)
+	return ok, err
+}
+
+// allowanceOf is allowedNow that also says whether the file holds
+// credential (mine).
+func allowanceOf(dir, credential, c string) (ok, mine bool, err error) {
 	if dir == "" || credential == "" {
-		return false, nil
+		return false, false, nil
 	}
 	b, err := LoadBinding(dir)
 	if errors.Is(err, ErrNotBound) {
-		return false, nil
+		return false, false, nil
 	}
 	if err != nil {
-		return false, err
+		return false, false, err
 	}
-	return sameCredential(b.Credential, credential) && b.Allows(c), nil
+	mine = sameCredential(b.Credential, credential)
+	return mine && b.Allows(c), mine, nil
+}
+
+// allowanceSettled is allowedNow for the running agent (its dotfiles jobs
+// and the inventory's dotfiles detail). When parent.json holds credential
+// but no allowance of c while an allow of this machine holds the allow lock
+// (AllowLocalCap, between the parent's 204 and its write), it waits for that
+// allow, up to allowSettleWait, and reads the file again: what the allow
+// wrote counts, and an allow that wrote nothing leaves it false. An allow
+// still under way after the wait is errAllowUnderway (the job is answered
+// locked, so the parent keeps its mirror). Without an allow under way this
+// costs one look at the lock file; it never creates it.
+func allowanceSettled(dir, credential, c string) (bool, error) {
+	ok, mine, err := allowanceOf(dir, credential, c)
+	if ok || !mine || err != nil {
+		return ok, err
+	}
+	lock := filepath.Join(dir, allowLockFile)
+	if _, err := os.Lstat(lock); err != nil {
+		return false, nil // no allow ever ran on this machine
+	}
+	unlock, err := filelock.TryLockFor(lock, allowSettleWait)
+	switch {
+	case errors.Is(err, filelock.ErrBusy):
+		return false, errAllowUnderway
+	case err != nil:
+		return false, nil // a lock an allow cannot take either: none is under way
+	}
+	unlock()
+	ok, _, err = allowanceOf(dir, credential, c)
+	return ok, err
 }
 
 // sinceSkew is how far past this machine's clock an allowance's Since may
