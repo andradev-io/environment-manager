@@ -202,3 +202,47 @@ func TestC10PushRefusesStoredReservedNamesAndNUL(t *testing.T) {
 		c10ctNoTemplateValue(t, e.parent, rec.Body.String())
 	}
 }
+
+// #29: pushing a template that holds no variables is refused with 400
+// "template has no variables", audited like the other push refusals that
+// depend on what is stored, because its one put per machine would replace
+// the profile of that name with one that has no variables on every tagged
+// machine. Saving an empty template stays allowed: the panel creates a
+// template from its name alone, and an edit may remove every row.
+func TestC10PushRefusesAnEmptyTemplate(t *testing.T) {
+	e := c10ctFanoutEnv(t)
+	for _, c := range []struct {
+		path string
+		body map[string]any
+	}{
+		{"/api/v1/templates/dev?create=1", map[string]any{"vars": map[string]any{}}},
+		{"/api/v1/templates/bare?create=1", map[string]any{}},
+	} {
+		if rec := e.req(t, http.MethodPut, c.path, authFull, c.body); rec.Code != http.StatusOK {
+			t.Fatalf("saving an empty template %s: %s", c.path, c10ctAnswer(t, rec))
+		}
+	}
+	const want = "template has no variables"
+	for _, name := range []string{"dev", "bare"} {
+		before := len(hdlAuditEntries(t, e.parent))
+		rec := e.req(t, http.MethodPost, "/api/v1/fanout/push-template", authFull,
+			map[string]any{"tags": []string{"fleet"}, "template": name})
+		if rec.Code != http.StatusBadRequest || hdlErrorText(t, rec) != want {
+			t.Fatalf("push %s: %s, want 400 %q", name, c10ctAnswer(t, rec), want)
+		}
+		added := c10ctLastLines(t, e.parent, before)
+		if len(added) != 1 {
+			t.Fatalf("push %s: %d audit lines, want 1: %+v", name, len(added), added)
+		}
+		if got := added[0]; got.Op != "fanout.put" || got.Profile != name || got.Machine != "" ||
+			len(got.Tags) != 1 || got.Tags[0] != "fleet" || got.Result != "error" || got.Error != want {
+			t.Fatalf("push %s: audit line %+v", name, got)
+		}
+	}
+	if vars := c10ctKidVars(t, e, "dev"); len(vars) != 1 || vars["A"] != c10ctSeeded {
+		t.Fatalf("kid's profile dev changed (variables %v)", c10ctNames(vars))
+	}
+	if c10ctKidVars(t, e, "bare") != nil {
+		t.Fatal("the empty template bare reached kid")
+	}
+}

@@ -349,17 +349,24 @@ type fanoutPushRequest struct {
 	Template string   `json:"template"`
 }
 
+// hdlTemplateEmpty refuses the push of a template without variables. Saving
+// one stays allowed (the panel creates a template from its name alone, and
+// an edit may remove every row); pushing it is refused, which also covers
+// the empty templates stored before this check.
+const hdlTemplateEmpty = "template has no variables"
+
 // fanoutPushTemplate handles POST /api/v1/fanout/push-template {tags,
 // template}: pushes the stored vars through the fan-out runner as one put
 // per machine (profile name = template name). Values go to the children
 // only; the response and the audit log never carry them. The tags are
 // checked before the template is looked up, as the fan-out runner checks
 // them, so a request refused for its input writes no audit line. An unknown
-// template (404), templates that cannot be read (500) and a stored variable
-// no parent may write (400 with remote.CheckVarWrite's text, which names
-// the variable; stored before saves checked it, and every child would
-// refuse it) are attempts that failed: one "error" line without a machine,
-// naming the template and the tags.
+// template (404), templates that cannot be read (500), a template without
+// variables (400 hdlTemplateEmpty) and a stored variable no parent may
+// write (400 with remote.CheckVarWrite's text, which names the variable;
+// stored before saves checked it, and every child would refuse it) are
+// attempts that failed: one "error" line without a machine, naming the
+// template and the tags.
 func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request) {
 	var req fanoutPushRequest
 	if !decodeJSON(w, r, &req) {
@@ -384,6 +391,13 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		h.hdlAuditResult(r, ae, false, "template not found")
 		writeJSONError(w, http.StatusNotFound, "template not found")
+		return
+	}
+	if len(entry.Vars) == 0 {
+		// Its one put per machine would replace the profile of that name
+		// with one that has no variables on every tagged machine.
+		h.hdlAuditResult(r, ae, false, hdlTemplateEmpty)
+		writeJSONError(w, http.StatusBadRequest, hdlTemplateEmpty)
 		return
 	}
 	if err := hdlCheckVars(entry.Vars); err != nil {
