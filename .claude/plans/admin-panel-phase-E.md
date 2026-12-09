@@ -661,6 +661,17 @@ All in the new `internal/remote/dotfiles_exec.go`, reached from `ExecuteJobConte
 - Panel, in PowerShell: `Set-Location panel; npm run typecheck; if ($?) { npm run lint }; if ($?) { npm test }` (in Git Bash: `cd panel && npm run typecheck && npm run lint && npm test`). No install step beyond the existing lockfile.
 - Symlink and race runs in WSL with a temp `HOME` and temp `XDG_*` folders (memory note: archlinux WSL with the Windows module cache, no downloads): `go test -race -count=1 ./internal/dotfiles/ ./internal/filelock/ ./internal/remote/`
 
+### C0 as landed (commit a6078f0; these override the sections above where they differ)
+
+- The hub's `Relay` already refuses a dotfiles job to a machine without the `dotfiles` mirror cap (`ErrAgentNoDotfiles`); section 12 gave this check to E-3. Until E-3 lands, no dotfiles job can leave the hub.
+- `Hub.result` drops a `Result.Dotfiles` block on the answer to a job that is not a dotfiles job (answered 204, nothing passed on); before C0 the strict decoder refused such an answer with 400. E-3 keeps the drop when it moves validation out of `h.mu`.
+- `dotfiles.RemoteGitEnv` has its full body (a pass-through stub would hand git the unscrubbed environment).
+- `gone+restored` (a real unlink whose destination was gone and whose backup was put back) is a change op, and `gone+would-restore` / `gone+restored` are valid entry ops: `unlinkOne` produces both.
+- `DotfilesEntry` has `Failed bool` (`json:"failed,omitempty"`), set when the action failed, so the hub can count failures and the audit can say `failed=N`. `DotfilesRepo` fields carry JSON tags without `omitempty`.
+- Stubs that could silently go ahead refuse instead: `Service.Link` with `ExpectPlan` or `WantPlanID`, any git call with `GitOptions.Hardened`, and `ValidateDotfilesResult` (refuses every answer). E-1 and E-3 replace these refusals.
+- Helpers added in integrator-owned files: `IsLocalCap`, an argument allow-list for `Validate` (`argNames`/`onlyArgs`), `DotfilesEntry.InPlace`, `(*DotfilesResult).CheckLimits`/`ErrDotfilesTooLarge`, membership helpers `isDotfilesState/Op/ChangeOp/Reason/Code/Mode`, `dotfilesModeOf`, one timing table (`dotfilesTimings`, `dotfilesChildDeadline`, `dotfilesRunTimeout`, `dotfilesMargin`), `filelock.TryLockFor` (the binding lock's waits), `dotfiles.GitWaitDelay`, `dotfiles.PlanIDLen`, and `writeJSONErrorCode` in internal/web.
+- `panel/src/api/phaseE.ts` sets `MIN_DOTFILES_VERSION = '1.0.0-beta.6'` (provisional: the release that ships phase E); its error-code list also holds `not_found` and `not_implemented`.
+
 ## 13. Decisions taken for the owner to confirm
 
 1. **The grant is a child-local allowance** (`parent.json` `allowed`); `ValidCaps` stays invite-only. Why: consent stays with the person at the child, and a hub cannot mint it. Rejected: `parent invite --allow-dotfiles`, which the plan permits but which moves consent to the hub.
