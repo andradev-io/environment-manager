@@ -51,7 +51,7 @@ func createWebhookAddCommand(parent *cobra.Command) {
 			if len(events) == 0 {
 				// Name every event, as the unknown-event error does, so nobody
 				// needs the docs to pick one.
-				return fmt.Errorf("at least one --event is required (valid: %s)", strings.Join(webhooks.Events, ", "))
+				return fmt.Errorf("at least one --event is required (valid: %s)", eventChoices())
 			}
 			st, err := webhookStore()
 			if err != nil {
@@ -64,6 +64,10 @@ func createWebhookAddCommand(parent *cobra.Command) {
 			stderr := cmd.ErrOrStderr()
 			// The id closes the line so a script can cut it out: "... id wh-xxxx)".
 			fmt.Fprintf(stderr, "subscription %q created (events %s; id %s)\n", sub.Name, safeText(strings.Join(sub.Events, ",")), safeText(sub.ID))
+			if waiting := reservedOf(sub.Events); len(waiting) > 0 {
+				fmt.Fprintf(stderr, "note: %s %s not emitted yet (reserved for a later phase); the subscription receives nothing for %s until then\n",
+					safeText(strings.Join(waiting, ", ")), isAre(len(waiting)), itThem(len(waiting)))
+			}
 			fmt.Fprintln(stderr, "store the signing secret now; it is shown only once and never served back:")
 			if _, err := fmt.Fprintln(cmd.OutOrStdout(), secret); err != nil {
 				// Nobody holds the secret, so nobody can verify a delivery:
@@ -76,7 +80,43 @@ func createWebhookAddCommand(parent *cobra.Command) {
 	f.StringVar(&name, "name", "", "subscription name (required)")
 	f.StringVar(&rawURL, "url", "", "webhook URL (required; https, or plain http only to loopback hosts)")
 	// The names come from the store's own vocabulary, in its order.
-	f.StringArrayVar(&events, "event", nil, "event to subscribe, repeatable (required; at least one): "+strings.Join(webhooks.Events, ", "))
+	f.StringArrayVar(&events, "event", nil, "event to subscribe, repeatable (required; at least one): "+eventChoices())
+}
+
+// eventChoices names every event a subscription accepts, in the order of
+// webhooks.Events: the emitted ones, then the reserved ones under a marker,
+// since nothing emits those yet.
+func eventChoices() string {
+	text := strings.Join(webhooks.EmittedEvents(), ", ")
+	if reserved := webhooks.ReservedEvents(); len(reserved) > 0 {
+		text += "; not emitted yet: " + strings.Join(reserved, ", ")
+	}
+	return text
+}
+
+// reservedOf returns the events of events that nothing emits yet.
+func reservedOf(events []string) []string {
+	var out []string
+	for _, e := range events {
+		if webhooks.Reserved(e) {
+			out = append(out, e)
+		}
+	}
+	return out
+}
+
+func isAre(n int) string {
+	if n == 1 {
+		return "is"
+	}
+	return "are"
+}
+
+func itThem(n int) string {
+	if n == 1 {
+		return "it"
+	}
+	return "them"
 }
 
 // subView is the listing form of a subscription: the signing secret is never
