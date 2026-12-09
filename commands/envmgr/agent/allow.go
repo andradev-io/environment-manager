@@ -310,6 +310,11 @@ func (c *commandDefinition) runDeny(cmd *cobra.Command, args []string) error {
 	case n == nil:
 		fmt.Fprintln(stderr, "The parent was told.")
 	case errors.Is(n, remote.ErrRevoked):
+		if cancelErr != nil {
+			// Both are said: the revocation, and the requests that could
+			// not be cancelled.
+			return errors.Join(remote.ErrRevoked, cancelErr)
+		}
 		return remote.ErrRevoked
 	case errors.Is(n, remote.ErrParentTooOld):
 		fmt.Fprintf(stderr, "The parent runs an older envmgr, which has no %s.\n", capFeature(capName))
