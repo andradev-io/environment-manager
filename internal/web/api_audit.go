@@ -33,8 +33,10 @@ type auditResponse struct {
 // listAudit handles GET /api/v1/audit?limit=&before=. Read-only; entries are
 // names and results, never values (an audit entry never carries one). They
 // come from the current file and then the rotated files, so paging with
-// next reaches every retained entry; a malformed cursor, or one into a file
-// that rotation has since deleted, answers 400.
+// next reaches every retained entry. The cursor is opaque (hdlPage in
+// audit.go); a malformed cursor, one in the older two-part form, or one
+// into a file that rotation has deleted or may have deleted answers 400,
+// and the client starts again from the newest page.
 func (h *apiHandlers) listAudit(w http.ResponseWriter, r *http.Request) {
 	limit := 200
 	if s := r.URL.Query().Get("limit"); s != "" {
