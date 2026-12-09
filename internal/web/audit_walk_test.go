@@ -61,6 +61,7 @@ type walkEnv struct {
 	parent  string
 	store   *profile.Store
 	secret  string
+	clock   *totpTestClock // moved one step ahead by every walkCode
 }
 
 func newWalkEnv(t *testing.T) *walkEnv {
@@ -113,7 +114,7 @@ func newWalkEnv(t *testing.T) *walkEnv {
 	}
 	sessMgr := admin.NewSessionManager()
 	stack := newWebStack(hub, sessMgr, func() (*admin.AdminCreds, error) { return admin.LoadCreds(state.Dir()) }, state.Dir(), log.New(io.Discard, "", 0))
-	return &walkEnv{stack: stack, state: state, sessMgr: sessMgr, parent: state.Dir(), store: store, secret: creds.TOTPSecret}
+	return &walkEnv{stack: stack, state: state, sessMgr: sessMgr, parent: state.Dir(), store: store, secret: creds.TOTPSecret, clock: useTOTPTestClock(t)}
 }
 
 // walkAuth is how a walk request authenticates.
@@ -126,10 +127,11 @@ const (
 	walkBearer                  // "Authorization: Bearer <walkCall.token>"
 )
 
-// Body values replaced when a call is sent: a TOTP code is good for one
-// attempt per session, and every call runs as a new session.
+// Body values replaced when a call is sent: the admin account accepts each
+// TOTP step once, so every walkCode is the code of a new step (the walk's
+// TOTP clock); every call runs as a new session.
 const (
-	walkCode      = "<totp>"       // the current TOTP code
+	walkCode      = "<totp>"       // the code of a new TOTP step
 	walkWrongCode = "<wrong-totp>" // a code no accepted step matches
 )
 
@@ -223,8 +225,7 @@ func (e *walkEnv) request(t *testing.T, method string, c walkCall) *http.Request
 		for k, v := range c.body {
 			switch v {
 			case walkCode:
-				code, _ := totpCode(t, e.secret)
-				v = code
+				v = e.clock.code(t, e.secret)
 			case walkWrongCode:
 				v = coreWrongTOTP(t, e.secret)
 			}

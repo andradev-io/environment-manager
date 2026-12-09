@@ -33,6 +33,12 @@ func GenerateSecret() (string, error) {
 // step (previous or next) to tolerate clock skew. Returns the matched step index
 // for replay prevention, or an error when the code is invalid or malformed.
 func VerifyCode(secret, code string) (matchedStep int64, err error) {
+	return VerifyCodeAt(secret, code, time.Now())
+}
+
+// VerifyCodeAt is VerifyCode at the time at instead of now: it accepts the
+// step of at and the steps next to it.
+func VerifyCodeAt(secret, code string, at time.Time) (matchedStep int64, err error) {
 	if len(code) != totpDigits {
 		return 0, errors.New("invalid TOTP code length")
 	}
@@ -40,7 +46,7 @@ func VerifyCode(secret, code string) (matchedStep int64, err error) {
 	if err != nil {
 		return 0, fmt.Errorf("decoding TOTP secret: %w", err)
 	}
-	now := time.Now().Unix() / totpPeriod
+	now := at.Unix() / totpPeriod
 	for _, offset := range []int64{-1, 0, 1} {
 		step := now + offset
 		generated := generateTOTP(key, step)

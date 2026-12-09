@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/hosts"
@@ -66,12 +67,19 @@ func hdlTOTPCodeGiven(w http.ResponseWriter, r *http.Request, code, field string
 	return true
 }
 
+// totpNow is the clock TOTP codes are verified against, at login and in
+// every re-check (hdlTOTPGate). Tests move it ahead to verify a code of a
+// later step without waiting: the admin account accepts each step once.
+var totpNow = time.Now
+
 // hdlTOTPGate is the TOTP re-check behind every dangerous session action
 // (reveal, hosts apply/unapply, grant removal, token create): session-only,
-// rate-limited per session and client IP, verified with admin.VerifyCode
-// and replay-protected by ClaimTOTPStep BEFORE any work. field names the
-// body field in the "is required" answer. On failure the response is
-// already written and it returns false.
+// rate-limited per session and client IP, verified with admin.VerifyCodeAt
+// and replay-protected by ClaimTOTPStep BEFORE any work: a step already
+// accepted for the admin account, by a login or a re-check in any session,
+// is refused like a wrong code (401). field names the body field in the
+// "is required" answer. On failure the response is already written and it
+// returns false.
 //
 // A request without a session (an API token) is refused before the limiter
 // is consulted or charged: a token can never lock the admin out of these
@@ -93,7 +101,7 @@ func (h *apiHandlers) hdlTOTPGate(w http.ResponseWriter, r *http.Request, code, 
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return false
 	}
-	step, err := admin.VerifyCode(creds.TOTPSecret, code)
+	step, err := admin.VerifyCodeAt(creds.TOTPSecret, code, totpNow())
 	if err != nil || !h.sessMgr.ClaimTOTPStep(sess.ID, step) {
 		failReveal(h, sess, ip, w)
 		return false
