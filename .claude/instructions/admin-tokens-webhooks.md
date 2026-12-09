@@ -63,7 +63,7 @@ Content-Type: application/json
 - Use a new key for every distinct request. A key is bound to the method, the path with its query and the body: reusing it for another request is 409.
 - A repeat of a request that succeeded (2xx) within 24 h gets the stored answer with `Idempotency-Replayed: true`; the change is not applied again.
 - A failed request (409 offline, 504, 500, ...) is not stored: retrying with the same key runs it again. A 504 `agent did not answer in time; the change may have been applied` means the machine was handed the change and did not answer: read the profile before you retry.
-- A fan-out always answers 200 with one result per machine. When no machine took the change (none matched, or all were skipped or failed), the answer is not stored and a retry with the same key runs again; when at least one did, the answer is stored, so retry the failed machines with a new key or a single-machine write.
+- A fan-out that runs answers 200 with one result per machine (an invalid body or tag 400; tags that cannot be read 500). When no machine took the change (none matched, or all were skipped or failed), the answer is not stored and a retry with the same key runs again; when at least one did, the answer is stored, so retry the failed machines with a new key or a single-machine write.
 - A set or a fan-out `use` needs a `value`: a missing or `null` value is 400 `value is required` (`""` is a value).
 - The keys live in the hub's memory: after a hub restart a retried write applies again.
 
