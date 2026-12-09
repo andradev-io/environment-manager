@@ -15,7 +15,7 @@ func TestC10TemplatesFile(t *testing.T) {
 	st := NewHubState(t.TempDir())
 	path := filepath.Join(st.dir, templatesFile)
 	if b, err := st.ReadTemplatesFile(); err != nil || b != nil {
-		t.Fatalf("missing file: %q, %v; want nil, nil", b, err)
+		t.Fatalf("missing file: %d bytes (nil: %t), %v; want nil, nil", len(b), b == nil, err)
 	}
 	seen := []byte("not called")
 	if err := st.UpdateTemplatesFile(func(old []byte) ([]byte, error) {
@@ -25,7 +25,7 @@ func TestC10TemplatesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if seen != nil {
-		t.Fatalf("update got %q for a missing file, want nil", seen)
+		t.Fatalf("update got %d bytes for a missing file, want nil", len(seen))
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("an update that changed nothing wrote the file (%v)", err)
@@ -35,7 +35,7 @@ func TestC10TemplatesFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	if b, err := st.ReadTemplatesFile(); err != nil || string(b) != stored {
-		t.Fatalf("read back %q, %v", b, err)
+		t.Fatalf("read back %d bytes, %v; want what was written", len(b), err)
 	}
 	if info, err := os.Stat(path); err != nil {
 		t.Fatal(err)
@@ -45,7 +45,7 @@ func TestC10TemplatesFile(t *testing.T) {
 	boom := errors.New("refused")
 	err := st.UpdateTemplatesFile(func(old []byte) ([]byte, error) {
 		if string(old) != stored {
-			t.Errorf("update got %q, want the stored content", old)
+			t.Errorf("update got %d bytes, want the stored content", len(old))
 		}
 		return []byte(`{}`), boom
 	})
@@ -94,6 +94,6 @@ func TestC10TemplatesFileWaitsForTheStateLock(t *testing.T) {
 		t.Fatal("the update did not run once the lock was free")
 	}
 	if b, err := st.ReadTemplatesFile(); err != nil || string(b) != `{}` {
-		t.Fatalf("read back %q, %v", b, err)
+		t.Fatalf("read back %d bytes, %v; want what was written", len(b), err)
 	}
 }
