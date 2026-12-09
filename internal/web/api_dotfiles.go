@@ -70,6 +70,16 @@ const (
 	dotfilesTOTPFailed = "TOTP re-check failed"
 )
 
+// The audit ops of the dotfiles routes. They are written out here, not taken
+// from the job (remote.OpDotfilesPull...), so the audit-op guard
+// (audit_ops_panel_test.go), which reads this package's source alone, can
+// follow every op to its text; a test holds them equal to remote's op names.
+const (
+	auditOpDotfilesPull   = "dotfiles.pull"
+	auditOpDotfilesLink   = "dotfiles.link"
+	auditOpDotfilesUnlink = "dotfiles.unlink"
+)
+
 // dotfilesChildStatus is the HTTP status of each code a child may answer to a
 // dotfiles job (after the hub checked it), plus the hub's invalid_answer. A
 // code outside this table never reaches a client as itself: it is answered
@@ -542,11 +552,11 @@ func (h *apiHandlers) dotfilesPull(w http.ResponseWriter, r *http.Request) {
 	h.log.Printf("dotfiles: machine=%q op=%s", machine, job.Op)
 	res, f := h.dotfilesRelay(machine, job)
 	if f != nil {
-		h.dotfilesAudit(r, machine, job.Op, dotfilesPullTarget(res.Dotfiles), false, f.msg)
+		h.dotfilesAudit(r, machine, auditOpDotfilesPull, dotfilesPullTarget(res.Dotfiles), false, f.msg)
 		writeDotfilesFailure(w, machine, job, *f, res, func(d *remote.DotfilesResult) any { return dotfilesPullOut(machine, d) })
 		return
 	}
-	h.dotfilesAudit(r, machine, job.Op, dotfilesPullTarget(res.Dotfiles), true, "")
+	h.dotfilesAudit(r, machine, auditOpDotfilesPull, dotfilesPullTarget(res.Dotfiles), true, "")
 	writeJSON(w, http.StatusOK, dotfilesPullOut(machine, res.Dotfiles))
 }
 
@@ -579,7 +589,7 @@ func (h *apiHandlers) dotfilesLink(w http.ResponseWriter, r *http.Request) {
 	if !h.checkTOTP(w, r, req.TOTPCode) {
 		// Its answer is out (400, 401, 429); the attempt on the most
 		// dangerous dotfiles action is traceable.
-		h.dotfilesAudit(r, machine, job.Op, dotfilesLinkTarget(job, nil), false, dotfilesTOTPFailed)
+		h.dotfilesAudit(r, machine, auditOpDotfilesLink, dotfilesLinkTarget(job, nil), false, dotfilesTOTPFailed)
 		return
 	}
 	h.log.Printf("dotfiles: machine=%q op=%s plan=%s mode=%s", machine, job.Op, req.PlanID[:12], dotfilesModeOf(job))
@@ -589,15 +599,15 @@ func (h *apiHandlers) dotfilesLink(w http.ResponseWriter, r *http.Request) {
 		if f.code == remote.CodeStopped {
 			target = dotfilesLinkTarget(job, res.Dotfiles)
 		}
-		h.dotfilesAudit(r, machine, job.Op, target, false, f.msg)
+		h.dotfilesAudit(r, machine, auditOpDotfilesLink, target, false, f.msg)
 		writeDotfilesFailure(w, machine, job, *f, res, func(d *remote.DotfilesResult) any { return dotfilesLinkOut(machine, job, d) })
 		return
 	}
 	resp := dotfilesLinkOut(machine, job, res.Dotfiles)
 	if n := resp.Counts.Failed; n > 0 {
-		h.dotfilesAudit(r, machine, job.Op, dotfilesLinkTarget(job, res.Dotfiles), false, dotfilesEntriesFailed(n))
+		h.dotfilesAudit(r, machine, auditOpDotfilesLink, dotfilesLinkTarget(job, res.Dotfiles), false, dotfilesEntriesFailed(n))
 	} else {
-		h.dotfilesAudit(r, machine, job.Op, dotfilesLinkTarget(job, res.Dotfiles), true, "")
+		h.dotfilesAudit(r, machine, auditOpDotfilesLink, dotfilesLinkTarget(job, res.Dotfiles), true, "")
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -625,7 +635,7 @@ func (h *apiHandlers) dotfilesUnlink(w http.ResponseWriter, r *http.Request) {
 	res, f := h.dotfilesRelay(machine, job)
 	if f != nil {
 		if !dryRun {
-			h.dotfilesAudit(r, machine, job.Op, dotfilesUnlinkTarget(res.Dotfiles), false, f.msg)
+			h.dotfilesAudit(r, machine, auditOpDotfilesUnlink, dotfilesUnlinkTarget(res.Dotfiles), false, f.msg)
 		}
 		writeDotfilesFailure(w, machine, job, *f, res, func(d *remote.DotfilesResult) any { return dotfilesUnlinkOut(machine, dryRun, d) })
 		return
@@ -633,9 +643,9 @@ func (h *apiHandlers) dotfilesUnlink(w http.ResponseWriter, r *http.Request) {
 	resp := dotfilesUnlinkOut(machine, dryRun, res.Dotfiles)
 	if !dryRun {
 		if n := resp.Counts.Failed; n > 0 {
-			h.dotfilesAudit(r, machine, job.Op, dotfilesUnlinkTarget(res.Dotfiles), false, dotfilesEntriesFailed(n))
+			h.dotfilesAudit(r, machine, auditOpDotfilesUnlink, dotfilesUnlinkTarget(res.Dotfiles), false, dotfilesEntriesFailed(n))
 		} else {
-			h.dotfilesAudit(r, machine, job.Op, dotfilesUnlinkTarget(res.Dotfiles), true, "")
+			h.dotfilesAudit(r, machine, auditOpDotfilesUnlink, dotfilesUnlinkTarget(res.Dotfiles), true, "")
 		}
 	}
 	writeJSON(w, http.StatusOK, resp)
