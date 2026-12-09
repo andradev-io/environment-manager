@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/filelock"
@@ -28,15 +29,16 @@ const (
 )
 
 var (
-	// ErrNotImplemented was the answer of the store, ValidateReport and
-	// Transition in the phase F contracts (C0), before work package F-1 built
-	// them. Nothing returns it any more; it stays while the C0 stub test
-	// names it.
-	ErrNotImplemented = errors.New("pkgrequest: not implemented yet (admin panel phase F, work package F-1)")
 	// ErrNotFound: the store has no request with that id.
 	ErrNotFound = errors.New("no such package request on this machine")
-	// ErrStoreBusy: the store lock stayed held for StoreLockWait.
+	// ErrStoreBusy: the store lock stayed held for StoreLockWait, or another
+	// writer made the store while a writer without an agent folder ran.
 	ErrStoreBusy = errors.New("another envmgr is changing the package requests on this machine; try again")
+	// ErrBindingUnreadable: Store.BindingID failed, or gave something that is
+	// not a binding id; nothing was written. The error Update returns has
+	// this fixed text (the binding source's own error, which may name a
+	// path, stays reachable with errors.Is and errors.As only).
+	ErrBindingUnreadable = errors.New("this machine's binding cannot be read, so its package requests were not changed")
 	// ErrNewerStore: the store file has a version above StoreVersion.
 	ErrNewerStore = errors.New("this request store was written by a newer envmgr")
 	// ErrStoreMalformed: the store file is not a store of StoreVersion (not
@@ -47,8 +49,11 @@ var (
 	// ErrInvalidChange: what an Update function returned breaks a rule of the
 	// store (a record that is not valid, a move Transition refuses, a change
 	// of what a record reports without a higher rev, a change of a final
-	// record or of a record's binding, spec, requester or times, a dropped open
-	// record); nothing was written.
+	// record or of a record's binding, spec, requester or times, a cleared
+	// reportRefused, a dropped open record); nothing was written. It is the
+	// only sentinel such an error matches: a record whose report is not valid
+	// is refused with ErrInvalidChange, never with ErrReportInvalid or
+	// ErrReportConflict, which are the hub's answers to a report.
 	ErrInvalidChange = errors.New("the package request store refused a change")
 )
 
@@ -68,10 +73,11 @@ type Store struct {
 	Dir string
 	// BindingID returns the binding id (BindingIDOf) of the machine's current
 	// binding, "" when it has none. The sweep cancels (binding_changed) every
-	// record that is not running and whose binding id differs; an error makes
-	// the writer fail with nothing written. Update calls it once, before it
-	// takes the store lock, so BindingID may take the binding lock: the two
-	// are never held together.
+	// record that is not running and whose binding id differs; an error, or
+	// an answer that is not a binding id, makes the writer fail with
+	// ErrBindingUnreadable and nothing written. Update calls it once, before
+	// it takes the store lock, so BindingID may take the binding lock: the
+	// two are never held together.
 	BindingID func() (string, error)
 	// Now is the clock (nil: time.Now).
 	Now func() time.Time
@@ -105,7 +111,16 @@ type storeError struct {
 func (e *storeError) Error() string { return e.text }
 func (e *storeError) Unwrap() error { return e.err }
 
-var errNoDir = errors.New("pkgrequest: the request store has no folder")
+var (
+	errNoDir         = errors.New("pkgrequest: the request store has no folder")
+	errNotABindingID = errors.New("pkgrequest: the binding id is not 16 lower-case hex digits")
+)
+
+// bindingUnreadable is Update's error when the binding source failed (cause):
+// ErrBindingUnreadable's text, matching both it and cause.
+func bindingUnreadable(cause error) error {
+	return &storeError{ErrBindingUnreadable.Error(), errors.Join(ErrBindingUnreadable, cause)}
+}
 
 // List returns every record, oldest first, as stored: it runs no sweep and
 // writes nothing (the TUI and the tray show a record past ExpiresAt as
@@ -144,17 +159,21 @@ func (s *Store) Get(id string) (Record, error) {
 // returns. Before it writes, Update checks what fn returned against the
 // swept records (ErrInvalidChange, nothing written): every record valid
 // (Report passes ValidateReport, a binding id, a valid spec and requester,
-// its times and revisions); every change of state or reason one that
-// Transition allows; a higher Rev whenever what the record reports changed;
-// a final record, the binding id, spec, requester, ReceivedAt and ExpiresAt,
-// a stored plan, PlannedRev and ApprovedAt never changed; no open record
-// dropped. A new record (a new id) may be in any state. The records are
-// written oldest first (ReceivedAt), and only when they changed, so the
-// file's time and size move only with its content.
+// ExpiresAt exactly Expiry after ReceivedAt, its revisions); every change of
+// state or reason one that Transition allows; a higher Rev whenever what the
+// record reports changed; Rev, ReportedRev and ReportRefused never going
+// back; a final record, the binding id, spec, requester, ReceivedAt and
+// ExpiresAt, a stored plan, PlannedRev and ApprovedAt never changed; no open
+// record dropped. A new record (a new id) may be in any state. The records
+// are written oldest first (ReceivedAt), and only when they changed, so the
+// file's time and size move only with its content. A write also removes the
+// temp files an interrupted write left in the agent folder (every write holds
+// the store lock, so no other write is using one).
 //
 // BindingID is called once, before the store lock is taken. A missing agent
 // folder is an empty store: Update then creates the folder (0700) only when
-// fn returns a record.
+// fn returns a record, and refuses with ErrStoreBusy, writing nothing, when
+// another writer made the store file while fn ran.
 func (s *Store) Update(fn func(recs []Record, now time.Time) ([]Record, error)) error {
 	switch {
 	case s.Dir == "":
@@ -168,10 +187,10 @@ func (s *Store) Update(fn func(recs []Record, now time.Time) ([]Record, error)) 
 	// binding lock, which is never held together with the store lock.
 	bid, err := s.BindingID()
 	if err != nil {
-		return err
+		return bindingUnreadable(err)
 	}
 	if bid != "" && !ValidBindingID(bid) {
-		return errors.New("pkgrequest: the binding id is not 16 lower-case hex digits")
+		return bindingUnreadable(errNotABindingID)
 	}
 	fi, err := os.Stat(s.Dir)
 	switch {
@@ -433,12 +452,17 @@ func settle(before, out []Record, now time.Time) ([]Record, error) {
 	return out, nil
 }
 
+// refused is Update's error for what a writer did to record i: it matches
+// ErrInvalidChange only. err's text says why, but err is not wrapped: a
+// record whose report breaks a rule of ValidateReport must not read as the
+// hub's ErrReportInvalid or ErrReportConflict.
 func refused(i int, err error) error {
-	return fmt.Errorf("%w: record %d: %w", ErrInvalidChange, i, err)
+	return fmt.Errorf("%w: record %d: %v", ErrInvalidChange, i, err)
 }
 
 // checkRecord checks one record on its own: what it reports (checkReport),
-// its binding id, revisions, plan bookkeeping, spec, requester and times.
+// its binding id, revisions, plan bookkeeping, spec, requester and times
+// (ExpiresAt is always ReceivedAt plus Expiry).
 func checkRecord(r Record) error {
 	switch {
 	case !ValidBindingID(r.BindingID):
@@ -457,6 +481,8 @@ func checkRecord(r Record) error {
 		return errors.New("requestedBy is not admin or token:<name>")
 	case r.ReceivedAt.IsZero() || r.ExpiresAt.IsZero():
 		return errors.New("receivedAt and expiresAt are required")
+	case !r.ExpiresAt.Equal(r.ReceivedAt.Add(Expiry)):
+		return errors.New("expiresAt is not 24 hours after receivedAt")
 	}
 	return checkReport(r.Report())
 }
@@ -470,6 +496,10 @@ func checkChange(old, rec Record) error {
 		return errors.New("its binding id, spec, requester, receivedAt and expiresAt are fixed when it is stored")
 	case rec.Rev < old.Rev || rec.ReportedRev < old.ReportedRev:
 		return errors.New("rev and reportedRev never go back")
+	case old.ReportRefused && !rec.ReportRefused:
+		// The hub refused a report of it: the report loop stops resending
+		// it for good (section 8), final or not.
+		return errors.New("reportRefused never goes back to false")
 	}
 	if IsFinal(old.State) {
 		a, b := old, rec
@@ -556,7 +586,9 @@ func retain(recs []Record, now time.Time) []Record {
 }
 
 // save writes recs when they differ from before, the bytes read (nil: no
-// file). With no file and no record it writes nothing.
+// file). With no file and no record it writes nothing. The caller holds the
+// store lock: before it writes, save removes the temp files of writes that
+// never finished (removeLeftovers).
 func (s *Store) save(recs []Record, before []byte) error {
 	if before == nil && len(recs) == 0 {
 		return nil
@@ -576,10 +608,31 @@ func (s *Store) save(recs []Record, before []byte) error {
 	if s.hooks != nil && s.hooks.rename != nil {
 		rename = s.hooks.rename
 	}
+	removeLeftovers(s.Dir)
 	if err := writeFileAtomic(filepath.Join(s.Dir, StoreFile), b, rename); err != nil {
 		return &storeError{"the package request store cannot be written", err}
 	}
 	return nil
+}
+
+// removeLeftovers removes from dir the temp files writeFileAtomic makes for
+// StoreFile (".package-requests.json-<random>.tmp", regular files only) that
+// a write left behind when its process ended between making one and
+// renaming it. Only a holder of the store lock calls it, and every write
+// holds that lock, so none of them is a write still going on. A file that
+// cannot be removed stays; the next write tries again.
+func removeLeftovers(dir string) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	prefix := "." + StoreFile + "-"
+	for _, d := range entries {
+		name := d.Name()
+		if d.Type().IsRegular() && len(name) > len(prefix)+len(".tmp") && strings.HasPrefix(name, prefix) && strings.HasSuffix(name, ".tmp") {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
 }
 
 // cloneRecords copies recs deeply enough that changing a copy (its spec
