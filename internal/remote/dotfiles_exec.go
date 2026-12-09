@@ -343,6 +343,11 @@ func (x *dotfilesRun) plan() Result {
 	if err := out.CheckLimits(); err != nil {
 		return failWith(err)
 	}
+	// The link that applies this plan refuses it when its worst case breaks
+	// the limits (link): no id is issued for a plan the link would refuse.
+	if err := worstCase(out.Entries).CheckLimits(); err != nil {
+		return failWith(err)
+	}
 	withRepo(out, x.repoState())
 	return Result{OK: true, Dotfiles: out}
 }
