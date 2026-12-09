@@ -46,6 +46,14 @@ var packagesSyncBudget = 4 * time.Second
 // packagesElapsed is time.Since, the job's spent budget (a var for tests).
 var packagesElapsed = time.Since
 
+// packagesPlanStoreAttempts is how many times the planning goroutine tries
+// to store its outcome, packagesPlanStoreWait apart (vars for tests), before
+// it hands the record to the report loop as lost (PackagesState.lost).
+var (
+	packagesPlanStoreAttempts = 4
+	packagesPlanStoreWait     = time.Second
+)
+
 // PackagesState is what an agent keeps for package requests across jobs
 // (admin panel phase F, section 4): the planner (PackagesPlanner when the
 // agent was made), the request store in the agent folder, and the single
@@ -64,6 +72,11 @@ type PackagesState struct {
 	mu          sync.Mutex
 	slot        *planningSlot // the planning goroutine (or a Check still ending); nil when free
 	optionsBusy bool          // an Options call still runs
+	// lost holds the requests whose plan outcome could not be stored after
+	// packagesPlanStoreAttempts writes: the report loop's next pass makes
+	// each failed (plan_failed) if it is still planning (failLost), so it
+	// never holds the machine's one open slot until it expires.
+	lost map[string]bool
 
 	// kick wakes the report loop after a write of this agent (buffered 1).
 	kick chan struct{}
@@ -178,6 +191,60 @@ func (st *PackagesState) afterWrite() {
 		st.cancelIfClosed(recs)
 	}
 	st.signal()
+}
+
+// markLost hands the request id, whose plan outcome could not be stored, to
+// the report loop (failLost) and wakes it.
+func (st *PackagesState) markLost(id string) {
+	st.mu.Lock()
+	if st.lost == nil {
+		st.lost = map[string]bool{}
+	}
+	st.lost[id] = true
+	st.mu.Unlock()
+	st.signal()
+}
+
+// lostIDs is the lost set's ids, read before a write that runs failLost.
+func (st *PackagesState) lostIDs() []string {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	ids := make([]string, 0, len(st.lost))
+	for id := range st.lost {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
+// failLost runs inside a store write of the report loop (after its sweep):
+// each request of ids (lostIDs) that is still planning for binding bid
+// becomes failed (plan_failed), with no plan; it returns their ids. A lost
+// request that moved on meanwhile (a cancel, an expiry, a binding change) or
+// is gone is left as it is.
+func failLost(recs []pkgrequest.Record, ids []string, bid string, now time.Time) []string {
+	var failed []string
+	for _, id := range ids {
+		i := recordIndex(recs, id)
+		if i < 0 {
+			continue
+		}
+		if r := &recs[i]; r.State == pkgrequest.StatePlanning && r.BindingID == bid {
+			r.Rev++
+			r.State, r.Reason, r.FinishedAt = pkgrequest.StateFailed, pkgrequest.ReasonPlanFailed, now
+			failed = append(failed, id)
+		}
+	}
+	return failed
+}
+
+// forgetLost drops ids from the lost set once the write that ran failLost
+// for them was stored.
+func (st *PackagesState) forgetLost(ids []string) {
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	for _, id := range ids {
+		delete(st.lost, id)
+	}
 }
 
 // stop cancels the planning context (the agent stops). The record stays
@@ -531,8 +598,13 @@ func checkRefusal(ctx context.Context, err error, spec pkgrequest.Spec) Result {
 // plan is the planning goroutine (step 5): the planner's Plan under the
 // slot's context, then, under the store lock, the outcome when the record is
 // still planning for the same binding; a plan for a record a cancel, an
-// expiry or a binding change closed meanwhile is dropped. The slot is freed
-// when it returns.
+// expiry or a binding change closed meanwhile is dropped. When the outcome
+// cannot be stored in packagesPlanStoreAttempts writes (a store lock that
+// stays busy, a binding that cannot be read, a store that refuses the
+// change), the request is lost (markLost): the report loop makes it failed
+// (plan_failed) at its next pass, so it does not hold the machine's one open
+// slot, refusing every new request, until it expires. The slot is freed when
+// it returns.
 func (st *PackagesState) plan(s *planningSlot, spec pkgrequest.Spec, bid string) {
 	defer st.release(s)
 	p, err := st.planner.Plan(s.ctx, spec)
@@ -570,11 +642,12 @@ func (st *PackagesState) plan(s *planningSlot, spec pkgrequest.Spec, bid string)
 			st.signal()
 			return
 		}
-		if attempt >= 3 {
-			st.logff("packages request=%s: the plan could not be stored: %s", s.id[:8], storeTroubleText(uerr))
+		if attempt+1 >= packagesPlanStoreAttempts {
+			st.logff("packages request=%s: the plan could not be stored: %s; the next report pass makes it failed", s.id[:8], storeTroubleText(uerr))
+			st.markLost(s.id)
 			return
 		}
-		time.Sleep(time.Second)
+		time.Sleep(packagesPlanStoreWait)
 	}
 }
 
