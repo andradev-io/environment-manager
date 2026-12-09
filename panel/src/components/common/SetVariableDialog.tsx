@@ -12,6 +12,21 @@ import { content } from '../../content'
 import { useProfileWrite } from '../../hooks/useProfiles'
 import { setProfileVariable } from '../../api/client'
 
+// VALUE_FIELD_OPT_OUTS keep the typed value inside the page: values travel
+// from the request body to the machine only, so no browser spell checker
+// (some send the text to their vendor), writing assistant (Grammarly reads
+// the data-gramm opt-outs), autofill, autocorrect or autocapitalize may see
+// or change it.
+const VALUE_FIELD_OPT_OUTS = {
+  spellCheck: false,
+  autoComplete: 'off',
+  autoCorrect: 'off',
+  autoCapitalize: 'off',
+  'data-gramm': 'false',
+  'data-gramm_editor': 'false',
+  'data-enable-grammarly': 'false',
+}
+
 interface SetVariableDialogProps {
   open: boolean
   profile: string
@@ -66,15 +81,19 @@ export function SetVariableDialog({ open, profile, machine, onClose, onApplied, 
           onChange={(e) => setVariable(e.target.value)}
           disabled={loading}
         />
+        {/* Multi-line, as a value may be. spellCheck on the field itself
+            covers the hidden copy of the text MUI sizes the field with too. */}
         <TextField
           margin="dense"
           label={content.writes.valueLabel}
           type="text"
           fullWidth
           multiline
+          spellCheck={false}
           value={value}
           onChange={(e) => setValue(e.target.value)}
           disabled={loading}
+          slotProps={{ htmlInput: VALUE_FIELD_OPT_OUTS }}
         />
       </DialogContent>
       {error !== null && (

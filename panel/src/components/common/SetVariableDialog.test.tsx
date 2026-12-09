@@ -27,6 +27,27 @@ describe('SetVariableDialog', () => {
 		expect(screen.getByLabelText('Value')).toBeInTheDocument()
 	})
 
+	it('keeps the multi-line value field out of spell checkers, writing assistants and autofill', () => {
+		render(<SetVariableDialog {...defaultProps} />)
+
+		const value = screen.getByLabelText('Value')
+		expect(value.tagName).toBe('TEXTAREA')
+		expect(value).toHaveAttribute('spellcheck', 'false')
+		expect(value).toHaveAttribute('autocomplete', 'off')
+		expect(value).toHaveAttribute('autocorrect', 'off')
+		expect(value).toHaveAttribute('autocapitalize', 'off')
+		expect(value).toHaveAttribute('data-gramm', 'false')
+		expect(value).toHaveAttribute('data-gramm_editor', 'false')
+		expect(value).toHaveAttribute('data-enable-grammarly', 'false')
+		// MUI sizes a multi-line field with a hidden copy of its text: that
+		// copy is not spell-checked either.
+		const copies = Array.from(screen.getByRole('dialog').querySelectorAll('textarea')).filter((area) => area !== value)
+		expect(copies.length).toBeGreaterThan(0)
+		for (const copy of copies) {
+			expect(copy.closest('[spellcheck="false"]')).not.toBeNull()
+		}
+	})
+
 	it('disables apply until a variable name is entered', () => {
 		render(<SetVariableDialog {...defaultProps} />)
 		expect(screen.getByRole('button', { name: /apply/i })).toBeDisabled()
