@@ -113,7 +113,8 @@ func hdlFanoutTagsValid(w http.ResponseWriter, tags []string) bool {
 // changes; variable is the audit NAME only; the value never reaches this
 // code path's output. The tags resolve to enrolled machines once, at the
 // start; each machine is checked again just before its own relay
-// (fanoutOne).
+// (fanoutOne). An answer in which no machine took the change is not kept
+// by the idempotency layer (idemDoNotKeep).
 func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []string, profileName, op, variable string, jobFor func(machine string) remote.Job) {
 	if !profile.ValidName(profileName) {
 		writeJSONError(w, http.StatusBadRequest, "invalid profile name")
@@ -149,12 +150,22 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []s
 		}
 	}
 	results := make([]fanoutResult, 0, len(machines))
+	changed := false
 	for _, agent := range machines {
 		res, auditText := h.fanoutOne(agent, profileName, inventory, invErr, jobFor)
 		entry := base
 		entry.Machine = agent.Name
 		h.hdlAuditResult(r, &entry, res.OK, auditText)
 		results = append(results, res)
+		changed = changed || res.OK
+	}
+	if !changed {
+		// The answer is 200 whatever happened on the machines. When none
+		// took the change (none matched, or every one was skipped or
+		// failed), it is not kept for an Idempotency-Key, so a retry with
+		// the same key runs the fan-out again. With one change or more it
+		// is kept like any other 2xx answer.
+		idemDoNotKeep(r)
 	}
 	writeJSON(w, http.StatusOK, fanoutResponse{Results: results})
 }
