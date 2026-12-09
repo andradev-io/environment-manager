@@ -369,6 +369,12 @@ func relayAuditMessage(err error) string {
 		return "agent is read-only"
 	case errors.Is(err, remote.ErrAgentNoHosts):
 		return "hosts editing was not granted"
+	case errors.Is(err, remote.ErrAgentNoDotfiles):
+		return "dotfiles control was not granted"
+	case errors.Is(err, remote.ErrAgentBusy):
+		return "busy"
+	case errors.Is(err, remote.ErrNotDelivered):
+		return "the machine did not take the job in time"
 	case errors.Is(err, remote.ErrRelayTimeout):
 		return "agent did not answer in time"
 	}
