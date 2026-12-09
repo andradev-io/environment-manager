@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -396,6 +397,43 @@ func TestHdlWebhookSubscriptionCreateErrorMapping(t *testing.T) {
 		if !c.logged && msg != c.err.Error() {
 			t.Fatalf("%v answered %q", c.err, msg)
 		}
+	}
+}
+
+// The 400 for an unknown event carries the store's whole error, which lists
+// every valid event: the audit bound (256 bytes) cut it mid-list, so the
+// answer uses the longer answer bound, and stays unaudited.
+func TestHdlUnknownEventAnswerListsEveryEvent(t *testing.T) {
+	e := hdlNewHookEnv(t, nil)
+	for _, event := range []string{"", "x", "no.such.event", strings.Repeat("e", 300)} {
+		rec := hdlDo(t, e.handler, http.MethodPost, "/api/v1/webhooks/subscriptions", e.sess, "",
+			map[string]any{"name": "ops", "url": "https://hooks.example.test/in", "events": []string{event}})
+		hdlWant(t, "unknown event of "+strconv.Itoa(len(event))+" bytes", rec, http.StatusBadRequest)
+		var body struct {
+			Error string `json:"error"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasPrefix(body.Error, "webhooks: unknown event: ") || !strings.HasSuffix(body.Error, ")") {
+			t.Fatalf("event of %d bytes answered %q", len(event), body.Error)
+		}
+		for _, name := range webhooks.Events {
+			if !strings.Contains(body.Error, name) {
+				t.Fatalf("event of %d bytes: the answer lacks %q: %q", len(event), name, body.Error)
+			}
+		}
+	}
+	if raw := hdlAuditRaw(t, e.parent); raw != "" {
+		t.Fatalf("refused input was audited: %s", raw)
+	}
+	// The bound still holds for an answer that echoes a huge request.
+	long := hdlAnswerText(strings.Repeat("a", 4*hdlAnswerTextMax))
+	if len(long) != hdlAnswerTextMax || !strings.HasSuffix(long, "...") {
+		t.Fatalf("answer text of %d bytes, want %d ending in ...", len(long), hdlAnswerTextMax)
+	}
+	if got := hdlAnswerText("a\nb\x1b[31mc‮"); got != "a b [31mc " {
+		t.Fatalf("answer text not cleaned: %q", got)
 	}
 }
 

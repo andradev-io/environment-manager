@@ -39,6 +39,12 @@ const (
 	// request or a child can never write a line large enough to rotate the
 	// history away, and the panel never renders a wall of text.
 	hdlAuditTextMax = 256
+	// hdlAnswerTextMax bounds the error text of a 400 answer that is never
+	// audited. It is longer than hdlAuditTextMax so a validation error that
+	// names every valid choice (the unknown webhook event error lists all of
+	// webhooks.Events) reaches the caller whole, and still bounded because
+	// the text echoes the request.
+	hdlAnswerTextMax = 1024
 	// hdlMaxEntryTags bounds the tags of one entry (a fan-out request may
 	// name at most hdlMaxFanoutTags; see api_fanout.go).
 	hdlMaxEntryTags = hdlMaxFanoutTags
@@ -141,16 +147,28 @@ func (h *apiHandlers) hdlAuditResult(r *http.Request, e *auditEntry, ok bool, er
 // spaces, so a line can never be split or disguised, and the text is cut to
 // hdlAuditTextMax bytes on a rune boundary, ending in "..." when cut.
 func hdlAuditText(s string) string {
+	return hdlBoundText(s, hdlAuditTextMax)
+}
+
+// hdlAnswerText is hdlAuditText with the hdlAnswerTextMax bound, for the
+// error text of a 400 answer that is never audited.
+func hdlAnswerText(s string) string {
+	return hdlBoundText(s, hdlAnswerTextMax)
+}
+
+// hdlBoundText replaces control and format characters with spaces and cuts
+// the text to max bytes on a rune boundary, ending in "..." when cut.
+func hdlBoundText(s string, max int) string {
 	clean := strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) || r == '\u2028' || r == '\u2029' {
 			return ' '
 		}
 		return r
 	}, s)
-	if len(clean) <= hdlAuditTextMax {
+	if len(clean) <= max {
 		return clean
 	}
-	cut := hdlAuditTextMax - len("...")
+	cut := max - len("...")
 	for cut > 0 && !utf8.RuneStart(clean[cut]) {
 		cut--
 	}
