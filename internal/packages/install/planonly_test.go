@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -42,7 +41,7 @@ func TestPlanOnlyRunnerRefusesAttach(t *testing.T) {
 	}
 	code, err := p.h.runner.Attach(sudoSpec)
 	if code != -1 || !errors.Is(err, errQueryOnly) || !errors.Is(err, proc.ErrInvalidSpec) {
-		t.Fatalf("Attach under PlanOnly: %d, %v; want -1 and the query-only refusal", code, err)
+		t.Fatalf("Attach under PlanOnly: %d (query-only refusal %v); want -1 and the query-only refusal", code, errors.Is(err, errQueryOnly))
 	}
 	if n := w.m.attachCount(); n != 0 {
 		t.Fatalf("the recording runner was asked to start %d programs", n)
@@ -51,7 +50,7 @@ func TestPlanOnlyRunnerRefusesAttach(t *testing.T) {
 	before := len(w.m.queries)
 	res, err := p.h.runner.Query(context.Background(), proc.Spec{Path: "/usr/bin/apt-cache", Args: []string{"pkgnames", "--", "jq"}, Env: []string{}, Dir: "/tmp/q"}, time.Second)
 	if err != nil || res.ExitCode != 0 || string(res.Stdout) != "jq\n" {
-		t.Fatalf("a query through the wrap: %+v, %v", res, err)
+		t.Fatalf("a query through the wrap: exit %d, error %v, %d bytes of output", res.ExitCode, err != nil, len(res.Stdout))
 	}
 	if len(w.m.queries) != before+1 {
 		t.Fatalf("the query did not reach the recording runner (%d queries, want %d)", len(w.m.queries), before+1)
@@ -71,11 +70,11 @@ func TestPlanOnlyPreparedStartsNoInstallerEvenWhenForcedToRun(t *testing.T) {
 		"/usr/bin/sudo -k",
 	}
 	if got := argvs(p); !slices.Equal(got, want) {
-		t.Fatalf("steps:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+		t.Fatalf("the plan-only Prepare made %d steps, not the %d of an attended apt install of two packages", len(got), len(want))
 	}
 	lock, err := takeLock(w.home)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("control: the install lock could not be taken (locked %v)", errors.Is(err, ErrLocked))
 	}
 	p.mu.Lock()
 	p.noRun, p.lock = "", lock
@@ -83,11 +82,11 @@ func TestPlanOnlyPreparedStartsNoInstallerEvenWhenForcedToRun(t *testing.T) {
 
 	rep := w.run(p)
 	if got := attached(w.m); len(got) != 0 {
-		t.Fatalf("a plan-only Prepared started programs:\n%s", strings.Join(got, "\n"))
+		t.Fatalf("a plan-only Prepared started %d programs", len(got))
 	}
 	for _, n := range []string{"jq", "ripgrep"} {
 		if it := itemOf(t, rep.Items, n); it.Outcome == Installed {
-			t.Errorf("%s reported installed: %+v", n, it)
+			t.Errorf("%s reported installed", n)
 		}
 		if w.m.installed[key("apt", n)] {
 			t.Errorf("%s was installed", n)
@@ -117,13 +116,13 @@ func TestPlanOnlyAsksTheSameQueriesAndGivesTheSamePlan(t *testing.T) {
 		t.Errorf("plan id %s under PlanOnly, %s attended", plan.ID(), attended.ID())
 	}
 	if a, b := argvs(attended), argvs(plan); !slices.Equal(a, b) {
-		t.Errorf("steps differ:\nattended %q\nplan     %q", a, b)
+		t.Errorf("the steps differ (%d attended, %d plan-only)", len(a), len(b))
 	}
 	if a, b := attendedWorld.m.eventLog(), planWorld.m.eventLog(); a != b || a == "" {
-		t.Errorf("queries differ:\nattended:\n%s\nplan:\n%s", a, b)
+		t.Errorf("the questions differ, or none were asked (%d and %d bytes of events)", len(a), len(b))
 	}
 	if a, b := attended.Items(), plan.Items(); !slices.EqualFunc(a, b, func(x, y Item) bool { return x == y }) {
-		t.Errorf("decided items differ:\nattended %+v\nplan     %+v", a, b)
+		t.Errorf("the decided items differ (%d attended, %d plan-only)", len(a), len(b))
 	}
 	if planWorld.m.attachCount() != 0 || attendedWorld.m.attachCount() != 0 {
 		t.Error("preparing started a program")
@@ -156,7 +155,7 @@ func TestPlanOnlyZeroHostRefusesEverything(t *testing.T) {
 	w := newWorld(t, debian, []platform.ManagerInfo{aptInfo})
 	p, err := (&Host{}).Prepare(context.Background(), w.svc, names("jq", "ripgrep"), Options{PlanOnly: true})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("the plan-only Prepare of the zero Host failed (refused %v, locked %v)", errors.Is(err, ErrRefused), errors.Is(err, ErrLocked))
 	}
 	defer p.Close()
 	qr, ok := p.h.runner.(queryOnlyRunner)
@@ -167,17 +166,17 @@ func TestPlanOnlyZeroHostRefusesEverything(t *testing.T) {
 		t.Fatalf("the zero Host in a test binary resolved %T, not refuseRunner", qr.queries)
 	}
 	if _, err := p.h.runner.Query(context.Background(), proc.Spec{Path: "/usr/bin/dpkg-query", Env: []string{}, Dir: "/"}, time.Second); !errors.Is(err, errNoRunner) {
-		t.Fatalf("a query: %v, want errNoRunner", err)
+		t.Fatal("a query was not refused with errNoRunner")
 	}
 	if _, err := p.h.runner.Attach(sudoSpec); !errors.Is(err, errQueryOnly) {
-		t.Fatalf("Attach: %v, want the query-only refusal", err)
+		t.Fatal("Attach was not refused with the query-only error")
 	}
 	if len(p.Steps()) != 0 {
-		t.Errorf("steps %q: nothing could be checked, so nothing can be planned to run", argvs(p))
+		t.Errorf("%d steps: nothing could be checked, so nothing can be planned to run", len(p.Steps()))
 	}
 	for _, n := range []string{"jq", "ripgrep"} {
 		if it := itemOf(t, p.Items(), n); it.Outcome != Failed {
-			t.Errorf("%s: %+v, want failed", n, it)
+			t.Errorf("%s: outcome %v, want failed", n, it.Outcome)
 		}
 	}
 	if len(w.m.queries) != 0 || w.m.attachCount() != 0 {
