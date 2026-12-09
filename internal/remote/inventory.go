@@ -8,6 +8,7 @@ import (
 	"os"
 	"runtime"
 	"sort"
+	"sync/atomic"
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/buildinfo"
@@ -80,8 +81,9 @@ type InventoryDotfiles struct {
 	Registered  bool `json:"registered"`
 	LinksOK     int  `json:"linksOk"`
 	LinksBroken int  `json:"linksBroken"`
-	// Detail is the repository's git state and how many manifest entries are
-	// not in place. It is sent only while the person at this machine allows
+	// Detail is the repository's git state (or that it is not a git work
+	// tree) and, when they were counted, how many manifest entries are not
+	// in place. It is sent only while the person at this machine allows
 	// dotfiles control (`envmgr agent allow dotfiles`), the agent is not
 	// privileged and the registered folder passes CheckRepoDir; a parent
 	// older than phase E refuses it (the agent then leaves it out).
@@ -92,17 +94,40 @@ type InventoryDotfiles struct {
 // numbers only, never a remote URL or a path. Ahead and Behind compare with
 // the remote-tracking branch as of the last fetch (no fetch runs).
 type InventoryDotfilesDetail struct {
-	Branch     string `json:"branch"`     // "" when the folder is not a git work tree
-	Head       string `json:"head"`       // the first 12 hex digits of HEAD; "" before the first commit
-	Upstream   string `json:"upstream"`   // a name such as "origin/main", never a URL
-	Ahead      int    `json:"ahead"`      // as of the last fetch
-	Behind     int    `json:"behind"`     // as of the last fetch
-	Dirty      int    `json:"dirty"`      // changed tracked entries
-	NotInPlace int    `json:"notInPlace"` // manifest entries not linked or copied (dotfiles.Item.InPlace)
+	// NotGit is true when the registered folder is not a git work tree:
+	// Branch, Head, Upstream, Ahead, Behind and Dirty are then all at their
+	// zero values and say nothing (a pull there is refused with not_git).
+	NotGit   bool   `json:"notGit,omitempty"`
+	Branch   string `json:"branch"`   // "" when the folder is not a git work tree
+	Head     string `json:"head"`     // the first 12 hex digits of HEAD; "" before the first commit
+	Upstream string `json:"upstream"` // a name such as "origin/main", never a URL
+	Ahead    int    `json:"ahead"`    // as of the last fetch
+	Behind   int    `json:"behind"`   // as of the last fetch
+	Dirty    int    `json:"dirty"`    // changed tracked entries
+	// NotInPlace counts the manifest entries not linked or copied
+	// (dotfiles.Item.InPlace). It is nil, and left out of the JSON, when
+	// they were not counted: a manifest with more entries than a dotfiles
+	// answer may carry (dotfilesMaxEntries), a manifest that cannot be
+	// planned, or detailTimeout ran out first.
+	NotInPlace *int `json:"notInPlace,omitempty"`
 }
 
-// detailRepoStateTimeout bounds the git run of the inventory detail.
-const detailRepoStateTimeout = 5 * time.Second
+// detailTimeout bounds the whole dotfiles detail of an inventory: the
+// hardened git status and the count of the entries not in place. 5 seconds
+// fit the timing table of dotfiles_proto.go: a quarter of the 20-second
+// deadline of dotfiles.status and dotfiles.plan, a sixth of the hub's
+// 30-second wait for a queued dotfiles job (dotfilesQueueWait), so an upload
+// the agent makes before its next poll never costs a queued job its
+// delivery, and a third of the 15-second relay timeout of an inventory job,
+// which leaves the rest for the other parts of the collection. A variable
+// for tests.
+var detailTimeout = 5 * time.Second
+
+// detailCounting is set while a count of the entries not in place runs.
+// Service.Plan takes no context, so a count the deadline gave up on goes on
+// in the background until Plan returns; no other count starts meanwhile
+// (those details leave notInPlace out).
+var detailCounting atomic.Bool
 
 // InventoryPackages summarises the package check result.
 type InventoryPackages struct {
@@ -304,35 +329,66 @@ func inventoryDetailFor(t Target) func(context.Context) *InventoryDotfilesDetail
 	}
 }
 
-// dotfilesDetail reads the detail of the registered repository: nil when
-// none is registered, CheckRepoDir refuses its folder, the plan cannot be
-// made, or the hardened RepoState fails (git missing or failing, a non-empty
-// no-hooks folder, its 5-second bound).
+// dotfilesDetail reads the detail of the registered repository within
+// detailTimeout: nil when none is registered, CheckRepoDir refuses its
+// folder, or the hardened RepoState fails (git missing or failing, a
+// non-empty no-hooks folder, the deadline). The entries not in place are
+// counted only within the same deadline (notInPlace).
 func dotfilesDetail(ctx context.Context, svc dotfiles.Service) *InventoryDotfilesDetail {
-	repo, err := svc.RepoDir("")
-	if err != nil || svc.CheckRepoDir(repo) != nil {
-		return nil
-	}
-	p, err := svc.Plan("")
-	if err != nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(ctx, detailRepoStateTimeout)
+	ctx, cancel := context.WithTimeout(ctx, detailTimeout)
 	defer cancel()
-	st, err := svc.RepoState(ctx, "", remoteGitOptions())
+	b := dotfilesBackendFor(svc)
+	repo, err := b.RepoDir("")
+	if err != nil || b.CheckRepoDir(repo) != nil {
+		return nil
+	}
+	st, err := b.RepoState(ctx, "", remoteGitOptions())
 	if err != nil {
 		return nil
 	}
-	d := &InventoryDotfilesDetail{Head: st.Head, Upstream: st.Upstream, Ahead: st.Ahead, Behind: st.Behind, Dirty: st.Dirty}
+	d := &InventoryDotfilesDetail{NotGit: !st.Git}
 	if st.Git {
-		d.Branch = dotfiles.Printable(st.Branch)
+		d.Branch, d.Head, d.Upstream = dotfiles.Printable(st.Branch), st.Head, st.Upstream
+		d.Ahead, d.Behind, d.Dirty = st.Ahead, st.Behind, st.Dirty
 	}
-	for _, it := range p.Items {
-		if !it.InPlace() {
-			d.NotInPlace++
-		}
-	}
+	d.NotInPlace = notInPlace(ctx, b, repo)
 	return d
+}
+
+// notInPlace counts the manifest entries of repo that are not in place, or
+// returns nil when it does not: the manifest has more entries than a
+// dotfiles answer may carry (planning them would take far too long, and the
+// executor refuses such a manifest too), the plan fails, ctx ends first, or
+// a count an earlier collection gave up on still runs.
+func notInPlace(ctx context.Context, b dotfilesBackend, repo string) *int {
+	if tooManyEntries(repo) != nil || ctx.Err() != nil {
+		return nil
+	}
+	if !detailCounting.CompareAndSwap(false, true) {
+		return nil
+	}
+	done := make(chan *int, 1)
+	go func() {
+		defer detailCounting.Store(false)
+		p, err := b.Plan("")
+		if err != nil {
+			done <- nil
+			return
+		}
+		n := 0
+		for _, it := range p.Items {
+			if !it.InPlace() {
+				n++
+			}
+		}
+		done <- &n
+	}()
+	select {
+	case n := <-done:
+		return n
+	case <-ctx.Done():
+		return nil
+	}
 }
 
 // withoutDetail removes the dotfiles detail from inv (and sets its hash
