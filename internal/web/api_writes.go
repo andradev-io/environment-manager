@@ -203,31 +203,45 @@ func (h *apiHandlers) profileHasReferences(machine, profileName string) (bool, e
 }
 
 // hdlHubRefusal returns the refusal Hub.Relay would answer for job from the
-// hub's own record of machine, checked in Relay's order: unknown (404), a
-// hosts job without the hosts grant (403), a change to a read-only machine
-// (403), offline (409). It returns nil when Relay would take the job; Relay
-// checks all of these again. err is a failure to read the hub's state.
+// hub's own record of machine (hdlHubRefusalErr), classified as Relay's own
+// error would be (hdlRelayErr). It returns nil when Relay would take the
+// job; Relay checks all of these again. err is a failure to read the hub's
+// state.
 func (h *apiHandlers) hdlHubRefusal(machine string, job remote.Job) (*relayOutcome, error) {
+	refused, err := h.hdlHubRefusalErr(machine, job)
+	if err != nil || refused == nil {
+		return nil, err
+	}
+	out := h.hdlRelayErr(machine, job, refused)
+	return &out, nil
+}
+
+// hdlHubRefusalErr returns the error Hub.Relay would refuse job with from the
+// hub's own record of machine, checked in Relay's order: unknown
+// (ErrAgentNotFound), a hosts job without the hosts grant (ErrAgentNoHosts),
+// a dotfiles job without the hub's mirror of the child's dotfiles allowance
+// (ErrAgentNoDotfiles), a change to a read-only machine (ErrAgentReadOnly),
+// offline (ErrAgentOffline); nil when Relay would take the job. err is a
+// failure to read the hub's state.
+func (h *apiHandlers) hdlHubRefusalErr(machine string, job remote.Job) (refused, err error) {
 	statuses, err := h.hub.Status()
 	if err != nil {
 		return nil, err
 	}
 	i := slices.IndexFunc(statuses, func(s remote.AgentStatus) bool { return s.Name == machine })
-	var refused error
 	switch {
 	case i < 0:
-		refused = fmt.Errorf("%w: %q", remote.ErrAgentNotFound, machine)
+		return fmt.Errorf("%w: %q", remote.ErrAgentNotFound, machine), nil
 	case job.IsHosts() && !remote.HasCap(statuses[i].Caps, remote.CapHosts):
-		refused = remote.ErrAgentNoHosts
+		return remote.ErrAgentNoHosts, nil
+	case job.IsDotfiles() && !remote.HasCap(statuses[i].Caps, remote.CapDotfiles):
+		return remote.ErrAgentNoDotfiles, nil
 	case job.Mutates() && statuses[i].Role != remote.RoleReadWrite:
-		refused = remote.ErrAgentReadOnly
+		return remote.ErrAgentReadOnly, nil
 	case !statuses[i].Online:
-		refused = remote.ErrAgentOffline
-	default:
-		return nil, nil
+		return remote.ErrAgentOffline, nil
 	}
-	out := h.hdlRelayErr(machine, job, refused)
-	return &out, nil
+	return nil, nil
 }
 
 // hdlWriteRefused is the hub-side fast rejection of a write before it is

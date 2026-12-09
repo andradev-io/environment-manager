@@ -279,6 +279,122 @@ describe('MachineDetail', () => {
 		expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(3)
 	})
 
+	it('keeps the tab, the pull outcome and the summary when a follow-up reload fails, and recovers on the next one', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.6' } } }
+		const fresh = { ...granted, inventory: { ...granted.inventory, dotfiles: { registered: true, linksOk: 6, linksBroken: 0 }, collectedAt: '2026-12-07T08:05:00Z' } }
+		let gets = 0
+		routeFetch({
+			// The page's load and the reload right after the pull; the first
+			// follow-up fails (a hub or network blip); the next one brings the
+			// machine's fresh inventory.
+			'GET /api/v1/machines/devbox': () => {
+				gets += 1
+				if (gets === 3) {
+					return jsonResponse({ error: 'internal error' }, 500)
+				}
+				return jsonResponse(gets <= 2 ? granted : fresh)
+			},
+			'POST /api/v1/machines/devbox/dotfiles/pull': () => jsonResponse({
+				machine: 'devbox',
+				repo: { git: true, branch: 'main', head: '9b1c0d2e3f4a', upstream: 'origin/main', ahead: 0, behind: 0, dirty: 0 },
+				pulled: { from: '3f2a9c1d0e4b', to: '9b1c0d2e3f4a' },
+				changed: true,
+			}),
+		})
+
+		renderDetail('devbox')
+		await screen.findByText('ubuntu 24.04')
+		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Pull' }))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await screen.findByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')
+		await waitFor(() => expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(2))
+		await act(async () => {})
+
+		act(() => {
+			vi.advanceTimersByTime(SUMMARY_RELOAD_FIRST_MS)
+		})
+		await waitFor(() => expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(3))
+		await waitFor(() => expect(screen.getByText(/could not be read again \(internal error\)/)).toBeInTheDocument())
+
+		// The failed reload replaced nothing: the open dialog with its outcome,
+		// the tab and the summary with its notice are all still there.
+		expect(within(screen.getByRole('dialog')).getByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')).toBeInTheDocument()
+		expect(screen.getByRole('heading', { name: 'devbox', hidden: true })).toBeInTheDocument()
+		expect(screen.getByText('Links OK').nextElementSibling?.textContent).toBe('4')
+		expect(screen.getByText(/Something changed on the machine since this summary/)).toBeInTheDocument()
+
+		// The next scheduled reload reads the machine again: the notice goes.
+		act(() => {
+			vi.advanceTimersByTime(SUMMARY_RELOAD_FIRST_MS * 2)
+		})
+		await waitFor(() => expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(4))
+		await waitFor(() => expect(screen.queryByText(/could not be read again/)).not.toBeInTheDocument())
+		expect(screen.getByText('Links OK').nextElementSibling?.textContent).toBe('6')
+		expect(screen.queryByText(/Something changed on the machine since this summary/)).not.toBeInTheDocument()
+		expect(within(screen.getByRole('dialog')).getByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')).toBeInTheDocument()
+	})
+
+	it('keeps an open plan dialog and its typed code when a follow-up reload fails', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.6' } } }
+		let gets = 0
+		routeFetch({
+			'GET /api/v1/machines/devbox': () => {
+				gets += 1
+				return gets === 3 ? jsonResponse({ error: 'internal error' }, 500) : jsonResponse(granted)
+			},
+			'POST /api/v1/machines/devbox/dotfiles/pull': () => jsonResponse({
+				machine: 'devbox',
+				repo: { git: true, branch: 'main', head: '9b1c0d2e3f4a', upstream: 'origin/main', ahead: 0, behind: 0, dirty: 0 },
+				pulled: { from: '3f2a9c1d0e4b', to: '9b1c0d2e3f4a' },
+				changed: true,
+			}),
+			'POST /api/v1/machines/devbox/dotfiles/plan': () => jsonResponse({
+				machine: 'devbox',
+				mode: 'link',
+				planId: '3f2a9c1d0e4b5a697887766554433221ffeeddccbbaa99887766554433221100',
+				repo: { git: true, branch: 'main', head: '9b1c0d2e3f4a', upstream: 'origin/main', ahead: 0, behind: 0, dirty: 0 },
+				entries: [{ src: 'ssh/config', dest: '~/.ssh/config', target: '~/.ssh/config', state: 'missing', op: 'would-linked' }],
+				counts: { change: 1, ok: 0, skipped: 0, refused: 0 },
+			}),
+		})
+
+		renderDetail('devbox')
+		await screen.findByText('ubuntu 24.04')
+		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Pull' }))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await screen.findByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')
+		await waitFor(() => expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(2))
+		await act(async () => {})
+		// The admin goes on to the plan, as the pull dialog offers.
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Show plan' }))
+		const dialog = await screen.findByRole('dialog', { name: /Plan and link dotfiles on devbox/ })
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123' } })
+
+		act(() => {
+			vi.advanceTimersByTime(SUMMARY_RELOAD_FIRST_MS)
+		})
+		await waitFor(() => expect(callsTo('GET /api/v1/machines/devbox')).toHaveLength(3))
+		await waitFor(() => expect(screen.getByText(/could not be read again \(internal error\)/)).toBeInTheDocument())
+
+		const still = screen.getByRole('dialog', { name: /Plan and link dotfiles on devbox/ })
+		expect(within(still).getByLabelText('TOTP Code')).toHaveValue('123')
+	})
+
+	it('shows the error page when the first read of the machine fails', async () => {
+		routeFetch({ 'GET /api/v1/machines/devbox': () => jsonResponse({ error: 'internal error' }, 500) })
+
+		renderDetail('devbox')
+
+		expect(await screen.findByText('internal error')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+		expect(screen.queryByRole('tab')).not.toBeInTheDocument()
+	})
+
 	it('lists dotfiles among the removable grants', async () => {
 		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse({ ...windowsMachine, caps: ['inventory', 'hosts', 'dotfiles'] }) })
 

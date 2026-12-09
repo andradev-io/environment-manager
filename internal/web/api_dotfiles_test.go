@@ -1054,6 +1054,28 @@ func TestDotfilesStoppedLink(t *testing.T) {
 	}
 }
 
+// A pull that ran but whose state after it could not be read answers 504
+// stopped without a result (its outcome is not known, so no "changed": false
+// is shown); it is audited as an error and the hub reports a possible change.
+func TestDotfilesStoppedPullWithStateUnread(t *testing.T) {
+	e := dfNewEnv(t, remote.RoleReadWrite, true)
+	e.child.setAnswer(func(j remote.Job) remote.Result {
+		return remote.Result{Code: remote.CodeStopped, Error: dfChildText, Dotfiles: &remote.DotfilesResult{Registered: true}}
+	})
+	rec := e.post(t, "pull", map[string]any{})
+	got := dfWantError(t, "stopped pull", rec, http.StatusGatewayTimeout, remote.CodeStopped, remote.DotfilesErrorText(remote.CodeStopped))
+	if len(got.Result) != 0 {
+		t.Fatalf("a pull of unknown outcome carries a result: %s", got.Result)
+	}
+	entries := dfAudit(t, e.dir)
+	if len(entries) != 1 || entries[0].Op != auditOpDotfilesPull || entries[0].Result != "error" || entries[0].Target != "" {
+		t.Fatalf("audit entries %+v", entries)
+	}
+	if len(e.notifier.coreNamed("dotfiles.changed")) != 1 || len(e.notifier.coreNamed("operation.failed")) != 1 {
+		t.Fatalf("events %+v", e.events())
+	}
+}
+
 // Group 11: an Idempotency-Key replay of link answers the stored 200 without
 // a second relay (and without a second audit entry); a replayed status
 // answers the stored body.

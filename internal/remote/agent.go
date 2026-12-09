@@ -745,12 +745,12 @@ func (a *Agent) postResult(ctx context.Context, id string, res Result) error {
 // markDirtyAfter marks the inventory dirty after a job that changed this
 // machine (resultChangedChild: a successful put, set, unset, delete or hosts
 // edit, not a dry run; a dotfiles pull, link or unlink that changed
-// something, also one the deadline stopped; never a dotfiles status, plan or
-// dry run), so the hub's copy, which the panel shows, follows soon. The
-// upload itself goes through the usual dirty signal: the loop sends it
-// before its next poll, and signals of several jobs collapse into one
-// upload. Nothing is marked without the inventory grant (no upload would be
-// sent).
+// something, also one the deadline stopped, and a pull whose state after git
+// could not be read; never a dotfiles status, plan or dry run), so the hub's
+// copy, which the panel shows, follows soon. The upload itself goes through
+// the usual dirty signal: the loop sends it before its next poll, and
+// signals of several jobs collapse into one upload. Nothing is marked
+// without the inventory grant (no upload would be sent).
 func (a *Agent) markDirtyAfter(job Job, res Result) {
 	if resultChangedChild(job, res) && HasCap(a.b.Caps, CapInventory) {
 		a.MarkInventoryDirty()

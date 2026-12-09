@@ -85,6 +85,10 @@ var (
 	// ErrParentTooOld means the parent does not know /v1/agent/caps (it
 	// answered 404); nothing was written.
 	ErrParentTooOld = errors.New("the parent runs an older envmgr; update it first")
+	// ErrTooManyAllowanceChanges means the parent refused the announcement
+	// because this machine changed its allowance too often (its budget of
+	// allowance changes answered 429); nothing was recorded there.
+	ErrTooManyAllowanceChanges = errors.New("the parent refused: too many allowance changes; try again in a minute")
 	// errAllowUnderway means an allow of this machine still held the allow
 	// lock after allowSettleWait; the dotfiles job is answered locked.
 	errAllowUnderway = errors.New("an `envmgr agent allow` on this machine did not finish in time")
@@ -262,9 +266,11 @@ type capAnnouncement struct {
 // AnnounceLocalCap tells the parent over the binding's pinned TLS whether
 // the person at this machine allows the local capability c: POST
 // /v1/agent/caps. Only a 204 is success. A 404 (a parent older than phase E)
-// is ErrParentTooOld, a 401 ErrRevoked; any other answer is an *APIError
-// whose Message, the parent's own text, is escaped and capped (hubText), and
-// a network error is returned as it is.
+// is ErrParentTooOld, a 401 ErrRevoked, a 429 (the parent's budget of
+// allowance changes per machine) ErrTooManyAllowanceChanges, whatever text
+// the parent sent; any other answer is an *APIError whose Message, the
+// parent's own text, is escaped and capped (hubText), and a network error is
+// returned as it is.
 func (a *Agent) AnnounceLocalCap(ctx context.Context, c string, allowed bool) error {
 	if !IsLocalCap(c) {
 		return errUnknownLocalCap(c)
@@ -275,6 +281,9 @@ func (a *Agent) AnnounceLocalCap(ctx context.Context, c string, allowed bool) er
 		return ErrRevoked
 	case http.StatusNotFound:
 		return ErrParentTooOld
+	case http.StatusTooManyRequests:
+		// Not APIError's 429 text, which speaks of failed logins.
+		return ErrTooManyAllowanceChanges
 	}
 	var ae *APIError
 	if errors.As(err, &ae) {
@@ -377,7 +386,8 @@ type DenyResult struct {
 	// and it was removed.
 	Removed bool
 	// Notified is nil when the parent took the announcement; else why not
-	// (ErrRevoked for a 401, ErrParentTooOld for a 404, a network error).
+	// (ErrRevoked for a 401, ErrParentTooOld for a 404,
+	// ErrTooManyAllowanceChanges for a 429, a network error).
 	// The local allowance is gone either way: a parent that missed it drops
 	// its mirror at the next job the child refuses.
 	Notified error

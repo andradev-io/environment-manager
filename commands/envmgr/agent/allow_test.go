@@ -440,6 +440,8 @@ func TestAllowWritesNothingWithoutThe204(t *testing.T) {
 	}{
 		{name: "older parent", status: http.StatusNotFound, is: remote.ErrParentTooOld},
 		{name: "revoked", status: http.StatusUnauthorized, is: remote.ErrRevoked},
+		// the parent's budget of allowance changes, not a failed login
+		{name: "too many changes", status: http.StatusTooManyRequests, is: remote.ErrTooManyAllowanceChanges, wantErr: "the parent refused: too many allowance changes; try again in a minute"},
 		{name: "refused", status: http.StatusBadRequest, wantErr: "the allowance was not recorded on this machine"},
 		{name: "server error", status: http.StatusInternalServerError, wantErr: "the allowance was not recorded on this machine"},
 		{name: "unreachable", down: true, wantErr: "the allowance was not recorded on this machine"},
@@ -461,6 +463,8 @@ func TestAllowWritesNothingWithoutThe204(t *testing.T) {
 				t.Fatalf("allow: %v, want %v", err, tc.is)
 			case tc.wantErr != "" && !strings.Contains(err.Error(), tc.wantErr):
 				t.Fatalf("allow: %v, want %q", err, tc.wantErr)
+			case strings.Contains(err.Error(), "failed attempts"):
+				t.Fatalf("allow: %v, the text of a failed login", err)
 			}
 			if !bytes.Equal(before, bindingBytes(t, dir)) {
 				t.Fatal("parent.json was written")
@@ -533,6 +537,7 @@ func TestDenyRemovesLocallyFirst(t *testing.T) {
 		{name: "parent down", down: true, wantStderr: "Could not tell the parent"},
 		{name: "server error", status: http.StatusInternalServerError, wantStderr: "Could not tell the parent"},
 		{name: "older parent", status: http.StatusNotFound, wantStderr: "older envmgr"},
+		{name: "too many changes", status: http.StatusTooManyRequests, wantStderr: "Could not tell the parent (the parent refused: too many allowance changes; try again in a minute)"},
 		{name: "revoked", status: http.StatusUnauthorized, is: remote.ErrRevoked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

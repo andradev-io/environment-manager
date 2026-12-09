@@ -343,6 +343,11 @@ func (x *dotfilesRun) plan() Result {
 	if err := out.CheckLimits(); err != nil {
 		return failWith(err)
 	}
+	// The link that applies this plan refuses it when its worst case breaks
+	// the limits (link): no id is issued for a plan the link would refuse.
+	if err := worstCase(out.Entries).CheckLimits(); err != nil {
+		return failWith(err)
+	}
 	withRepo(out, x.repoState())
 	return Result{OK: true, Dotfiles: out}
 }
@@ -458,9 +463,20 @@ func (x *dotfilesRun) pull() Result {
 	if err != nil {
 		return failWith(err)
 	}
+	// The pull went through: a failed read of the state after it must not
+	// report the pull failed (HEAD may have moved). It is asked once more
+	// while the deadline allows; failing again, the answer is stopped with a
+	// block and no Pulled (the outcome is not known here), never a failure.
+	// resultChangedChild counts that answer as a change, so the hub fires
+	// dotfiles.changed and the inventory is uploaded again.
 	after, err := x.b.RepoState(x.ctx, "", opt)
+	if err != nil && x.ctx.Err() == nil {
+		dotfilesLogf(x.ctx, "dotfiles pull: the repository state after the pull could not be read; asking again")
+		after, err = x.b.RepoState(x.ctx, "", opt)
+	}
 	if err != nil {
-		return failWith(err)
+		dotfilesLogf(x.ctx, "dotfiles pull: the pull ran, but the repository state after it could not be read; answered stopped")
+		return Result{Code: CodeStopped, Error: dotfilesTexts[CodeStopped], Dotfiles: &DotfilesResult{Registered: true}}
 	}
 	// Two 12-hex heads: within the limits whatever the repository block is.
 	out := &DotfilesResult{Registered: true, Pulled: &DotfilesPulled{From: pulledHead(before.Head), To: pulledHead(after.Head)}}

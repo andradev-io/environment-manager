@@ -208,15 +208,87 @@ func (r fakeGitRecorder) calls(t *testing.T) []fakeGitCall {
 	return out
 }
 
-// argvs is what a failure message shows of recorded calls: the arguments of
-// each, never its environment (that holds every variable of this machine; a
-// test that checks a variable names it in its own message).
+// argvs is the argv of each recorded call as a failure message may show it
+// (shownArgs): never the environment (it holds every variable of this
+// machine; a test that checks a variable names it in its own message), a
+// local path or a URL.
 func argvs(calls []fakeGitCall) [][]string {
 	out := make([][]string, len(calls))
 	for i, c := range calls {
-		out[i] = c.Args
+		out[i] = shownArgs(c.Args)
 	}
 	return out
+}
+
+// shownArgs is args with every local path and URL replaced: the folder after
+// -C by <dir>, a key=value whose value is a path or a URL by key=<path>, and
+// any other argument that names one by <redacted>. A failure message shows
+// what git was asked to do, never where.
+func shownArgs(args []string) []string {
+	out := make([]string, len(args))
+	for i, a := range args {
+		k, v, kv := strings.Cut(a, "=")
+		switch {
+		case i > 0 && args[i-1] == "-C":
+			out[i] = "<dir>"
+		case kv && namesPlace(v):
+			out[i] = k + "=<path>"
+		case namesPlace(a):
+			out[i] = "<redacted>"
+		default:
+			out[i] = a
+		}
+	}
+	return out
+}
+
+// namesPlace reports whether s reads as a local path or a URL.
+func namesPlace(s string) bool {
+	return filepath.IsAbs(s) || filepath.VolumeName(s) != "" || strings.HasPrefix(s, "/") || strings.HasPrefix(s, `\`) ||
+		strings.Contains(s, "://") || strings.Contains(s, "@")
+}
+
+// shownActions is what a failure message shows of link actions: the op and
+// the reason of each, never the item's paths, the backup or the error text.
+func shownActions(actions []Action) []string {
+	out := make([]string, len(actions))
+	for i, a := range actions {
+		out[i] = a.Op + "/" + a.Reason
+	}
+	return out
+}
+
+// shownValue is v as a failure message may show it: <path> for a path or a
+// URL.
+func shownValue(v string) string {
+	if namesPlace(v) {
+		return "<path>"
+	}
+	return v
+}
+
+// firstDiff is the index of the first element where a and b differ.
+func firstDiff(a, b []string) int {
+	for i := range min(len(a), len(b)) {
+		if a[i] != b[i] {
+			return i
+		}
+	}
+	return min(len(a), len(b))
+}
+
+// Failure messages show no local path: a recorded call whose only
+// difference is a folder still fails, at that index.
+func TestShownArgsHidePlaces(t *testing.T) {
+	args := []string{"-c", "core.hooksPath=" + filepath.Join(t.TempDir(), "no-hooks"), "-C", t.TempDir(), "clone", "https://user:pw@example.invalid/r.git", "pull", "--ff-only"}
+	got := shownArgs(args)
+	want := []string{"-c", "core.hooksPath=<path>", "-C", "<dir>", "clone", "<redacted>", "pull", "--ff-only"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("shownArgs = %q, want %q", got, want)
+	}
+	if i := firstDiff([]string{"a", "b"}, []string{"a", "c"}); i != 1 {
+		t.Fatalf("firstDiff = %d", i)
+	}
 }
 
 // reset forgets the calls recorded so far.
@@ -299,6 +371,13 @@ func wantHardenArgs(hooks string) []string {
 		"-c", "submodule.recurse=false",
 		"-c", "fetch.recurseSubmodules=false",
 		"-c", "core.askPass=",
+		// no automatic housekeeping after the pull: git would start `gc
+		// --auto` or `maintenance run --auto`, detached by default, outside
+		// the run envmgr bounds and kills
+		"-c", "gc.auto=0",
+		"-c", "gc.autoDetach=false",
+		"-c", "maintenance.auto=false",
+		"-c", "maintenance.autoDetach=false",
 	}
 	// every hook event of githooks(5) (git 2.56): hooks defined in
 	// configuration (git 2.54 and later) do not use core.hooksPath
@@ -329,11 +408,11 @@ func checkHardenedCall(t *testing.T, call fakeGitCall, hooks, repo string, tail 
 	t.Helper()
 	want := append(append(wantHardenArgs(hooks), "-C", repo), tail...)
 	if !slices.Equal(call.Args, want) {
-		t.Errorf("argv\n got %q\nwant %q", call.Args, want)
+		t.Errorf("argv differs at %d (paths hidden)\n got %q\nwant %q", firstDiff(call.Args, want), shownArgs(call.Args), shownArgs(want))
 	}
 	for _, k := range []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"} {
 		if v, ok := envValue(call.Env, k); ok {
-			t.Errorf("%s=%q reached git", k, v)
+			t.Errorf("%s=%q reached git", k, shownValue(v))
 		}
 	}
 	for k, w := range map[string]string{
@@ -347,7 +426,7 @@ func checkHardenedCall(t *testing.T, call fakeGitCall, hooks, repo string, tail 
 		"GIT_CEILING_DIRECTORIES": filepath.Dir(repo),
 	} {
 		if v, ok := envValue(call.Env, k); !ok || v != w {
-			t.Errorf("%s=%q (set %v), want %q", k, v, ok, w)
+			t.Errorf("%s=%q (set %v), want %q", k, shownValue(v), ok, shownValue(w))
 		}
 	}
 	if call.Stdin == "pipe" || call.Stdin == "file" {
@@ -453,7 +532,7 @@ func TestPlanIDOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("dry run: %q %v", res.PlanID, err)
 	}
 	if res, err := s.Link(context.Background(), LinkOptions{Copy: true}); err != nil || res.PlanID != "" || res.Failed() != 0 {
-		t.Fatalf("link: %q %v %+v", res.PlanID, err, res.Actions)
+		t.Fatalf("link: %q %v %v", res.PlanID, err, shownActions(res.Actions))
 	}
 	if calls := rec.calls(t); len(calls) != 0 {
 		t.Fatalf("a plain Link ran git: %q", argvs(calls))
@@ -866,7 +945,7 @@ func TestHardenedPullFastForwardsLinkedFiles(t *testing.T) {
 		linked = true
 		res, err := rw.s.Link(context.Background(), LinkOptions{})
 		if err != nil || res.Failed() != 0 {
-			t.Fatalf("link: %v %+v", err, res.Actions)
+			t.Fatalf("link: %v %v", err, shownActions(res.Actions))
 		}
 	}
 	before, err := rw.s.RepoState(context.Background(), "", GitOptions{})

@@ -9,7 +9,10 @@ import type { DotfilesErrorCode, DotfilesFailure, DotfilesReason, DotfilesState 
 
 export const ALLOW_DOTFILES_COMMAND = 'envmgr agent allow dotfiles'
 
-const TRY_AGAIN = 'Another dotfiles change or operation is running there; try again.'
+// busy and locked: the hub answers busy while the machine has a dotfiles job
+// in hand and while its job queue is full; the machine answers locked while
+// another dotfiles change runs there. The code alone cannot tell them apart.
+const TRY_AGAIN = 'The machine is busy with another dotfiles change or other jobs; try again.'
 const UPDATE_MACHINE = 'Update envmgr on this machine.'
 const CHECK_STATUS = 'Time limit hit; part may be done; check status.'
 
@@ -145,7 +148,11 @@ export const contentPhaseE = {
     noUpstream: '(none)',
     noHead: '(no commit yet)',
     notGit: 'The registered folder is not a git repository.',
+    // While the tab still reloads the machine waiting for a newer inventory.
     changedSince: 'Something changed on the machine since this summary; it updates when the machine sends its next inventory.',
+    // After the tab's last follow-up reload: it no longer reloads by itself.
+    changedSinceStopped:
+      'Something changed on the machine since this summary, and no newer inventory has come in yet: reload this page later to see it.',
     noInventory: 'No inventory collected yet: the summary appears after the machine uploads one.',
     notConfigured: 'No dotfiles repository or links recorded in the last inventory.',
   },
