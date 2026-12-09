@@ -207,7 +207,9 @@ func validateEvents(events []string) error {
 	seen := map[string]bool{}
 	for _, e := range events {
 		if !ValidEvent(e) {
-			return fmt.Errorf("%w: %q", ErrBadEvent, e)
+			// Name every valid event, in the order of Events, so the caller
+			// can correct the request without the docs.
+			return fmt.Errorf("%w: %q (valid: %s)", ErrBadEvent, e, strings.Join(Events, ", "))
 		}
 		if seen[e] {
 			return fmt.Errorf("%w: duplicate %q", ErrBadEvent, e)

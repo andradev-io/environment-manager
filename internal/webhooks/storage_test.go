@@ -135,6 +135,36 @@ func TestSubscriptionStore(t *testing.T) {
 	}
 }
 
+// An unknown event is refused with ErrBadEvent, and the error names the
+// refused event first, then every valid event in the order of Events, so the
+// CLI and the HTTP API can say what to subscribe instead.
+func TestUnknownEventErrorNamesValidEvents(t *testing.T) {
+	if len(Events) == 0 {
+		t.Fatal("the event vocabulary is empty")
+	}
+	st := NewStore(t.TempDir())
+	_, secret, err := st.AddSubscription("ops", "https://example.com/h", []string{"machine.online", "machine.exploded"})
+	if !errors.Is(err, ErrBadEvent) || secret != "" {
+		t.Fatalf("unknown event: err %v, secret %q", err, secret)
+	}
+	msg := err.Error()
+	if !strings.HasPrefix(msg, `webhooks: unknown event: "machine.exploded"`) {
+		t.Fatalf("the error does not start with the refused event: %q", msg)
+	}
+	last := -1
+	for _, e := range Events {
+		i := strings.Index(msg, e)
+		switch {
+		case i < 0:
+			t.Errorf("the error does not name the valid event %q: %q", e, msg)
+		case i < last:
+			t.Errorf("the error names %q out of the order of Events: %q", e, msg)
+		default:
+			last = i
+		}
+	}
+}
+
 // TestValidateSubscriptionName (D8): 1 to 64 characters, the first a letter
 // or digit, the rest letters, digits, '.', '_' or '-'.
 func TestValidateSubscriptionName(t *testing.T) {

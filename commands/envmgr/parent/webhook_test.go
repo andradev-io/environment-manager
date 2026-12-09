@@ -117,6 +117,59 @@ func TestWebhookAddListRemoveDeliveries(t *testing.T) {
 	}
 }
 
+// wantNamesInOrder fails unless text names every one of names, in their
+// order.
+func wantNamesInOrder(t *testing.T, what, text string, names []string) {
+	t.Helper()
+	if len(names) == 0 {
+		t.Fatalf("%s: no names to look for", what)
+	}
+	last := -1
+	for _, n := range names {
+		i := strings.Index(text, n)
+		switch {
+		case i < 0:
+			t.Errorf("%s does not name %q: %q", what, n, text)
+		case i < last:
+			t.Errorf("%s names %q out of order: %q", what, n, text)
+		default:
+			last = i
+		}
+	}
+}
+
+// The --event help and the unknown-event error name every event a
+// subscription accepts, in the order of webhooks.Events, so nobody needs the
+// docs to pick one.
+func TestWebhookAddNamesValidEvents(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+
+	help, _, err := run(t, "parent", "webhook", "add", "--help")
+	if err != nil {
+		t.Fatalf("webhook add --help: %v", err)
+	}
+	eventLine := ""
+	for _, line := range strings.Split(help, "\n") {
+		if strings.Contains(line, "--event") {
+			eventLine = line
+			break
+		}
+	}
+	if eventLine == "" {
+		t.Fatalf("webhook add --help has no --event line: %q", help)
+	}
+	wantNamesInOrder(t, "the --event help", eventLine, webhooks.Events)
+
+	_, _, err = run(t, "parent", "webhook", "add", "--name", "ops", "--url", "https://example.com/hook", "--event", "nope.event")
+	if err == nil {
+		t.Fatal("unknown event accepted")
+	}
+	if !strings.Contains(err.Error(), `unknown event: "nope.event"`) {
+		t.Fatalf("the error does not name the refused event: %v", err)
+	}
+	wantNamesInOrder(t, "the unknown-event error", err.Error(), webhooks.Events)
+}
+
 // The delivery log keeps the payload so a delivery can be resent; the CLI
 // shows the attempts and never that payload, as a table or as JSON.
 func TestWebhookDeliveriesNeverShowPayload(t *testing.T) {
