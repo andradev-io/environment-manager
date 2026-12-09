@@ -146,6 +146,23 @@ func (h *apiHandlers) hdlHostsTOTP(w http.ResponseWriter, r *http.Request, machi
 	return h.checkTOTP(w, r, code)
 }
 
+// hdlUserGroup answers 400 unless g names a user group of the managed block:
+// "invalid group name" for a name no group can have, and hosts.CheckGroup's
+// text for a profile group ("profile:<name>"), which only hosts apply and
+// unapply (session-only, TOTP) may change. It reports whether r may go on.
+// These answers are not audited and nothing is relayed.
+func hdlUserGroup(w http.ResponseWriter, g string) bool {
+	if !hosts.ValidGroup(g) {
+		writeJSONError(w, http.StatusBadRequest, "invalid group name")
+		return false
+	}
+	if _, err := hosts.CheckGroup(g); err != nil {
+		writeJSONError(w, http.StatusBadRequest, hdlAnswerText(err.Error()))
+		return false
+	}
+	return true
+}
+
 // hostsWriteResponse carries the child's HostsResult (path, changed, diff,
 // backup, warning, applied). A hosts diff comes from the child's own file;
 // it never includes profile variable values.
@@ -332,7 +349,11 @@ func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 
 // hostsSetGroup handles POST /api/v1/machines/{machine}/hosts/{group}/enabled.
 // Body: {"enable": true, "dryRun": false}. A disabled group's entries stay
-// in the child's managed block, commented out.
+// in the child's managed block, commented out. A profile group
+// ("profile:<name>") is refused with 400 before anything is relayed
+// (hdlUserGroup): switching it off or on has the effect of hosts unapply or
+// apply, which are session-only and re-ask TOTP, and this route needs
+// neither.
 func (h *apiHandlers) hostsSetGroup(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
 	if !hdlValidMachine(w, machine) {
@@ -354,8 +375,7 @@ func (h *apiHandlers) hostsSetGroup(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "enable is required")
 		return
 	}
-	if !hosts.ValidGroup(group) {
-		writeJSONError(w, http.StatusBadRequest, "invalid group name")
+	if !hdlUserGroup(w, group) {
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsGroup, Args: remote.JobArgs{Group: group, Enable: req.Enable, DryRun: req.DryRun}}
