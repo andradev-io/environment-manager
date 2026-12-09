@@ -315,6 +315,12 @@ func TestDotfilesTimings(t *testing.T) {
 	if len(dotfilesTimings) != len(dotfilesOpsAll) {
 		t.Fatalf("timings for %d ops, want %d", len(dotfilesTimings), len(dotfilesOpsAll))
 	}
+	// The allowance check before the child's deadline starts (allowanceSettled:
+	// the allow lock's wait and two reads of parent.json) leaves the hub's
+	// margin at least 5 s for the network and the answer's post.
+	if left := dotfilesMargin - allowSettleWait - 2*stateReadTries*stateReadPause; left < 5*time.Second {
+		t.Fatalf("margin left after the allowance check: %v", left)
+	}
 	if h.relayTimeoutFor(Job{Op: OpSet}) != 7*time.Second || dotfilesChildDeadline(OpSet) != 0 || dotfilesRunTimeout(OpList) != 0 {
 		t.Fatal("a non-dotfiles op got a dotfiles timing")
 	}
@@ -389,6 +395,10 @@ func TestDotfilesChanged(t *testing.T) {
 		{"unlink kept only", Job{Op: OpDotfilesUnlink}, Result{OK: true, Dotfiles: &DotfilesResult{Entries: entries("kept")}}, false},
 		{"pull moved", Job{Op: OpDotfilesPull}, Result{OK: true, Dotfiles: &DotfilesResult{Pulled: &DotfilesPulled{From: "3f2a9c1d0e4b", To: "9b1c0d2e3f4a"}}}, true},
 		{"pull up to date", Job{Op: OpDotfilesPull}, Result{OK: true, Dotfiles: &DotfilesResult{Pulled: &DotfilesPulled{From: "3f2a9c1d0e4b", To: "3f2a9c1d0e4b"}}}, false},
+		{"pull ran, state unread", Job{Op: OpDotfilesPull}, Result{Code: CodeStopped, Dotfiles: &DotfilesResult{Registered: true}}, true},
+		{"pull stopped before git", Job{Op: OpDotfilesPull}, Result{Code: CodeStopped}, false},
+		{"pull stopped, up to date", Job{Op: OpDotfilesPull}, Result{Code: CodeStopped, Dotfiles: &DotfilesResult{Registered: true, Pulled: &DotfilesPulled{From: "3f2a9c1d0e4b", To: "3f2a9c1d0e4b"}}}, false},
+		{"pull failed with a block", Job{Op: OpDotfilesPull}, Result{Code: CodeGitFailed, Dotfiles: &DotfilesResult{Registered: true}}, false},
 		// other jobs keep the D rule
 		{"set ok", Job{Op: OpSet}, Result{OK: true}, true},
 		{"set refused", Job{Op: OpSet}, Result{Code: CodeReadOnly}, false},

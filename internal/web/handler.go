@@ -49,6 +49,12 @@ func newWebStack(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader fun
 	s.guard = newBearerGuard(parentDir, logger)
 	s.root = http.NewServeMux()
 	s.root.Handle("/api/v1/", limitAPIBody(withAuth(s.api, sessMgr, s.idem, s.guard)))
+	// The child API (/v1/agent/*, /v1/enroll) lives on the child listener and
+	// the admin API (/admin/v1/*) on the loopback admin listener, never here:
+	// their paths answer 404, not the panel's page, so nothing on this
+	// listener looks like either.
+	s.root.Handle("/v1/", http.NotFoundHandler())
+	s.root.Handle("/admin/", http.NotFoundHandler())
 	s.root.Handle("/", spaHandler())
 	return s
 }

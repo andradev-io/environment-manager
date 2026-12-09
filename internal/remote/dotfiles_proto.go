@@ -179,8 +179,10 @@ var dotfilesStates = []string{
 
 // dotfilesOps are the dotfiles.Action.Op values Link and Unlink produce
 // (internal/dotfiles/link.go): a real link, its dry run ("would-" forms; an
-// interrupted entry is "would-complete"), the entries left as they are, a
-// real or dry-run unlink with its "+restored" / "+would-restore" suffixes.
+// interrupted entry reports "would-complete" when its link or copy is in
+// place, "would-linked" or "would-copied" with the backup it would make when
+// it must be made again, or "failed"), the entries left as they are, a real
+// or dry-run unlink with its "+restored" / "+would-restore" suffixes.
 var dotfilesOps = []string{
 	"linked", "copied", "completed",
 	"would-linked", "would-copied", "would-complete",
@@ -265,8 +267,11 @@ func (r *DotfilesResult) Changed() bool {
 // changed: for a dotfiles job, job.changesChild() and res.Dotfiles.Changed(),
 // for an OK answer and for a stopped one (a run the deadline cut may have
 // changed entries); for any other job, an OK answer to a job that
-// changesChild. The hub's events (emitResultLocked) and the child's dirty
-// flag (markDirtyAfter) use it.
+// changesChild. A stopped pull that carries a block without Pulled also
+// counts: git's pull went through but the state after it could not be read,
+// so HEAD may have moved (a pull stopped before git ran carries no block).
+// The hub's events (emitResultLocked) and the child's dirty flag
+// (markDirtyAfter) use it.
 func resultChangedChild(job Job, res Result) bool {
 	if !job.IsDotfiles() {
 		return res.OK && job.changesChild()
@@ -274,21 +279,30 @@ func resultChangedChild(job Job, res Result) bool {
 	if !job.changesChild() || (!res.OK && res.Code != CodeStopped) {
 		return false
 	}
+	if job.Op == OpDotfilesPull && res.Code == CodeStopped && res.Dotfiles != nil && res.Dotfiles.Pulled == nil {
+		return true
+	}
 	return res.Dotfiles.Changed()
 }
 
 // dotfilesTiming is the time budget of one dotfiles op: the child's deadline
 // (its context), what may still follow it before the child answers (git's
 // wait delay after a cancelled pull), and the hub's run timeout, counted
-// from delivery. The hub always waits at least dotfilesMargin longer than
-// the child can take.
+// from delivery. The hub waits at least dotfilesMargin longer than the
+// child's deadline and slack.
 type dotfilesTiming struct {
 	child time.Duration
 	slack time.Duration
 	hub   time.Duration
 }
 
-// dotfilesMargin is how much longer than the child the hub waits at least.
+// dotfilesMargin is how much longer than the child's deadline and slack the
+// hub waits at least. Part of it goes before the deadline starts: the
+// executor first checks the allowance (allowanceSettled), which may wait up
+// to allowSettleWait for an allow underway, plus two reads of parent.json
+// (readStateFile, about half a second each at worst). What is left for the
+// network and the answer's post is at least dotfilesMargin minus that
+// (TestDotfilesTimings keeps it at 5 s or more).
 const dotfilesMargin = 10 * time.Second
 
 var dotfilesTimings = map[string]dotfilesTiming{

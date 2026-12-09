@@ -192,11 +192,12 @@ func (c *commandDefinition) runAllow(cmd *cobra.Command, args []string) error {
 
 // allowError is the error of a failed allow: the remote package's own
 // errors as they are (their texts are fixed: ErrParentTooOld, ErrRevoked,
-// ErrBindingChanged, ErrBindingBusy, ErrNotBound, ErrFingerprintMismatch),
-// anything else (a network error, a text the parent answered) escaped.
-// Nothing was recorded on this machine in any of these cases.
+// ErrTooManyAllowanceChanges, ErrBindingChanged, ErrBindingBusy, ErrNotBound,
+// ErrFingerprintMismatch), anything else (a network error, a text the parent
+// answered) escaped. Nothing was recorded on this machine in any of these
+// cases.
 func allowError(err error) error {
-	for _, known := range []error{remote.ErrParentTooOld, remote.ErrRevoked, remote.ErrBindingChanged, remote.ErrBindingBusy, remote.ErrNotBound, remote.ErrFingerprintMismatch} {
+	for _, known := range []error{remote.ErrParentTooOld, remote.ErrRevoked, remote.ErrTooManyAllowanceChanges, remote.ErrBindingChanged, remote.ErrBindingBusy, remote.ErrNotBound, remote.ErrFingerprintMismatch} {
 		if errors.Is(err, known) {
 			return known
 		}

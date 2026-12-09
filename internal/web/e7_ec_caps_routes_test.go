@@ -86,9 +86,10 @@ func TestNoWebRouteAddsACapability(t *testing.T) {
 
 // The web listener does not serve the child API: an announcement of the
 // dotfiles allowance sent to it with a child's credential never reaches the
-// hub (agents.json untouched, the mirror not set), and neither does any
-// other child route. The listener answers such a path 404 or with the
-// panel's page (its SPA fallback), never with the hub's JSON or a 204.
+// hub (agents.json untouched, the mirror not set, no hub log line), and
+// neither does any other child route, enrollment or the loopback admin API.
+// The listener answers every such path 404 with no body of the hub's and no
+// panel page.
 func TestWebListenerDoesNotServeAgentCaps(t *testing.T) {
 	e := coreNewEnv(t)
 	secret, _, err := e.hub.State().CreateInvite("kid", remote.RoleReadWrite, time.Hour, remote.CapInventory)
@@ -110,6 +111,14 @@ func TestWebListenerDoesNotServeAgentCaps(t *testing.T) {
 		{http.MethodGet, "/v1/agent/poll", ""},
 		{http.MethodPost, "/v1/agent/inventory", `{}`},
 		{http.MethodPost, "/v1/agent/leave", ""},
+		{http.MethodPost, "/v1/agent/result/0123456789abcdef", `{"ok":true}`},
+		{http.MethodPost, "/v1/agent/packages/report", `{}`},
+		{http.MethodGet, "/v1/agent/", ""},
+		{http.MethodGet, "/v1/agent/anything/else", ""},
+		{http.MethodPost, "/v1/enroll", `{"secret":"x"}`},
+		{http.MethodGet, "/v1/", ""},
+		{http.MethodGet, "/admin/v1/agents", ""},
+		{http.MethodPost, "/admin/v1/relay", `{}`},
 	} {
 		var body []byte
 		if c.body != "" {
@@ -117,9 +126,25 @@ func TestWebListenerDoesNotServeAgentCaps(t *testing.T) {
 		}
 		r := coreFrom(coreWithToken(coreRequest(c.method, c.path, body, nil), cred), "127.0.0.1")
 		rec := e.coreServe(r)
-		page := rec.Code == http.StatusOK && strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html")
-		if rec.Code != http.StatusNotFound && !page {
-			t.Fatalf("%s %s on the web listener: HTTP %d %q, want 404 or the panel's page", c.method, c.path, rec.Code, rec.Header().Get("Content-Type"))
+		if rec.Code != http.StatusNotFound || strings.HasPrefix(rec.Header().Get("Content-Type"), "text/html") {
+			t.Fatalf("%s %s on the web listener: HTTP %d %q, want 404 without the panel's page", c.method, c.path, rec.Code, rec.Header().Get("Content-Type"))
+		}
+	}
+	// The panel itself is still served, at the root and on its own routes.
+	for _, p := range []string{"/", "/machines/kid"} {
+		rec := e.coreServe(coreFrom(coreRequest(http.MethodGet, p, nil, nil), "127.0.0.1"))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s: HTTP %d, want the panel", p, rec.Code)
+		}
+	}
+	// No poll or ping reached the hub: the machine never came online.
+	statuses, err := e.hub.Status()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range statuses {
+		if s.Online {
+			t.Fatalf("%s is online after requests to the web listener", s.Name)
 		}
 	}
 	after, err := os.ReadFile(agentsPath)

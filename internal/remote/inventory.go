@@ -106,11 +106,13 @@ type InventoryDotfilesDetail struct {
 	Behind   int    `json:"behind"`   // as of the last fetch
 	Dirty    int    `json:"dirty"`    // changed tracked entries
 	// NotInPlace counts the manifest entries not linked or copied
-	// (dotfiles.Item.InPlace). It is nil, and left out of the JSON, when
-	// they were not counted: a manifest with more entries than a dotfiles
-	// answer may carry (dotfilesMaxEntries), a manifest that cannot be
-	// planned, or detailTimeout ran out first and no count of the same state
-	// finished earlier (lastCount).
+	// (dotfiles.Item.InPlace). When this collection's count does not finish
+	// within detailTimeout it is the most recent finished count, if that
+	// was taken of the same state (notInPlace). It is nil, and left out of
+	// the JSON, when nothing applies: a manifest with more entries than a
+	// dotfiles answer may carry (dotfilesMaxEntries), a manifest, home or
+	// record that cannot be read, a plan that failed, or detailTimeout ran
+	// out and the most recent finished count is of another state or failed.
 	NotInPlace *int `json:"notInPlace,omitempty"`
 }
 
@@ -393,15 +395,26 @@ func dotfilesDetail(ctx context.Context, svc dotfiles.Service) *InventoryDotfile
 	return d
 }
 
-// notInPlace counts the manifest entries of repo that are not in place. When
-// the count does not finish before ctx ends, or a count started by an
-// earlier collection still runs, it returns the last finished count of the
-// same state (lastCount) and the count goes on in the background (one at a
-// time), kept when it ends. It returns nil when nothing was counted: the
-// manifest has more entries than a dotfiles answer may carry (planning them
-// would take far too long, and the executor refuses such a manifest too),
-// the manifest or envmgr's record cannot be read, the plan fails, or no
-// count of this state finished yet.
+// notInPlace counts the manifest entries of repo that are not in place.
+//
+// Its own count is the answer when it finishes before ctx ends (nil when
+// its plan failed). The last count is reused only when this collection's
+// count did not finish before ctx ended (detailTimeout), or could not start
+// because a count of an earlier collection still runs (one at a time): it
+// returns lastCount when the most recent count that finished succeeded and
+// was taken of the same state, that is when its countKey (the registered
+// folder, what ~ means, the manifest, envmgr's record of applied links, HEAD
+// and the number of changed entries) equals this one. A count still running
+// is kept in lastCount when it ends, for the next collection.
+//
+// It returns nil, and the field is left out, when: the manifest has more
+// entries than a dotfiles answer may carry (planning them would take far
+// too long, and the executor refuses such a manifest too); the manifest,
+// what ~ means or envmgr's record cannot be read; its own count finished
+// with a failed plan; or the deadline came and the most recent finished
+// count is of another state or failed (none finished yet included). The key
+// does not follow a destination changed by hand outside envmgr: a reused
+// count misses it until the next count finishes.
 func notInPlace(ctx context.Context, b dotfilesBackend, repo string, st dotfiles.RepoState) *int {
 	key, ok := countKey(b, repo, st)
 	if !ok {

@@ -121,10 +121,11 @@ func (pj *pendingJob) deliver(res Result) {
 // A dotfiles answer, already checked (checkDotfilesAnswer), fires
 // operation.failed {machine, op, error} with the hub's fixed text for its
 // code when it failed, and dotfiles.changed {machine, op} only when it
-// changed something (resultChangedChild: a pull that moved HEAD, a real link
-// or unlink with a change op, a stopped one included); a status, a plan, a
-// dry run or a no-op pull fire nothing (decision 25). No dotfiles answer can
-// reach profile.changed or hosts.changed.
+// changed something (resultChangedChild: a pull that moved HEAD, a stopped
+// pull whose state after git could not be read, a real link or unlink with a
+// change op, a stopped one included); a status, a plan, a dry run or a no-op
+// pull fire nothing (decision 25). No dotfiles answer can reach
+// profile.changed or hosts.changed.
 func (h *Hub) emitResultLocked(machine string, job Job, res Result) {
 	if job.IsDotfiles() {
 		if !res.OK {
@@ -234,17 +235,25 @@ func (h *Hub) writeUnanswered(pj *pendingJob) {
 // timedOut ends a relay whose child gave no answer within its timeout
 // (RelayTimeout, or a dotfiles job's run timeout from delivery). An answer
 // that claimed the job at the last moment is used: only result, finish and
-// refuseQueued claim a job besides the relay itself, and all deliver right
-// away (result after the mirror drop, bounded by the state lock's wait;
-// the other two under h.mu), so the wait is short; the relay passes the
-// answer through pendingJob.answer, so a refusal stays a refusal.
-// Otherwise the relay claims the job itself, so a late answer is refused
-// (404) and fires nothing. A job that may change the child (changesChild)
-// and that the child was handed may or may not have been applied:
-// operation.failed says so, unless the hub has stopped, and the error is
-// ErrRelayNoAnswer (stopped hub included). A job that never left the hub,
-// a read, a plan or a dry run that changes nothing reports nothing and
-// returns ErrRelayTimeout.
+// refuseQueued claim a job besides the relay itself. finish and
+// refuseQueued deliver under h.mu, at once. result delivers at once too,
+// except for a not_granted answer to a dotfiles job, which first drops the
+// mirror (dropDotfilesMirror): that waits for the machine's capsState.mu
+// and then for the state lock. Each holder of capsState.mu (an
+// announcement, another drop) waits at most lockWait for the state lock,
+// and the caps budget (capsChangeBurst) bounds how many changing
+// announcements can queue ahead. An announcement that changes nothing, or
+// one the spent budget refuses, holds capsState.mu only for one read of
+// agents.json, never for the state lock. So the wait is bounded, and long
+// only while another process holds the state lock. The relay passes the
+// answer through pendingJob.answer, so a refusal stays a refusal. Otherwise
+// the relay claims the job itself, so a late answer is refused (404) and
+// fires nothing. A job that may change the child (changesChild) and that
+// the child was handed may or may not have been applied: operation.failed
+// says so, unless the hub has stopped, and the error is ErrRelayNoAnswer
+// (stopped hub included). A job that never left the hub, a read, a plan or
+// a dry run that changes nothing reports nothing and returns
+// ErrRelayTimeout.
 func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 	h.mu.Lock()
 	if h.jobs[pj.job.ID] != pj {
