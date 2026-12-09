@@ -396,10 +396,17 @@ func (a *auditLogger) hdlRotatedLocked() ([]hdlAuditFile, error) {
 	return out, nil
 }
 
-// hdlParseRotationStem reads "<unixnano>" or the legacy "<unixnano>-<i>".
+// hdlRotationStemLen is the width of a rotation stamp: 19 digits, the width
+// of a UnixNano stamp (rotateLocked zero-pads it). A shorter or longer stem,
+// such as the date of an admin's backup copy (audit-20261209.jsonl), is not
+// a rotation: it is never paged as history nor trimmed.
+const hdlRotationStemLen = 19
+
+// hdlParseRotationStem reads "<unixnano>" or the legacy "<unixnano>-<i>",
+// where <unixnano> is exactly hdlRotationStemLen digits and <i> 1 to 19.
 func hdlParseRotationStem(stem string) (nano, seq int64, ok bool) {
 	head, tail, legacy := strings.Cut(stem, "-")
-	if !hdlDigits(head) || (legacy && !hdlDigits(tail)) {
+	if len(head) != hdlRotationStemLen || !hdlDigits(head) || (legacy && !hdlDigits(tail)) {
 		return 0, 0, false
 	}
 	nano, err := strconv.ParseInt(head, 10, 64)
@@ -436,13 +443,15 @@ func (a *auditLogger) rotateLocked() error {
 	if err != nil {
 		return err
 	}
-	stamp := time.Now().UnixNano()
+	// A clock before 1970 gives a negative stamp, which the stem rule
+	// refuses: clamp it to 0, and zero-pad every stamp to 19 digits.
+	stamp := max(time.Now().UnixNano(), 0)
 	if n := len(rotated); n > 0 && stamp <= rotated[n-1].nano {
 		stamp = rotated[n-1].nano + 1
 	}
 	base := strings.TrimSuffix(a.path, ".jsonl")
 	for {
-		name := base + "-" + strconv.FormatInt(stamp, 10) + ".jsonl"
+		name := fmt.Sprintf("%s-%019d.jsonl", base, stamp)
 		_, err := os.Lstat(name)
 		if errors.Is(err, os.ErrNotExist) {
 			return a.hdlRename(a.path, name)

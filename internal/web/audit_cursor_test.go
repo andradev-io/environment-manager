@@ -134,9 +134,9 @@ func TestAuditCursorCurrentFileRotatedAfterTheCursor(t *testing.T) {
 func TestAuditCursorLegacyRotationNames(t *testing.T) {
 	a, parent := cursorLogger(t)
 	for name, profiles := range map[string][]string{
-		"audit-1000.jsonl":   {"same", "a001"},
-		"audit-1000-1.jsonl": {"same", "b001"},
-		"audit-1000-2.jsonl": {"same", "c001"},
+		"audit-1000000000000001000.jsonl":   {"same", "a001"},
+		"audit-1000000000000001000-1.jsonl": {"same", "b001"},
+		"audit-1000000000000001000-2.jsonl": {"same", "c001"},
 	} {
 		var b strings.Builder
 		for _, p := range profiles {
