@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/filelock"
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 )
 
 // The child-local allowances (admin panel phase E, section 2 of the design
@@ -500,16 +502,29 @@ const sinceSkew = 5 * time.Minute
 
 // reconcileAllowances narrows the local allowances to what the parent still
 // lists. start is when the ping that returned info began. For every local
-// capability the parent's caps lack, it drops the allowances recorded
-// before start (or more than sinceSkew ahead of now), under the binding
-// lock, from parent.json read again, and only when the file still holds the
-// running credential: an allow that got its 204 after the ping began keeps
-// its fresh allowance, and a join --force or a leave in between is never
-// undone. It never adds an allowance, never tells the parent anything and
-// never writes the in-memory binding. A busy lock skips this round.
+// capability (LocalCaps) the parent's caps lack, it drops the allowances
+// recorded before start (or more than sinceSkew ahead of now), under the
+// binding lock, from parent.json read again, and only when the file still
+// holds the running credential: an allow that got its 204 after the ping
+// began keeps its fresh allowance, and a join --force or a leave in between
+// is never undone. It never adds an allowance, never tells the parent
+// anything and never writes the in-memory binding. A busy lock skips this
+// round. When it dropped the packages allowance, it then cancels the open
+// package requests that are not running (grant_removed; a running one is
+// left to the person who approved it), after the binding lock is released:
+// the binding lock and the request-store lock are never held together.
 func (a *Agent) reconcileAllowances(start time.Time, info AgentInfo) {
+	dropped := a.narrowAllowances(start, info)
+	if slices.Contains(dropped, CapPackages) {
+		a.packagesCancelOpen(pkgrequest.ReasonGrantRemoved)
+	}
+}
+
+// narrowAllowances is the binding part of reconcileAllowances, under the
+// binding lock; it returns the capabilities whose allowance it removed.
+func (a *Agent) narrowAllowances(start time.Time, info AgentInfo) []string {
 	if a.BindingDir == "" {
-		return
+		return nil
 	}
 	var lacking []string
 	for _, c := range LocalCaps {
@@ -518,11 +533,11 @@ func (a *Agent) reconcileAllowances(start time.Time, info AgentInfo) {
 		}
 	}
 	if len(lacking) == 0 {
-		return
+		return nil
 	}
 	// cheap look first: most rounds find nothing to narrow and take no lock
 	if cur, err := LoadBinding(a.BindingDir); err != nil || !sameCredential(cur.Credential, a.b.Credential) || !holdsAny(cur, lacking) {
-		return
+		return nil
 	}
 	a.reconcileStage("checked")
 	unlock, err := lockBinding(a.BindingDir, bindingLockWait, false)
@@ -530,13 +545,13 @@ func (a *Agent) reconcileAllowances(start time.Time, info AgentInfo) {
 		if errors.Is(err, ErrBindingBusy) {
 			a.log.Printf("local allowances not checked this round: %v", err)
 		}
-		return
+		return nil
 	}
 	defer unlock()
 	a.reconcileStage("locked")
 	cur, err := LoadBinding(a.BindingDir)
 	if err != nil || !sameCredential(cur.Credential, a.b.Credential) {
-		return
+		return nil
 	}
 	ahead := time.Now().Add(sinceSkew)
 	stale := func(al LocalAllowance) bool { return al.Since.Before(start) || al.Since.After(ahead) }
@@ -547,13 +562,14 @@ func (a *Agent) reconcileAllowances(start time.Time, info AgentInfo) {
 		}
 	}
 	if len(dropped) == 0 {
-		return
+		return nil
 	}
 	if err := SaveBinding(a.BindingDir, cur); err != nil {
 		a.log.Printf("could not narrow the local allowances: %v", err)
-		return
+		return nil
 	}
 	a.log.Printf("the parent no longer lists %v; removed the local allowance (allow it again with `envmgr agent allow`)", dropped)
+	return dropped
 }
 
 func holdsAny(b *Binding, caps []string) bool {
