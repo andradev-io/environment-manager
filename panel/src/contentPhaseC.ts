@@ -84,6 +84,7 @@ export const contentPhaseC = {
     pushResultOk: (machine: string) => `${machine}: ok`,
     pushResultError: (machine: string, error: string) => `${machine}: error — ${error}`,
     pushResultSkipped: (machine: string, reason: string) => `${machine}: skipped (${reason})`,
+    pushNoMachines: 'No machine has these tags, so nothing was pushed.',
     pushError: 'Push failed',
   },
   tags: {

@@ -163,6 +163,15 @@ export function Templates() {
     }
   }
 
+  // closePush does nothing while a push runs: the hub relays to every
+  // machine whatever the browser does next, so closing (Cancel, Escape, the
+  // backdrop) would only hide the outcome, and the answer would land in the
+  // next push dialog opened. The dialog says what happened once the hub
+  // answers.
+  const closePush = () => {
+    if (!push?.running) setPush(null)
+  }
+
   if (loading) return <LoadingState />
   if (error) return <ErrorState message={error} onRetry={refresh} />
 
@@ -352,7 +361,7 @@ export function Templates() {
       )}
 
       {push && (
-        <Dialog open maxWidth="xs" fullWidth onClose={() => setPush(null)}>
+        <Dialog open maxWidth="xs" fullWidth onClose={closePush}>
           <DialogTitle>{contentPhaseC.templates.pushDialogTitle(push.template)}</DialogTitle>
           <DialogContent>
             <TextField
@@ -372,22 +381,27 @@ export function Templates() {
             {push.results && (
               <Box sx={{ mt: 2 }}>
                 <Typography variant="subtitle2">{contentPhaseC.templates.pushResultsTitle}</Typography>
-                <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
-                  {push.results.map((result) => (
-                    <Typography key={result.machine} variant="body2">
-                      {result.ok
-                        ? contentPhaseC.templates.pushResultOk(result.machine)
-                        : result.skipped
-                          ? contentPhaseC.templates.pushResultSkipped(result.machine, result.reason ?? 'offline')
-                          : contentPhaseC.templates.pushResultError(result.machine, result.error ?? 'error')}
-                    </Typography>
-                  ))}
-                </Box>
+                {/* The hub answers with no results when no machine has the tags. */}
+                {push.results.length === 0 ? (
+                  <Typography variant="body2">{contentPhaseC.templates.pushNoMachines}</Typography>
+                ) : (
+                  <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5 }}>
+                    {push.results.map((result) => (
+                      <Typography key={result.machine} variant="body2">
+                        {result.ok
+                          ? contentPhaseC.templates.pushResultOk(result.machine)
+                          : result.skipped
+                            ? contentPhaseC.templates.pushResultSkipped(result.machine, result.reason ?? 'offline')
+                            : contentPhaseC.templates.pushResultError(result.machine, result.error ?? 'error')}
+                      </Typography>
+                    ))}
+                  </Box>
+                )}
               </Box>
             )}
           </DialogContent>
           <DialogActions>
-            <Button onClick={() => setPush(null)} variant="outlined">
+            <Button onClick={closePush} variant="outlined" disabled={push.running}>
               {content.writes.cancelButton}
             </Button>
             <Button
