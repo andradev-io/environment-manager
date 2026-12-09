@@ -29,15 +29,33 @@ const hdlMaxFanoutTags = 16
 // so the answer is a safe 400, never the store's error text.
 const hdlMaxMachineTags = 8
 
-// fanoutRequest is the shared shape of the fan-out endpoints. Variable and
-// Value are set per op (use: variable+value; unset: variable; delete: none;
-// push-template: template).
-type fanoutRequest struct {
+// Each fan-out route decodes its own body (push-template's is
+// fanoutPushRequest in api_templates.go), so the strict decoder refuses a
+// field of another fan-out op with 400 "invalid request body": a body meant
+// for unset sent to delete must not delete the whole profile on every
+// tagged machine.
+
+// fanoutUseRequest is the body of POST /api/v1/fanout/use. Value is a
+// pointer so that a missing or null value is refused, instead of writing an
+// empty value on every tagged machine.
+type fanoutUseRequest struct {
 	Tags     []string `json:"tags"`
 	Profile  string   `json:"profile"`
-	Variable string   `json:"variable,omitempty"`
-	Value    string   `json:"value,omitempty"`
-	Template string   `json:"template,omitempty"`
+	Variable string   `json:"variable"`
+	Value    *string  `json:"value"`
+}
+
+// fanoutUnsetRequest is the body of POST /api/v1/fanout/unset.
+type fanoutUnsetRequest struct {
+	Tags     []string `json:"tags"`
+	Profile  string   `json:"profile"`
+	Variable string   `json:"variable"`
+}
+
+// fanoutDeleteRequest is the body of POST /api/v1/fanout/delete.
+type fanoutDeleteRequest struct {
+	Tags    []string `json:"tags"`
+	Profile string   `json:"profile"`
 }
 
 type fanoutResult struct {
@@ -113,21 +131,22 @@ func hdlFanoutTagsValid(w http.ResponseWriter, tags []string) bool {
 	return true
 }
 
-// runFanout relays the job built by jobFor to every machine matching
-// req.Tags, auditing one line per machine as the request's caller (one line
-// with no machine when no machine matched, or when the tags could not be
-// read), and answers with the per-machine results. variable is the audit
-// NAME only; the value never reaches this code path's output.
-func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, req fanoutRequest, op string, variable string, jobFor func(machine string) remote.Job) {
-	if !profile.ValidName(req.Profile) {
+// runFanout relays the job built by jobFor to every machine matching tags,
+// auditing one line per machine as the request's caller (one line with no
+// machine when no machine matched, or when the tags could not be read), and
+// answers with the per-machine results. profileName is the profile the job
+// changes; variable is the audit NAME only; the value never reaches this
+// code path's output.
+func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []string, profileName, op, variable string, jobFor func(machine string) remote.Job) {
+	if !profile.ValidName(profileName) {
 		writeJSONError(w, http.StatusBadRequest, "invalid profile name")
 		return
 	}
-	if !hdlFanoutTagsValid(w, req.Tags) {
+	if !hdlFanoutTagsValid(w, tags) {
 		return
 	}
-	base := auditEntry{Op: op, Profile: req.Profile, Variable: variable, Tags: req.Tags}
-	machines, err := h.machinesForTags(req.Tags)
+	base := auditEntry{Op: op, Profile: profileName, Variable: variable, Tags: tags}
+	machines, err := h.machinesForTags(tags)
 	if err != nil {
 		// An attempt that failed, like a template push whose templates
 		// cannot be read: one line without a machine.
@@ -146,7 +165,7 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, req fano
 		// Per-machine secret-reference check from cached inventory BEFORE its
 		// relay (mirror the single-machine write handlers; the child refuses
 		// independently — defense in depth).
-		refs, rerr := h.profileHasReferences(machine, req.Profile)
+		refs, rerr := h.profileHasReferences(machine, profileName)
 		if rerr != nil {
 			h.log.Printf("fanout: machine=%q inventory error: %v", machine, rerr)
 			results = append(results, fanoutResult{Machine: machine, Code: "relay_error", Error: "internal error"})
@@ -175,8 +194,10 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, req fano
 
 // fanoutUse handles POST /api/v1/fanout/use {tags, profile, variable,
 // value}: the same set job the single-machine write builds, per machine.
+// A missing or null value is refused (400 "value is required"); an empty
+// string is a value.
 func (h *apiHandlers) fanoutUse(w http.ResponseWriter, r *http.Request) {
-	var req fanoutRequest
+	var req fanoutUseRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -184,15 +205,19 @@ func (h *apiHandlers) fanoutUse(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid or missing variable name")
 		return
 	}
-	value := req.Value
-	h.runFanout(w, r, req, "fanout.set", req.Variable, func(string) remote.Job {
+	if req.Value == nil {
+		writeJSONError(w, http.StatusBadRequest, "value is required")
+		return
+	}
+	value := *req.Value
+	h.runFanout(w, r, req.Tags, req.Profile, "fanout.set", req.Variable, func(string) remote.Job {
 		return remote.Job{Op: remote.OpSet, Args: remote.JobArgs{Profile: req.Profile, Var: req.Variable, Value: &value}}
 	})
 }
 
 // fanoutUnset handles POST /api/v1/fanout/unset {tags, profile, variable}.
 func (h *apiHandlers) fanoutUnset(w http.ResponseWriter, r *http.Request) {
-	var req fanoutRequest
+	var req fanoutUnsetRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -200,18 +225,18 @@ func (h *apiHandlers) fanoutUnset(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid or missing variable name")
 		return
 	}
-	h.runFanout(w, r, req, "fanout.unset", req.Variable, func(string) remote.Job {
+	h.runFanout(w, r, req.Tags, req.Profile, "fanout.unset", req.Variable, func(string) remote.Job {
 		return remote.Job{Op: remote.OpUnset, Args: remote.JobArgs{Profile: req.Profile, Var: req.Variable}}
 	})
 }
 
 // fanoutDelete handles POST /api/v1/fanout/delete {tags, profile}.
 func (h *apiHandlers) fanoutDelete(w http.ResponseWriter, r *http.Request) {
-	var req fanoutRequest
+	var req fanoutDeleteRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	h.runFanout(w, r, req, "fanout.delete", "", func(string) remote.Job {
+	h.runFanout(w, r, req.Tags, req.Profile, "fanout.delete", "", func(string) remote.Job {
 		return remote.Job{Op: remote.OpDelete, Args: remote.JobArgs{Profile: req.Profile}}
 	})
 }

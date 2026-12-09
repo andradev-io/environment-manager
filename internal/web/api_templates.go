@@ -301,6 +301,13 @@ func (h *apiHandlers) deleteTemplate(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, writeResponse{OK: true})
 }
 
+// fanoutPushRequest is the body of POST /api/v1/fanout/push-template; like
+// every fan-out route it refuses the fields of the other fan-out ops.
+type fanoutPushRequest struct {
+	Tags     []string `json:"tags"`
+	Template string   `json:"template"`
+}
+
 // fanoutPushTemplate handles POST /api/v1/fanout/push-template {tags,
 // template}: pushes the stored vars through the fan-out runner as one put
 // per machine (profile name = template name). Values go to the children
@@ -311,7 +318,7 @@ func (h *apiHandlers) deleteTemplate(w http.ResponseWriter, r *http.Request) {
 // failed: one "error" line without a machine, naming the template and the
 // tags.
 func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request) {
-	var req fanoutRequest
+	var req fanoutPushRequest
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -337,8 +344,7 @@ func (h *apiHandlers) fanoutPushTemplate(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	vars := entry.Vars
-	req.Profile = req.Template
-	h.runFanout(w, r, req, "fanout.put", "", func(machine string) remote.Job {
+	h.runFanout(w, r, req.Tags, req.Template, "fanout.put", "", func(string) remote.Job {
 		return remote.Job{Op: remote.OpPut, Args: remote.JobArgs{Profile: req.Template, Vars: vars}}
 	})
 }
