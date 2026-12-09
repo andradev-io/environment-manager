@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -144,6 +145,14 @@ func (h *apiHandlers) hdlHostsTOTP(w http.ResponseWriter, r *http.Request, machi
 		return false
 	}
 	return h.checkTOTP(w, r, code)
+}
+
+// hdlCriticalNameRefusal is the hub's answer to a hosts add of a name the
+// system relies on (hosts.IsCritical): the child refuses it in the same words
+// (critical names are never set from a parent; there is no --force over the
+// network).
+func hdlCriticalNameRefusal(name string) string {
+	return fmt.Sprintf("refusing to shadow the critical name %q: critical names (localhost, broadcasthost, ip6-*) cannot be set from a parent", name)
 }
 
 // hdlUserGroup answers 400 unless g names a user group of the managed block:
@@ -291,8 +300,9 @@ func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &req) {
 		return
 	}
-	// Validate with the same rules the job carries, so bad input answers 400
-	// instead of surfacing later as a relay failure.
+	// Validate with the rules the child applies, in its order, so input the
+	// child always refuses answers 400 here instead of surfacing later as a
+	// relay failure.
 	if _, err := hosts.ParseIP(req.IP); err != nil {
 		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 		return
@@ -307,6 +317,12 @@ func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 		return
 	}
+	for _, n := range names {
+		if hosts.IsCritical(n) {
+			writeJSONError(w, http.StatusBadRequest, hdlAnswerText(hdlCriticalNameRefusal(n)))
+			return
+		}
+	}
 	job := remote.Job{Op: remote.OpHostsAdd, Args: remote.JobArgs{IP: req.IP, Hostnames: req.Hostnames, Group: req.Group, DryRun: req.DryRun}}
 	h.log.Printf("hosts: machine=%q op=hosts.add group=%q hostnames=%v dryRun=%v", machine, group, names, req.DryRun)
 	ae := hdlAuditUnlessDry(req.DryRun, auditEntry{Machine: machine, Op: "hosts.add", Group: group, Target: strings.Join(names, ",")})
@@ -315,7 +331,8 @@ func (h *apiHandlers) hostsAdd(w http.ResponseWriter, r *http.Request) {
 
 // hostsRemove handles DELETE /api/v1/machines/{machine}/hosts/{hostname}.
 // Body: {"group": "...", "dryRun": false}. Group "" removes the name from
-// every user group.
+// every user group; a profile group is refused (400, hdlUserGroup), as the
+// child refuses it.
 func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
 	if !hdlValidMachine(w, machine) {
@@ -337,8 +354,7 @@ func (h *apiHandlers) hostsRemove(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, hdlAuditText(err.Error()))
 		return
 	}
-	if req.Group != "" && !hosts.ValidGroup(req.Group) {
-		writeJSONError(w, http.StatusBadRequest, "invalid group name")
+	if req.Group != "" && !hdlUserGroup(w, req.Group) {
 		return
 	}
 	job := remote.Job{Op: remote.OpHostsRemove, Args: remote.JobArgs{Hostnames: []string{hostname}, Group: req.Group, DryRun: req.DryRun}}
