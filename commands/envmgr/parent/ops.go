@@ -19,8 +19,10 @@ func createProfilesCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.
 			if err != nil {
 				return err
 			}
+			// The child is untrusted: a name it answers must not reach the
+			// terminal as an escape sequence or a forged line.
 			for _, n := range res.Profiles {
-				fmt.Fprintln(cmd.OutOrStdout(), n)
+				fmt.Fprintln(cmd.OutOrStdout(), safeText(n))
 			}
 			return nil
 		})

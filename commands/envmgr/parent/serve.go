@@ -4,6 +4,7 @@ import (
 	ctx "context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -18,6 +19,50 @@ import (
 	// Register the web listener starter via init().
 	_ "github.com/andradev-io/environment-manager/internal/web"
 )
+
+// serveNotifier is what parent serve needs from the outgoing webhook
+// notifier: the hub emits into it and serve stops it on the way out.
+type serveNotifier interface {
+	webhooks.Notifier
+	Stop()
+}
+
+// newServeNotifier builds the notifier parent serve runs. It is a variable
+// only so a test can watch when serve stops it; production always uses
+// webhooks.New, whose notifier is also the webhooks.Resender the web API
+// finds through Hub.Notifier.
+var newServeNotifier = func(parentDir string, logger *log.Logger) serveNotifier {
+	return webhooks.New(parentDir, logger)
+}
+
+// servedHub is the running hub of parent serve and the webhook notifier wired
+// into it.
+type servedHub struct {
+	*remote.RunningHub
+	notifier serveNotifier
+}
+
+// startServedHub starts the hub with its outgoing webhook notifier. The
+// notifier is built always, not only with --web: the hub itself emits the
+// machine and operation events, and every emit point is nil-safe anyway.
+func startServedHub(st *remote.HubState, addr string, webCfg remote.WebConfig, logger *log.Logger) (*servedHub, error) {
+	n := newServeNotifier(st.Dir(), logger)
+	rh, err := remote.StartHub(remote.HubConfig{State: st, Logger: logger, Notifier: n}, addr, webCfg)
+	if err != nil {
+		n.Stop()
+		return nil, err
+	}
+	return &servedHub{RunningHub: rh, notifier: n}, nil
+}
+
+// stop closes the listeners first, so no new request or child poll can emit
+// an event, then stops the notifier, which ends its deliveries (an event a
+// request still in flight emits after that is dropped). It returns when both
+// are down.
+func (s *servedHub) stop() {
+	_ = s.Close()
+	s.notifier.Stop()
+}
 
 // parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780]
 func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
@@ -72,31 +117,33 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 					fmt.Fprintf(stderr, "WARNING: web listener on loopback only; use --web-addr <lan-ip>:7780 after 'envmgr parent admin init' to expose on LAN\n")
 				}
 			}
-			// Outgoing webhook notifier (phase D): constructed always, not only
-			// with --web; every hub emit is nil-safe.
-			notifier := webhooks.New(st.Dir(), remote.NewHubLogger(stderr))
-			rh, err := remote.StartHub(remote.HubConfig{State: st, Logger: remote.NewHubLogger(stderr), Notifier: notifier}, addr, webCfg)
+			// One logger for the hub and the notifier: both write to stderr.
+			hub, err := startServedHub(st, addr, webCfg, remote.NewHubLogger(stderr))
 			if err != nil {
-				notifier.Stop()
 				return err
 			}
-			defer notifier.Stop()
-			defer rh.Close()
-			fmt.Fprintf(stderr, "envmgr parent hub listening on https://%s (profile operations only)\n", rh.PublicAddr)
-			fmt.Fprintf(stderr, "certificate fingerprint (SHA-256): %s\n", rh.Identity.Fingerprint)
-			fmt.Fprintf(stderr, "local admin API on https://%s (loopback only; credentials in %s)\n", rh.AdminAddr, st.Dir())
-			if rh.WebAddr != "" {
-				fmt.Fprintf(stderr, "admin panel on https://%s\n", rh.WebAddr)
+			defer hub.stop()
+			fmt.Fprintf(stderr, "envmgr parent hub listening on https://%s (profile operations only)\n", hub.PublicAddr)
+			fmt.Fprintf(stderr, "certificate fingerprint (SHA-256): %s\n", hub.Identity.Fingerprint)
+			fmt.Fprintf(stderr, "local admin API on https://%s (loopback only; credentials in %s)\n", hub.AdminAddr, st.Dir())
+			if hub.WebAddr != "" {
+				fmt.Fprintf(stderr, "admin panel on https://%s\n", hub.WebAddr)
 			}
-			if remote.IsLoopbackAddr(rh.PublicAddr) {
+			if remote.IsLoopbackAddr(hub.PublicAddr) {
 				fmt.Fprintln(stderr, "note: only children on this machine (or through a tunnel) can reach a loopback address; use --addr <lan-ip>:7777 for other machines")
 			}
 			fmt.Fprintln(stderr, "invite a child with: envmgr parent invite --name <child>")
 
-			sigCtx, stop := signal.NotifyContext(ctx.Background(), os.Interrupt)
+			// Ctrl+C stops the hub, and so does the end of the command's
+			// context (a test, or an embedding caller).
+			base := cmd.Context()
+			if base == nil {
+				base = ctx.Background()
+			}
+			sigCtx, stop := signal.NotifyContext(base, os.Interrupt)
 			defer stop()
 			select {
-			case err := <-rh.Done():
+			case err := <-hub.Done():
 				if errors.Is(err, http.ErrServerClosed) {
 					return nil
 				}

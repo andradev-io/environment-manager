@@ -1,0 +1,304 @@
+package parent
+
+import (
+	"bytes"
+	ctx "context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	agent "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/webhooks"
+	"github.com/andradev-io/environment-manager/types/context"
+	"github.com/spf13/cobra"
+)
+
+// syncBuffer is a bytes.Buffer that the hub's log writers may share.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
+}
+
+// runContext runs args like run does, under c, with stderr going to errOut.
+func runContext(c ctx.Context, errOut io.Writer, args ...string) error {
+	root := &cobra.Command{Use: "envmgr", SilenceErrors: true}
+	CreateCommand(&context.EnvContext{}, root)
+	root.SetOut(io.Discard)
+	root.SetErr(errOut)
+	root.SetArgs(args)
+	return root.ExecuteContext(c)
+}
+
+// watchedNotifier wraps the notifier serve builds and reports, when serve
+// stops it, whether the hub was already closed: RunningHub.Close removes
+// admin.json before it shuts the listeners down.
+type watchedNotifier struct {
+	serveNotifier
+	dir          string
+	closedBefore chan bool
+}
+
+func (w *watchedNotifier) Stop() {
+	_, err := agent.ReadAdminInfo(w.dir)
+	select {
+	case w.closedBefore <- errors.Is(err, agent.ErrHubNotRunning):
+	default: // stopped twice: the first answer stands
+	}
+	w.serveNotifier.Stop()
+}
+
+// watchServeNotifier makes serve build its real notifier wrapped in a
+// watchedNotifier and hands each one built to the returned channel.
+func watchServeNotifier(t *testing.T) <-chan *watchedNotifier {
+	t.Helper()
+	built := make(chan *watchedNotifier, 4)
+	orig := newServeNotifier
+	newServeNotifier = func(parentDir string, logger *log.Logger) serveNotifier {
+		w := &watchedNotifier{serveNotifier: orig(parentDir, logger), dir: parentDir, closedBefore: make(chan bool, 1)}
+		built <- w
+		return w
+	}
+	t.Cleanup(func() { newServeNotifier = orig })
+	return built
+}
+
+// waitForHub waits until the hub that serve started answers on its admin API.
+func waitForHub(t *testing.T, dir string, done <-chan error, serveErr *syncBuffer) {
+	t.Helper()
+	deadline := time.Now().Add(onlineDeadline)
+	for {
+		if c, err := agent.NewAdminClient(dir); err == nil {
+			if _, err := c.Agents(); err == nil {
+				return
+			}
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("parent serve ended early: %v\n%s", err, serveErr.String())
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("parent serve never answered\n%s", serveErr.String())
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// checkSignature recomputes the X-Envmgr-Signature of a delivery from the
+// design note (HMAC-SHA256 with the subscription secret over "<t>." + body),
+// independently of the webhooks package.
+func checkSignature(t *testing.T, secret, header string, body []byte) {
+	t.Helper()
+	var ts, sig string
+	for _, part := range strings.Split(header, ",") {
+		k, v, _ := strings.Cut(part, "=")
+		switch k {
+		case "t":
+			ts = v
+		case "v1":
+			sig = v
+		}
+	}
+	unix, err := strconv.ParseInt(ts, 10, 64)
+	if err != nil || sig == "" {
+		t.Fatalf("malformed signature header %q", header)
+	}
+	if d := time.Since(time.Unix(unix, 0)); d > 5*time.Minute || d < -5*time.Minute {
+		t.Errorf("signature timestamp %d is %s away from now", unix, d)
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write([]byte(ts + "."))
+	mac.Write(body)
+	if want := hex.EncodeToString(mac.Sum(nil)); !hmac.Equal([]byte(sig), []byte(want)) {
+		t.Errorf("signature %q does not verify with the subscription secret", header)
+	}
+}
+
+// payloadKeys are the only keys a webhook payload may hold (decision D15).
+var payloadKeys = map[string]bool{"event": true, "ts": true, "machine": true, "profile": true, "variable": true, "op": true, "error": true, "user": true, "ip": true}
+
+// `parent serve` wires the outgoing webhook notifier into the hub without
+// --web, and a subscription made with `parent webhook add` gets the hub's own
+// events: a child's first poll reaches a loopback receiver as a signed
+// machine.online delivery, which `parent webhook deliveries` then lists.
+// Stopping serve closes the listeners before the notifier. Only loopback
+// listeners on ports the system picks and a temporary home are used.
+func TestServeDeliversHubEventsToCLISubscriptions(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	dir, err := agent.ParentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	type delivery struct {
+		signature string
+		body      []byte
+	}
+	got := make(chan delivery, 8)
+	recv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		select {
+		case got <- delivery{signature: r.Header.Get(webhooks.SignatureHeader), body: body}:
+		default:
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer recv.Close()
+
+	built := watchServeNotifier(t)
+	serveCtx, stopServe := ctx.WithCancel(ctx.Background())
+	var serveErr syncBuffer
+	done := make(chan error, 1)
+	finished := make(chan struct{})
+	go func() {
+		done <- runContext(serveCtx, &serveErr, "parent", "serve", "--addr", "127.0.0.1:0")
+		close(finished)
+	}()
+	// Whatever happens below, serve is stopped and gone before the test ends.
+	t.Cleanup(func() {
+		stopServe()
+		select {
+		case <-finished:
+		case <-time.After(onlineDeadline):
+		}
+	})
+	waitForHub(t, dir, done, &serveErr)
+	var notifier *watchedNotifier
+	select {
+	case notifier = <-built:
+	default:
+		t.Fatal("parent serve did not build the webhook notifier")
+	}
+
+	// The subscription is made while the hub runs: the hub reads it from
+	// the file for each event.
+	secret, stderr, err := run(t, "parent", "webhook", "add", "--name", "ops", "--url", recv.URL+"/hook", "--event", "machine.online")
+	if err != nil {
+		t.Fatalf("webhook add: %v (%s)", err, stderr)
+	}
+	secret = strings.TrimSuffix(secret, "\n")
+	idx := strings.Index(stderr, "id wh-")
+	if idx < 0 {
+		t.Fatalf("webhook add output has no id: %q", stderr)
+	}
+	id := stderr[idx+len("id "):]
+	id = id[:strings.IndexByte(id, ')')]
+
+	startChild(t, joinCode(t, "--name", "kid", "--no-inventory"), filepath.Join(t.TempDir(), "hosts"))
+
+	var d delivery
+	select {
+	case d = <-got:
+	case <-time.After(onlineDeadline):
+		t.Fatalf("no delivery reached the receiver\n%s", serveErr.String())
+	}
+	var payload map[string]any
+	if err := json.Unmarshal(d.body, &payload); err != nil {
+		t.Fatalf("delivery body %q: %v", d.body, err)
+	}
+	if payload["event"] != "machine.online" || payload["machine"] != "kid" {
+		t.Errorf("delivery body %s, want machine.online for kid", d.body)
+	}
+	for k := range payload {
+		if !payloadKeys[k] {
+			t.Errorf("delivery body %s holds the key %q", d.body, k)
+		}
+	}
+	checkSignature(t, secret, d.signature, d.body)
+
+	// The attempt is logged once the receiver has answered.
+	delivered := func(ds []deliveryView) bool {
+		for _, v := range ds {
+			if v.Event == "machine.online" && v.Status == webhooks.StatusDelivered && v.HTTPStatus == http.StatusNoContent {
+				return true
+			}
+		}
+		return false
+	}
+	deadline := time.Now().Add(onlineDeadline)
+	for {
+		var ds []deliveryView
+		js := mustRun(t, "parent", "webhook", "deliveries", id, "--json")
+		if err := json.Unmarshal([]byte(js), &ds); err != nil {
+			t.Fatalf("deliveries --json %q: %v", js, err)
+		}
+		if delivered(ds) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("deliveries never listed the delivered machine.online attempt: %s", js)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	stopServe()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("parent serve: %v\n%s", err, serveErr.String())
+		}
+	case <-time.After(onlineDeadline):
+		t.Fatalf("parent serve did not stop\n%s", serveErr.String())
+	}
+	select {
+	case closedFirst := <-notifier.closedBefore:
+		if !closedFirst {
+			t.Error("parent serve stopped the webhook notifier before closing the hub")
+		}
+	default:
+		t.Error("parent serve never stopped the webhook notifier")
+	}
+	if _, err := agent.ReadAdminInfo(dir); !errors.Is(err, agent.ErrHubNotRunning) {
+		t.Errorf("admin.json left behind after serve stopped: %v", err)
+	}
+	if !strings.Contains(serveErr.String(), "shutting down") {
+		t.Errorf("serve output %q", serveErr.String())
+	}
+}
+
+// A hub that cannot start must not leave the notifier's dispatcher running.
+func TestStartServedHubStopsTheNotifierWhenTheHubFails(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	built := watchServeNotifier(t)
+	st, err := hubState()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := startServedHub(st, "127.0.0.1:99999", agent.WebConfig{}, log.New(io.Discard, "", 0)); err == nil {
+		t.Fatal("hub started on an invalid port")
+	}
+	select {
+	case n := <-built:
+		select {
+		case <-n.closedBefore:
+		default:
+			t.Error("the notifier was not stopped")
+		}
+	default:
+		t.Error("no notifier was built")
+	}
+}

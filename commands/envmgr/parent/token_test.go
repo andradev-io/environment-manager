@@ -37,22 +37,22 @@ func TestTokenCreateListRevoke(t *testing.T) {
 		t.Fatalf("refused creates left tokens behind: %q", js)
 	}
 
-	_, stderr, err := run(t, "parent", "token", "create", "--name", "ci", "--scope", "read", "--scope", "profiles:write", "--expires", "90d")
+	stdout, stderr, err := run(t, "parent", "token", "create", "--name", "ci", "--scope", "read", "--scope", "profiles:write", "--expires", "90d")
 	if err != nil {
 		t.Fatalf("create: %v (%s)", err, stderr)
 	}
-	plain := ""
-	for _, line := range strings.Split(stderr, "\n") {
-		line = strings.TrimSpace(line)
-		if strings.HasPrefix(line, admin.TokenPrefix) && len(line) == len(admin.TokenPrefix)+64 {
-			plain = line
-		}
+	// Decision D19: the token alone on stdout, one line, so
+	// TOKEN=$(envmgr parent token create ...) captures it; every message on
+	// stderr, and the token exactly once across both streams.
+	plain := strings.TrimSuffix(stdout, "\n")
+	if stdout != plain+"\n" || !strings.HasPrefix(plain, admin.TokenPrefix) || len(plain) != len(admin.TokenPrefix)+64 || strings.ContainsAny(plain, " \t\r\n") {
+		t.Fatalf("stdout is not the token alone on one line: %q (stderr %q)", stdout, stderr)
 	}
-	if plain == "" {
-		t.Fatalf("create output has no plaintext token: %q", stderr)
+	if n := strings.Count(stdout+stderr, plain); n != 1 {
+		t.Fatalf("token shown %d times across stdout and stderr: %q %q", n, stdout, stderr)
 	}
-	if strings.Count(stderr, plain) != 1 {
-		t.Fatalf("plaintext shown more than once: %q", stderr)
+	if !strings.Contains(stderr, `token "ci" created`) || !strings.Contains(stderr, "shown only once") {
+		t.Fatalf("create messages are not on stderr: %q", stderr)
 	}
 
 	list := mustRun(t, "parent", "token", "list")

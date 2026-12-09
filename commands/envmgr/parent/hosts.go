@@ -93,23 +93,25 @@ read-write child, and are logged on both sides.`,
 			if res.Hosts == nil {
 				return fmt.Errorf("%s: child returned no hosts result", child)
 			}
+			// The child is untrusted: every text it answered is escaped before
+			// it reaches the terminal.
 			h := res.Hosts
 			stderr := cmd.ErrOrStderr()
 			if job.Op == agent.OpHostsList {
-				fmt.Fprintf(stderr, "%s: %s\n", child, h.Path)
-				return hosts.WriteTable(cmd.OutOrStdout(), h.Groups)
+				fmt.Fprintf(stderr, "%s: %s\n", child, safeLine(h.Path))
+				return hosts.WriteTable(cmd.OutOrStdout(), safeGroups(h.Groups))
 			}
 			switch {
 			case !h.Changed:
-				fmt.Fprintf(stderr, "%s: no change (%s is already up to date)\n", child, h.Path)
+				fmt.Fprintf(stderr, "%s: no change (%s is already up to date)\n", child, safeLine(h.Path))
 			case dryRun:
-				fmt.Fprint(cmd.OutOrStdout(), h.Diff)
+				fmt.Fprint(cmd.OutOrStdout(), safeLines(h.Diff))
 				fmt.Fprintf(stderr, "%s: dry run, nothing was written\n", child)
 			default:
-				fmt.Fprintf(stderr, "%s: updated %s (backup on the child: %s)\n", child, h.Path, h.Backup)
+				fmt.Fprintf(stderr, "%s: updated %s (backup on the child: %s)\n", child, safeLine(h.Path), safeLine(h.Backup))
 			}
 			if h.Warning != "" {
-				fmt.Fprintf(stderr, "%s: warning: %s\n", child, h.Warning)
+				fmt.Fprintf(stderr, "%s: warning: %s\n", child, safeLine(h.Warning))
 			}
 			if !dryRun && len(h.Applied) > 0 {
 				switch job.Op {
@@ -128,4 +130,27 @@ read-write child, and are logged on both sides.`,
 	command.Flags().BoolVar(&dryRun, "show-diff", false, "alias of --dry-run")
 	helpers.CobraHelper.AddCommandToParent(command, parent)
 	return command
+}
+
+// safeGroups returns a copy of the groups a child listed with every text
+// through safeText, ready for hosts.WriteTable: a crafted group name or host
+// name cannot forge a row or send an escape sequence.
+func safeGroups(groups []hosts.Group) []hosts.Group {
+	out := make([]hosts.Group, 0, len(groups))
+	for _, g := range groups {
+		sg := g
+		sg.Name = safeText(g.Name)
+		sg.Entries = make([]hosts.Entry, 0, len(g.Entries))
+		for _, e := range g.Entries {
+			se := e
+			se.IP = safeText(e.IP)
+			se.Hostnames = make([]string, 0, len(e.Hostnames))
+			for _, n := range e.Hostnames {
+				se.Hostnames = append(se.Hostnames, safeText(n))
+			}
+			sg.Entries = append(sg.Entries, se)
+		}
+		out = append(out, sg)
+	}
+	return out
 }

@@ -74,8 +74,8 @@ func (c *commandDefinition) defineSubCommands() {
 			continue
 		}
 		// Leaves made by newLeaf and groups made by newGroup attach themselves.
-		// service and admin build their command by hand and only return it, so
-		// attach whatever still has no parent: without this they are unreachable.
+		// A command built by hand and only returned would be unreachable, so
+		// attach whatever still has no parent (a safety net for a future one).
 		if !command.HasParent() {
 			helpers.CobraHelper.AddCommandToParent(command, c.cmd)
 		}
@@ -165,7 +165,8 @@ func relay(child string, job agent.Job) (agent.Result, error) {
 		return res, fmt.Errorf("%s: %w", child, err)
 	}
 	if !res.OK {
-		return res, fmt.Errorf("%s: %s", child, res.Error)
+		// The child is untrusted: its error text must not drive the terminal.
+		return res, fmt.Errorf("%s: %s", child, safeLine(res.Error))
 	}
 	return res, nil
 }
