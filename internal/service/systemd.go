@@ -9,6 +9,7 @@ import (
 	"strings"
 	"text/template"
 	"time"
+	"unicode"
 )
 
 // systemdManager manages systemd user units on Linux.
@@ -19,20 +20,82 @@ Description={{.Description}}
 After=network-online.target
 
 [Service]
-ExecStart={{.BinaryPath}} {{.Args}}
+ExecStart={{.ExecStart}}
 Restart=on-failure
 RestartSec=5
-{{range $k, $v := .Env}}Environment="{{$k}}={{$v}}"
-{{end}}
+
 [Install]
 WantedBy=default.target
 `
 
 type systemdTemplateData struct {
 	Description string
-	BinaryPath  string
-	Args        string
-	Env         map[string]string
+	ExecStart   string // already quoted by systemdCommandLine
+}
+
+// systemdUnit renders the user unit for cfg. The home reaches the service as
+// --home in ExecStart, as on the other platforms, never as Environment=.
+func systemdUnit(cfg Config) ([]byte, error) {
+	data := systemdTemplateData{
+		Description: fmt.Sprintf("envmgr %s", cfg.Role),
+		ExecStart:   systemdCommandLine(cfg.BinaryPath, cfg.command()),
+	}
+	t, err := template.New("unit").Parse(systemdUnitTmpl)
+	if err != nil {
+		return nil, fmt.Errorf("parse unit template: %w", err)
+	}
+	var buf bytes.Buffer
+	if err := t.Execute(&buf, data); err != nil {
+		return nil, fmt.Errorf("render unit template: %w", err)
+	}
+	return buf.Bytes(), nil
+}
+
+// systemdCommandLine is the ExecStart value that runs binary with args, one
+// systemd word each.
+func systemdCommandLine(binary string, args []string) string {
+	words := make([]string, 0, len(args)+1)
+	for _, w := range append([]string{binary}, args...) {
+		words = append(words, systemdWord(w))
+	}
+	return strings.Join(words, " ")
+}
+
+// systemdWord writes s as one word of a systemd command line. % and $ are
+// doubled, since systemd expands specifiers and variables inside quotes too.
+// A word that is empty or holds whitespace, a quote, a backslash, a semicolon
+// or a control character goes in double quotes, with a backslash before " and
+// \ and a \xNN escape for a control character.
+func systemdWord(s string) string {
+	s = strings.NewReplacer("%", "%%", "$", "$$").Replace(s)
+	if s != "" && !strings.ContainsFunc(s, systemdSpecial) {
+		return s
+	}
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range s {
+		switch {
+		case r == '"' || r == '\\':
+			b.WriteByte('\\')
+			b.WriteRune(r)
+		case isControl(r):
+			fmt.Fprintf(&b, `\x%02x`, r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}
+
+// systemdSpecial reports whether r makes a systemd word need quotes.
+func systemdSpecial(r rune) bool {
+	return unicode.IsSpace(r) || isControl(r) || strings.ContainsRune(`"'\;`, r)
+}
+
+// isControl reports whether r is an ASCII control character.
+func isControl(r rune) bool {
+	return r < 0x20 || r == 0x7f
 }
 
 func (m *systemdManager) unitDir() (string, error) {
@@ -63,25 +126,15 @@ func (m *systemdManager) Install(cfg Config) error {
 	if err := os.MkdirAll(dir, 0755); err != nil {
 		return fmt.Errorf("create systemd user unit dir: %w", err)
 	}
-	data := systemdTemplateData{
-		Description: fmt.Sprintf("envmgr %s", cfg.Role),
-		BinaryPath:  cfg.BinaryPath,
-		Args:        strings.Join(cfg.Args, " "),
-		Env:         cfg.Env,
-	}
-	t, err := template.New("unit").Parse(systemdUnitTmpl)
+	unit, err := systemdUnit(cfg)
 	if err != nil {
-		return fmt.Errorf("parse unit template: %w", err)
-	}
-	var buf bytes.Buffer
-	if err := t.Execute(&buf, data); err != nil {
-		return fmt.Errorf("render unit template: %w", err)
+		return err
 	}
 	unitPath, err := m.unitPath(cfg.Name)
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(unitPath, buf.Bytes(), 0644); err != nil {
+	if err := os.WriteFile(unitPath, unit, 0644); err != nil {
 		return fmt.Errorf("write unit file: %w", err)
 	}
 	if err := m.systemctl("daemon-reload"); err != nil {

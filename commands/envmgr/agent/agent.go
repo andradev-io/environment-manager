@@ -15,6 +15,7 @@ import (
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/service"
 	"github.com/andradev-io/environment-manager/types"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -51,18 +52,27 @@ func (c *commandDefinition) defineSubCommands() {
 	// returned is unreachable, and `envmgr agent service install` then fails
 	// as an unknown command of `agent`.
 	createServiceCommand(c.context, c.cmd)
-	leaf := func(use, short string, run func(cmd *cobra.Command, args []string) error) {
-		helpers.CobraHelper.AddCommandToParent(&cobra.Command{
+	leaf := func(use, short string, run func(cmd *cobra.Command, args []string) error) *cobra.Command {
+		command := &cobra.Command{
 			Use: use, Short: short, Args: cobra.NoArgs, SilenceUsage: true, RunE: run,
-		}, c.cmd)
+		}
+		helpers.CobraHelper.AddCommandToParent(command, c.cmd)
+		return command
 	}
-	leaf("run", "Connect to the parent and serve its requests (foreground; Ctrl+C stops)", func(cmd *cobra.Command, args []string) error {
+	var runHome string
+	run := leaf("run", "Connect to the parent and serve its requests (foreground; Ctrl+C stops)", func(cmd *cobra.Command, args []string) error {
+		// First, before anything reads the home: the installed service
+		// passes --home (a Windows task has no environment).
+		if err := service.UseHome(runHome); err != nil {
+			return err
+		}
 		b, err := loadBinding()
 		if err != nil {
 			return err
 		}
 		return RunLoop(cmd, b)
 	})
+	run.Flags().StringVar(&runHome, service.HomeFlag, "", service.HomeFlagUsage)
 	leaf("status", "Show the parent this machine is bound to and whether it accepts us", func(cmd *cobra.Command, args []string) error {
 		b, err := loadBinding()
 		if err != nil {

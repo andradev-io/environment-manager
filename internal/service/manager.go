@@ -30,13 +30,17 @@ const (
 
 // Config is everything a Manager needs to install a service.
 type Config struct {
-	Name       string            // unit/task/service name
-	Role       Role              // parent or agent
-	BinaryPath string            // absolute path to the envmgr binary
-	Args       []string          // arguments after the binary (e.g. ["parent", "serve"])
-	LogFile    string            // absolute path to the log file
-	Env        map[string]string // extra environment variables (e.g. ENVMGR_HOME)
-	Mode       Mode              // windows only; ignored elsewhere
+	Name       string   // unit/task/service name
+	Role       Role     // parent or agent
+	BinaryPath string   // absolute path to the envmgr binary
+	Args       []string // arguments after the binary (e.g. ["parent", "serve"])
+	LogFile    string   // absolute path to the log file
+	// Home is the absolute envmgr home the service runs with, passed as
+	// --home after Args on every platform (see HomeFlag); empty leaves the
+	// service on the default home of the account it runs as, and then
+	// nothing about the home is written.
+	Home string
+	Mode Mode // windows only; ignored elsewhere
 }
 
 // Status is what Manager.Status returns.
