@@ -12,10 +12,15 @@ import (
 // stolen session cannot widen what a machine accepts.
 
 // removableCaps are the caps a panel session may remove. Only these: there
-// are no other caps today, and re-adding one needs the person at the child.
+// are no other caps today, and re-adding one needs the person at the child
+// (a new invite for hosts and inventory; `envmgr agent allow dotfiles` for
+// the child-local dotfiles allowance). Removing dotfiles drops the hub's
+// mirror, so the hub refuses at once; the child narrows its own allowance at
+// its next reconcile.
 var removableCaps = map[string]bool{
 	remote.CapHosts:     true,
 	remote.CapInventory: true,
+	remote.CapDotfiles:  true,
 }
 
 // removeGrant handles DELETE /api/v1/machines/{machine}/grants/{cap}.
@@ -31,7 +36,7 @@ func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	capName := r.PathValue("cap")
 	if !removableCaps[capName] {
-		writeJSONError(w, http.StatusBadRequest, "this grant cannot be removed from the panel (only hosts and inventory)")
+		writeJSONError(w, http.StatusBadRequest, "this grant cannot be removed from the panel (only hosts, inventory and dotfiles)")
 		return
 	}
 	var req struct {
