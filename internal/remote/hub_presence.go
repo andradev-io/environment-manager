@@ -105,9 +105,10 @@ func (h *Hub) offlineDue(name string, c *agentConn, gen uint64) {
 // forgetMachine drops what the hub keeps in memory about a machine name, so a
 // machine newly enrolled under it starts clean (decision D18): its presence
 // is unknown again, with no pending offline check or trailing inventory
-// event, and no last-seen time of the machine that had the name before. If
-// that earlier machine still counted as online, machine.offline closes its
-// session first, so online and offline keep alternating for the name.
+// event, no upload budget and no last-seen time of the machine that had the
+// name before. If that earlier machine still counted as online,
+// machine.offline closes its session first, so online and offline keep
+// alternating for the name.
 func (h *Hub) forgetMachine(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -118,15 +119,34 @@ func (h *Hub) forgetMachine(name string) {
 		}
 		delete(h.conns, name)
 	}
+	h.dropInventoryStateLocked(name)
+	delete(h.seen, name)
+}
+
+// machineLeft drops the inventory bookkeeping of a machine that revoked
+// itself (agent leave): no trailing machine.inventory_changed is emitted for
+// it, and its upload budget goes. Its presence runs its course: the offline
+// check armed when its last poll ended reports it offline.
+func (h *Hub) machineLeft(name string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.dropInventoryStateLocked(name)
+}
+
+// dropInventoryStateLocked cancels name's trailing inventory event and drops
+// its upload budget.
+func (h *Hub) dropInventoryStateLocked(name string) {
 	if ev := h.invEvents[name]; ev != nil {
 		ev.cancel()
 		delete(h.invEvents, name)
 	}
-	delete(h.seen, name)
+	delete(h.uploads, name)
 }
 
 // stopTimers stops every pending offline check and trailing inventory event
-// and arms no new one: a stopped hub emits nothing more by itself. Called by
+// and arms no new one: a stopped hub emits nothing more by itself. (The
+// window of a write whose caller left still closes when due, within
+// RelayTimeout, and then only drops the job, silently.) Called by
 // RunningHub.Close before the listeners go down.
 func (h *Hub) stopTimers() {
 	h.mu.Lock()

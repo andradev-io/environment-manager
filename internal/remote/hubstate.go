@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -103,16 +104,79 @@ func (h *HubState) withLock(fn func() error) error {
 	return fn()
 }
 
-// readStateFile reads a file that writeFileAtomic replaces, retrying briefly:
-// Windows refuses to open it at the instant of the rename.
+const (
+	// stateReadTries bounds the retries of one state file read; with
+	// stateReadPause between them, a read gives up after about half a second.
+	stateReadTries = 50
+	stateReadPause = 10 * time.Millisecond
+)
+
+// readStateFile reads a file that writeFileAtomic replaces. Windows gets in
+// the way of a reader at the instant of the rename (MoveFileEx), in two ways,
+// and both are retried for a moment:
+//
+//   - it refuses to open the file (access denied);
+//   - it answers that the file does not exist, although the old content was
+//     there before the rename and the new one is there after it. Taken as
+//     final, that reads as an empty state: no agents, so the hub would answer
+//     a healthy child 401, which the child takes as a revocation. This
+//     happens only during a replace, so "does not exist" is retried while one
+//     of writeFileAtomic's temp files of path is next to it (replaceUnderway).
+//
+// A file that is really missing stays cheap: with no temp file next to it,
+// one more read at once (the rename may have finished between the failed read
+// and the look for its temp file) settles it, with no pause. A temp file older
+// than lockStaleAfter was left by a writer that died and is not waited for.
 func readStateFile(path string) ([]byte, error) {
+	return readStateFileWith(path, os.ReadFile, time.Sleep)
+}
+
+// readStateFileWith is readStateFile with its read and its pause supplied, so
+// tests can replay the instants of a replace.
+func readStateFileWith(path string, read func(string) ([]byte, error), sleep func(time.Duration)) ([]byte, error) {
+	missing := false // the previous read found neither the file nor a replace under way
 	for i := 0; ; i++ {
-		b, err := os.ReadFile(path)
-		if err == nil || errors.Is(err, os.ErrNotExist) || i >= 50 {
+		b, err := read(path)
+		if err == nil || i >= stateReadTries {
 			return b, err
 		}
-		time.Sleep(10 * time.Millisecond)
+		if errors.Is(err, os.ErrNotExist) && !replaceUnderway(path) {
+			if missing {
+				return b, err
+			}
+			missing = true
+			continue
+		}
+		missing = false
+		sleep(stateReadPause)
 	}
+}
+
+// replaceUnderway reports whether writeFileAtomic may be replacing path right
+// now: one of its temp files of path (same directory, named path's base name,
+// a dot, a random part and tempSuffix), changed less than lockStaleAfter ago,
+// is there. State files are written under the state lock, whose holder counts
+// as dead after lockStaleAfter, so an older temp file is a dead writer's.
+func replaceUnderway(path string) bool {
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		return false
+	}
+	prefix := filepath.Base(path) + "."
+	for _, e := range entries {
+		name := e.Name()
+		if len(name) <= len(prefix)+len(tempSuffix) || !strings.HasPrefix(name, prefix) || !strings.HasSuffix(name, tempSuffix) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil {
+			continue // renamed into place meanwhile
+		}
+		if time.Since(info.ModTime()) < lockStaleAfter {
+			return true
+		}
+	}
+	return false
 }
 
 func readJSONList[T any](path string) ([]T, error) {
@@ -278,16 +342,18 @@ func (h *HubState) CancelInvite(name string) error {
 	})
 }
 
-// errRevokeLeftovers marks a revoke that removed the agent but could not
-// remove all of its other records. The revocation stands: the credential no
-// longer works.
-var errRevokeLeftovers = errors.New("the agent was revoked, but its tags or stored inventory could not all be removed")
+// ErrCleanupIncomplete marks a revoke or a grant removal that took effect
+// (agents.json was rewritten, and the hub enforces it from then on) but could
+// not remove all of the records that go with it: the machine's tags or its
+// stored inventory. The change stands: callers report it as made, with a
+// warning, not as a failure.
+var ErrCleanupIncomplete = errors.New("the machine's tags or stored inventory could not all be removed")
 
 // Revoke removes an enrolled agent; its credential stops working on its next
 // request. Its tags and stored inventory go with it, so a machine enrolled
 // later under the same name starts clean. agents.json is written first: a
 // failure to clean the other records never keeps a revoked credential
-// working; it is reported wrapped in errRevokeLeftovers.
+// working; it is reported wrapped in ErrCleanupIncomplete.
 func (h *HubState) Revoke(name string) error {
 	return h.withLock(func() error {
 		agents, err := h.readAgents()
@@ -310,7 +376,7 @@ func (h *HubState) Revoke(name string) error {
 			return err
 		}
 		if err := h.dropMachineRecordsLocked(name); err != nil {
-			return fmt.Errorf("%w (%q): %w", errRevokeLeftovers, name, err)
+			return fmt.Errorf("agent %q was revoked, but %w: %w", name, ErrCleanupIncomplete, err)
 		}
 		return nil
 	})
@@ -372,9 +438,10 @@ var ErrCapNotGranted = errors.New("cap not granted")
 // agent request and every relay re-reads agents.json, so the hub refuses the
 // capability's jobs (ErrAgentNoHosts, ErrAgentNoInventory) and inventory
 // uploads (403) at once, and removing the inventory grant also removes the
-// stored inventory. The child is not told: it keeps the grant recorded in
-// its binding (parent.json) and keeps offering it until it is revoked and
-// joins again.
+// stored inventory. When that last step fails, the grant is removed all the
+// same and the error wraps ErrCleanupIncomplete. The child is not told: it
+// keeps the grant recorded in its binding (parent.json) and keeps offering
+// it until it is revoked and joins again.
 func (h *HubState) RemoveAgentCap(name, capName string) error {
 	return h.withLock(func() error {
 		agents, err := h.readAgents()
@@ -402,7 +469,7 @@ func (h *HubState) RemoveAgentCap(name, capName string) error {
 				// The admin stopped the collection: the last report goes
 				// too, rather than being shown as current forever.
 				if err := h.dropInventoryLocked(name); err != nil {
-					return fmt.Errorf("the inventory grant of %q was removed, but its stored inventory could not be: %w", name, err)
+					return fmt.Errorf("the %s grant of %q was removed, but %w: %w", capName, name, ErrCleanupIncomplete, err)
 				}
 			}
 			return nil
@@ -415,6 +482,12 @@ func (h *HubState) RemoveAgentCap(name, capName string) error {
 // agent, returning its record and credential (shown once, never stored).
 // proposedName is used only when the invite's name was not fixed by the
 // parent. Unknown, used or expired secrets all return ErrUnauthorized.
+//
+// Records a revoked machine left under the name (tags, stored inventory) are
+// removed first, and an enrollment that cannot check them fails closed: while
+// tags.json or inventory.json cannot be read, no machine enrolls (the invite
+// is not spent). Enrolling anyway would hand those records to the new machine
+// once the file is repaired. The error names the file to repair.
 func (h *HubState) Enroll(secret, proposedName string) (AgentRecord, string, error) {
 	var rec AgentRecord
 	var cred string
@@ -457,7 +530,7 @@ func (h *HubState) Enroll(secret, proposedName string) (AgentRecord, string, err
 		// they never pass to the new machine. Refused before the invite is
 		// spent if they cannot be removed.
 		if err := h.dropMachineRecordsLocked(name); err != nil {
-			return err
+			return fmt.Errorf("cannot clear what a revoked machine left under %q, so no machine can enroll until the file is repaired: %w", name, err)
 		}
 		if cred, err = generateSecret(); err != nil {
 			return err
