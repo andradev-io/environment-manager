@@ -1,7 +1,8 @@
 package webhooks
 
 import (
-	"bufio"
+	"bytes"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +28,10 @@ const (
 	// pattern in internal/web/audit.go, reimplemented locally).
 	rotateAt         = 1 << 20 // 1 MiB
 	rotatedRetention = 4
+	// rotatedPrefix and rotatedSuffix frame a rotated log's file name:
+	// deliveries-<unixnano>.jsonl.
+	rotatedPrefix = "deliveries-"
+	rotatedSuffix = ".jsonl"
 )
 
 // Lock timings are variables so tests can shorten them.
@@ -96,7 +102,9 @@ type DeliveryAttempt struct {
 	Payload      string `json:"payload"`
 }
 
-// Delivery statuses.
+// Delivery statuses. An attempt that did not get a 2xx is pending while a
+// retry is scheduled (NextRetryAt says when) and failed once no retry
+// follows: the retry window closed, or it was a single resend attempt.
 const (
 	StatusDelivered = "delivered"
 	StatusPending   = "pending"
@@ -104,7 +112,8 @@ const (
 )
 
 // ValidateURL enforces the URL rules: https, or plain http to a loopback
-// host (127.0.0.0/8, ::1, localhost).
+// host (127.0.0.0/8, ::1, localhost). A name is only a promise; the plain
+// http dialer checks the address the name resolved to (loopbackOnly).
 func ValidateURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme == "" || u.Host == "" {
@@ -133,7 +142,7 @@ func ValidateURL(raw string) error {
 type store struct {
 	dir string
 	now func() time.Time
-	mu  sync.Mutex // serializes writers inside this process
+	mu  sync.Mutex // serializes this store's own callers ahead of the file lock
 }
 
 func newStore(dir string, now func() time.Time) *store {
@@ -143,8 +152,12 @@ func newStore(dir string, now func() time.Time) *store {
 	return &store{dir: dir, now: now}
 }
 
-// withLock runs fn under the dedicated cross-process lock file.
+// withLock runs fn under the dedicated cross-process lock file. Every read
+// and write of the storage files happens inside it, so no file is open
+// elsewhere while one is renamed (Windows refuses to rename an open file).
 func (s *store) withLock(fn func() error) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return err
 	}
@@ -156,14 +169,24 @@ func (s *store) withLock(fn func() error) error {
 			f.Close()
 			break
 		}
-		if !errors.Is(err, os.ErrExist) && !errors.Is(err, os.ErrPermission) {
+		// Windows answers "access denied", not "exists", while the previous
+		// holder's lock file is still being deleted.
+		busy := runtime.GOOS == "windows" && errors.Is(err, os.ErrPermission)
+		if !busy && !errors.Is(err, os.ErrExist) {
 			return err
 		}
 		if st, serr := os.Stat(p); serr == nil && time.Since(st.ModTime()) > lockStaleAfter {
-			_ = os.Remove(p) // holder died
-			continue
+			// The holder died. Retry at once only when the stale file is
+			// really gone; a failed removal waits like any held lock, so it
+			// can never spin.
+			if rerr := os.Remove(p); rerr == nil || errors.Is(rerr, os.ErrNotExist) {
+				continue
+			}
 		}
 		if time.Now().After(deadline) {
+			if busy {
+				return err
+			}
 			return fmt.Errorf("webhook storage is locked (%s); remove it if no envmgr parent command is running", p)
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -261,13 +284,15 @@ func writeFileAtomic(path string, b []byte) error {
 		_ = os.Remove(tmp)
 		return err
 	}
-	return os.Rename(tmp, path)
+	if err := os.Rename(tmp, path); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return nil
 }
 
 // ListSubscriptions returns all subscriptions.
 func (s *store) ListSubscriptions() ([]Subscription, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var subs []Subscription
 	err := s.withLock(func() error {
 		var err error
@@ -279,8 +304,6 @@ func (s *store) ListSubscriptions() ([]Subscription, error) {
 
 // RemoveSubscription deletes the subscription with id.
 func (s *store) RemoveSubscription(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	return s.withLock(func() error {
 		subs, err := s.readSubsLocked()
 		if err != nil {
@@ -302,64 +325,81 @@ func (s *store) RemoveSubscription(id string) error {
 	})
 }
 
-// appendDelivery appends one attempt record and rotates the log when it
-// exceeds rotateAt (keeps the newest current+rotatedRetention files).
+// appendDelivery appends one attempt record. Rotation happens before the
+// append that would push the file past rotateAt (audit-log pattern), so the
+// current file always holds the newest record: the one a listing shows and a
+// resend looks up.
 func (s *store) appendDelivery(d DeliveryAttempt) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	line, err := json.Marshal(d)
+	if err != nil {
+		return err
+	}
+	line = append(line, '\n')
 	return s.withLock(func() error {
-		if err := os.MkdirAll(s.dir, 0o700); err != nil {
-			return err
-		}
 		path := filepath.Join(s.dir, deliveriesFile)
-		line, err := json.Marshal(d)
-		if err != nil {
+		st, err := os.Stat(path)
+		switch {
+		case errors.Is(err, os.ErrNotExist):
+		case err != nil:
 			return err
+		case st.Size() > 0 && st.Size()+int64(len(line)) > rotateAt:
+			if err := s.rotateLocked(path); err != nil {
+				return err
+			}
 		}
 		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 		if err != nil {
 			return err
 		}
-		_, werr := f.Write(append(line, '\n'))
+		_, werr := f.Write(line)
 		cerr := f.Close()
-		if werr != nil || cerr != nil {
-			if werr != nil {
-				return werr
-			}
-			return cerr
+		if werr != nil {
+			return werr
 		}
-		st, err := os.Stat(path)
-		if err != nil || st.Size() <= rotateAt {
-			return err
-		}
-		rotated := filepath.Join(s.dir, fmt.Sprintf("deliveries-%d.jsonl", time.Now().UnixNano()))
-		if err := os.Rename(path, rotated); err != nil {
-			return err
-		}
-		entries, err := os.ReadDir(s.dir)
-		if err != nil {
-			return err
-		}
-		var olds []string
-		for _, e := range entries {
-			if !e.IsDir() && strings.HasPrefix(e.Name(), "deliveries-") && strings.HasSuffix(e.Name(), ".jsonl") {
-				olds = append(olds, e.Name())
-			}
-		}
-		sort.Strings(olds)
-		for i := 0; i < len(olds)-rotatedRetention; i++ {
-			_ = os.Remove(filepath.Join(s.dir, olds[i]))
-		}
-		return nil
+		return cerr
 	})
+}
+
+// rotateLocked renames the current log to deliveries-<unixnano>.jsonl and
+// keeps only the rotatedRetention newest rotated files.
+func (s *store) rotateLocked(path string) error {
+	// A clock that has not moved since the last rotation must not reuse a
+	// name: rename would replace that file. Names sort by age (the stamp
+	// keeps its 19 digits until 2262).
+	stamp := time.Now().UnixNano()
+	rotated := ""
+	for {
+		rotated = filepath.Join(s.dir, fmt.Sprintf("%s%d%s", rotatedPrefix, stamp, rotatedSuffix))
+		if _, err := os.Lstat(rotated); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		stamp++
+	}
+	if err := os.Rename(path, rotated); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		return err
+	}
+	var olds []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasPrefix(e.Name(), rotatedPrefix) && strings.HasSuffix(e.Name(), rotatedSuffix) {
+			olds = append(olds, e.Name())
+		}
+	}
+	sort.Strings(olds)
+	for i := 0; i < len(olds)-rotatedRetention; i++ {
+		_ = os.Remove(filepath.Join(s.dir, olds[i]))
+	}
+	return nil
 }
 
 // Deliveries returns the attempts recorded for subscription subID, oldest
 // first. An unknown subscription returns ErrNotFound.
 func (s *store) Deliveries(subID string) ([]DeliveryAttempt, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	found := false
+	var raw []byte
 	err := s.withLock(func() error {
 		subs, err := s.readSubsLocked()
 		if err != nil {
@@ -371,7 +411,11 @@ func (s *store) Deliveries(subID string) ([]DeliveryAttempt, error) {
 				break
 			}
 		}
-		return nil
+		if !found {
+			return nil
+		}
+		raw, err = s.readLogLocked()
+		return err
 	})
 	if err != nil {
 		return nil, err
@@ -379,51 +423,102 @@ func (s *store) Deliveries(subID string) ([]DeliveryAttempt, error) {
 	if !found {
 		return nil, fmt.Errorf("%w: subscription %q", ErrNotFound, subID)
 	}
-	return s.readDeliveries(func(d DeliveryAttempt) bool { return d.Subscription == subID })
+	return parseDeliveries(raw, func(d DeliveryAttempt) bool { return d.Subscription == subID }), nil
 }
 
-// readDeliveries reads deliveries.jsonl filtered by keep (oldest first).
-// Rotated files are not read: the panel needs the recent log only, and the
-// current file always holds the most recent attempts.
-func (s *store) readDeliveries(keep func(DeliveryAttempt) bool) ([]DeliveryAttempt, error) {
-	path := filepath.Join(s.dir, deliveriesFile)
-	f, err := os.Open(path)
+// readLogLocked returns the bytes of the current deliveries.jsonl (nil when
+// there is none yet). Rotated files are not read: the panel needs the recent
+// log only, and the current file always holds the most recent attempts.
+func (s *store) readLogLocked() ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(s.dir, deliveriesFile))
 	if errors.Is(err, os.ErrNotExist) {
-		return []DeliveryAttempt{}, nil
+		return nil, nil
 	}
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
+	return b, err
+}
+
+// parseDeliveries decodes log lines filtered by keep (oldest first). A line
+// that does not parse (a write cut short by a crash) is skipped, as the
+// audit log reader does, so one torn line cannot hide the whole log.
+func parseDeliveries(raw []byte, keep func(DeliveryAttempt) bool) []DeliveryAttempt {
 	out := []DeliveryAttempt{}
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64*1024), 1024*1024)
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
-		if line == "" {
+	for _, line := range bytes.Split(raw, []byte{'\n'}) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
 			continue
 		}
 		var d DeliveryAttempt
-		if err := json.Unmarshal([]byte(line), &d); err != nil {
-			return out, fmt.Errorf("%s: %w", deliveriesFile, err)
+		if json.Unmarshal(line, &d) != nil {
+			continue
 		}
 		if keep(d) {
 			out = append(out, d)
 		}
 	}
-	return out, sc.Err()
+	return out
 }
 
 // findDelivery returns the latest record for delivery id.
 func (s *store) findDelivery(id string) (DeliveryAttempt, error) {
-	ds, err := s.readDeliveries(func(d DeliveryAttempt) bool { return d.ID == id })
+	var raw []byte
+	err := s.withLock(func() error {
+		var err error
+		raw, err = s.readLogLocked()
+		return err
+	})
 	if err != nil {
 		return DeliveryAttempt{}, err
 	}
+	ds := parseDeliveries(raw, func(d DeliveryAttempt) bool { return d.ID == id })
 	if len(ds) == 0 {
 		return DeliveryAttempt{}, fmt.Errorf("%w: delivery %q", ErrNotFound, id)
 	}
 	return ds[len(ds)-1], nil
+}
+
+// subscriptionByID returns the subscription with id.
+func (s *store) subscriptionByID(id string) (Subscription, error) {
+	var out Subscription
+	err := s.withLock(func() error {
+		subs, err := s.readSubsLocked()
+		if err != nil {
+			return err
+		}
+		for _, su := range subs {
+			if su.ID == id {
+				out = su
+				break
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return Subscription{}, err
+	}
+	if out.ID == "" {
+		return Subscription{}, fmt.Errorf("%w: subscription %q", ErrNotFound, id)
+	}
+	return out, nil
+}
+
+// resend re-delivers the stored payload of the last record of delivery id
+// under a fresh timestamp and signature, as a NEW delivery (new id, attempt
+// 1), and logs it. One attempt is made, no retry chain, so a miss is failed
+// at once. The returned record is the fresh attempt's log record.
+func (s *store) resend(ctx context.Context, client *httpDelivery, id string) (DeliveryAttempt, error) {
+	old, err := s.findDelivery(id)
+	if err != nil {
+		return DeliveryAttempt{}, err
+	}
+	sub, err := s.subscriptionByID(old.Subscription)
+	if err != nil {
+		return DeliveryAttempt{}, fmt.Errorf("%w (delivery %q)", err, id)
+	}
+	rec, _ := attemptOnce(ctx, client, sub, old.Event, []byte(old.Payload), "dl-"+randomHex(6), 1, s.now())
+	if err := s.appendDelivery(rec); err != nil {
+		return rec, err
+	}
+	return rec, nil
 }
 
 // Store is the exported handle the web and CLI layers use; it hides the
@@ -463,58 +558,5 @@ func (st *Store) Deliveries(subID string) ([]DeliveryAttempt, error) {
 // timestamp and signature and logs the new attempt. One synchronous attempt
 // is made (no retry chain); the returned record is its log record.
 func (st *Store) Resend(id string) (DeliveryAttempt, error) {
-	old, err := st.s.findDelivery(id)
-	if err != nil {
-		return DeliveryAttempt{}, err
-	}
-	s := st.s
-	sub, err := s.subscriptionByID(old.Subscription)
-	if err != nil {
-		return DeliveryAttempt{}, err
-	}
-	now := s.now().UTC()
-	rec := DeliveryAttempt{
-		ID: "dl-" + randomHex(6), Subscription: sub.ID, Event: old.Event,
-		Attempt: 1, Status: StatusFailed,
-		TS: now.Format(time.RFC3339), Payload: old.Payload,
-	}
-	code, serr := newHTTPDelivery().send(sub.URL, sub.Secret, now.Unix(), []byte(old.Payload))
-	switch {
-	case serr == nil && code >= 200 && code < 300:
-		rec.Status = StatusDelivered
-		rec.HTTPStatus = code
-	case serr == nil:
-		rec.HTTPStatus = code
-	}
-	if aerr := s.appendDelivery(rec); aerr != nil {
-		return rec, aerr
-	}
-	return rec, nil
-}
-
-// subscriptionByID returns the subscription with id.
-func (s *store) subscriptionByID(id string) (Subscription, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out Subscription
-	err := s.withLock(func() error {
-		subs, err := s.readSubsLocked()
-		if err != nil {
-			return err
-		}
-		for _, su := range subs {
-			if su.ID == id {
-				out = su
-				break
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return Subscription{}, err
-	}
-	if out.ID == "" {
-		return Subscription{}, fmt.Errorf("%w: subscription %q", ErrNotFound, id)
-	}
-	return out, nil
+	return st.s.resend(context.Background(), newHTTPDelivery(), id)
 }

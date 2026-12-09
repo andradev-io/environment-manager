@@ -12,6 +12,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -45,9 +46,12 @@ func VerifySignature(secret, header string, body []byte, now time.Time) error {
 		}
 		switch k {
 		case "t":
-			if _, err := fmt.Sscanf(v, "%d", &t); err != nil {
+			// The whole value must be the number: the HMAC covers it as sent.
+			n, err := strconv.ParseInt(v, 10, 64)
+			if err != nil {
 				return fmt.Errorf("malformed signature timestamp")
 			}
+			t = n
 		case "v1":
 			sig = v
 		}

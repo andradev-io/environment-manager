@@ -1,6 +1,7 @@
 package webhooks
 
 import (
+	"context"
 	"log"
 	"sync"
 	"time"
@@ -23,34 +24,42 @@ type queuedEvent struct {
 // dispatcher consumes the event queue, matches events to subscriptions and
 // runs deliveries with retries. It is created by New; Stop ends it.
 type dispatcher struct {
-	st       *store
-	client   *httpDelivery
-	queue    chan queuedEvent
-	stop     chan struct{}
-	stopOnce sync.Once
-	wg       sync.WaitGroup // in-flight deliveries
+	st     *store
+	client *httpDelivery
+	queue  chan queuedEvent
 
-	subMu sync.Mutex
-	subs  map[string]Subscription // cache of subscriptions.json
-	inFlight map[string]int
+	// ctx ends at Stop: it stops the loop, cuts attempts in flight short and
+	// wakes deliveries waiting for a retry.
+	ctx       context.Context
+	cancel    context.CancelFunc
+	startOnce sync.Once
+	stopOnce  sync.Once
+	loopDone  chan struct{} // closed when the loop goroutine has returned
+
+	mu       sync.Mutex
+	idle     *sync.Cond     // signalled when pending drops to zero
+	stopped  bool           // set by Stop; enqueue refuses from then on
+	pending  int            // events in the queue plus deliveries not yet finished
+	subs     []Subscription // cache of subscriptions.json
+	inFlight map[string]int // running deliveries per subscription id
 
 	log      *log.Logger
 	now      func() time.Time
+	sleep    func(ctx context.Context, dur time.Duration) bool // false: ctx ended first
 	backoff  func(attempt int) time.Duration
 	deadline time.Duration // total retry window (24h; shortened in tests)
 }
 
 const (
-	queueCap        = 256
-	backoffBase     = 10 * time.Second
-	backoffCap      = 5 * time.Minute
-	retryWindow     = 24 * time.Hour
+	queueCap    = 256
+	backoffBase = 10 * time.Second
+	backoffCap  = 5 * time.Minute
+	retryWindow = 24 * time.Hour
 )
 
-// New creates the notifier and starts the dispatcher goroutine reading
-// parentDir's storage. Full queue drops the event (logged, best-effort by
-// design). Call Stop on shutdown.
-func New(parentDir string, logger *log.Logger) *dispatcherNotifier {
+// newDispatcher builds a dispatcher on parentDir's storage with the
+// production timings; start runs it.
+func newDispatcher(parentDir string, logger *log.Logger) *dispatcher {
 	if logger == nil {
 		logger = log.Default()
 	}
@@ -58,15 +67,25 @@ func New(parentDir string, logger *log.Logger) *dispatcherNotifier {
 		st:       newStore(parentDir, nil),
 		client:   newHTTPDelivery(),
 		queue:    make(chan queuedEvent, queueCap),
-		stop:     make(chan struct{}),
-		subs:     map[string]Subscription{},
+		loopDone: make(chan struct{}),
 		inFlight: map[string]int{},
 		log:      logger,
 		now:      time.Now,
+		sleep:    realSleep,
 		backoff:  defaultBackoff,
 		deadline: retryWindow,
 	}
-	go d.loop()
+	d.ctx, d.cancel = context.WithCancel(context.Background())
+	d.idle = sync.NewCond(&d.mu)
+	return d
+}
+
+// New creates the notifier and starts the dispatcher goroutine reading
+// parentDir's storage. Full queue drops the event (logged, best-effort by
+// design). Call Stop on shutdown.
+func New(parentDir string, logger *log.Logger) *dispatcherNotifier {
+	d := newDispatcher(parentDir, logger)
+	d.start()
 	return &dispatcherNotifier{d}
 }
 
@@ -78,9 +97,6 @@ func defaultBackoff(attempt int) time.Duration {
 		if d >= backoffCap {
 			return backoffCap
 		}
-	}
-	if d > backoffCap {
-		d = backoffCap
 	}
 	return d
 }
@@ -104,20 +120,16 @@ func (n *dispatcherNotifier) Emit(event string, fields map[string]string) {
 			ev.fields[k] = v // copy: emit points may reuse the map
 		}
 	}
-	select {
-	case n.d.queue <- ev:
-	default:
-		n.d.log.Printf("webhooks: queue is full; dropped event %s (best-effort by design)", event)
-	}
+	n.d.enqueue(ev)
 }
 
-// Stop ends the dispatcher goroutine and waits for in-flight deliveries.
+// Stop ends the dispatcher goroutine and the deliveries in flight, and
+// returns when they are gone.
 func (n *dispatcherNotifier) Stop() {
 	if n == nil || n.d == nil {
 		return
 	}
 	n.d.Stop()
-	n.d.wg.Wait()
 }
 
 // Resend re-delivers the stored payload of delivery id with a fresh
