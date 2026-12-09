@@ -12,6 +12,7 @@ import (
 
 	agent "github.com/andradev-io/environment-manager/internal/admin"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/service"
 	"github.com/andradev-io/environment-manager/internal/webhooks"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -94,15 +95,21 @@ func stopOnSignals(parent ctx.Context) (ctx.Context, func()) {
 	}
 }
 
-// parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780]
+// parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780] [--home <dir>]
 func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
 	var addr string
 	var webEnabled bool
 	var webAddr string
 	var webCert string
 	var webKey string
+	var home string
 	command := newLeaf(parent, "serve", "Run the hub that children connect to (foreground; Ctrl+C stops)", 0,
 		func(cmd *cobra.Command, args []string) error {
+			// First, before anything reads the home: the installed
+			// service passes --home (a Windows task has no environment).
+			if err := service.UseHome(home); err != nil {
+				return err
+			}
 			stderr := cmd.ErrOrStderr()
 			if _, _, err := net.SplitHostPort(addr); err != nil {
 				return fmt.Errorf("invalid --addr %q: %w", addr, err)
@@ -192,5 +199,6 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 	command.Flags().StringVar(&webAddr, "web-addr", "127.0.0.1:7780", "web listener address host:port")
 	command.Flags().StringVar(&webCert, "web-cert", "", "TLS certificate file for the web listener (default: reuse hub identity cert)")
 	command.Flags().StringVar(&webKey, "web-key", "", "TLS private key file for the web listener (required with --web-cert)")
+	command.Flags().StringVar(&home, service.HomeFlag, "", service.HomeFlagUsage)
 	return command
 }
