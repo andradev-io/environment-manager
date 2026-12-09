@@ -100,6 +100,12 @@ type DeliveryAttempt struct {
 	NextRetryAt  string `json:"nextRetryAt,omitempty"`
 	TS           string `json:"ts"`
 	Payload      string `json:"payload"`
+	// Error is a short reason for a failed or pending attempt ("timeout",
+	// "redirect refused", "HTTP 500", "subscription removed", ...). It never
+	// holds the receiver's response body.
+	Error string `json:"error,omitempty"`
+	// ResendOf is the delivery id this delivery re-sends, when it is a resend.
+	ResendOf string `json:"resendOf,omitempty"`
 }
 
 // Delivery statuses. An attempt that did not get a 2xx is pending while a
