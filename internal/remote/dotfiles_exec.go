@@ -33,7 +33,8 @@ import (
 //     done;
 //  7. the deadline of the op (dotfilesChildDeadline) under ctx;
 //  8. the dotfiles lock: Link and Unlink take it themselves, the executor
-//     takes it around Pull.
+//     takes it around Pull (before step 5, so the folder checked is the
+//     one git runs in).
 //
 // Force, NoRestore, Only, Clone, Register and Adopt are never called. The
 // answer carries no child free text and no absolute path (dotfiles_proto.go):
@@ -423,16 +424,19 @@ func (x *dotfilesRun) stopped(out *DotfilesResult) Result {
 // pull is `envmgr dotfiles pull` without its link step: under the dotfiles
 // lock, after the repository state's guards, a hardened `git pull --ff-only`
 // from the configured upstream. In link mode the linked files show the
-// pulled content as soon as git writes it; no link is made or removed.
+// pulled content as soon as git writes it; no link is made or removed. The
+// registration is read and checked only once the lock is held (RepoState and
+// Pull read it again), so a register that lands while the pull waits for
+// the lock is the one checked.
 func (x *dotfilesRun) pull() Result {
-	if _, refusal := x.registered(); refusal != nil {
-		return *refusal
-	}
 	unlock, err := x.b.Lock()
 	if err != nil {
 		return failWith(err)
 	}
 	defer unlock()
+	if _, refusal := x.registered(); refusal != nil {
+		return *refusal
+	}
 	opt := remoteGitOptions()
 	before, err := x.b.RepoState(x.ctx, "", opt)
 	if err != nil {

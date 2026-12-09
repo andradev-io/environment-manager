@@ -69,6 +69,41 @@ func TestDotfilesRepoBlockOverLimits(t *testing.T) {
 	}
 }
 
+// A pull reads the registration only once it holds the dotfiles lock: a
+// register that lands while the pull waits for the lock is the one checked,
+// so git never runs in a folder no check saw.
+func TestDotfilesPullChecksRegistrationUnderLock(t *testing.T) {
+	w, _ := gitDotWorld(t)
+	rb := recordBackend(t)
+	pull := Job{Op: OpDotfilesPull}
+	rb.lockHook = func() {
+		// `envmgr dotfiles register` of a folder that breaks a safety rule
+		if err := w.svc.Store.SaveConfig(dotfiles.Config{Dir: w.home}); err != nil {
+			t.Error(err)
+		}
+	}
+	res := ExecuteJobContext(context.Background(), w.target(RoleReadWrite), pull)
+	if res.OK || res.Code != CodeRepoRefused || res.Dotfiles != nil {
+		t.Fatalf("pull after a register of a refused folder: %+v", res)
+	}
+	if calls := rb.took(); indexOf(calls, "lock") != 0 || indexOf(calls, "state") >= 0 || indexOf(calls, "pull") >= 0 {
+		t.Fatalf("pull calls: %v", calls)
+	}
+	accepted(t, pull, res)
+
+	rb.lockHook = nil
+	w.register(t)
+	rb.reset()
+	res = ExecuteJobContext(context.Background(), w.target(RoleReadWrite), pull)
+	if !res.OK {
+		t.Fatalf("pull: %+v", res)
+	}
+	if calls := rb.took(); indexOf(calls, "lock") != 0 || indexOf(calls, "checkrepo") < 0 || indexOf(calls, "checkrepo") > indexOf(calls, "state") {
+		t.Fatalf("pull calls: %v", calls)
+	}
+	accepted(t, pull, res)
+}
+
 // A pull that completed is answered as one whatever its repository block:
 // pulled always, the block without the branch or left out.
 func TestDotfilesPullRepoBlockOverLimits(t *testing.T) {

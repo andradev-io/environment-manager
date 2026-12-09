@@ -200,6 +200,7 @@ type recBackend struct {
 	linkHook   func(opt dotfiles.LinkOptions, res *dotfiles.LinkResult, err *error)
 	unlinkHook func(res *dotfiles.UnlinkResult, err *error)
 	stateHook  func(st *dotfiles.RepoState, err *error)
+	lockHook   func() // runs before the lock is taken
 	pullErr    error
 }
 
@@ -344,6 +345,9 @@ func (r *recBackend) Unlink(ctx context.Context, opt dotfiles.UnlinkOptions) (do
 
 func (r *recBackend) Lock() (func(), error) {
 	r.note("lock")
+	if r.lockHook != nil {
+		r.lockHook()
+	}
 	return r.dotfilesBackend.Lock()
 }
 
@@ -547,6 +551,7 @@ func TestDotfilesExecRepositoryRefusals(t *testing.T) {
 		for _, c := range rb.took() {
 			switch c {
 			case "repodir", "checkrepo", "unlink", "unlink:dry":
+			case "lock": // a pull checks the folder under the dotfiles lock
 			default:
 				t.Fatalf("a refused folder reached %q: %v", c, rb.took())
 			}
