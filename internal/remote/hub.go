@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/andradev-io/environment-manager/internal/webhooks"
 )
 
 var (
@@ -37,7 +39,10 @@ type HubConfig struct {
 	RelayTimeout    time.Duration // wait for a child's answer (default 15s)
 	// OfflineAfter: a child with no open poll for this long is offline (default 10s).
 	OfflineAfter time.Duration
-	now          func() time.Time
+	// Notifier receives outgoing webhook events (phase D). It may be nil:
+	// every emit is nil-safe and drops the event silently.
+	Notifier webhooks.Notifier
+	now       func() time.Time
 }
 
 // Hub relays allow-listed profile operations from the local parent CLI to
@@ -48,6 +53,8 @@ type Hub struct {
 	log     *log.Logger
 	limiter *authLimiter
 	now     func() time.Time
+
+	notifier webhooks.Notifier
 
 	mu    sync.Mutex
 	conns map[string]*agentConn
@@ -96,15 +103,49 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 		cfg.Label, _ = os.Hostname()
 	}
 	return &Hub{
-		cfg:     cfg,
-		state:   cfg.State,
-		log:     cfg.Logger,
-		limiter: newAuthLimiter(cfg.MaxAuthFailures, cfg.now),
-		now:     cfg.now,
-		conns:   map[string]*agentConn{},
-		jobs:    map[string]*pendingJob{},
-		seen:    cfg.State.LastSeen(),
+		cfg:      cfg,
+		state:    cfg.State,
+		log:      cfg.Logger,
+		limiter:  newAuthLimiter(cfg.MaxAuthFailures, cfg.now),
+		now:      cfg.now,
+		notifier: cfg.Notifier,
+		conns:    map[string]*agentConn{},
+		jobs:     map[string]*pendingJob{},
+		seen:     cfg.State.LastSeen(),
 	}, nil
+}
+
+// emit fires one webhook event; nil-safe (no notifier configured: dropped).
+// fields carry ids and NAMES only, never values or secret references.
+func (h *Hub) emit(event string, fields map[string]string) {
+	if h.notifier == nil {
+		return
+	}
+	h.notifier.Emit(event, fields)
+}
+
+// emitOfflineWhenIdle waits the offline grace window and emits
+// machine.offline when the child has not re-polled within it. An immediate
+// re-poll (the normal long-poll cycle) cancels it.
+func (h *Hub) emitOfflineWhenIdle(name string) {
+	time.Sleep(h.cfg.OfflineAfter)
+	h.mu.Lock()
+	c := h.conns[name]
+	stillIdle := c == nil || c.polling == 0
+	h.mu.Unlock()
+	if stillIdle {
+		h.emit("machine.offline", map[string]string{"machine": name})
+	}
+}
+
+// Emit exposes one webhook event to the web layer (phase D). Nil-safe: a nil
+// hub or nil notifier drops the event. Fields carry ids and NAMES only,
+// never values or secret references.
+func (h *Hub) Emit(event string, fields map[string]string) {
+	if h == nil {
+		return
+	}
+	h.emit(event, fields)
 }
 
 // PublicHandler serves the network-facing API used by children.
@@ -252,13 +293,25 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	cred := bearer(r)
 	h.mu.Lock()
 	c := h.conn(a.Name)
+	// machine.online fires when this poll ends an offline period (the same
+	// rule onlineLocked uses): the first poll ever, or the first after the
+	// offline grace window has passed. An immediate re-poll inside the
+	// normal long-poll cycle does not re-emit it.
+	wasOffline := c.polling == 0 && (c.lastPoll.IsZero() || h.now().Sub(c.lastPoll) >= h.cfg.OfflineAfter)
 	c.polling++
 	h.mu.Unlock()
+	if wasOffline {
+		h.emit("machine.online", map[string]string{"machine": a.Name})
+	}
 	defer func() {
 		h.mu.Lock()
 		c.polling--
 		c.lastPoll = h.now()
+		wentIdle := c.polling == 0
 		h.mu.Unlock()
+		if wentIdle {
+			go h.emitOfflineWhenIdle(a.Name)
+		}
 	}()
 	timer := time.NewTimer(h.cfg.PollTimeout)
 	defer timer.Stop()
@@ -339,6 +392,19 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		res = Result{OK: false, Code: CodeUnknownOperation, Error: "this agent runs an older envmgr version that does not support this operation; update envmgr on that machine"}
 	}
 	h.finish(pj, res)
+	// Outgoing webhook events (phase D): fields carry names only, never
+	// values or secret references. The child's error text quotes names only
+	// (phase C), so res.Error is safe to relay.
+	if !res.OK {
+		h.emit("operation.failed", map[string]string{"machine": a.Name, "op": pj.job.Op, "profile": pj.job.Args.Profile, "error": res.Error})
+	} else {
+		switch {
+		case pj.job.Mutates() && pj.job.IsHosts() && !pj.job.Args.DryRun:
+			h.emit("hosts.changed", map[string]string{"machine": a.Name, "profile": pj.job.Args.Profile})
+		case pj.job.Mutates() && (pj.job.Op == OpPut || pj.job.Op == OpSet || pj.job.Op == OpUnset || pj.job.Op == OpDelete):
+			h.emit("profile.changed", map[string]string{"machine": a.Name, "profile": pj.job.Args.Profile})
+		}
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -376,10 +442,18 @@ func (h *Hub) uploadInventory(w http.ResponseWriter, r *http.Request, a AgentRec
 	if !decodeBody(w, r, &inv) {
 		return
 	}
+	// Hash-before-save compare: the inventory hash excludes the timestamp
+	// (phase A), so an equal hash means the content did not change and no
+	// machine.inventory_changed event fires.
+	prev, _ := h.cfg.State.LoadInventory()
+	oldHash := prev[a.Name].Hash
 	if err := h.cfg.State.SaveInventory(a.Name, inv); err != nil {
 		h.log.Printf("agent=%s inventory save failed: %v", a.Name, err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
+	}
+	if oldHash != inv.Hash {
+		h.emit("machine.inventory_changed", map[string]string{"machine": a.Name})
 	}
 	h.log.Printf("agent=%s inventory uploaded (hash=%s)", a.Name, inv.Hash)
 	w.WriteHeader(http.StatusNoContent)

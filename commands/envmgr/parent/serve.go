@@ -11,6 +11,7 @@ import (
 
 	agent "github.com/andradev-io/environment-manager/internal/admin"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/webhooks"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 
@@ -71,10 +72,15 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 					fmt.Fprintf(stderr, "WARNING: web listener on loopback only; use --web-addr <lan-ip>:7780 after 'envmgr parent admin init' to expose on LAN\n")
 				}
 			}
-			rh, err := remote.StartHub(remote.HubConfig{State: st, Logger: remote.NewHubLogger(stderr)}, addr, webCfg)
+			// Outgoing webhook notifier (phase D): constructed always, not only
+			// with --web; every hub emit is nil-safe.
+			notifier := webhooks.New(st.Dir(), remote.NewHubLogger(stderr))
+			rh, err := remote.StartHub(remote.HubConfig{State: st, Logger: remote.NewHubLogger(stderr), Notifier: notifier}, addr, webCfg)
 			if err != nil {
+				notifier.Stop()
 				return err
 			}
+			defer notifier.Stop()
 			defer rh.Close()
 			fmt.Fprintf(stderr, "envmgr parent hub listening on https://%s (profile operations only)\n", rh.PublicAddr)
 			fmt.Fprintf(stderr, "certificate fingerprint (SHA-256): %s\n", rh.Identity.Fingerprint)

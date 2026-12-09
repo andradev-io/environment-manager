@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log"
 	"net/http"
+	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/remote"
@@ -43,10 +44,106 @@ func NewHandler(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func
 	// Phase C4-C6: audit log, tags, fan-out and templates (same session+CSRF
 	// middleware applies to everything under /api/v1).
 	registerPhaseCRest(api, h)
+	// Phase D: API token management (session-only, never for tokens) and the
+	// webhook subscription/delivery REST layer.
+	registerTokenRest(api, h)
+	RegisterWebhookRest(api, h)
 	mux := http.NewServeMux()
-	mux.Handle("/api/v1/", withSessionAndCSRF(api, sessMgr))
+	idem := newIdempotencyCache()
+	sessionHandler := idem.handler(sessionRequester(), withSessionAndCSRF(api, sessMgr))
+	mux.Handle("/api/v1/", withAuth(api, sessionHandler, idem, parentDir, logger))
 	mux.Handle("/", spaHandler())
 	return mux
+}
+
+// routeScope is one entry of the token route-scope table. scopeNever
+// marks routes a token may NEVER reach (login/logout, reveal, grant removal,
+// the token endpoints themselves): a bearer request is 403 before the handler.
+type routeScope struct {
+	method string
+	pattern string
+	scope  string
+}
+
+// scopeNever marks a route no token may call, whatever scopes it holds.
+const scopeNever = "(never-for-tokens)"
+
+// routeScopes covers EVERY registered /api/v1 route (handler.go,
+// registerPhaseCRest, registerTokenRest, RegisterWebhookRest). Adding an
+// endpoint without an entry here fails the route-coverage test.
+var routeScopes = []routeScope{
+	{"POST", "/api/v1/login", scopeNever},
+	{"POST", "/api/v1/logout", scopeNever},
+	{"GET", "/api/v1/machines", "read"},
+	{"GET", "/api/v1/machines/{name}", "read"},
+	{"GET", "/api/v1/machines/{name}/inventory", "read"},
+	{"GET", "/api/v1/profiles", "read"},
+	{"GET", "/api/v1/profiles/{name}", "read"},
+	{"POST", "/api/v1/profiles/{name}/reveal", scopeNever},
+	{"PUT", "/api/v1/machines/{machine}/profiles/{profile}", "profiles:write"},
+	{"POST", "/api/v1/machines/{machine}/profiles/{profile}/set", "profiles:write"},
+	{"POST", "/api/v1/machines/{machine}/profiles/{profile}/unset", "profiles:write"},
+	{"DELETE", "/api/v1/machines/{machine}/profiles/{profile}", "profiles:write"},
+	{"POST", "/api/v1/machines/{machine}/profiles/{profile}/apply", "hosts:write"},
+	{"POST", "/api/v1/machines/{machine}/hosts/apply", "hosts:write"},
+	{"POST", "/api/v1/machines/{machine}/hosts", "hosts:write"},
+	{"DELETE", "/api/v1/machines/{machine}/hosts/{hostname}", "hosts:write"},
+	{"POST", "/api/v1/machines/{machine}/hosts/{group}/enabled", "hosts:write"},
+	{"DELETE", "/api/v1/machines/{machine}/grants/{cap}", scopeNever},
+	{"GET", "/api/v1/audit", "read"},
+	{"POST", "/api/v1/tags", "profiles:write"},
+	{"GET", "/api/v1/tags", "read"},
+	{"POST", "/api/v1/fanout/use", "profiles:write"},
+	{"POST", "/api/v1/fanout/unset", "profiles:write"},
+	{"POST", "/api/v1/fanout/delete", "profiles:write"},
+	{"POST", "/api/v1/fanout/push-template", "profiles:write"},
+	{"GET", "/api/v1/templates", "read"},
+	{"PUT", "/api/v1/templates/{name}", "profiles:write"},
+	{"DELETE", "/api/v1/templates/{name}", "profiles:write"},
+	{"POST", "/api/v1/tokens", scopeNever},
+	{"GET", "/api/v1/tokens", scopeNever},
+	{"DELETE", "/api/v1/tokens/{name}", scopeNever},
+	{"GET", "/api/v1/webhooks/subscriptions", "webhooks:admin"},
+	{"POST", "/api/v1/webhooks/subscriptions", "webhooks:admin"},
+	{"DELETE", "/api/v1/webhooks/subscriptions/{id}", "webhooks:admin"},
+	{"GET", "/api/v1/webhooks/subscriptions/{id}/deliveries", "webhooks:admin"},
+	{"POST", "/api/v1/webhooks/deliveries/{id}/resend", "webhooks:admin"},
+}
+
+// routeScopeFor resolves the required scope for method+path by segment
+// matching: a {name} pattern segment matches any single non-empty segment.
+func routeScopeFor(method, path string) (scope string, ok bool) {
+	for _, rs := range routeScopes {
+		if rs.method != method {
+			continue
+		}
+		if pathSegmentsMatch(rs.pattern, path) {
+			return rs.scope, true
+		}
+	}
+	return "", false
+}
+
+// pathSegmentsMatch reports whether pattern matches path segment by segment
+// (both rooted; {var} segments match any non-empty segment).
+func pathSegmentsMatch(pattern, path string) bool {
+	ps := strings.Split(strings.Trim(pattern, "/"), "/")
+	ss := strings.Split(strings.Trim(path, "/"), "/")
+	if len(ps) != len(ss) {
+		return false
+	}
+	for i, p := range ps {
+		if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
+			if ss[i] == "" {
+				return false
+			}
+			continue
+		}
+		if p != ss[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // withSessionAndCSRF wraps the API mux so every request under /api/v1/ except

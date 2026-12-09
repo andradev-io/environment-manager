@@ -2,6 +2,7 @@ import { AppBar, Box, Button, Container, Toolbar, Typography } from '@mui/materi
 import { Outlet, useNavigate } from 'react-router-dom'
 import { content } from '../../content'
 import { contentPhaseC } from '../../contentPhaseC'
+import { contentPhaseD } from '../../contentPhaseD'
 import { useAuth } from '../../hooks/useAuth'
 import { layout } from '../../theme'
 
@@ -34,6 +35,12 @@ export function Shell() {
               </Button>
               <Button color="inherit" size="small" onClick={() => navigate('/templates')}>
                 {contentPhaseC.nav.templates}
+              </Button>
+              <Button color="inherit" size="small" onClick={() => navigate('/tokens')}>
+                {contentPhaseD.nav.tokens}
+              </Button>
+              <Button color="inherit" size="small" onClick={() => navigate('/webhooks')}>
+                {contentPhaseD.nav.webhooks}
               </Button>
               <Button color="inherit" size="small" onClick={handleLogout}>
                 {content.common.logout}

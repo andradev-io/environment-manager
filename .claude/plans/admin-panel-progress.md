@@ -22,7 +22,7 @@ Marks:
 
 A step is `[x]` only when its tests run green and the docs it touches are updated. A phase is done only when every step is `[x]`, its review steps passed, and the owner said "go" for the next phase.
 
-Current phase: **D** (C1-C9 + C11 done; C10 formal reviews of the merged round still open; D1 design note drafted, D2 next)
+Current phase: **D** (C1-C9 + C11 done; C10 formal reviews of the merged round still open; D1 done; D2-D7 in progress 2026-12-08 — code and docs written, Go verification deferred: no toolchain in the build container; see Iteration log)
 
 ## Phase A: background service and inventory
 
@@ -72,12 +72,12 @@ Current phase: **D** (C1-C9 + C11 done; C10 formal reviews of the merged round s
 ## Phase D: API tokens and webhooks
 
 - [x] D1. Design note `admin-panel-phase-D.md` (drafted and merged; the 3 confirmed review defects fixed 2026-12-07: token 64 hex chars, D1-D9 ids match this checklist, deliveries.jsonl stores the names-only payload).
-- [ ] D2. API tokens: `parent token create --scope ...` and UI; shown once, stored hashed, expiry required, scopes enforced; never admin actions.
-- [ ] D3. `Idempotency-Key` on writes.
-- [ ] D4. Outgoing webhooks: subscriptions per event, signed `X-Envmgr-Signature: t=<unix>,v1=<HMAC-SHA256>`, HTTPS only (loopback HTTP), no redirects, 5 s timeout, retries with backoff for 24 h.
-- [ ] D5. Delivery log with "send again".
-- [ ] D6. Tests: scopes, expiry, hashing, idempotency, signature, redirect refusal, no values in payloads.
-- [ ] D7. Docs and instruction for tokens and webhooks.
+- [~] D2. API tokens: `parent token create --scope ...` and UI; shown once, stored hashed, expiry required, scopes enforced; never admin actions. (Code + panel written 2026-12-08; Go tests written but not yet run — no toolchain in the build container.)
+- [~] D3. `Idempotency-Key` on writes. (In-memory cache + middleware on both auth paths written 2026-12-08; tests written, not run.)
+- [~] D4. Outgoing webhooks: subscriptions per event, signed `X-Envmgr-Signature: t=<unix>,v1=<HMAC-SHA256>`, HTTPS only (loopback HTTP), no redirects, 5 s timeout, retries with backoff for 24 h. (Leaf package + hub emit points + serve wiring written 2026-12-08; tests written, not run.)
+- [~] D5. Delivery log with "send again". (deliveries.jsonl rotation + resend via Store and dispatcher written 2026-12-08.)
+- [~] D6. Tests: scopes, expiry, hashing, idempotency, signature, redirect refusal, no values in payloads. (Groups 1-10 written: internal/web 9 tests, internal/webhooks 10, internal/remote emit-point test, parent CLI 2, admin 8 pre-existing; nothing compiled or run yet — go vet/test pending a toolchain.)
+- [~] D7. Docs and instruction for tokens and webhooks. (admin-panel.md phase D sections, .claude/instructions/admin-tokens-webhooks.md + indexes, CLAUDE.md sentence, CHANGELOG bullets written 2026-12-08.)
 - [ ] D8. `code-review` and `security-review` passed; findings fixed.
 - [ ] D9. Owner said "go" for the next phase.
 
@@ -114,6 +114,8 @@ None yet.
 ## Iteration log
 
 Format: `- <date> <branch>: <steps moved and to what>; tests <command and counts>; notes`.
+
+- 2026-12-08 main (uncommitted working tree): D2-D7 moved to [~] — code, tests and docs all written, nothing merged or verified. Parallel team run: WP-4 panel (from previous session, accepted uncommitted), WP-1 tokens+withAuth+idempotency (agent, accepted after on-disk verification), WP-2 webhooks (agent died 4x on gateway 524s, taken over inline: hub struct field + emit points machine.online/offline with offline grace window, operation.failed, profile.changed/hosts.changed on successful mutations only, machine.inventory_changed hash-before-save; serve.go notifier always; 10 webhooks tests + hub emit test), WP-3 CLI token/webhook (agent, accepted; Store-based call sites, secret/payload stripped from views), WP-5 docs (agent, accepted). Integration: RegisterWebhookRest + registerTokenRest wired after registerPhaseCRest, 36-entry route-scope table with scopeNever marks, login_failed emit in the login handler via Hub.Emit, worktree partials from the stopped 2026-12-07 agents rescued into the main tree (worktrees untouched). Tests WRITTEN not run: no Go toolchain in the container and go.dev/dl.google.com/proxy.golang.org blocked by the network allowlist; panel typecheck+lint green, vitest blocked on Node 18 (vitest 5 needs >=20.12). Next: run go vet ./... + go test -buildvcs=false ./... + panel vitest on a machine with Go 1.24+/Node 22, fix findings, then commit (checklist item 5) — commit is gated on the green suite per the handoff.
 
 - 2026-12-07 main: C11 moved to [x] (owner go for phase D, given after the merge round) and D1 to [x] (design note merged and spec-fixed); C10 formal code/security reviews of the merged round remain open; no code change.
 

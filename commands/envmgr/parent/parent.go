@@ -66,6 +66,8 @@ func (c *commandDefinition) defineSubCommands() {
 		createInventoryCommand,
 		createServiceCommand,
 		createAdminCommand,
+		createTokenCommand,
+		createWebhookCommand,
 	} {
 		sub(c.context, c.cmd)
 	}

@@ -8,6 +8,8 @@ import { Profiles } from './pages/Profiles'
 import { ProfileDetail } from './pages/ProfileDetail'
 import { Audit } from './pages/Audit'
 import { Templates } from './pages/Templates'
+import { Tokens } from './pages/Tokens'
+import { Webhooks } from './pages/Webhooks'
 
 export function App() {
   return (
@@ -21,6 +23,8 @@ export function App() {
           <Route path="/profiles/:name" element={<ProfileDetail />} />
           <Route path="/audit" element={<Audit />} />
           <Route path="/templates" element={<Templates />} />
+          <Route path="/tokens" element={<Tokens />} />
+          <Route path="/webhooks" element={<Webhooks />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/machines" replace />} />

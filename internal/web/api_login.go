@@ -41,6 +41,7 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	if req.Password == "" || (req.TOTPCode == "" && req.RecoveryCode == "") {
 		h.limiter.FailIP(ip)
 		h.limiter.FailAccount("admin")
+		h.emitLoginFailed(ip)
 		writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
@@ -54,6 +55,7 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	if err != nil || !ok {
 		h.limiter.FailIP(ip)
 		h.limiter.FailAccount("admin")
+		h.emitLoginFailed(ip)
 		writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
@@ -98,6 +100,13 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	setSessionCookie(w, sess.ID)
 	setCSRFCookie(w, sess.CSRFToken)
 	writeJSON(w, http.StatusOK, loginResponse{CSRFToken: sess.CSRFToken})
+}
+
+// emitLoginFailed reports one counted login failure through the hub's
+// webhook notifier (phase D admin.login_failed). Nil-safe: a nil hub or
+// notifier drops it. Fields carry the account name and source IP only.
+func (h *apiHandlers) emitLoginFailed(ip string) {
+	h.hub.Emit("admin.login_failed", map[string]string{"user": "admin", "ip": ip})
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
