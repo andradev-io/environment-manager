@@ -471,13 +471,13 @@ func TestDenyLocalCap(t *testing.T) {
 		t.Fatalf("deny again: %+v %v (%d announces)", res, err, len(again)-len(ann))
 	}
 	// An older parent, a revoked credential, a parent that is gone.
-	for _, status := range []int{http.StatusNotFound, http.StatusUnauthorized} {
+	for status, want := range map[int]error{http.StatusNotFound: ErrParentTooOld, http.StatusUnauthorized: ErrRevoked} {
 		if _, err := AllowLocalCap(context.Background(), dir, b, CapDotfiles); err != nil {
 			t.Fatal(err)
 		}
 		h.set(func(h *fakeHub) { h.capsStatus = status })
 		res, err := DenyLocalCap(context.Background(), dir, CapDotfiles)
-		if err != nil || !res.Removed || res.Notified == nil {
+		if err != nil || !res.Removed || !errors.Is(res.Notified, want) {
 			t.Fatalf("HTTP %d: %+v %v", status, res, err)
 		}
 		if loadBound(t, dir).Allows(CapDotfiles) {
