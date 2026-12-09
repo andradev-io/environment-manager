@@ -21,8 +21,10 @@ var removableCaps = map[string]bool{
 // removeGrant handles DELETE /api/v1/machines/{machine}/grants/{cap}.
 // Body: {"totpCode": "..."}. The TOTP re-check (same limiter + replay
 // prevention as reveal, session-only) protects against a hostile session
-// blinding the admin by silently dropping a machine's grants. The child
-// learns the change on its next poll; no push is needed. Every removal
+// blinding the admin by silently dropping a machine's grants. The hub
+// enforces the removal at once (it refuses the capability from then on);
+// the child is not told and keeps its own copy of the grant, which no longer
+// matters because every such job goes through the hub. Every removal
 // attempt that passes the TOTP re-check is audited (D12).
 func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 	machine := r.PathValue("machine")
@@ -52,6 +54,13 @@ func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, remote.ErrCapNotGranted):
 			h.hdlAuditResult(r, ae, false, "grant not held")
 			writeJSONError(w, http.StatusNotFound, "the machine does not hold this grant")
+		case errors.Is(err, remote.ErrCleanupIncomplete):
+			// The grant is gone; only the machine's stored inventory could
+			// not be dropped. Report the removal as done and keep the detail
+			// in the hub log.
+			h.log.Printf("grant removed: machine=%q cap=%s (warning: %v)", machine, capName, err)
+			h.hdlAuditResult(r, ae, true, "")
+			writeJSON(w, http.StatusOK, writeResponse{OK: true})
 		default:
 			h.log.Printf("grant removal: machine=%q cap=%s error: %v", machine, capName, err)
 			h.hdlAuditResult(r, ae, false, "internal error")

@@ -219,7 +219,9 @@ func (h *Hub) timedOut(pj *pendingJob) (Result, error) {
 		return <-pj.done, nil
 	}
 	delete(h.jobs, pj.job.ID)
-	unanswered := pj.delivered && pj.job.Mutates()
+	// A stopped hub reports nothing, as writeUnanswered does: panel relays
+	// run on context.Background() and can time out after Close.
+	unanswered := pj.delivered && pj.job.Mutates() && !h.stopped
 	if unanswered {
 		h.emitFailedLocked(pj.agent, pj.job, errNoAnswer)
 	}

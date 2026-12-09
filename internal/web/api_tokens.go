@@ -105,6 +105,12 @@ func (h *apiHandlers) createToken(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "at least one scope is required")
 		return
 	}
+	// Checked before the TOTP re-check, like every other field, so a typo
+	// in a scope never uses up the admin's TOTP step.
+	if !admin.ValidTokenScopes(req.Scopes) {
+		writeJSONError(w, http.StatusBadRequest, "invalid scopes: use read, profiles:write, hosts:write, dotfiles:write, packages:request or webhooks:admin")
+		return
+	}
 	if req.Expires == "" {
 		writeJSONError(w, http.StatusBadRequest, "expires is required: a day count from 1d to 366d, or a date YYYY-MM-DD (valid through that day, UTC); tokens always expire")
 		return

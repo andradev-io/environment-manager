@@ -181,7 +181,12 @@ func createRevokeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Co
 				return err
 			}
 			if err := st.Revoke(args[0]); err != nil {
-				return err
+				if !errors.Is(err, agent.ErrCleanupIncomplete) {
+					return err
+				}
+				// The revoke took effect; only the machine's tags or stored
+				// inventory were left behind.
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v\n", err)
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "revoked %q; it must join again with a new code to reconnect\n", args[0])
 			return nil
