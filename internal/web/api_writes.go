@@ -3,7 +3,9 @@ package web
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"sort"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/remote"
@@ -170,8 +172,16 @@ func hdlWriteTarget(w http.ResponseWriter, r *http.Request) (machine, name strin
 // putProfile handles PUT /api/v1/machines/{machine}/profiles/{profile}.
 // Body: {"vars": {"K": "V", ...}}. Hosts entries cannot come from the
 // panel: an existing profile keeps its own, a new one has none.
+//
+// putProfileRequest is the body as a client sends it. The handler decodes
+// it as putProfileBody, whose pointer values tell a null from "": a null is
+// refused (400 "variable \"K\" has no value"), never stored as "".
 type putProfileRequest struct {
 	Vars map[string]string `json:"vars"`
+}
+
+type putProfileBody struct {
+	Vars map[string]*string `json:"vars"`
 }
 
 func (h *apiHandlers) putProfile(w http.ResponseWriter, r *http.Request) {
@@ -179,7 +189,7 @@ func (h *apiHandlers) putProfile(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	var req putProfileRequest
+	var req putProfileBody
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -189,24 +199,43 @@ func (h *apiHandlers) putProfile(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if req.Vars == nil {
-		req.Vars = map[string]string{}
+	names := make([]string, 0, len(req.Vars))
+	for k := range req.Vars {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	vars := make(map[string]string, len(names))
+	for _, k := range names {
+		if req.Vars[k] == nil {
+			writeJSONError(w, http.StatusBadRequest, hdlAnswerText(fmt.Sprintf("variable %q has no value", k)))
+			return
+		}
+		vars[k] = *req.Vars[k]
 	}
 	ae := &auditEntry{Machine: machine, Op: "profiles.put", Profile: name}
 	if h.writeRefused(w, r, machine, name, ae) {
 		return
 	}
-	job := remote.Job{Op: remote.OpPut, Args: remote.JobArgs{Profile: name, Vars: req.Vars}}
-	h.log.Printf("write: machine=%q op=put profile=%q vars=%d", machine, name, len(req.Vars))
+	job := remote.Job{Op: remote.OpPut, Args: remote.JobArgs{Profile: name, Vars: vars}}
+	h.log.Printf("write: machine=%q op=put profile=%q vars=%d", machine, name, len(vars))
 	h.relayWrite(w, r, machine, job, ae)
 }
 
 // setProfileVariable handles POST .../profiles/{profile}/set.
 // Body: {"variable": "K", "value": "V"}. The value goes to the child only;
 // it is never logged, audited or stored on the hub.
+//
+// setVarRequest is the body as a client sends it. The handler decodes it as
+// setVarBody, whose pointer value tells a missing or null "value" from "":
+// either is refused (400 "value is required"), never set as "".
 type setVarRequest struct {
 	Variable string `json:"variable"`
 	Value    string `json:"value"`
+}
+
+type setVarBody struct {
+	Variable string  `json:"variable"`
+	Value    *string `json:"value"`
 }
 
 func (h *apiHandlers) setProfileVariable(w http.ResponseWriter, r *http.Request) {
@@ -214,7 +243,7 @@ func (h *apiHandlers) setProfileVariable(w http.ResponseWriter, r *http.Request)
 	if !ok {
 		return
 	}
-	var req setVarRequest
+	var req setVarBody
 	if !decodeJSON(w, r, &req) {
 		return
 	}
@@ -222,11 +251,15 @@ func (h *apiHandlers) setProfileVariable(w http.ResponseWriter, r *http.Request)
 		writeJSONError(w, http.StatusBadRequest, "invalid variable name")
 		return
 	}
+	if req.Value == nil {
+		writeJSONError(w, http.StatusBadRequest, "value is required")
+		return
+	}
 	ae := &auditEntry{Machine: machine, Op: "profiles.set", Profile: name, Variable: req.Variable}
 	if h.writeRefused(w, r, machine, name, ae) {
 		return
 	}
-	value := req.Value
+	value := *req.Value
 	job := remote.Job{Op: remote.OpSet, Args: remote.JobArgs{Profile: name, Var: req.Variable, Value: &value}}
 	h.log.Printf("write: machine=%q op=set profile=%q variable=%q", machine, name, hdlAuditText(req.Variable))
 	h.relayWrite(w, r, machine, job, ae)
