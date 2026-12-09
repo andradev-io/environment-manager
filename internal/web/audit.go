@@ -382,23 +382,21 @@ func (a *auditLogger) rotateLocked() error {
 	}
 }
 
-// trimLocked keeps only the maxAuditRotations newest rotated files. Every
-// removal is tried; the errors of those that failed are returned together.
+// trimLocked removes the oldest rotated files until maxAuditRotations are
+// left, oldest first, and stops at the first removal that fails: a newer
+// file is never removed while an older one stays, so the kept rotations are
+// always the newest ones, with no gap (hdlCursorFile relies on that).
 func (a *auditLogger) trimLocked() error {
 	rotated, err := a.hdlRotatedLocked()
 	if err != nil {
 		return err
 	}
-	if len(rotated) <= maxAuditRotations {
-		return nil
-	}
-	var errs []error
-	for _, old := range rotated[:len(rotated)-maxAuditRotations] {
-		if err := a.hdlRemove(old.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, err)
+	for i := 0; i < len(rotated)-maxAuditRotations; i++ {
+		if err := a.hdlRemove(rotated[i].path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // relayAuditMessage maps a relay transport error to a short audit message
@@ -583,9 +581,11 @@ func hdlCursorFile(files []hdlPageFile, anchor string) (int, bool) {
 	}
 	if stem != "" {
 		// The rotation after audit-<stem>.jsonl renamed it: it is the next
-		// newer file. (When audit-<stem>.jsonl is the newest rotated file,
-		// the current file carries the anchor and matched above, so the file
-		// before it in this list is a rotated one.)
+		// newer file. Trimming removes the oldest file first and stops at a
+		// removal that fails, so that file is never gone while
+		// audit-<stem>.jsonl stays. (When audit-<stem>.jsonl is the newest
+		// rotated file, the current file carries the anchor and matched
+		// above, so the file before it in this list is a rotated one.)
 		for i, f := range files {
 			if f.anchor == "r"+stem {
 				return i - 1, i > 0
