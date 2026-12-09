@@ -6,10 +6,13 @@ package remote
 
 import (
 	"context"
+	"errors"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 )
@@ -66,6 +69,61 @@ func TestDotfilesRepoBlockOverLimits(t *testing.T) {
 			}
 			accepted(t, job, res)
 		}
+	}
+}
+
+// shortLinkDeadline sets the child deadline of a link to d for the test.
+func shortLinkDeadline(t *testing.T, d time.Duration) {
+	t.Helper()
+	prev := dotfilesTimings[OpDotfilesLink]
+	tm := prev
+	tm.child = d
+	dotfilesTimings[OpDotfilesLink] = tm
+	t.Cleanup(func() { dotfilesTimings[OpDotfilesLink] = prev })
+}
+
+// The link's own deadline, passing while the link places its first entry,
+// stops it there: the answer is stopped with that entry, the record holds it
+// (an unlink can take it back) and the second destination was never made.
+func TestDotfilesLinkDeadlineMidway(t *testing.T) {
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+	recordBackend(t)
+	const deadline = time.Second
+	shortLinkDeadline(t, deadline)
+	tg := w.target(RoleReadWrite)
+	res := ExecuteJobContext(context.Background(), tg, Job{Op: OpDotfilesPlan, Args: JobArgs{Copy: true}})
+	if !res.OK {
+		t.Fatalf("plan: %+v", res)
+	}
+	link := Job{Op: OpDotfilesLink, Args: JobArgs{PlanID: res.Dotfiles.PlanID, Copy: true}}
+
+	// The executor's dry run and Link's plan id ask for the time once per
+	// entry each before the first real entry does (the fifth call).
+	var start time.Time
+	calls := 0
+	svc := w.svc
+	svc.Now = func() time.Time {
+		if calls++; calls == 5 {
+			time.Sleep(time.Until(start.Add(deadline + 100*time.Millisecond)))
+		}
+		return time.Now()
+	}
+	tg.Dotfiles = &svc
+	start = time.Now()
+	res = ExecuteJobContext(context.Background(), tg, link)
+	if res.OK || res.Code != CodeStopped || res.Dotfiles == nil || len(res.Dotfiles.Entries) != 1 || res.Dotfiles.Entries[0].Op != "copied" || res.Dotfiles.Entries[0].Target != homeRel(".zshrc") {
+		t.Fatalf("link past its deadline: %+v %+v", res, res.Dotfiles)
+	}
+	accepted(t, link, res)
+	rec, err := w.svc.Store.LoadApplied()
+	if err != nil || len(rec.Links) != 1 {
+		t.Fatalf("record: %+v %v", rec, err)
+	}
+	if readTestFile(t, filepath.Join(w.home, ".zshrc")) != zshV1 {
+		t.Fatal("the first entry was not placed")
+	}
+	if _, err := os.Lstat(filepath.Join(w.home, ".second")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the second entry was placed after the deadline: %v", err)
 	}
 }
 

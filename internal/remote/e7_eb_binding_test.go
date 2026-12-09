@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -273,6 +274,61 @@ func TestRewriteKeepsUnknownAllowances(t *testing.T) {
 	}
 	if e := allowedEntries(t, dir); len(e) != 0 {
 		t.Fatalf("a new binding: %v", e)
+	}
+}
+
+// olderBinding is parent.json as an envmgr older than phase E reads it (its
+// Binding had no Allowed).
+type olderBinding struct {
+	Parent      string    `json:"parent"`
+	Addr        string    `json:"addr"`
+	Fingerprint string    `json:"fingerprint"`
+	Credential  string    `json:"credential"`
+	Name        string    `json:"name"`
+	Role        Role      `json:"role"`
+	Caps        []string  `json:"caps,omitempty"`
+	EnrolledAt  time.Time `json:"enrolledAt"`
+}
+
+// A parent.json this envmgr wrote, allowances and kept entries included,
+// still loads in an older envmgr (an envmgr downgraded on the machine): it
+// decodes with the older struct and passes the older LoadBinding's checks.
+func TestOlderEnvmgrReadsBinding(t *testing.T) {
+	h := newFakeHub(t)
+	b := h.binding(CapHosts)
+	dir := bound(t, b)
+	path := filepath.Join(dir, bindingFile)
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(readTestFile(t, path)), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["allowed"] = json.RawMessage(`[{"cap":"packages","since":"2026-12-01T10:00:00Z","scope":["apt"]}]`)
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AllowLocalCap(context.Background(), dir, b, CapDotfiles); err != nil {
+		t.Fatal(err)
+	}
+	written := readTestFile(t, path)
+	if !strings.Contains(written, `"cap": "dotfiles"`) || !strings.Contains(written, `"cap": "packages"`) {
+		t.Fatalf("parent.json: %s", written)
+	}
+	var old olderBinding
+	if err := json.Unmarshal([]byte(written), &old); err != nil {
+		t.Fatalf("an older envmgr cannot decode parent.json: %v", err)
+	}
+	fp, err := NormalizeFingerprint(old.Fingerprint)
+	if err != nil || ValidAddress(old.Addr) != nil || !validSecret(old.Credential) || !old.Role.Valid() || !ValidCaps(old.Caps) {
+		t.Fatalf("an older envmgr refuses parent.json: %v", err)
+	}
+	want, _ := NormalizeFingerprint(b.Fingerprint)
+	if old.Parent != b.Parent || old.Addr != b.Addr || fp != want || old.Credential != b.Credential || old.Name != b.Name ||
+		old.Role != b.Role || !reflect.DeepEqual(old.Caps, b.Caps) || !old.EnrolledAt.Equal(b.EnrolledAt) {
+		t.Fatal("an older envmgr reads another binding")
 	}
 }
 
