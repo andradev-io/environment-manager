@@ -2,124 +2,246 @@
 
 Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it from a web UI and an HTTP API with webhooks. Design: `../plans/admin-panel.md`; phase plans and status: `admin-panel-phase-*.md` and `admin-panel-progress.md` in `../plans/`.
 
+Status (2026-12-09): phases A to C are merged on `main`; the formal review of phase C (C10) is still open. Phase D's first version is on `main` (commit `aab6add`); its fix round is done on branch `phase-d` and not merged. The formal code and security review, CI on Linux, macOS and Windows, the owner's go and the merge are pending. This page describes branch `phase-d`. Nothing of the panel is in a release yet (latest release: `v1.0.0-beta.5`).
+
 ## Architecture
 
 `envmgr parent serve` runs three listeners:
 
 | Listener | Default address | Serves | Auth |
 | --- | --- | --- | --- |
-| child (public) | `127.0.0.1:7777` | `/v1/agent/*`, `/v1/enroll` — nothing else | per-child bearer credential |
+| child (public) | `127.0.0.1:7777` | `/v1/enroll` and `/v1/agent/*` (poll, result, ping, leave, inventory upload) — nothing else | per-child bearer credential |
 | admin (loopback) | random loopback port | `/admin/v1/*` for the local CLI | per-start admin token |
-| web (panel) | off unless `--web`; `127.0.0.1:7780` | `/api/v1/*` and the embedded SPA — never `/v1/agent/*` | session cookie + CSRF |
+| web (panel) | off unless `--web`; `127.0.0.1:7780` (`--web-addr`) | `/api/v1/*` and the embedded SPA — never `/v1/agent/*` | session cookie + CSRF, or an API token (`Authorization: Bearer`) |
 
-TLS: the hub's own certificate by default (browser warns; the fingerprint is printed at start), or `--web-cert`/`--web-key` for a real one. Hard rule: each listener has its own `http.ServeMux`; the web listener never serves agent routes and the child listener never serves the panel.
+TLS: the hub's own certificate by default (browser warns; the fingerprint is printed at start), or `--web-cert`/`--web-key` for a real one; TLS 1.2 or newer. Hard rule: each listener has its own `http.ServeMux`; the web listener never serves agent routes and the child listener never serves the panel.
+
+The web server allows 10 s for the request header and 30 s for the whole request, 64 KiB of headers, and closes idle connections after 60 s. It has no write timeout on purpose: a fan-out relays to its machines one after another, each up to the hub's 15 s relay timeout, and a write timeout would drop the answer after the changes were made (`internal/web/server.go`).
+
+The webhook dispatcher runs inside `parent serve` with or without `--web`: the hub itself emits the machine and operation events.
 
 ## Phases
 
 Each phase is releasable on its own; status per step is tracked in `../plans/admin-panel-progress.md`.
 
-- **A — background service and inventory** (built on branch `phase-a`): `envmgr parent service install|uninstall|status` and the same for `agent` (Windows scheduled task or service via `--mode`, systemd user unit, launchd agent; tested with fakes only); the `inventory` capability grant (default-on for new invites, `parent invite --no-inventory` opts out); the `inventory` operation on the child (system info, profile names and variable names, hosts block, dotfiles summary, packages check — never values or secret references); periodic upload on connect, every 10 minutes (hash-only when nothing changed) and after a local change (dirty flag); hub storage in `parent/inventory.json`; `envmgr parent inventory <agent>` CLI. See `../instructions/admin-init.md` for the panel setup, `remote.md` for the remote model.
-- **B — web listener, login, read-only panel** (built on branch `phase-a`): `envmgr parent admin init` (argon2id password, in-house RFC 6238 TOTP with a terminal QR, ten one-time bcrypt-hashed recovery codes); login with in-memory sessions (30 min idle, 12 h absolute), CSRF double-submit, lockout per IP and per account; read-only `/api/v1` (machines, inventory, masked profiles; secret-reference profiles shown locked); value reveal behind a TOTP re-check through the new `reveal` child operation (never for references, never logged, no-cache response); the `panel/` React + MUI app embedded with `go:embed`, placeholder page when not built, `make panel` builds it into `internal/web/dist`.
-- **C — writes, audit log, tags and fan-out, grant removal** (in progress): C1 design note (`../plans/admin-panel-phase-C.md`) and C2 shipped 2026-12-07: profile writes through the hub relay — `PUT /api/v1/machines/{machine}/profiles/{profile}` (create/overwrite, vars only, no hosts entries), `POST .../set` and `.../unset`, `DELETE .../profiles/{profile}`; each builds the same allow-listed `remote.Job` the `envmgr parent` CLI builds and relays through `Hub.Relay` (`internal/web/api_writes.go`), with hub-side fast rejection (unknown machine 404, offline 409, ro-role 403, secret-reference profile 400 via cached inventory) and the child re-checking role, grants and references (defense in depth); the panel gained set-variable and delete dialogs. C3-C7 are built on branches pending merge and test: hosts writes and apply/unapply behind the `hosts` grant (apply/unapply with a TOTP re-check, `dryRun` diffs); an append-only JSONL audit log (`parent/audit.jsonl`, 1 MiB rotation keeping current + 4, names never values, reveal audited too, `GET /api/v1/audit`); machine tags (`parent/tags.json`) and fan-out with offline machines listed as skipped; profile templates (`parent/templates.json`, values stored but never echoed back); grant removal `DELETE /api/v1/machines/{machine}/grants/{cap}` behind a TOTP re-check — adding a grant from the panel is impossible by design (no add-grant endpoint exists).
-- **D — API tokens with scopes, idempotency, signed outgoing webhooks** (built, not yet merged/tested): API tokens (`envmgr_` + 64 hex chars, bcrypt cost 10, expiry required at create, max 20 active, shown once, stored hashed in `parent/tokens.json`) with scopes `read`, `profiles:write`, `hosts:write`, `dotfiles:write` (phase E), `packages:request` (phase F), `webhooks:admin`; a `withAuth` middleware accepts `Authorization: Bearer` tokens against one route→scope table (no session, no CSRF — the credential is never ambient) and falls through to the unchanged session+CSRF flow; tokens never reach login/logout, reveal, grant removal or the token endpoints themselves. `Idempotency-Key` on state-changing `/api/v1` writes: same key + same body replays the stored response verbatim (`Idempotency-Replayed: true`, handler not invoked), same key + different body is 409, in-memory with a 24 h TTL and 1000 entries per requester. Outgoing webhooks: subscriptions in `parent/subscriptions.json` with a per-subscription HMAC signing secret shown once, deliveries logged per attempt in `parent/deliveries.jsonl` (1 MiB rotation, current + 4), signed `X-Envmgr-Signature: t=<unix>,v1=<hex HMAC-SHA256>` over `<t>.<raw body>`, HTTPS-only targets (loopback HTTP allowed, re-checked per attempt), redirects refused, 5 s per attempt, exponential retries up to a 24 h window then `failed`, max 4 in-flight per subscription, best-effort (events dropped and logged when the 256-slot queue is full). Events (names only, never values): `machine.online`, `machine.offline`, `machine.inventory_changed`, `profile.changed`, `hosts.changed`, `admin.login_failed`, `operation.failed`; `dotfiles.changed` and `packages.*` are accepted in subscriptions but not emitted until phases E/F. CLI `envmgr parent token create|list|revoke` and `envmgr parent webhook add|list|remove|deliveries`.
-- **E — remote dotfiles behind the `dotfiles` grant, plan ids** (planned).
-- **F — package requests with local approval behind the `packages` grant** (planned).
+- **A — background service and inventory** (merged): `envmgr parent service install|uninstall|status` and `envmgr agent service install|uninstall|status` (systemd user unit, launchd agent, Windows scheduled task; `--mode service` registers a Windows service, but envmgr does not answer the Windows service manager yet, so that mode is untried; tested with fakes only; details in `remote.md`, "Background service"). On `main` these two command groups, `envmgr parent admin` and phase D's `parent token` and `parent webhook` are built but not attached to the CLI (the commands do not run); the phase D fix round on branch `phase-d` attached them. The `inventory` capability grant (default-on for new invites, `parent invite --no-inventory` opts out); the `inventory` operation on the child (system info, profile names and variable names, hosts block, dotfiles summary, packages check — never values or secret references). The child uploads it on connect, after every parent job that changed the machine, and every 10 minutes when it changed (an unchanged inventory is not sent; a change made locally on the child is picked up by the 10-minute check; the hub limits uploads per machine, see "Limits"). The hub computes the content hash itself, never trusting the child's, and stores the latest upload in `parent/inventory.json`. `envmgr parent inventory <agent>` prints it. See `../instructions/admin-init.md` for the panel setup, `remote.md` for the remote model.
+- **B — web listener, login, read-only panel** (merged): `envmgr parent admin init` (argon2id password, in-house RFC 6238 TOTP with a terminal QR, ten one-time bcrypt-hashed recovery codes); login with in-memory sessions (30 min idle, 12 h absolute), CSRF double-submit, lockout per IP and per account; read-only `/api/v1` (machines, inventory, masked profiles; secret-reference profiles shown locked); value reveal behind a TOTP re-check through the `reveal` child operation (never for references, never logged, no-cache response); the `panel/` React + MUI app embedded with `go:embed`, placeholder page when not built, `make panel` builds it into `internal/web/dist`.
+- **C — writes, audit log, tags and fan-out, templates, grant removal** (merged on `main` 2026-12-07; formal review C10 open): profile and hosts writes through the hub relay, hosts apply/unapply behind the `hosts` grant and a TOTP re-check, an append-only audit log, machine tags and fan-out by tag, profile templates stored on the parent, and grant removal behind a TOTP re-check. Adding a grant from the panel is impossible by design. The phase D fix round changed parts of it: tokens never reach tag and template writes or hosts apply/unapply, every write is audited with its caller, audit paging, template `null` values and `?create=1`. Design note: `../plans/admin-panel-phase-C.md`.
+- **D — API tokens with scopes, idempotency, signed outgoing webhooks** (first version on `main`; fix round done 2026-12-09 on branch `phase-d`; formal review and merge pending): API tokens, the `Idempotency-Key` layer and webhooks, all described below. The fix round's decisions D1-D21 are recorded in `../plans/admin-panel-phase-D.md` for the owner to confirm.
+- **E — remote dotfiles behind the `dotfiles` grant, plan ids** (planned; design note `../plans/admin-panel-phase-E.md` drafted).
+- **F — package requests with local approval behind the `packages` grant** (planned; design note `../plans/admin-panel-phase-F.md` drafted).
 
 ## API
 
-All endpoints live under `/api/v1` behind session + CSRF double-submit (`POST /api/v1/login` excluded; every state-changing method requires the CSRF header). Phase B surface: `POST /login`, `POST /logout`, `GET /machines`, `GET /machines/{name}`, `GET /machines/{name}/inventory`, `GET /profiles`, `GET /profiles/{name}`, `POST /profiles/{name}/reveal` (TOTP re-check).
+Errors are `{"error":"<message>"}`; the messages quoted here are exact.
 
-Phase C writes (C2 shipped 2026-12-07, `internal/web/api_writes.go`): each builds the same allow-listed `remote.Job` the `envmgr parent` CLI builds and relays it through `Hub.Relay`; mutations answer `200 {"ok":true}` or the standard `{"error":"..."}` (404 unknown machine or profile, 409 agent offline, 403 read-only role or missing grant, 400 child refusal incl. secret-reference profiles, 504 relay timeout, 500 transport error):
+### Request handling
+
+Every `/api/v1` request passes, in this order:
+
+1. **Body cap**: 1 MiB, 16 KiB for `POST /api/v1/login`. A declared `Content-Length` over the cap is refused before authentication; a body that turns out longer while it is read gets the same answer: 413 `request body too large`.
+2. **Authentication** (`withAuth`, `internal/web/middleware.go`). A request with an `Authorization: Bearer ...` header (the scheme name in any case) takes the token path; every other request takes the session path. A Bearer header never falls back to the cookie.
+   - Session path: `POST /api/v1/login` passes as is. Every other route needs the `envmgr_session` cookie (else 401 `unauthenticated`), and every POST, PUT, DELETE or PATCH also an `X-CSRF-Token` header matching the `envmgr_csrf` cookie (else 403 `invalid CSRF token`).
+   - Token path: see "API tokens".
+3. **Idempotency-Key layer**, only for an authenticated caller (D1); see "Idempotency-Key".
+4. **The route.** JSON bodies are decoded strictly: an unknown field, or anything after the JSON value, is 400 `invalid request body`. Path segments are checked before any use: an invalid `{machine}` is 400 `invalid machine name`.
+
+### Routes, token scopes and idempotency
+
+One table in `internal/web/handler.go` (`apiRouteRules`) gives every route the scope a token needs and, for a write, its idempotency policy. The rule is looked up through the API mux's own match, so no second path matcher can drift. A route without an entry is closed to tokens, and a test fails when a registered route has no entry.
+
+| Routes | Token scope | Idempotency-Key |
+| --- | --- | --- |
+| `GET /api/v1/machines`, `/machines/{name}`, `/machines/{name}/inventory`, `/profiles`, `/profiles/{name}`, `/audit`, `/tags`, `/templates` | `read` | not used (reads) |
+| `PUT` and `DELETE /api/v1/machines/{machine}/profiles/{profile}`; `POST .../profiles/{profile}/set` and `.../unset` | `profiles:write` | cached |
+| `POST /api/v1/fanout/use`, `/fanout/unset`, `/fanout/delete`, `/fanout/push-template` | `profiles:write` | cached |
+| `POST /api/v1/machines/{machine}/hosts`; `DELETE .../hosts/{hostname}`; `POST .../hosts/{group}/enabled` | `hosts:write` | cached |
+| `GET /api/v1/webhooks/subscriptions` and `GET .../subscriptions/{id}/deliveries` | `webhooks:admin` | not used (reads) |
+| `POST /api/v1/webhooks/subscriptions` | `webhooks:admin` | marker |
+| `DELETE /api/v1/webhooks/subscriptions/{id}`; `POST /api/v1/webhooks/deliveries/{id}/resend` | `webhooks:admin` | cached |
+| `POST /api/v1/login`, `POST /api/v1/logout`, `POST /api/v1/profiles/{name}/reveal` | never for tokens | ignored |
+| `POST .../profiles/{profile}/apply`, `POST .../hosts/apply`, `DELETE .../grants/{cap}`, `POST /api/v1/tags`, `PUT` and `DELETE /api/v1/templates/{name}`, `DELETE /api/v1/tokens/{name}` | never for tokens | cached |
+| `POST /api/v1/tokens` | never for tokens | marker |
+| `GET /api/v1/tokens` | never for tokens | not used (read) |
+
+The never-for-tokens rows are the owner's rule (no login, no values, no grant changes, no token management) plus D11: every TOTP-gated action (hosts apply and unapply) and the hub-side tag and template writes, because tags decide where a fan-out lands. Fan-out and template push stay under `profiles:write`. A token on a never route gets 403 `not available to API tokens`, and every one of these handlers except login and logout refuses a token again itself (grant removal at its TOTP re-check). `dotfiles:write` and `packages:request` can be granted, but no route uses them yet (phases E and F).
+
+### Login, logout and the TOTP re-check
+
+- `POST /api/v1/login` `{"password":"...","totpCode":"..."}` (or `"recoveryCode"` instead of `totpCode`) answers 200 `{"csrfToken":"..."}` and sets both cookies (`HttpOnly; Secure; SameSite=Strict` for the session; the CSRF cookie is readable by the panel's script). A wrong password or code is 401 `invalid credentials`, which does not say which part was wrong. Both codes at once is 400 `provide either totpCode or recoveryCode, not both` and is not counted. While the IP (backoff after 5 failures) or the account (15-minute lock after 10) is locked: 429 with `Retry-After`. Every counted failure emits `admin.login_failed`; during a lock only the first refused attempt does.
+- The client address is the TCP peer; `X-Forwarded-For` is ignored.
+- `POST /api/v1/logout` ends the session.
+- TOTP re-check: reveal, hosts apply/unapply (not their dry runs), grant removal and token create re-ask the current code, in `totpCode` (`totp` for token create). A missing code is 400 `totpCode is required` (`totp is required` for token create; reveal answers `machine, variable and totpCode are required`); a wrong or already used one is 401 `invalid TOTP code`. Five consecutive failures end the session, and then the session and the client IP wait 1 s, doubling with each further failure up to 60 s (429 `invalid TOTP code` with `Retry-After`); a correct code resets the count. Within a session a TOTP step passes once (an older step is refused too); the step a login used is claimed for the new session, so the first re-check cannot reuse the login code. An API token gets 403 `not available to API tokens` before the limiter is consulted, so token requests can never lock the admin out. The panel shows a 401 `invalid TOTP code` in its dialog instead of logging out.
+
+### Machines, profiles and reveal
+
+- `GET /api/v1/machines` answers `{"machines":[{name, role, caps, enrolledAt, lastSeen?, online, system?}]}`; `caps` is always present (`[]` when none). `GET /api/v1/machines/{name}` adds `inventory` (404 `machine not found`); `GET /api/v1/machines/{name}/inventory` answers the stored inventory (404 `no inventory collected`).
+- `GET /api/v1/profiles` and `GET /api/v1/profiles/{name}`: profile names and variable names per machine, never values; secret-reference profiles are `locked`.
+- `POST /api/v1/profiles/{name}/reveal` `{machine, variable, totpCode}` answers 200 `{"value":"..."}` with `Cache-Control: no-store, no-cache`. Before the TOTP re-check: 400 `machine, variable and totpCode are required`, 400 `invalid machine name`, 400 `invalid profile or variable name`. After it, checked against the stored inventory: 404 `machine not found` (unknown, revoked, or no stored inventory), 404 `profile not found`, 400 `profile has secret references; values cannot be revealed`. The value comes live from the child (`reveal` operation), is returned once and is never logged or stored. Every attempt that passed the TOTP check is audited (`profiles.reveal`, names only).
+
+### Profile and hosts writes (phase C)
+
+Each write builds the same allow-listed `remote.Job` the `envmgr parent` CLI builds and relays it through `Hub.Relay` (`internal/web/api_writes.go`, `api_hosts.go`). Profile writes answer 200 `{"ok":true}`; hosts writes 200 `{"ok":true,"hosts":{...}}` with the child's diff.
 
 ```
-PUT    /api/v1/machines/{machine}/profiles/{profile}          body {"vars": {"K":"V", ...}} — create or overwrite; hosts entries cannot come from the panel
-POST   /api/v1/machines/{machine}/profiles/{profile}/set      body {"variable": "K", "value": "V"}
-POST   /api/v1/machines/{machine}/profiles/{profile}/unset    body {"variable": "K"}
+PUT    /api/v1/machines/{machine}/profiles/{profile}          {"vars": {"K": "V"}}  create or replace the variables
+POST   /api/v1/machines/{machine}/profiles/{profile}/set      {"variable": "K", "value": "V"}
+POST   /api/v1/machines/{machine}/profiles/{profile}/unset    {"variable": "K"}
 DELETE /api/v1/machines/{machine}/profiles/{profile}
+POST   /api/v1/machines/{machine}/hosts                       {"ip", "hostnames", "group", "dryRun"}
+DELETE /api/v1/machines/{machine}/hosts/{hostname}            {"group", "dryRun"}  group "" removes the name from every user group
+POST   /api/v1/machines/{machine}/hosts/{group}/enabled       {"enable": true|false, "dryRun"}
+POST   /api/v1/machines/{machine}/profiles/{profile}/apply    {"totpCode", "dryRun"}  apply the child's own profile's hosts entries
+POST   /api/v1/machines/{machine}/hosts/apply                 {"totpCode", "dryRun"}  UNAPPLY: removes the applied profile's group
+DELETE /api/v1/machines/{machine}/grants/{cap}                {"totpCode"}  cap: hosts or inventory
 ```
 
-Landing with C3-C7 (paths per `../plans/admin-panel-phase-C.md` section 2, to be verified against the code at integration):
+- `POST .../hosts/apply` runs the unapply operation; the path name is kept for compatibility and is a known oddity.
+- `PUT` keeps the child's hosts entries and its config-server source (D21): the panel and template push send variables only. A job that carries hosts entries (`envmgr parent push`) still replaces them, and a new profile is built from the job alone. A child older than the fix round still replaces the whole profile.
+- Hub-side refusals: 404 `machine not found`, 409 `agent is offline`, 403 read-only role or missing `hosts` grant (the hub's error text), 400 `profile has secret references; the panel cannot change it (manage it on the machine)` (from the cached inventory), 504 `agent did not answer in time`, 500 `internal error` (anything else, including a child whose queue already holds 8 jobs). The child checks role, grants and references again; its own refusal is 400 (403 for a missing grant, 404 for not found) with its text cleaned and capped (control characters become spaces).
+- Hosts apply/unapply are session-only and ask TOTP only for the real write. Add, remove and group need no TOTP (phase C design, kept on purpose). Dry runs are not audited.
+- Grant removal: only `hosts` and `inventory` (else 400 `this grant cannot be removed from the panel (only hosts and inventory)`); 404 `machine not found` or `the machine does not hold this grant`. The hub enforces the removal at once; removing `inventory` also deletes the stored inventory (if that fails, the removal still stands: 200, audited `ok`, the detail in the hub log). The child is not told: it keeps the grant in its `parent.json`. A removed grant comes back only by revoking the child and inviting it again with the grant (`envmgr parent revoke <agent>`, `envmgr parent invite --name <agent> --allow-hosts` — inventory is on unless `--no-inventory` — then `envmgr join <code> --force` on the child). `envmgr agent allow` does not exist yet; phases E and F plan it for the `dotfiles` and `packages` grants only.
+
+### Audit log
+
+`GET /api/v1/audit?limit=&before=` answers `{"entries":[...],"next":"<cursor>"}`, newest first, across the current file and the rotated ones. `limit` is 1 to 1000 (default 200; else 400 `limit must be between 1 and 1000`). To page, send the `next` value as `before`; `next` is left out on the last page. A malformed cursor, or one into a file that rotation has deleted since, is 400 `invalid or expired cursor`. The panel pages with it and exports every entry as JSON Lines; there is no raw-file export route.
+
+Every state-changing panel or API action writes one entry (D12): `{ts, who, machine, op, profile, variable?, tags?, group?, target?, result, error?}`. `who` is `admin` for the session or `token:<name>`; `result` is `ok` or `error`. Ops: `profiles.put|set|unset|delete|reveal`, `hosts.add`, `hosts.remove`, `hosts.group.enable|disable`, `hosts.apply-profile`, `hosts.unapply`, `grants.remove`, `tags.set`, `templates.create|put|delete`, `fanout.set|unset|delete|put` (one entry per machine; one entry without a machine when no machine matched), `tokens.create|revoke`, `webhooks.subscription.create|delete`, `webhooks.delivery.resend`. Entries carry names and results, never values (not even the IP of a hosts entry). Every text field is cut to 256 bytes and control, format and line-separator characters become spaces; at most 16 tags. No entry is written for login and logout, for requests refused before the route runs (401, 403, 413, 429, and the Idempotency-Key layer's 400 and 409), for an Idempotency-Key replay, for a missing or failed TOTP re-check (400, 401, 429), for requests refused by input validation (400) or for dry runs.
+
+### Tags, fan-out and templates
 
 ```
-POST   /api/v1/machines/{machine}/profiles/{profile}/apply    (C3 hosts apply-profile; TOTP re-check; needs the hosts grant)
-POST   /api/v1/machines/{machine}/hosts/apply                 (C3 hosts unapply; TOTP re-check)
-POST   /api/v1/machines/{machine}/hosts                       (C3 add entry {ip, hostnames, group, dryRun})
-DELETE /api/v1/machines/{machine}/hosts/{hostname}            (C3 remove entry {group, dryRun})
-POST   /api/v1/machines/{machine}/hosts/{group}/enabled       (C3 enable/disable a group)
-GET    /api/v1/audit                                           (C4 audit log, read-only, ?limit=&before=)
-GET|POST /api/v1/tags                                          (C5 list tags / replace a machine's tag set)
-POST   /api/v1/fanout/use|unset|delete|push-template          (C5 fan-out by tags, per-machine results, offline machines skipped)
-GET /api/v1/templates; PUT|DELETE /api/v1/templates/{name}; POST /api/v1/fanout/push-template   (C6 templates)
-DELETE /api/v1/machines/{machine}/grants/{cap}                 (C7 grant removal, TOTP re-check; no add-grant endpoint exists)
+GET    /api/v1/tags                                  {"tags": {"<machine>": ["work"]}}
+POST   /api/v1/tags                                  {"machine", "tags"}  replace one machine's tags (at most 8)
+POST   /api/v1/fanout/use                            {"tags", "profile", "variable", "value"}
+POST   /api/v1/fanout/unset                          {"tags", "profile", "variable"}
+POST   /api/v1/fanout/delete                         {"tags", "profile"}
+POST   /api/v1/fanout/push-template                  {"tags", "template"}  one PUT per machine, profile name = template name
+GET    /api/v1/templates                             names and variable names only
+PUT    /api/v1/templates/{name}[?create=1]           {"vars": {"K": "value" | null}}
+DELETE /api/v1/templates/{name}
 ```
 
-Phase D tokens (session+CSRF; the plaintext token is returned only at create):
+- A fan-out names 1 to 16 tags, resolves them to machines at request time and relays to each one in turn; one machine's failure never stops the others. It answers 200 `{"results":[{machine, ok, skipped?, reason?, error?, code?}]}`; an offline machine is `skipped` with reason `offline`.
+- Templates: the variables sent become the template's variables; `null` keeps the stored value (400 when the template or that variable does not exist); with `?create=1` an existing template is 409 `template already exists`. Values are stored on the parent and never echoed back, logged or audited.
+
+### API tokens
+
+- Create on the parent machine: `envmgr parent token create --name <name> --scope <scope> [--scope ...] --expires <N>d|<YYYY-MM-DD>`. It writes `<ENVMGR_HOME>/parent/tokens.json` directly: no running hub and no TOTP are needed. The token goes alone to stdout and every message to stderr (D19), so `TOKEN=$(envmgr parent token create ...)` captures it.
+- Create from the panel or the API: `POST /api/v1/tokens` `{"name","scopes","expires","totp"}` (session only). Name, the scopes (a non-empty list of known names, else 400 `invalid scopes: use read, profiles:write, hosts:write, dotfiles:write, packages:request or webhooks:admin`) and the expiry are checked first (400), so a typo never uses up the TOTP code; then the TOTP re-check (D10), then the store: duplicate active name or a 21st token 409. Success is 201 `{"token":"envmgr_...","info":{name, prefix, scopes, createdAt, expiresAt}}`.
+- Names (D8): 1 to 64 characters, the first a letter or digit, the rest letters, digits, `.`, `_` or `-`. At most 20 active tokens.
+- Expiry (D9): `<N>d` with N from 1 to 366 (written plainly: `05d` and `+5d` are refused), or a date `YYYY-MM-DD` valid through that whole day in UTC (the token expires at 00:00 UTC of the next day; today is allowed), at most 366 days ahead. Anything else, a past date included, is refused. There are no never-expiring tokens.
+- Format: `envmgr_` followed by 64 lowercase hex characters. `tokens.json` (0600) keeps the bcrypt hash (cost 10) and the first 12 characters as the prefix; the plaintext is shown once and never stored. Listings (`envmgr parent token list [--json]`, `GET /api/v1/tokens`) show name, prefix, scopes, created, expires and last used, never the token or its hash. `lastUsedAt` is updated at most once a minute and only when the store lock is free within 100 ms.
+- Revoke: `envmgr parent token revoke <name>` or `DELETE /api/v1/tokens/{name}` (400 `invalid token name`, 404 `unknown token`). The next request with the token is refused. Expired records leave `tokens.json` at its next write.
+- Using a token: `Authorization: Bearer envmgr_...`. No session and no CSRF are needed: a browser never adds that header by itself, so a forged cross-site request cannot carry it. Answers on the token path: 401 `unauthenticated` (unknown, malformed or expired token), 403 `not available to API tokens` (never route, or no such route), 403 `token lacks the required scope`, 500 `internal error` when the token store cannot be read.
+- Failed attempts (D7): 10 failures from one client IP within 5 minutes lock that IP for 5 minutes: 429 `too many failed token attempts, try again later` with `Retry-After`. A success does not reset the count. A failure is logged with the IP and at most the first 12 characters of what was presented. bcrypt runs only against records whose stored prefix equals the presented token's, and a malformed token costs no file read.
+
+### Idempotency-Key
+
+A state-changing request on a `cached` or `marker` route may carry `Idempotency-Key: <key>` (exactly one header; 1 to 255 characters from `!` to `~`, else 400 `invalid Idempotency-Key header: 1 to 255 visible ASCII characters`). Without the header the request runs normally.
+
+- The key belongs to the caller: `session:<id>` or `token:<name>@<createdAt>`, so a token revoked and created again under the same name starts clean.
+- The key is bound to the request: method, path with query, and the SHA-256 of the body (D4). The same key for another request is 409 `idempotency key reused with a different request`, also while the first one still runs.
+- The same request while the first still runs: 409 `a request with this idempotency key is still in progress` (D3).
+- Only 2xx answers are kept (D2). A failed write (409 offline, 504, 500, ...) frees the key, so a retry with the same key runs again. A 2xx body over 256 KiB is not kept either, which also frees the key.
+- `cached` routes: a repeat answers the stored status and body with `Idempotency-Replayed: true` (and the stored `Content-Type` and `Cache-Control`); the handler does not run again.
+- `marker` routes (`POST /api/v1/tokens`, `POST /api/v1/webhooks/subscriptions`) answer a one-time secret, which is never kept: a repeat is 409 `idempotency key already used; the response held a one-time secret and is not kept`. Login, logout and reveal ignore the header.
+- Limits (D6): 24 h per entry, 1000 entries per caller, 10000 in total, 64 MiB of kept bodies; the oldest go first. In memory only: a hub restart forgets every key.
+
+### Webhooks
 
 ```
-POST   /api/v1/tokens                        body {name, scopes, expires} → 201 {token, info} — plaintext shown once
-GET    /api/v1/tokens                        — name, prefix (12 chars incl. envmgr_), scopes, created, expires, last-used
-DELETE /api/v1/tokens/{name}                 — revocation is immediate; creating a duplicate active name is 409
+GET    /api/v1/webhooks/subscriptions                     {"subscriptions": [{id, name, url, events, createdAt, hasSecret}]}
+POST   /api/v1/webhooks/subscriptions                     {"name", "url", "events"} -> 201 {"subscription": {...}, "secret": "..."}
+DELETE /api/v1/webhooks/subscriptions/{id}
+GET    /api/v1/webhooks/subscriptions/{id}/deliveries     one record per attempt, newest first, never the payload
+POST   /api/v1/webhooks/deliveries/{id}/resend            -> 202 {"deliveryId": "dl-..."}
 ```
 
-Phase D webhooks (scope `webhooks:admin`; the signing secret is returned only at create):
+- CLI: `envmgr parent webhook add --name <name> --url <url> --event <event> [--event ...]` prints the signing secret alone on stdout (D19: `SECRET=$(envmgr parent webhook add ...)`), its messages and the new id (`wh-...`) on stderr. `webhook list [--json]`, `webhook remove <id>`, `webhook deliveries <subscription-id> [--json]` (newest first). There is no CLI resend. The CLI writes `<ENVMGR_HOME>/parent/subscriptions.json` directly; a running hub reads the file again for every batch of events and before every attempt, so changes apply without a restart.
+- Subscriptions: names follow the token name rule (D8); at most 20 (409 `webhooks: too many subscriptions (at most 20); remove one first`); a taken name is 409. The URL must be `https`, or plain `http` only to a loopback host (`localhost`, `*.localhost`, `127.0.0.0/8`, `::1`; else 400 `webhooks: url must be https (plain http only to loopback hosts)`), at most 2048 bytes, without user or password in it. A plain-http delivery also refuses to connect when the name resolves to a non-loopback address, and never uses a proxy; https follows the usual proxy variables.
+- Events, each a literal name (no wildcards; an unknown one is 400 `webhooks: unknown event: "<name>"`):
+  - emitted: `machine.online`, `machine.offline`, `machine.inventory_changed`, `profile.changed`, `hosts.changed`, `operation.failed`, `admin.login_failed`;
+  - accepted in a subscription but not emitted yet: `dotfiles.changed`, `packages.requested`, `packages.approved`, `packages.finished`, `packages.failed`.
+- When they fire:
+  - `machine.online` / `machine.offline` (D16): one event per change of a machine's state (unknown, online, offline). A poll after unknown or offline is `online`; 10 s without a poll after the last one ended is `offline`. Every machine is unknown when the hub starts, so the first poll after a hub restart emits `machine.online`, and a machine that stays away after a restart emits nothing. Enrolling a name again resets it.
+  - `machine.inventory_changed` (D17): an upload whose content (hash computed by the hub) differs from the stored copy, the first upload included; at most one per machine per 60 s, plus one trailing event at the end of the window, skipped when the machine left (`agent leave`) or is no longer enrolled by then (a `parent revoke`).
+  - `profile.changed`: a successful `put`, `delete`, `set` or `unset` on a child, from the panel, the API or the CLI (`variable` for set and unset). `hosts.changed`: a successful hosts write, not a dry run.
+  - `operation.failed`: any relayed job the child answered with a failure (reads included), and a write the child was handed but did not answer within the relay timeout (error `no answer before the timeout`), also when the caller stopped waiting (an aborted request): such a write stays pending for the rest of the relay timeout, and a late answer from the child fires its events as usual. A job no poll had taken yet, or a read, is dropped silently when the caller stops waiting. A hub that has stopped sends no `no answer before the timeout`.
+  - `admin.login_failed`: see Login.
+- Payload (D15): a JSON object with only these keys, in this order, empty ones left out: `event`, `ts` (RFC 3339, UTC, when the event happened), `machine`, `op`, `profile`, `variable`, `error`, `user`, `ip`. Every string is cleaned (invalid UTF-8 replaced, control characters become spaces) and cut to 256 bytes. No values and no secret references, but two fields are free-form: `error` is the child's error text, and `ip` is the client address of a failed login. Examples (placeholders):
 
-```
-GET|POST /api/v1/webhooks/subscriptions                      POST → 201 with the secret shown once
-DELETE  /api/v1/webhooks/subscriptions/{id}
-GET     /api/v1/webhooks/subscriptions/{id}/deliveries       — attempt records, never payload bodies
-POST    /api/v1/webhooks/deliveries/{id}/resend              — re-queues the stored payload with a fresh signature
-```
+  ```json
+  {"event":"profile.changed","ts":"2026-12-09T12:00:00Z","machine":"laptop","profile":"dev","variable":"API_URL"}
+  {"event":"operation.failed","ts":"2026-12-09T12:00:00Z","machine":"laptop","op":"set","profile":"dev","error":"<the child's error text>"}
+  {"event":"machine.online","ts":"2026-12-09T12:00:00Z","machine":"laptop"}
+  {"event":"admin.login_failed","ts":"2026-12-09T12:00:00Z","user":"admin","ip":"192.0.2.10"}
+  ```
 
-Token-authenticated requests send `Authorization: Bearer envmgr_...`; the `withAuth` middleware verifies the hash, expiry and scope (one route-scope table next to the routes; a test iterates every registered route to prove coverage) and serves the request without session or CSRF — the credential is never ambient, so a forged cross-site request cannot carry it. Without the header, the existing session+CSRF flow applies unchanged; `POST /api/v1/login` stays session-only. State-changing requests may carry an `Idempotency-Key`: same key + same body SHA-256 replays the stored response verbatim with `Idempotency-Replayed: true` and the handler is not invoked; same key + different body is `409 {"error": "idempotency key reused with a different request"}`; no header is the normal apply.
+- Request: `POST` with `Content-Type: application/json`, `User-Agent: envmgr-webhooks` and `X-Envmgr-Signature: t=<unix>,v1=<hex>`, where `<hex>` is the HMAC-SHA256 of the decimal `t`, a `.` and the raw body, keyed with the subscription secret as printed (64 hex characters, used as text, not decoded). Receivers verify like `webhooks.VerifySignature` (`internal/webhooks/sign.go`): constant-time compare, and reject `|now - t| > 5 min`. A receiver example is in `../instructions/admin-tokens-webhooks.md`.
+- Delivery (D13): every subscription that lists the event gets its own delivery. Each attempt has 5 s; the response body is never read. A 2xx is `delivered`. A 3xx is `failed` with `redirect refused` and not retried; a URL the rules refuse is `failed` (`URL not allowed`, `address not allowed`) and not retried. Anything else is retried after 10 s, 20 s, 40 s, ... capped at 5 min, as long as the next attempt falls within 24 h of the first; then the delivery is `failed`. Each subscription has a queue of 256 waiting deliveries and at most 4 attempts in flight; a delivery waiting for its retry time holds no slot.
+- Delivery log: `parent/deliveries.jsonl` gets one record per attempt: `{id, subscription, event, attempt, status, httpStatus?, nextRetryAt?, ts, payload, error?, resendOf?}`. `status` is `pending` (a retry follows at `nextRetryAt`), `delivered` or `failed`. `error` is a short reason: `HTTP <code>`, `timeout`, `connection refused`, `connection reset`, `DNS lookup failed`, `TLS error`, `connection closed`, `request failed`, `redirect refused`, `URL not allowed`, `address not allowed`, `subscription removed`, `hub stopped before the next attempt`; never the receiver's body or the URL. The API lists every field except `payload`; the CLI also leaves out `subscription`.
+- Removing a subscription ends its waiting retries: their next attempt is recorded `failed` with `subscription removed` and not sent. An attempt already on the wire may still land.
+- Stopping the hub with Ctrl+C (the only signal `parent serve` handles) lets attempts in flight finish (up to 5 s) and records every delivery still waiting for an attempt `failed` with `hub stopped before the next attempt`. A service stop (systemd and launchd send SIGTERM; `schtasks /End` ends the task's process) or a kill ends the process without that step: a delivery waiting for its retry keeps `pending` as its last record, and one that had no attempt yet leaves no record. Retries are not resumed after a restart.
+- Resend (D14): `POST /api/v1/webhooks/deliveries/{id}/resend` queues the stored payload again as a new delivery: new id, attempt 1, `resendOf` set to the original id, a fresh signature, the full retry policy. The payload is the same bytes, so its `ts` stays the time of the original event; the signature's `t` is the time of sending. Answers: 202 `{"deliveryId":"dl-..."}`; 404 `unknown delivery` (unknown id, a removed subscription, or a record older than the kept delivery logs); 503 `delivery queue is full, try again later` (also while the hub stops); 503 `webhook delivery is not running` when no dispatcher runs.
+- Lost events: when the dispatcher's intake (256 events) or a subscription's queue (256 waiting deliveries) is full, the event is dropped for it and only the hub log says so (`webhooks: event queue is full; dropped event ...`, `webhooks: subscription "<name>" already holds 256 waiting deliveries; dropped event ...`). A dropped event has no delivery record and cannot be resent.
 
 ## Owner decisions (2026-12-05/06)
 
 - The panel lives inside `parent serve`; children that already joined appear without new pairing.
 - Packages are a **request** only: nothing installs until a person approves it on that machine. No unattended installs.
-- The panel can only **remove** grants; adding one needs the person at the child (`envmgr agent allow ...`) or a new invite.
+- The panel can only **remove** grants. A removed `hosts` or `inventory` grant comes back only by revoking the child and inviting it again with the grant; `envmgr agent allow` on the child (it does not exist yet) is planned in phases E and F for the `dotfiles` and `packages` grants only.
 - Values shown only after a reveal that re-asks TOTP; secret references never reach the parent.
 - Dependencies: `golang.org/x/crypto` (argon2id) allowed; TOTP and the terminal QR written in-house; no SQLite — JSON/JSONL files; `react-router-dom` for the panel (the only npm addition over `site/`).
 - LAN/VPN first; non-loopback web bind refused until the admin exists with TOTP.
 - One admin user.
+- Phase D: the fix-round decisions D1-D21 (2026-12-09) were taken while the owner was away and wait for his confirmation; list and reasons in `../plans/admin-panel-phase-D.md`.
 
 ## Security model
 
 - Sessions: `HttpOnly; Secure; SameSite=Strict` cookie, random 32-byte id, idle 30 min, absolute 12 h, CSRF token on every write. Sessions are in-memory only: a hub restart forces re-login.
 - Lockout: per IP (exponential backoff after 5 failures) and per account (15-minute lock after 10), mirroring the enrollment lockout.
-- TOTP: ±1 step tolerance; the matched step is tracked so the same code cannot be replayed within the window.
-- Reveal attempts are rate-limited separately from login: 5 consecutive TOTP failures destroy the session, and per-session/per-IP exponential backoff answers 429 (locked out) with the same generic message; success resets the counters.
+- TOTP: ±1 step tolerance; a session claims every step it uses (its login and each re-check), so a code cannot be replayed in that session.
+- TOTP re-checks are rate-limited separately from login (see "Login, logout and the TOTP re-check") and are session-only.
 - The web listener refuses a non-loopback bind until `admin-creds.json` with a TOTP secret exists.
-- Inventory, profiles, audit and webhooks never carry values; the only paths that touch a value are the reveal endpoint (which re-asks TOTP, refuses reference profiles on both hub and child, and sets no-cache headers) and the phase C writes, whose values travel request-body-to-child only.
-- Phase C writes: a value is never logged, never audited, never stored on the hub and never in a response; hub and web logs carry machine/op/profile/variable names only.
-- Phase C TOTP re-checks, replay-protected via `ClaimTOTPStep`: reveal (existing), hosts apply/unapply (C3) and grant removal (C7).
-- The audit log (`parent/audit.jsonl`) is 0600, append-only, rotated at 1 MiB (current + 4 kept) and records names and results, never values; reveal is audited too (who saw what variable, when — not the value).
-- No add-grant endpoint exists: the panel can only remove a grant; adding one needs the person at the child (`envmgr agent allow ...`) or a re-invite, so a stolen session cannot widen what a machine accepts.
-- API tokens (phase D): `envmgr_` + 64 hex chars, bcrypt cost 10, expiry required at create (30d/90d/365d or ISO date; no never-expiring tokens), max 20 active, shown once and stored hashed (`tokens.json` holds hashes only, its own `tokens.lock`); listing serves name/prefix/scopes/dates — never the token or its hash; revocation is immediate. Scopes `read`, `profiles:write`, `hosts:write`, `dotfiles:write` (E), `packages:request` (F), `webhooks:admin`; tokens never reach login/logout, reveal, grant removal or the token endpoints themselves.
-- Bearer-token requests skip session and CSRF by design: the `Authorization` header is never attached by a browser, so the credential is not ambient and cross-site forgery cannot carry it. Cookie-session writes keep CSRF unchanged; `POST /api/v1/login` stays session-only.
-- Webhook targets: HTTPS only (plain HTTP only to loopback, re-checked per attempt), redirects refused, 5 s per attempt — a subscription URL cannot become an SSRF redirect chain.
-- Webhook signatures: `X-Envmgr-Signature: t=<unix>,v1=<hex HMAC-SHA256>` over `<t>.<raw body>` with the per-subscription secret; receivers verify with a constant-time compare and reject `|now - t| > 5 min` (replay window).
-- Webhook payloads and `deliveries.jsonl` carry ids and names only, never values or secret references; the signing secret is shown once and never served back.
+- Values: inventory, profile listings, the audit log, webhook payloads and `deliveries.jsonl` never carry one. The only paths that touch a value are reveal (TOTP re-check, refused for reference profiles on hub and child, no-cache answer) and the writes, whose values travel from the request body to the child only: never logged, audited, kept on the hub or answered back. Template values are the one exception kept on the parent (`templates.json`), never echoed back.
+- What leaves the hub in a webhook: machine, profile and variable names, the operation name, the child's error text (cleaned and capped) and, for `admin.login_failed`, the client IP.
+- A child is untrusted: the hub replaces control and format characters and the separators U+2028 and U+2029 in its error text and caps it (1024 bytes in the relay answer, 64 for its code, 256 in `operation.failed`) before the CLI, the panel, the audit log or a webhook sees it; a job answer is accepted once, and only that answer fires events.
+- The audit log (`parent/audit.jsonl`) is 0600, append-only, rotated at 1 MiB (current + 4 kept); a failed rotation keeps the entry in the current file.
+- No add-grant endpoint exists, so a stolen session or token cannot widen what a machine accepts.
+- API tokens: hashed, expiry required, at most 20, never login, reveal, grants, token management or any TOTP-gated action; failures limited per IP. Bearer requests skip CSRF by design (the header is never ambient); cookie-session writes keep CSRF; `POST /api/v1/login` stays session-only.
+- Webhook targets: HTTPS only (plain HTTP only to loopback, checked again per attempt and on the dialed address), redirects refused, 5 s per attempt: a subscription URL cannot become an SSRF redirect chain.
 - `parent serve` prints the certificate fingerprint; treat the panel host as a secret holder (its files are 0600).
 
 ## Storage
 
-All under `<ENVMGR_HOME>/parent/`, JSON with atomic writes: `admin-creds.json` (password hash, TOTP secret, recovery-code hashes), `inventory.json` (latest inventory per child), `admin.json` (gains `webAddr`), plus the existing `agents.json`/`invites.json`/`agents-seen.json`. Phase C adds `audit.jsonl` (append-only), `tags.json`, `templates.json`. Phase D adds `tokens.json` (hashes only, 0600, atomic write, dedicated `tokens.lock`), `subscriptions.json` (+ `subscriptions.lock`; the signing secret is stored in clear so the hub can sign) and `deliveries.jsonl` (append-only, 1 MiB rotation keeping current + 4). The idempotency cache is in-memory only (24 h TTL, 1000 entries per requester) and never touches disk.
+All under `<ENVMGR_HOME>/parent/`, 0600; the JSON files are written atomically (temp file plus rename) and the `.jsonl` logs are appended to: `admin-creds.json` (password hash, TOTP secret, recovery-code hashes), `inventory.json` (latest inventory per enrolled child), `admin.json` (gains `webAddr`), plus the existing `agents.json`/`invites.json`/`agents-seen.json`. Phase C adds `audit.jsonl` (append-only; rotated files `audit-<unixnano>.jsonl`), `tags.json`, `templates.json` (values in clear, written only by the panel). Phase D adds:
+
+- `tokens.json`: token records, hashes only; `tokens.lock` guards every write and holds its owner's pid and a random id. A lock older than 30 s counts as left by a dead process and is broken through a second guard file (`tokens.lock.break`), so two waiters never both break it; a writer whose lock was broken writes nothing. Writes go through a temporary `tokens.json.<random>.tmp`.
+- `subscriptions.json` (+ `subscriptions.lock`): the signing secret is stored in clear so the hub can sign.
+- `deliveries.jsonl`: append-only, rotated at 1 MiB to `deliveries-<unixnano>.jsonl`, current + 4 kept.
+
+Revoking a machine (D18) removes its tags and stored inventory; removing its `inventory` grant removes the stored inventory. The idempotency cache, sessions and lockouts are in memory only.
 
 ## Tests
 
 ```sh
-go test ./internal/admin/ ./internal/web/ ./internal/webhooks/ ./internal/remote/ ./commands/envmgr/parent/ ./commands/envmgr/join/
-cd panel && npm test
+go test -buildvcs=false ./internal/admin/ ./internal/web/ ./internal/webhooks/ ./internal/remote/ ./commands/envmgr/parent/ ./commands/envmgr/agent/ ./commands/envmgr/join/
+cd panel && npm run typecheck && npm run lint && npm test
 ```
 
-Go tests use a real hub on `127.0.0.1:0` with temp `ENVMGR_HOME` (the same pattern as `internal/remote`); `internal/admin` tests cover argon2id verify, the TOTP window, session timeouts, CSRF and lockout; the panel has vitest behaviour tests plus typecheck and lint. Service install is tested with fakes only.
+Go tests use a real hub on `127.0.0.1:0` with temp `ENVMGR_HOME` (the same pattern as `internal/remote`); `internal/admin` tests cover argon2id verify, the TOTP window, session timeouts, CSRF, lockout and the token store; `internal/web` has a route-coverage test that fails on a route without a rule; `internal/webhooks` runs a day of retries on a fake clock. The panel has vitest behaviour tests plus typecheck and lint. Service install is tested with fakes only.
 
 ## Limits
 
 - Sessions and lockout state are in-memory: a hub restart logs the admin out and clears lockouts.
 - One admin; no multi-user roles.
-- No value from a child ever reaches the parent's disk (reveal is relayed live and returned once); phase C adds the parent-side template store (C6), whose values are stored on the parent but never echoed back.
+- No value from a child ever reaches the parent's disk (reveal is relayed live and returned once); the parent-side template store keeps the values typed into it, never echoed back.
+- Reveal needs the machine's stored inventory: a machine without the `inventory` grant cannot be revealed from the panel (404 `machine not found`).
 - The panel is desktop-first; the UI build is a separate npm step (`make panel`), and a Go build without it serves a placeholder page.
 - The idempotency cache is in-memory: a hub restart loses it, so a caller that kept no record must re-send (which applies again, the pre-feature behavior).
-- Max 20 active API tokens; expiry is required, so no token outlives its date.
-- Webhook deliveries are best-effort: events are dropped and logged when the 256-slot queue is full; failed deliveries retry with backoff until 24 h since the first attempt and are then marked `failed`.
+- At most 20 active API tokens and 20 webhook subscriptions; every token has an expiry, at most 366 days ahead.
+- Webhooks are best-effort: a full intake or queue drops events with only a hub log line, retries do not survive a hub stop or restart (only a Ctrl+C stop records the waiting ones as `failed`), and nothing replays the events a hub missed while it was down.
+- Inventory uploads are limited per machine (5 at once, one more every 12 s and one per write the child applied, at most 20 saved up; 429 beyond, and the child sends the inventory with its next 10-minute check), so the stored inventory can lag behind a machine that changes very often.
+- `POST .../hosts/apply` is the unapply route (name kept for compatibility).
+- When a child's job queue is full (8 jobs), a panel write gets 500 `internal error`; the CLI shows `agent is busy, try again`.

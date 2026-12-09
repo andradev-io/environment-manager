@@ -5,27 +5,32 @@ Goal 2 in `goals.md`, as decided by the owner: one machine, the **parent**, cont
 - **The child dials the parent** (hub model). Children open no port, so this works behind NAT. Only the parent listens.
 - **A child joins with a single-use, expiring join code** that the parent prints.
 
-Scope is deliberately narrow. The only operations are: list, get, put and delete a profile (variables and hosts entries), and set or unset one variable. With an explicit, off-by-default grant (`invite --allow-hosts`), a parent may also list and edit the envmgr block of the child's own hosts file and apply a child profile's hosts entries (`hosts.*` operations; see `hosts.md`). There is **no remote command execution, no shell and no arbitrary paths**.
+Scope is deliberately narrow. The only operations are: list, get, put and delete a profile (variables and hosts entries), set or unset one variable, and `reveal` one variable's value (the admin panel's reveal, behind a TOTP re-check; refused for a profile with secret references). With an explicit, off-by-default grant (`invite --allow-hosts`), a parent may also list and edit the envmgr block of the child's own hosts file and apply a child profile's hosts entries (`hosts.*` operations; see `hosts.md`). With the `inventory` grant (on by default; `invite --no-inventory` leaves it out) the child reports a read-only summary of its configuration (see "Inventory"). There is **no remote command execution, no shell and no arbitrary paths**.
 
 Code:
-- `internal/remote/`: identity, hub state, hub, admin API, child agent, operations.
+- `internal/remote/`: identity, hub state, hub, admin API, child agent, operations, inventory, hub events (`hub_events.go`, `hub_presence.go`).
 - `commands/envmgr/parent/` (`envmgr parent ...`).
 - `commands/envmgr/join/` (`envmgr join`).
 - `commands/envmgr/agent/` (`envmgr agent ...`).
+- The admin panel on the hub (web listener, login, API tokens, webhooks): `internal/web/`, `internal/admin/`, `internal/webhooks/`; see `admin-panel.md`.
 
-Standard library only. This model replaced the earlier `serve`/`remote add` shared-token design completely; there is no legacy path.
+The remote code (`internal/remote/`) uses the standard library only; the admin panel adds `golang.org/x/crypto` (argon2id and bcrypt, in `internal/admin/`). This model replaced the earlier `serve`/`remote add` shared-token design completely; there is no legacy path.
 
 ## Who can control whom
 
 - A child is bound to **exactly one parent**: the one whose code it used. `join` refuses a second parent unless you pass `--force`, which replaces the binding and tells the old parent best-effort.
 - A child takes instructions only from responses on its **own outbound, authenticated TLS connection** to the **pinned** parent certificate. Nothing else can reach it.
-- On the parent, only the **local admin** can drive children:
+- On the parent, only the **local admin** and the **admin panel** can drive children:
   - every `envmgr parent ...` command reads the state files, or talks to the hub's loopback admin API with a per-start admin token;
-  - nothing on the network can create invites, list agents or relay operations.
+  - the web listener (off unless `envmgr parent serve --web`) lists machines and relays operations only for a logged-in admin session (password and TOTP) or an API token with the needed scope (`admin-panel.md`);
+  - nothing on the network can create invites or add a grant.
 - Each invite grants a role, and the stricter rule always wins:
   - `rw`: read and write.
   - `ro` (`invite --read-only`): read only. The hub refuses mutations for `ro` children, and the child refuses them again on its side.
-- Capabilities are extra grants on top of the role. The only one is `hosts` (`invite --allow-hosts`): it allows `hosts.*` operations (reads for `ro`, edits only for `rw`). Hub and child both enforce it. It is stored in `agents.json` and `parent.json` like the role, and changes only by revoking and re-inviting.
+- Capabilities are extra grants on top of the role, stored in `agents.json` and `parent.json` like the role. Hub and child both enforce them.
+  - `hosts` (`invite --allow-hosts`, off by default): allows `hosts.*` operations (reads for `ro`, edits only for `rw`).
+  - `inventory` (on by default; `invite --no-inventory` leaves it out): the child uploads its inventory and answers the `inventory` operation.
+  - A grant is added only by revoking the child and inviting it again with the grant. The admin panel can remove `hosts` or `inventory` (with a TOTP re-check): the hub enforces the removal at once and, for `inventory`, deletes the stored inventory. The child is not told: it keeps the grant in its `parent.json` until it is revoked and joins again (its inventory uploads then get 403). `envmgr agent allow` does not exist yet; phases E and F plan it for the `dotfiles` and `packages` grants only.
 
 ## Secret references
 
@@ -44,7 +49,7 @@ A parent gets **no** access to a profile with secret references (`secrets.md`; o
 Every successful `put`, `set` and `unset` from a parent (also when it creates the profile) marks the child's profile `remoteWritten`; `parent pull` marks the copy it stores on the parent machine. `envmgr secrets ref` (and `profile.Store.SetSecret`) then refuses that profile until the user reviews its values and passes `--accept-parent-values`, which saves the reference and clears the mark: the parent is locked out from then on because the profile has references. Details and the reasoning: `secrets.md`, "Profiles written from another machine".
 
 - A parent keeps managing a marked profile that has no references (unchanged).
-- A job cannot clear or choose the mark: `put` builds the profile on the child from the allowed fields, unknown keys are dropped.
+- A job cannot clear or choose the mark: `put` builds the profile on the child from the allowed fields (variables and hosts entries; it keeps the child's own config-server source, see Lifecycle 5), unknown keys are dropped.
 - The mark does not travel: the child strips it from its `get` answer (an older hub decodes results strictly and would refuse an unknown field); a new hub and `CheckChildProfile` accept it, and the parent ignores the value it gets.
 - Profiles written before this version carry no mark, and an older envmgr drops it when it saves.
 - An agent older than this feature does not enforce these refusals, although it cannot load such a file; its `put` and `delete` can destroy one. Restart agents after updating.
@@ -55,7 +60,7 @@ Every successful `put`, `set` and `unset` from a parent (also when it creates th
    - First run creates a self-signed ECDSA P-256 certificate in `<ENVMGR_HOME>/parent/`.
    - Every start prints the SHA-256 fingerprint.
    - It binds `127.0.0.1:7777` by default. Any other `--addr` prints a warning.
-2. **Parent** runs `envmgr parent invite [--name laptop] [--expires 15m] [--read-only] [--allow-hosts] [--addr-public host:port]`.
+2. **Parent** runs `envmgr parent invite [--name laptop] [--expires 15m] [--read-only] [--allow-hosts] [--no-inventory] [--addr-public host:port]`.
    - It creates a 32-byte random secret and stores only its SHA-256, with expiry, name, role and capabilities.
    - It prints `envmgr join <code>`.
    - The code is `base64url(JSON{addr, fp, secret, name?, exp})`.
@@ -64,6 +69,7 @@ Every successful `put`, `set` and `unset` from a parent (also when it creates th
    - It pins `fp` and refuses any other certificate.
    - It POSTs `/v1/enroll {secret, name}`.
    - The hub consumes the invite atomically under a lock, so it is single use. Expired, used, cancelled or unknown codes all get a bare 401.
+   - Tags or a stored inventory left under the same name by an earlier revoke are removed first. If they cannot be, or `tags.json` or `inventory.json` cannot be read, the hub answers 400 `enrollment failed`, its log names the file to repair, and the code stays unused; while such a file cannot be read, no machine can enroll.
    - The hub returns a long-lived per-child credential (32 random bytes; the hub stores only its hash).
    - The child saves `<ENVMGR_HOME>/agent/parent.json` (0600) and starts the loop. Use `--no-run` to only enroll.
    - If the parent fixed `--name`, the child cannot change it. Otherwise the child's `--name` is used, or a generated `agent-xxxxxx`.
@@ -71,7 +77,7 @@ Every successful `put`, `set` and `unset` from a parent (also when it creates th
    - It pings, then long-polls `GET /v1/agent/poll` (held about 25 s).
    - It runs only allow-listed operations, validating every name, and POSTs `/v1/agent/result/{id}`.
    - Network errors reconnect with capped exponential backoff (1 s up to 60 s).
-   - A 401 means revoked: the loop stops and tells the user. So the hub sends 401 only when it has read its state and the credential is not in it. When it cannot read the state it denies with 503, which the child retries and which does not count towards the lockout.
+   - A 401 means revoked: the child pings again half a second later and stops, telling the user, only when that is refused too (a ping that passes keeps the loop going; an older parent on Windows could refuse a healthy child for a moment while it rewrote its state). So the hub sends 401 only when it has read its state and the credential is not in it. When it cannot read the state it denies with 503, which the child retries and which does not count towards the lockout.
    - Ctrl+C stops cleanly.
 5. **Parent operations** go through the hub, which relays them to the child and waits about 15 s for its answer:
 
@@ -82,13 +88,15 @@ Every successful `put`, `set` and `unset` from a parent (also when it creates th
    ```
 
    - Profiles carry their hosts entries (`profiles.md`): `push`/`pull`/`get`/`put` include them (the `Profile` JSON and `JobArgs.hosts`), `parent show` prints both sections (variables masked). Editing a child's profile hosts entries is a profile edit and needs no grant. Version note: a child older than this field ignores `hosts` in a `put` and stores none; an older parent's `push` sends none.
+   - `push` (a `put`) replaces the variables of the child's profile. The child keeps its own hosts entries when the pushed profile has none, and always keeps its own config-server `source` (phase D fix round, branch `phase-d`; decision D21). A child from before that change replaces the whole profile: a push without hosts entries removes the child's entries and its source. The admin panel's profile `PUT` and template push send variables only and follow the same rule.
    - Applying a profile's hosts on a child is `parent hosts <agent> apply-profile <p>`: the child applies its **own** profile `<p>` (push yours first), only the name travels. There is no `parent apply` for the environment: a parent cannot change the child's shells.
-
-   - An offline child fails at once ("agent is offline").
+   - An offline child fails at once ("agent is offline"); a child that already has 8 jobs queued fails with "agent is busy, try again".
+   - The hub takes one answer per job: a second or late answer gets 404 and changes nothing.
 6. **Revoke** with `envmgr parent revoke <agent>`.
-   - It removes the child from `agents.json`.
+   - It removes the child from `agents.json`, then its tags (`tags.json`) and stored inventory (`inventory.json`), so a machine enrolled later under the same name starts clean.
+   - If the tags or the inventory cannot be removed, the revoke still stands (the credential no longer works): the command prints `warning: agent "<name>" was revoked, but the machine's tags or stored inventory could not all be removed: <cause>`, then the usual `revoked` line, and exits 0.
    - A running hub notices within 2 s, even during an open long-poll, and the child's next request gets 401.
-   - The child side can also run `envmgr agent leave`, which deletes the local binding and tells the parent.
+   - The child side can also run `envmgr agent leave`, which deletes the local binding and tells the parent; the hub then revokes it the same way.
 7. **Re-invite / rotate**: revoke, then issue a new invite. The child joins again with `--force` if it still has the old binding.
 
 `envmgr parent invites` lists pending invites (name, role, caps, created, expires; never secrets). `envmgr parent cancel <invite-name>` withdraws one. `envmgr parent agents` shows name, role, caps, enrolled-at, last-seen and online; when the hub is down everything shows offline. `envmgr agent status` shows the parent, role, caps, fingerprint and whether the parent still accepts this child.
@@ -103,11 +111,19 @@ Exact commands for two machines are in `.claude/instructions/connect-a-child.md`
 | parent | `parent/invites.json` | pending invites: name, role, caps, secret **hash**, expiry | 0600 |
 | parent | `parent/agents.json` | children: name, role, caps, credential **hash**, enrolled-at | 0600 |
 | parent | `parent/agents-seen.json` | last-seen per child | 0600, written only by the hub |
-| parent | `parent/admin.json` | loopback admin address, **admin token**, fingerprint, public address, pid | 0600. New token on every start, removed on clean shutdown. |
+| parent | `parent/admin.json` | loopback admin address, **admin token**, fingerprint, public address, pid, web panel address (`webAddr`, with `--web`) | 0600. New token on every start, removed on clean shutdown. |
 | parent | `parent/state.lock` | cross-process lock for state changes | transient |
+| parent | `parent/inventory.json` | latest inventory per enrolled child (names, never values) | 0600. Written by the hub from uploads; an entry goes when the child is revoked or loses the `inventory` grant. |
+| parent | `parent/admin-creds.json` | admin panel password hash (argon2id), **TOTP secret**, recovery-code hashes | 0600. `envmgr parent admin init`. |
+| parent | `parent/tags.json` | machine tags | 0600. Written by the admin panel; `parent revoke`, `agent leave` and a new enrollment under the same name remove a machine's tags. |
+| parent | `parent/templates.json` | profile templates (**values in clear**) | 0600. Admin panel only. |
+| parent | `parent/audit.jsonl`, `audit-<unixnano>.jsonl` | panel and API audit log: names and results, never values | 0600, append-only, rotated at 1 MiB, 4 rotated files kept. |
+| parent | `parent/tokens.json`, `parent/tokens.lock` | API tokens: name, prefix, scopes, dates, bcrypt **hash** | 0600. `envmgr parent token` and the panel. |
+| parent | `parent/subscriptions.json`, `parent/subscriptions.lock` | webhook subscriptions with their **signing secrets** | 0600. `envmgr parent webhook` and the panel. |
+| parent | `parent/deliveries.jsonl`, `deliveries-<unixnano>.jsonl` | one record per webhook delivery attempt, with its payload (names, never values) | 0600, rotated at 1 MiB, 4 rotated files kept. |
 | child | `agent/parent.json` | parent address, pinned fingerprint, **this child's credential**, name, role, caps | 0600 |
 
-All writes are atomic (temp file plus rename). Windows briefly refuses to open a file that is being replaced, or to recreate a lock file that is being deleted, so reads retry for up to about half a second and the lock waits as if it were held. Both the hub and the CLI re-read the state on every use, so `invite`, `cancel` and `revoke` take effect on a running hub without a restart. Raw invite secrets and child credentials are never stored on the parent; a test reads every parent file to check this. The admin token in `admin.json` and the child's own credential in `parent.json` are the only stored bearer secrets, by necessity. On Windows the 0600 mode is not enforced, so protection relies on the user-profile ACLs.
+All JSON state files are written atomically (temp file plus rename); `audit.jsonl` and `deliveries.jsonl` are appended to. Windows briefly refuses to open a file that is being replaced, or reports it missing, or refuses to recreate a lock file that is being deleted, so reads retry for up to about half a second (a missing file only while a temp file of it, changed less than 30 s ago, shows a replace under way) and the lock waits as if it were held. Both the hub and the CLI re-read the state on every use, so `invite`, `cancel` and `revoke` take effect on a running hub without a restart. Raw invite secrets and child credentials are never stored on the parent; a test reads every parent file to check this. The admin token in `admin.json` and the child's own credential in `parent.json` are the only stored bearer secrets, by necessity. Other secrets kept in clear, also by necessity: the panel's TOTP secret (`admin-creds.json`) and the webhook signing secrets (`subscriptions.json`; the hub signs with them); `templates.json` holds whatever values were typed into a template. On Windows the 0600 mode is not enforced, so protection relies on the user-profile ACLs.
 
 ## API
 
@@ -117,17 +133,19 @@ Public listener (TLS 1.3, `--addr`):
 | --- | --- | --- | --- |
 | POST | `/v1/enroll` | invite secret in body | `{secret, name?}` returns `{name, role, caps?, credential, parent}`. 401 bare / 409 name in use / 429 lockout. |
 | GET | `/v1/agent/poll` | Bearer credential | 200 `{id, op, args}`, or 204 after the hold time. 401 once revoked. Every Bearer route: 503 if the hub cannot check the credential. |
-| POST | `/v1/agent/result/{id}` | Bearer credential | `{ok, error?, code?, notFound?, profiles?, profile?, hosts?}`. 404 if the job is not this child's. `profile` may carry `remoteWritten` (accepted, ignored; new children never send it). |
+| POST | `/v1/agent/result/{id}` | Bearer credential | `{ok, error?, code?, notFound?, profiles?, profile?, hosts?, inventory?, value?}`. 404 `unknown job` if the job is not this child's, was already answered or is no longer awaited. The hub cleans `error` and `code` (control and format characters and the separators U+2028 and U+2029 become spaces; at most 1024 and 64 bytes) before the CLI, the panel, the audit log or a webhook sees them. `profile` may carry `remoteWritten` (accepted, ignored; new children never send it). |
 | GET | `/v1/agent/ping` | Bearer credential | `{name, role, caps?, parent}` |
-| POST | `/v1/agent/leave` | Bearer credential | removes this child |
+| POST | `/v1/agent/leave` | Bearer credential | revokes this child (204) |
+| POST | `/v1/agent/inventory` | Bearer credential | the child's inventory upload, 204. 403 `inventory was not granted to this agent` without the grant. 429 `too many inventory uploads, try again later` with `Retry-After` over the machine's upload budget (see Limits). The hub computes the content hash itself and stores the upload in `inventory.json`. |
 
-Operations (`op`): `list`, `get`, `put`, `delete`, `set`, `unset`. `args` holds `profile`, `var`, `value`, `vars` and `hosts` (the hosts entries of a `put`). With the `hosts` grant: `hosts.list`, `hosts.add`, `hosts.remove`, `hosts.group`, `hosts.apply-profile`, `hosts.unapply`, with `ip`, `hostnames`, `group`, `enable` and `dryRun` (no path; `hosts.apply-profile` takes only `profile` and `dryRun`; see `hosts.md`).
+Operations (`op`): `list`, `get`, `put`, `delete`, `set`, `unset`, `reveal` (`profile` and `var`; refused with `secret_profile` for a profile with references) and, with the `inventory` grant, `inventory` (no args). `args` holds `profile`, `var`, `value`, `vars` and `hosts` (the hosts entries of a `put`). With the `hosts` grant: `hosts.list`, `hosts.add`, `hosts.remove`, `hosts.group`, `hosts.apply-profile`, `hosts.unapply`, with `ip`, `hostnames`, `group`, `enable` and `dryRun` (no path; `hosts.apply-profile` takes only `profile` and `dryRun`; see `hosts.md`). A child that does not know an operation answers `unknown operation`; the hub turns that into code `unknown_operation` and the error `this agent runs an older envmgr version that does not support this operation; update envmgr on that machine`.
 
 Admin listener (TLS on `127.0.0.1:<random>`; the peer must be loopback; Bearer admin token from `admin.json`):
 - `GET /admin/v1/agents`
-- `POST /admin/v1/relay {agent, job}`. Errors: 404 unknown agent, 409 offline, 403 read-only or hosts not granted, 504 child timeout.
+- `POST /admin/v1/relay {agent, job}`. Errors: 404 unknown agent, 409 offline, 403 read-only or hosts not granted, 504 child timeout, 400 anything else (an invalid job, the inventory grant missing, the child's queue full).
+- `GET /admin/v1/inventory/{agent}`: the stored inventory; 404 `no inventory for agent "<name>"`.
 
-The admin API is not served on the public listener.
+The admin API is not served on the public listener. The admin panel's web listener (`parent serve --web`) is a third listener with its own routes (`/api/v1/*` and the panel); it never serves `/v1/agent/*` or `/admin/v1/*`, and the public listener never serves the panel (`admin-panel.md`).
 
 ## Threat model and controls
 
@@ -139,7 +157,8 @@ The admin API is not served on the public listener.
 | Enrollment or credential brute force | Per-IP lockout after 5 consecutive failures: 1 s, doubling up to 5 min (429), also against valid secrets during the lockout. The table is bounded. |
 | Stolen child credential | Revoke on the parent; it takes effect within 2 s on a running hub. Credentials are per child, so one leak does not affect the others. |
 | One child acting on another | Jobs are bound to the agent name. A child can only fetch its own queue and answer its own job ids (404 otherwise). |
-| Network clients driving children | No network endpoint creates invites or relays operations. The admin API listens on loopback only, checks the peer address and needs a per-start random token. |
+| Network clients driving children | No network endpoint creates invites or adds a grant. The admin API listens on loopback only, checks the peer address and needs a per-start random token. The web listener is off unless `--web`, refuses a non-loopback address until the admin exists with TOTP, and relays only for an admin session (password and TOTP; CSRF on writes) or an API token with the needed scope; no token reaches reveal, grant removal, hosts apply/unapply or token management. Details in `admin-panel.md`. |
+| A hostile child's answers | The hub cleans a child's error text and code (control and format characters become spaces, capped) and accepts one answer per job. The CLI escapes child text before printing it (`safeText`, `safeLine`, and the `--json` writer). |
 | Path traversal / injection | `profile.ValidName` / `ValidVar` checked at the CLI, at the hub before relaying, and again on the child before executing. Unknown operations are rejected. |
 | Remote code execution | The child maps each allowed operation 1:1 to `profile.Store` (or, with the hosts grant, to `internal/hosts` on its own hosts file). There is no exec, shell or file path in the protocol. |
 | DNS hijack through hosts edits | Separate `hosts` grant, off by default, visible on both sides, revocable; managed block only; critical names refused; child-side audit log and backups. Details in `hosts.md`. |
@@ -148,16 +167,29 @@ The admin API is not served on the public listener.
 
 ## Background service
 
-`envmgr parent service install|uninstall|status` and `envmgr agent service install|uninstall|status` install the hub or agent as a background service. Windows supports both scheduled tasks (`--mode task`, default) and services (`--mode service`, requires elevation). Linux uses systemd user units (note: `loginctl enable-linger $USER` for persistence after logout). macOS uses launchd agents. All implementations are tested with fakes only; no test installs a real service. The service runs the same binary with the same arguments as the foreground command, under the current user's identity (or the service account on Windows `--mode service`).
+`envmgr parent service install|uninstall|status` and `envmgr agent service install|uninstall|status` install the hub or agent as a background service (`envmgr-parent-serve`, `envmgr-agent-run`). On `main` both `service` groups are built but not attached to the CLI (the commands do not run); the phase D fix round on branch `phase-d` attached them.
+
+- Linux: a systemd user unit, enabled but not started by `install` (it starts with the next login, or with `systemctl --user start envmgr-parent-serve`, or `envmgr-agent-run` for the agent); `loginctl enable-linger $USER` keeps it running after logout.
+- macOS: a launchd agent, loaded and started by `install`.
+- Windows: a scheduled task that runs at logon (`--mode task`, the default; `install` does not start it). `--mode service` registers a Windows service (needs elevation), but envmgr does not answer the Windows service manager yet, so that mode is untried.
+- Only the systemd unit passes `ENVMGR_HOME` (as set when `install` ran); the launchd agent and the Windows task or service use the default home.
+- The service runs the same binary with the same arguments as the foreground command, under the current user's identity (or the service account on Windows `--mode service`). It stops cleanly only through Ctrl+C in a terminal: a service stop sends SIGTERM (systemd, launchd) or ends the process (`schtasks /End`), which `parent serve` does not handle (see `admin-panel.md`, "Webhooks", for what that means for waiting deliveries).
+- All implementations are tested with fakes only; no test installs a real service.
 
 ## Inventory
 
-The `inventory` capability grant (on by default for new invites; opt out with `parent invite --no-inventory`) lets the parent collect read-only machine metadata from a child. The child sends full inventory on connect and after local mutations (dirty flag), and a hash-only heartbeat every 10 minutes when nothing changed. Inventory contains system info, profile names and variable names (never values or secret references), hosts block summary, dotfiles status and packages check results. Stored in `<ENVMGR_HOME>/parent/inventory.json`. Read it with `envmgr parent inventory <agent>` (human-readable table or `--json`). Older children that do not support inventory return `CodeUnknownOperation`; the CLI suggests updating envmgr on that machine. Both hub and child enforce the grant.
+The `inventory` capability grant (on by default for new invites; opt out with `parent invite --no-inventory`) lets the parent collect read-only machine metadata from a child. Inventory contains system info, profile names and variable names (never values or secret references), hosts block summary, dotfiles status and packages check results.
+
+- When the child uploads (`POST /v1/agent/inventory`, `internal/remote/agent.go`): on every connect; right after a parent job that changed the machine (a successful put, set, unset, delete or hosts edit; not a dry run); and every 10 minutes when the inventory changed since its last upload. An unchanged inventory sends nothing. A change made locally on the child shows up with the 10-minute check.
+- The hub computes the content hash itself (it never trusts the child's), stores every accepted upload in `<ENVMGR_HOME>/parent/inventory.json` and, when the content changed, emits the `machine.inventory_changed` webhook event (at most one per machine per 60 s, plus one at the end of the window, skipped when the machine left or is no longer enrolled by then; `admin-panel.md`).
+- Read it with `envmgr parent inventory <agent>` (human-readable table or `--json`): it prints the copy the running hub stored. Without a stored copy it asks the child directly, but the hub keeps only uploads, so that ends in `inventory collected but not yet available from the hub` until the child uploads. An older child that does not know the operation gets the `unknown_operation` error above.
+- Both hub and child enforce the grant. Revoking a child or removing its grant deletes the stored inventory.
 
 ## Limits
 
-- One parent per child. A parent has many children, but there is no fan-out command; run one command per agent.
-- Last-seen is recorded at most once a minute per child. "Online" means a poll is open, or one ended less than 10 s ago.
+- One parent per child. A parent has many children; the CLI has no fan-out command (run one command per agent), the admin panel and its API fan out by machine tag (`admin-panel.md`).
+- Last-seen is recorded at most once a minute per child. "Online" means a poll is open, or one ended less than 10 s ago. The hub emits `machine.online` and `machine.offline` webhook events on each change; every machine is unknown when the hub starts, so its first poll after a restart emits `machine.online`.
+- The hub limits inventory uploads per machine: 5 at once, one more every 12 s, and one more for every write the child applied, at most 20 saved up. Beyond that it answers 429 with `Retry-After` before it takes the state lock; the child logs `inventory upload deferred` and sends the inventory with its next 10-minute check.
 - A parent whose identity is regenerated, or whose address changes, needs every child to re-join.
 - `parent set` takes the value as an argument, so it lands in shell history. Prefer `parent push` of a local profile for secrets.
 - The lock file is treated as stale after 30 s; a crashed CLI can block state changes until then.
@@ -167,7 +199,7 @@ The `inventory` capability grant (on by default for new invites; opt out with `p
 The test command:
 
 ```sh
-go test ./internal/remote/ ./commands/envmgr/parent/ ./commands/envmgr/join/
+go test ./internal/remote/ ./commands/envmgr/parent/ ./commands/envmgr/join/ ./commands/envmgr/agent/
 ```
 
 The tests use a real TLS hub on `127.0.0.1:0` with separate temporary homes for the parent and two children. They cover:
@@ -187,4 +219,5 @@ The tests use a real TLS hub on `127.0.0.1:0` with separate temporary homes for 
 - the CLI end to end: `parent` invite/invites/cancel/agents/push/pull/show/set/unset/delete/revoke, and `join`, `agent status` and `agent leave`;
 - the `remoteWritten` mark (`remote_written_test.go`, `parent/pull_remote_written_test.go`): set by put/set/unset and pull, kept by local edits, never cleared by a job or a child's answer (real decode path), refusing a later local reference, still readable by `parent show/pull`;
 - the hosts grant (`hosts_remote_test.go`, `parent/hosts_test.go`): refused without it at hub and child, full flow with it, `ro` plus grant, network paths ignored, revoke;
-- profile hosts (`profile_hosts_remote_test.go`, `parent/hosts_test.go`): hosts survive push/pull, `apply-profile` refused without the grant, for `ro` and for an unknown profile, network-supplied hosts data refused/unused, critical names, the child's audit line, `unapply`.
+- profile hosts (`profile_hosts_remote_test.go`, `parent/hosts_test.go`): hosts survive push/pull, `apply-profile` refused without the grant, for `ro` and for an unknown profile, network-supplied hosts data refused/unused, critical names, the child's audit line, `unapply`;
+- phase D fix round: `put` keeps the child's hosts entries and source (`child_jobs_test.go`), inventory after parent writes, hub-computed hash, event throttle and uploads after revoke (`hub_inventory_test.go`), presence events (`hub_presence_test.go`), cleaned child text, one answer per job and timeout events (`hub_result_test.go`), revoke and grant-removal cleanup (`revoke_cleanup_test.go`), webhook events (`webhooks_emit_test.go`, `parent/serve_test.go`), escaped CLI output (`parent/display_test.go`), the `agent` and `parent` groups reachable and refusing unknown subcommands (`agent/agent_test.go`, `parent/token_test.go`, `commands/envmgr/root_test.go`).

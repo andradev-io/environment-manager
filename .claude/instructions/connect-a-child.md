@@ -52,7 +52,7 @@ envmgr parent agents                         # NAME ROLE CAPS ENROLLED LAST SEEN
 envmgr parent profiles laptop
 envmgr parent show laptop dev                # values masked
 envmgr parent show laptop dev --reveal
-envmgr parent push laptop dev                # local "dev" -> laptop (overwrites)
+envmgr parent push laptop dev                # local "dev" -> laptop (replaces its variables; keeps laptop's hosts entries if "dev" has none, and its config-server source)
 envmgr parent pull laptop dev [--force]      # laptop "dev" -> local store
 envmgr parent set laptop dev MY_API_URL https://api.dev.example
 envmgr parent unset laptop dev MY_API_URL
