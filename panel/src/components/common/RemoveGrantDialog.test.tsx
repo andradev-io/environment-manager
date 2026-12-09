@@ -13,6 +13,8 @@ describe('RemoveGrantDialog', () => {
 		open: true,
 		machine: 'laptop',
 		cap: 'hosts',
+		role: 'rw',
+		caps: ['inventory', 'hosts'],
 		onClose: vi.fn(),
 		onRemoved: vi.fn(),
 	}
@@ -25,6 +27,20 @@ describe('RemoveGrantDialog', () => {
 		render(<RemoveGrantDialog {...defaultProps} />)
 		expect(screen.getByLabelText('TOTP Code')).toBeInTheDocument()
 		expect(screen.getByText(/reduces what the parent may do/)).toBeInTheDocument()
+	})
+
+	it('gives the real steps to add the grant back: revoke, invite under the same name with the machine\'s grants, join --force', () => {
+		const { rerender } = render(<RemoveGrantDialog {...defaultProps} />)
+		const warning = screen.getByText(/reduces what the parent may do/)
+		expect(warning).toHaveTextContent('`envmgr parent revoke laptop`')
+		expect(warning).toHaveTextContent('`envmgr parent invite --name laptop --allow-hosts`;')
+		expect(warning).toHaveTextContent('`envmgr join <code> --force`')
+		expect(warning).toHaveTextContent("The revoke also drops the machine's tags.")
+		expect(warning).not.toHaveTextContent(/granted again at the machine/)
+
+		// Inventory is granted unless --no-inventory; the role is kept.
+		rerender(<RemoveGrantDialog {...defaultProps} cap="inventory" role="ro" caps={['inventory']} />)
+		expect(screen.getByText(/reduces what the parent may do/)).toHaveTextContent('`envmgr parent invite --name laptop --read-only`;')
 	})
 
 	it('disables the remove button until a 6-digit TOTP code is entered', () => {

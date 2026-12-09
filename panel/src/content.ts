@@ -1,3 +1,25 @@
+// inviteFlags are the `envmgr parent invite` flags that give a machine role
+// and caps: an invite grants inventory unless --no-inventory, and hosts only
+// with --allow-hosts.
+function inviteFlags(role: string, caps: readonly string[]): string[] {
+  return [
+    ...(role === 'ro' ? ['--read-only'] : []),
+    ...(caps.includes('hosts') ? ['--allow-hosts'] : []),
+    ...(caps.includes('inventory') ? [] : ['--no-inventory']),
+  ]
+}
+
+// grantBackSteps says how a machine gets role and caps: the panel can only
+// remove grants, so the machine is revoked on the parent, invited again
+// under its own name (an invite without --name makes a second machine, and
+// one with the name is refused until the revoke), and joins again with the
+// new code, replacing its parent binding (--force). A revoke drops the
+// machine's tags and stored inventory.
+function grantBackSteps(machine: string, role: string, caps: readonly string[]): string {
+  const invite = ['envmgr parent invite --name', machine, ...inviteFlags(role, caps)].join(' ')
+  return `on the parent run \`envmgr parent revoke ${machine}\`, then \`${invite}\`; on the machine run \`envmgr join <code> --force\` with the code the invite prints. The revoke also drops the machine's tags.`
+}
+
 export const content = {
   app: {
     title: 'ENVMGR ADMIN',
@@ -100,7 +122,11 @@ export const content = {
     cancelButton: 'Cancel',
   },
   hosts: {
-    notGranted: 'Hosts editing is not granted for this machine. Re-invite it with `envmgr parent invite --allow-hosts` to enable it.',
+    // The steps keep the machine's role and other grants (role and caps as
+    // the hub lists them) and add hosts.
+    notGranted: (machine: string, role: string, caps: readonly string[]) =>
+      `Hosts editing is not granted for this machine. To grant it, ${grantBackSteps(machine, role, [...caps, 'hosts'])}` +
+      (role === 'ro' ? ' A read-only machine refuses hosts edits even then: leave out --read-only to allow them.' : ''),
     applyProfileLabel: 'Apply profile hosts',
     unapplyButton: 'Unapply',
     addEntryButton: 'Add entry',
@@ -130,7 +156,10 @@ export const content = {
     // plus the grant, so each row's button is told apart.
     removeLabel: (cap: string) => `Remove grant ${cap}`,
     removeDialogTitle: (machine: string, cap: string) => `Remove ${cap} grant from ${machine}`,
-    removeWarning: 'This reduces what the parent may do on the machine. The machine keeps working; the grant is gone until it is granted again at the machine. Adding a grant back requires the machine\'s owner — it cannot be done from the panel.',
+    // role and caps are the machine's now, the grant being removed included:
+    // the steps give them all back.
+    removeWarning: (machine: string, role: string, caps: readonly string[]) =>
+      `This reduces what the parent may do on the machine. The machine keeps working. The panel cannot add a grant back: to get this one back, ${grantBackSteps(machine, role, caps)}`,
   },
   common: {
     loading: 'Loading...',

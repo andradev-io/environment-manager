@@ -109,6 +109,35 @@ describe('MachineDetail', () => {
 		expectUniqueControlNames()
 	})
 
+	it('gives the real steps to grant hosts editing, keeping the machine\'s role and other grants', async () => {
+		routeFetch({
+			'GET /api/v1/machines/laptop': inTurn(
+				() => jsonResponse(bareMachine),
+				() => jsonResponse({ ...bareMachine, role: 'ro', caps: ['inventory'] }),
+			),
+		})
+
+		const { unmount } = renderDetail('laptop')
+		expect(await screen.findByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		const hint = screen.getByText(/Hosts editing is not granted/)
+		expect(hint).toHaveTextContent('`envmgr parent revoke laptop`')
+		// No inventory grant now: the new invite keeps it off.
+		expect(hint).toHaveTextContent('`envmgr parent invite --name laptop --allow-hosts --no-inventory`;')
+		expect(hint).toHaveTextContent('`envmgr join <code> --force`')
+		expect(hint).toHaveTextContent("The revoke also drops the machine's tags.")
+		expect(hint).not.toHaveTextContent(/read-only/)
+		unmount()
+
+		// A read-only machine keeps its role, and refuses hosts edits anyway.
+		renderDetail('laptop')
+		expect(await screen.findByRole('heading', { name: 'laptop' })).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
+		const readOnlyHint = screen.getByText(/Hosts editing is not granted/)
+		expect(readOnlyHint).toHaveTextContent('`envmgr parent invite --name laptop --read-only --allow-hosts`;')
+		expect(readOnlyHint).toHaveTextContent('A read-only machine refuses hosts edits even then: leave out --read-only to allow them.')
+	})
+
 	it('copes with an older hub that leaves caps out for a machine without grants', async () => {
 		const fromOlderHub: Record<string, unknown> = { ...bareMachine }
 		delete fromOlderHub.caps

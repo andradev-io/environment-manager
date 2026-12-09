@@ -115,8 +115,9 @@ function HostsResultView({ result }: { result: HostsResult }) {
 
 // HostsTab: the hosts write forms (phase C3). Disabled entirely when the
 // machine's caps lack 'hosts' (grant refusal would answer 403 anyway).
-// onChanged reads the machine again after every real write.
-function HostsTab({ machine, hostsGranted, onChanged }: { machine: string; hostsGranted: boolean; onChanged: () => void }) {
+// onChanged reads the machine again after every real write; role and caps
+// are the machine's, for the steps that grant hosts.
+function HostsTab({ machine, role, caps, onChanged }: { machine: string; role: string; caps: readonly string[]; onChanged: () => void }) {
   const [applyProfile, setApplyProfile] = useState('')
   const [totp, setTotp] = useState('')
   const [ip, setIp] = useState('')
@@ -127,8 +128,8 @@ function HostsTab({ machine, hostsGranted, onChanged }: { machine: string; hosts
   const [toggleGroup, setToggleGroup] = useState('')
   const { loading: busy, error, result, run } = useHostsWrite()
 
-  if (!hostsGranted) {
-    return <Alert severity="info">{content.hosts.notGranted}</Alert>
+  if (!caps.includes('hosts')) {
+    return <Alert severity="info">{content.hosts.notGranted(machine, role, caps)}</Alert>
   }
 
   // write runs a real hosts write and then reads the machine again, so its
@@ -250,7 +251,7 @@ function HostsSummary({ inventory }: { inventory: InventoryResult | null }) {
 }
 
 // GrantsTab: a Remove grant action per granted cap (phase C7, remove-only).
-function GrantsTab({ machine, caps, onChanged }: { machine: string; caps: string[]; onChanged: () => void }) {
+function GrantsTab({ machine, role, caps, onChanged }: { machine: string; role: string; caps: readonly string[]; onChanged: () => void }) {
   const [dialogCap, setDialogCap] = useState<string | null>(null)
   const removable = caps.filter((c) => c === 'hosts' || c === 'inventory')
   return (
@@ -289,6 +290,8 @@ function GrantsTab({ machine, caps, onChanged }: { machine: string; caps: string
         open={dialogCap !== null}
         machine={machine}
         cap={dialogCap ?? ''}
+        role={role}
+        caps={caps}
         onClose={() => setDialogCap(null)}
         onRemoved={onChanged}
       />
@@ -352,7 +355,7 @@ export function MachineDetail() {
       {tab === 2 && (
         <Box>
           <HostsSummary inventory={inventory} />
-          <HostsTab machine={machine.name} hostsGranted={caps.includes('hosts')} onChanged={refresh} />
+          <HostsTab machine={machine.name} role={machine.role} caps={caps} onChanged={refresh} />
         </Box>
       )}
 
@@ -386,7 +389,7 @@ export function MachineDetail() {
         )
       )}
 
-      {tab === 5 && <GrantsTab machine={machine.name} caps={caps} onChanged={refresh} />}
+      {tab === 5 && <GrantsTab machine={machine.name} role={machine.role} caps={caps} onChanged={refresh} />}
     </Box>
   )
 }
