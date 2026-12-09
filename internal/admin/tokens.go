@@ -98,6 +98,18 @@ var (
 // ErrTokenNotFound means RevokeToken was asked for an unknown name.
 var ErrTokenNotFound = errors.New("token not found")
 
+// Errors CreateToken, ValidateTokenName and ParseExpiry wrap with %w so the
+// REST API and the CLI can map them (400 for the invalid ones, 409 for
+// ErrTokenExists and ErrTooManyTokens). Their text is safe to show: it never
+// holds a path, a hash or a token.
+var (
+	ErrInvalidTokenName = errors.New("invalid token name")
+	ErrInvalidScopes    = errors.New("invalid scopes")
+	ErrInvalidExpiry    = errors.New("invalid expiry")
+	ErrTokenExists      = errors.New("a token with this name already exists")
+	ErrTooManyTokens    = errors.New("too many active tokens")
+)
+
 // validBearerToken shape-checks a presented token (envmgr_ + 64 hex chars)
 // before any hash comparison, so garbage input never reaches bcrypt.
 func validBearerToken(tok string) bool {

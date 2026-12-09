@@ -148,6 +148,16 @@ func (h *Hub) Emit(event string, fields map[string]string) {
 	h.emit(event, fields)
 }
 
+// Notifier returns the webhook notifier the hub was started with, or nil.
+// The web API type-asserts it to webhooks.Resender to re-queue a delivery
+// through the running dispatcher.
+func (h *Hub) Notifier() webhooks.Notifier {
+	if h == nil {
+		return nil
+	}
+	return h.cfg.Notifier
+}
+
 // PublicHandler serves the network-facing API used by children.
 func (h *Hub) PublicHandler() http.Handler {
 	mux := http.NewServeMux()
