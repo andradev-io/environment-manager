@@ -52,10 +52,31 @@ export interface InventoryHosts {
   appliedProfile?: string
 }
 
+// InventoryDotfilesDetail is the repository's git state (phase E), sent only
+// while the machine allows dotfiles control, its agent is not privileged and
+// its registered folder passes the safety check. ahead and behind compare
+// with the remote-tracking branch as of the last fetch (no fetch runs), so
+// every screen labels them "since the last fetch". It comes from the child
+// as uploaded: every field may be missing, and readers guard them.
+export interface InventoryDotfilesDetail {
+  branch?: string
+  // The first 12 hex digits of HEAD.
+  head?: string
+  // A name such as "origin/main", never a URL.
+  upstream?: string
+  ahead?: number
+  behind?: number
+  // Changed tracked files.
+  dirty?: number
+  notInPlace?: number
+}
+
 export interface InventoryDotfiles {
   registered: boolean
   linksOk: number
   linksBroken: number
+  // Missing without the machine's dotfiles allowance, and from older envmgr.
+  detail?: InventoryDotfilesDetail | null
 }
 
 export interface InventoryPackages {

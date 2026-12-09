@@ -1,0 +1,708 @@
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { DotfilesTab } from './DotfilesTab'
+import type { InventoryResult } from '../../api/types'
+import { callsTo, jsonResponse, pending, routeFetch } from '../../test-utils/fetchRoutes'
+import type { RouteHandler } from '../../test-utils/fetchRoutes'
+import {
+	PLAN_A,
+	PLAN_B,
+	PLAN_COPY,
+	errorAnswer,
+	grantedMachine,
+	inPlacePlan,
+	linkAnswer,
+	planAnswer,
+	planChangedAnswer,
+	pullAnswer,
+	pullUpToDate,
+	statusAnswer,
+	unlinkAnswer,
+	unlinkNothing,
+	unlinkPreview,
+} from './dotfilesFixtures'
+
+const BASE = '/api/v1/machines/devbox/dotfiles'
+const STATUS = `POST ${BASE}/status`
+const PLAN = `POST ${BASE}/plan`
+const PULL = `POST ${BASE}/pull`
+const LINK = `POST ${BASE}/link`
+const UNLINK = `POST ${BASE}/unlink`
+
+type Inventory = typeof grantedMachine.inventory
+
+interface TabOptions {
+	online?: boolean
+	role?: string
+	caps?: string[]
+	inventory?: Inventory | Record<string, unknown> | null
+}
+
+function renderTab(options: TabOptions = {}) {
+	const onChanged = vi.fn()
+	const inventory = options.inventory === undefined ? grantedMachine.inventory : options.inventory
+	render(
+		<DotfilesTab
+			machine="devbox"
+			online={options.online ?? true}
+			role={options.role ?? 'rw'}
+			caps={options.caps ?? ['inventory', 'dotfiles']}
+			inventory={inventory as unknown as InventoryResult | null}
+			onChanged={onChanged}
+		/>,
+	)
+	return { onChanged }
+}
+
+function withDetail(detail: Record<string, unknown>): Inventory {
+	return {
+		...grantedMachine.inventory,
+		dotfiles: { ...grantedMachine.inventory.dotfiles, detail: { ...grantedMachine.inventory.dotfiles.detail, ...detail } },
+	}
+}
+
+// A Windows machine: no distro fields (omitempty).
+function windowsInventory() {
+	return {
+		...grantedMachine.inventory,
+		system: { os: 'windows', arch: 'amd64', hostname: 'WINBOX', envmgrVersion: '1.0.0-beta.6', shells: null },
+	}
+}
+
+function button(name: string | RegExp) {
+	return screen.getByRole('button', { name })
+}
+
+function stubLocation(): Location {
+	const fakeLocation = { ...window.location, href: '' } as Location
+	vi.spyOn(window, 'location', 'get').mockReturnValue(fakeLocation)
+	return fakeLocation
+}
+
+// The inputs a dialog holds: the plan dialog may hold the TOTP field only
+// (the mode switch is a group of buttons); the others hold none.
+function inputsIn(dialog: HTMLElement): Element[] {
+	return Array.from(dialog.querySelectorAll('input, textarea, select, [contenteditable="true"]'))
+}
+
+async function openPlan(routes: Record<string, RouteHandler>) {
+	routeFetch(routes)
+	const view = renderTab()
+	fireEvent.click(button('Show plan / Link'))
+	const dialog = await screen.findByRole('dialog')
+	await within(dialog).findByTestId('dotfiles-plan-id')
+	return { ...view, dialog }
+}
+
+describe('DotfilesTab banners', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it('shows the actions of a ready machine and no banner', () => {
+		routeFetch({})
+		renderTab()
+
+		for (const name of ['Check status', 'Pull', 'Show plan / Link', 'Unlink']) {
+			expect(button(name)).toBeEnabled()
+		}
+		expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+	})
+
+	it('disables every action while the machine is offline', () => {
+		routeFetch({})
+		renderTab({ online: false })
+
+		expect(screen.getByText(/This machine is offline/)).toBeInTheDocument()
+		for (const name of ['Check status', 'Pull', 'Show plan / Link', 'Unlink']) {
+			expect(button(name)).toBeDisabled()
+		}
+	})
+
+	it('shows the allow command with a copy button and no action without the grant', async () => {
+		routeFetch({})
+		const writeText = vi.fn().mockResolvedValue(undefined)
+		Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+		renderTab({ caps: ['inventory'] })
+
+		expect(screen.getByText(/Dotfiles control is off for this machine/)).toBeInTheDocument()
+		expect(screen.getByText('envmgr agent allow dotfiles')).toBeInTheDocument()
+		expect(screen.queryByText(/update envmgr/i)).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Pull' })).not.toBeInTheDocument()
+
+		fireEvent.click(button('Copy'))
+		await waitFor(() => {
+			expect(writeText).toHaveBeenCalledWith('envmgr agent allow dotfiles')
+		})
+		expect(await screen.findByText('Copied')).toBeInTheDocument()
+	})
+
+	it('says to update envmgr instead of the allow command for a version below MIN_DOTFILES_VERSION', () => {
+		routeFetch({})
+		const old = { ...grantedMachine.inventory, system: { ...grantedMachine.inventory.system, envmgrVersion: '1.0.0-beta.5' } }
+		renderTab({ caps: ['inventory'], inventory: old })
+
+		expect(screen.getByText(/Update envmgr on this machine: it reports envmgr 1\.0\.0-beta\.5/)).toBeInTheDocument()
+		expect(screen.queryByText('envmgr agent allow dotfiles')).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument()
+	})
+
+	it('adds the update advice to the allow hint when the version is unknown', () => {
+		routeFetch({})
+		renderTab({ caps: [], inventory: null })
+
+		expect(screen.getByText('envmgr agent allow dotfiles')).toBeInTheDocument()
+		expect(screen.getByText(/If that command is missing there, update envmgr/)).toBeInTheDocument()
+	})
+
+	it('says to update envmgr when the machine does not know the operation, and keeps only Check status', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('update envmgr on this machine', 'unknown_operation'), 409) })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findAllByText(/Update envmgr on this machine/)).not.toHaveLength(0)
+		expect(button('Check status')).toBeEnabled()
+		expect(screen.queryByRole('button', { name: 'Pull' })).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it('shows the no-repository banner from the inventory, with Check status only', () => {
+		routeFetch({})
+		renderTab({ inventory: { ...grantedMachine.inventory, dotfiles: { registered: false, linksOk: 0, linksBroken: 0 } } })
+
+		expect(screen.getByText(/No dotfiles repository is registered there\. Register or clone one there with `envmgr dotfiles`/)).toBeInTheDocument()
+		expect(button('Check status')).toBeEnabled()
+		expect(screen.queryByRole('button', { name: 'Show plan / Link' })).not.toBeInTheDocument()
+	})
+
+	it('shows the no-repository banner from a status answer', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse({ machine: 'devbox', registered: false, entries: null, counts: { total: 0, inPlace: 0, notInPlace: 0 } }) })
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findByText(/Register or clone one there with `envmgr dotfiles`/)).toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Pull' })).not.toBeInTheDocument()
+	})
+
+	it('shows the repository-refused banner', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('the registered folder breaks a safety rule', 'repo_refused'), 409) })
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findByText(/register another there with `envmgr dotfiles register`/)).toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Pull' })).not.toBeInTheDocument()
+	})
+
+	it('offers only Check status on a read-only machine', () => {
+		routeFetch({})
+		renderTab({ role: 'ro' })
+
+		expect(screen.getByText(/read-only for this parent: only Check status/)).toBeInTheDocument()
+		expect(screen.getAllByRole('button').map((b) => b.textContent)).toEqual(['Check status'])
+	})
+
+	it('shows the privileged banner naming the hosts trade-off', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('the agent runs privileged', 'privileged'), 409) })
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findByText(/runs as root, elevated or as a service, so dotfiles control is off\. Remote hosts editing needs exactly that, so one machine cannot use both/)).toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Show plan / Link' })).not.toBeInTheDocument()
+	})
+
+	it('says try again while the machine is busy and keeps the actions', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409) })
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findAllByText(/Another dotfiles change or operation is running there; try again/)).toHaveLength(2)
+		expect(button('Pull')).toBeEnabled()
+		expect(button('Show plan / Link')).toBeEnabled()
+	})
+
+	it('clears a refusal banner when a later status succeeds', async () => {
+		let privileged = true
+		routeFetch({
+			[STATUS]: () => (privileged ? jsonResponse(errorAnswer('privileged', 'privileged'), 409) : jsonResponse(statusAnswer)),
+		})
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+
+		privileged = false
+		fireEvent.click(button('Check status'))
+		expect(await screen.findByText('3 entries: 1 in place, 2 not in place')).toBeInTheDocument()
+		expect(screen.queryByText(/Remote hosts editing needs exactly that/)).not.toBeInTheDocument()
+		expect(button('Pull')).toBeEnabled()
+	})
+})
+
+describe('DotfilesTab summary and status', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it('shows the inventory summary with behind and ahead since the last fetch', () => {
+		routeFetch({})
+		renderTab()
+
+		expect(screen.getByText('7')).toBeInTheDocument()
+		expect(screen.getByText('Behind / ahead since the last fetch')).toBeInTheDocument()
+		expect(screen.getByText('2 behind, 1 ahead (since the last fetch)')).toBeInTheDocument()
+		expect(screen.getByText('origin/main')).toBeInTheDocument()
+		expect(screen.getByText('Not in place')).toBeInTheDocument()
+	})
+
+	it('runs a status and lists the entries by state, with the repository since the last fetch', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse(statusAnswer) })
+		renderTab({ inventory: { ...grantedMachine.inventory, dotfiles: { registered: true, linksOk: 7, linksBroken: 1 } } })
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findByText('3 entries: 1 in place, 2 not in place')).toBeInTheDocument()
+		expect(callsTo(STATUS)).toEqual([{}])
+		expect(screen.getByText('2 behind, 0 ahead (since the last fetch)')).toBeInTheDocument()
+		const rows = screen.getAllByRole('row').slice(1)
+		expect(rows).toHaveLength(3)
+		expect(within(rows[0]).getByText('~/.bashrc')).toBeInTheDocument()
+		expect(within(rows[0]).getByText('Linked')).toBeInTheDocument()
+		expect(within(rows[1]).getByText('~/.gitconfig')).toBeInTheDocument()
+		expect(within(rows[1]).getByText('$HOME/.gitconfig')).toBeInTheDocument()
+		expect(within(rows[1]).getByText('Something is in the way')).toBeInTheDocument()
+		expect(within(rows[2]).getByText('motd')).toBeInTheDocument()
+		expect(within(rows[2]).getByText('/etc/motd')).toBeInTheDocument()
+		expect(within(rows[2]).getByText('Refused by a safety rule')).toBeInTheDocument()
+	})
+})
+
+describe('DotfilesTab pull', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it('says what a pull changes in link mode, pulls, shows from and to, and offers the plan', async () => {
+		routeFetch({
+			[PULL]: () => jsonResponse(pullAnswer),
+			[PLAN]: () => jsonResponse(planAnswer()),
+		})
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Pull'))
+		const dialog = screen.getByRole('dialog')
+		expect(within(dialog).getByText(
+			'Files linked from this repository on that machine show the pulled content as soon as the pull ends; copies change only at the next link.',
+		)).toBeInTheDocument()
+		expect(callsTo(PULL)).toEqual([])
+		expect(inputsIn(dialog)).toEqual([])
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Pull' }))
+
+		expect(await within(dialog).findByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')).toBeInTheDocument()
+		expect(callsTo(PULL)).toEqual([{}])
+		expect(onChanged).toHaveBeenCalledTimes(1)
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Show plan' }))
+		const planDialog = await screen.findByRole('dialog', { name: /Plan and link dotfiles on devbox/ })
+		expect(await within(planDialog).findByText(PLAN_A)).toBeInTheDocument()
+		expect(callsTo(PLAN)).toEqual([{ mode: 'link' }])
+	})
+
+	it('says already up to date and reloads nothing when HEAD did not move', async () => {
+		routeFetch({ [PULL]: () => jsonResponse(pullUpToDate) })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('Already up to date.')).toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
+	it('shows a refused pull by its code, never by the text that came with it', async () => {
+		routeFetch({ [PULL]: () => jsonResponse(errorAnswer('/home/alice/dotfiles: 3 local changes', 'repo_dirty'), 409) })
+		renderTab()
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('Pull refused: the repository has local changes.')).toBeInTheDocument()
+		expect(screen.queryByText(/alice/)).not.toBeInTheDocument()
+	})
+
+	it('turns Pull off with a hint while the repository has local changes', () => {
+		routeFetch({})
+		renderTab({ inventory: withDetail({ dirty: 2 }) })
+
+		expect(button('Pull')).toBeDisabled()
+		expect(screen.getByText(/Pull is off: the repository there has local changes/)).toBeInTheDocument()
+		expect(screen.getByText('2 changed tracked files')).toBeInTheDocument()
+		expect(button('Show plan / Link')).toBeEnabled()
+	})
+})
+
+describe('DotfilesTab plan and link', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it('shows the plan with its id, links it with a TOTP code and shows the result', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(linkAnswer),
+		})
+
+		expect(callsTo(PLAN)).toEqual([{ mode: 'link' }])
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
+		expect(within(dialog).getByText('2 to change, 1 in place, 0 skipped, 1 refused')).toBeInTheDocument()
+		expect(within(dialog).getAllByText('Will link')).toHaveLength(2)
+		expect(within(dialog).getByText('Nothing to do')).toBeInTheDocument()
+		expect(within(dialog).getByText('✓ .gitconfig.envmgr-bak-20261209-101500')).toBeInTheDocument()
+		expect(within(dialog).getByText('A safety rule refused the destination or the source.')).toBeInTheDocument()
+
+		const link = within(dialog).getByRole('button', { name: 'Link' })
+		const totp = within(dialog).getByLabelText('TOTP Code')
+		expect(link).toBeDisabled()
+		fireEvent.change(totp, { target: { value: '12a3456789' } })
+		expect(totp).toHaveValue('123456')
+		expect(link).toBeEnabled()
+		fireEvent.click(link)
+
+		expect(totp).toHaveValue('')
+		expect(await within(dialog).findByText(/2 entries failed; the others were done/)).toBeInTheDocument()
+		expect(callsTo(LINK)).toEqual([{ planId: PLAN_A, mode: 'link', totpCode: '123456' }])
+		expect(within(dialog).getByText('Linked')).toBeInTheDocument()
+		expect(within(dialog).getAllByText('Failed')).toHaveLength(2)
+		expect(within(dialog).getByText('It changed between the check and the write; nothing was overwritten.')).toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it('replaces the plan on plan_changed, marks the rows that differ and asks for a new code', async () => {
+		let attempt = 0
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => {
+				attempt += 1
+				return attempt === 1 ? jsonResponse(planChangedAnswer(), 409) : jsonResponse({ ...linkAnswer, planId: PLAN_B })
+			},
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(/The plan changed; review the new plan/)).toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_B)
+		expect(within(dialog).queryByText(PLAN_A)).not.toBeInTheDocument()
+
+		const rows = within(dialog).getAllByRole('row').slice(1)
+		expect(rows.map((r) => r.getAttribute('data-changed'))).toEqual([null, null, 'true', null])
+		expect(within(rows[2]).getByText('Changed')).toBeInTheDocument()
+		expect(within(rows[2]).getByText('✓ config.envmgr-bak-20261209-101530')).toBeInTheDocument()
+
+		const totp = within(dialog).getByLabelText('TOTP Code')
+		expect(totp).toHaveValue('')
+		expect(within(dialog).getByRole('button', { name: 'Link' })).toBeDisabled()
+
+		fireEvent.change(totp, { target: { value: '222222' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		await within(dialog).findByText(/2 entries failed/)
+		expect(callsTo(LINK)).toEqual([
+			{ planId: PLAN_A, mode: 'link', totpCode: '111111' },
+			{ planId: PLAN_B, mode: 'link', totpCode: '222222' },
+		])
+	})
+
+	it('drops the plan when a plan_changed answer carries no usable plan', async () => {
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(planChangedAnswer({ ...planAnswer(PLAN_B), planId: 'NOT-HEX' }), 409),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(/show the plan again before linking/)).toBeInTheDocument()
+		expect(within(dialog).queryByText(PLAN_A)).not.toBeInTheDocument()
+		expect(within(dialog).queryByText('NOT-HEX')).not.toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Show the plan again' }))
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		expect(callsTo(PLAN)).toEqual([{ mode: 'link' }, { mode: 'link' }])
+	})
+
+	it('drops the plan and reloads the machine after a timeout', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(errorAnswer('the machine did not answer in time', 'timeout'), 504),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('Time limit hit; part may be done; check status.')).toBeInTheDocument()
+		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
+		expect(within(dialog).getByRole('button', { name: 'Show the plan again' })).toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it('shows a wrong TOTP code as an error, not a logout, and keeps the plan', async () => {
+		const location = stubLocation()
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({ error: 'invalid TOTP code' }, 401),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '654321' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(/Wrong or already used code \(invalid TOTP code\)/)).toBeInTheDocument()
+		expect(location.href).toBe('')
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
+		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
+	})
+
+	it('shows the lockout text on 429', async () => {
+		const location = stubLocation()
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({ error: 'invalid TOTP code' }, 429),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '654321' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(/Too many wrong codes/)).toBeInTheDocument()
+		expect(location.href).toBe('')
+	})
+
+	it('offers no link when everything is in place', async () => {
+		const { dialog } = await openPlan({ [PLAN]: () => jsonResponse(inPlacePlan) })
+
+		expect(within(dialog).getByText('Everything is in place: there is nothing to link.')).toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
+	})
+
+	it('offers no link on a plan without a usable plan id', async () => {
+		routeFetch({ [PLAN]: () => jsonResponse({ ...planAnswer(), planId: PLAN_A.slice(0, 12) }) })
+		renderTab()
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+
+		expect(await within(dialog).findByText('The machine sent an invalid answer.')).toBeInTheDocument()
+		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
+	})
+
+	it('plans and links in copy mode', async () => {
+		const { dialog } = await openPlan({
+			[PLAN]: (init) => {
+				const { mode } = JSON.parse(init?.body as string) as { mode: string }
+				return jsonResponse(mode === 'copy' ? planAnswer(PLAN_COPY, 'copy') : planAnswer())
+			},
+			[LINK]: () => jsonResponse({ ...linkAnswer, mode: 'copy', planId: PLAN_COPY }),
+		})
+
+		const copies = within(dialog).getByRole('button', { name: 'Copies' })
+		expect(copies).toHaveAttribute('aria-pressed', 'false')
+		fireEvent.click(copies)
+		await waitFor(() => {
+			expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_COPY)
+		})
+		expect(within(dialog).getAllByText('Will copy')).toHaveLength(2)
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+		await within(dialog).findByText(/entries failed/)
+
+		expect(callsTo(PLAN)).toEqual([{ mode: 'link' }, { mode: 'copy' }])
+		expect(callsTo(LINK)).toEqual([{ planId: PLAN_COPY, mode: 'copy', totpCode: '123456' }])
+	})
+
+	it('never shows a plan that was asked for before the dialog was closed and opened again', async () => {
+		let answerFirst: (r: Response) => void = () => {}
+		let calls = 0
+		routeFetch({
+			[PLAN]: () => {
+				calls += 1
+				// The first plan stays in flight until released.
+				return calls === 1 ? new Promise<Response>((resolve) => { answerFirst = resolve }) : jsonResponse(planAnswer(PLAN_B))
+			},
+		})
+		renderTab()
+
+		fireEvent.click(button('Show plan / Link'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Close' }))
+		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+		await waitFor(() => expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_B))
+
+		answerFirst(jsonResponse(planAnswer(PLAN_A)))
+		await new Promise((resolve) => setTimeout(resolve, 0))
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_B)
+		expect(callsTo(PLAN)).toHaveLength(2)
+	})
+
+	it('shows the copy hint for a Windows machine only', async () => {
+		routeFetch({ [PLAN]: () => jsonResponse(planAnswer()) })
+		renderTab({ inventory: windowsInventory() })
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		expect(within(dialog).getByText(/Windows makes symbolic links only with Developer Mode/)).toBeInTheDocument()
+	})
+
+	it('shows no copy hint on Linux until a symlink is refused', async () => {
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({
+				...linkAnswer,
+				entries: [{ src: 'git/.gitconfig', dest: '$HOME/.gitconfig', target: '~/.gitconfig', op: 'failed', reason: 'symlink_not_permitted', failed: true }],
+				counts: { changed: 0, ok: 0, skipped: 0, failed: 1 },
+			}),
+		})
+		expect(within(dialog).queryByText(/Windows makes symbolic links only with Developer Mode/)).not.toBeInTheDocument()
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(/Windows makes symbolic links only with Developer Mode/)).toBeInTheDocument()
+	})
+
+	it('holds no input but the TOTP code and the mode switch', async () => {
+		const { dialog } = await openPlan({ [PLAN]: () => jsonResponse(planAnswer()) })
+
+		expect(inputsIn(dialog)).toEqual([within(dialog).getByLabelText('TOTP Code')])
+		expect(within(dialog).getAllByRole('textbox')).toHaveLength(1)
+		expect(within(dialog).queryByRole('combobox')).not.toBeInTheDocument()
+		expect(within(dialog).getByRole('button', { name: 'Symbolic links' })).toHaveAttribute('aria-pressed', 'true')
+	})
+
+	it('keeps the dialog open while a link runs', async () => {
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => pending(),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		await waitFor(() => expect(within(dialog).getByRole('button', { name: 'Close' })).toBeDisabled())
+		fireEvent.keyDown(dialog, { key: 'Escape' })
+		expect(screen.getByRole('dialog')).toBeInTheDocument()
+	})
+})
+
+describe('DotfilesTab unlink', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it('runs the dry run first, has no TOTP field, says how to remove copies, then unlinks', async () => {
+		routeFetch({
+			[UNLINK]: (init) => {
+				const { dryRun } = JSON.parse(init?.body as string) as { dryRun: boolean }
+				return jsonResponse(dryRun ? unlinkPreview : unlinkAnswer)
+			},
+		})
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+
+		expect(await within(dialog).findByText('Will remove')).toBeInTheDocument()
+		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }])
+		expect(within(dialog).getByText(/This is a dry run: nothing has changed yet/)).toBeInTheDocument()
+		expect(within(dialog).getByText('3 destinations recorded.')).toBeInTheDocument()
+		expect(within(dialog).getByText('Will remove and put the backup back')).toBeInTheDocument()
+		expect(within(dialog).getByText('Will keep')).toBeInTheDocument()
+		expect(within(dialog).getByText('A copy is kept: it may have been edited.')).toBeInTheDocument()
+		expect(within(dialog).getByText(/remove copies on that machine with `envmgr dotfiles unlink --force`/)).toBeInTheDocument()
+		expect(inputsIn(dialog)).toEqual([])
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+
+		expect(await within(dialog).findByText('Removed; backup put back')).toBeInTheDocument()
+		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }, { dryRun: false }])
+		expect(within(dialog).getByText('Done: 2 removed, 1 backups put back, 1 kept, 0 already gone.')).toBeInTheDocument()
+		expect(within(dialog).getByText(/`envmgr dotfiles unlink --force`/)).toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it('offers no unlink when the dry run finds nothing to do', async () => {
+		routeFetch({ [UNLINK]: () => jsonResponse(unlinkNothing) })
+		renderTab()
+
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+
+		expect(await within(dialog).findByText(/Nothing to unlink/)).toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument()
+		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }])
+	})
+
+	it('never turns a preview that is not a dry run into a second unlink', async () => {
+		routeFetch({ [UNLINK]: () => jsonResponse({ ...unlinkPreview, dryRun: false }) })
+		renderTab()
+
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+
+		await within(dialog).findByText('3 destinations recorded.')
+		expect(within(dialog).queryByRole('button', { name: 'Unlink' })).not.toBeInTheDocument()
+	})
+})
+
+describe('DotfilesTab errors', () => {
+	afterEach(() => {
+		vi.restoreAllMocks()
+	})
+
+	it('never shows the text of an answer whose code it does not know', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('child says: /home/alice/.ssh/id_ed25519 is unreadable', 'request_error'), 400) })
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findByText('The request failed (request_error).')).toBeInTheDocument()
+		expect(screen.queryByText(/alice/)).not.toBeInTheDocument()
+	})
+
+	it('shows the hub text of a refusal without a code', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse({ error: 'missing or wrong scope for this route' }, 403) })
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findByText('missing or wrong scope for this route')).toBeInTheDocument()
+	})
+
+	it('reloads the machine when the hub says the grant is gone', async () => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('dotfiles control was not granted', 'not_granted'), 403) })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findAllByText(/Dotfiles control is off for this machine/)).not.toHaveLength(0)
+		expect(onChanged).toHaveBeenCalledTimes(1)
+		expect(button('Check status')).toBeEnabled()
+		expect(screen.queryByRole('button', { name: 'Pull' })).not.toBeInTheDocument()
+	})
+})
