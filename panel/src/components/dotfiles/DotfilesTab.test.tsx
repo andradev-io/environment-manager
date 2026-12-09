@@ -1240,6 +1240,22 @@ describe('DotfilesTab plan and link', () => {
 		expect(callsTo(LINK)).toEqual([])
 	})
 
+	it('clears a typed code when the dialog is closed', async () => {
+		const { dialog } = await openPlan({ [PLAN]: () => jsonResponse(planAnswer()) })
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+		// The same plan again: the code typed for the closed dialog is gone.
+		fireEvent.click(button('Show plan / Link'))
+		const again = await screen.findByRole('dialog')
+		await within(again).findByTestId('dotfiles-plan-id')
+		expect(within(again).getByLabelText('TOTP Code')).toHaveValue('')
+		expect(within(again).getByRole('button', { name: 'Link' })).toBeDisabled()
+		expect(callsTo(LINK)).toEqual([])
+	})
+
 	it('never shows a plan that was asked for before the dialog was closed and opened again', async () => {
 		let answerFirst: (r: Response) => void = () => {}
 		let calls = 0
