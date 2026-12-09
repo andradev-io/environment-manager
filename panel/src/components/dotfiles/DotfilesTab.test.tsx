@@ -17,6 +17,7 @@ import {
 	planChangedAnswer,
 	pullAnswer,
 	pullUpToDate,
+	repoNotGit,
 	statusAnswer,
 	touchedPlan,
 	unlinkAnswer,
@@ -226,17 +227,20 @@ describe('DotfilesTab banners', () => {
 		expect(screen.queryByRole('button', { name: 'Show plan / Link' })).not.toBeInTheDocument()
 	})
 
+	// The hub answers busy both while the machine has a dotfiles job in hand
+	// and while its job queue is full: the one text says either.
 	it.each([
-		['busy', 'the machine is busy with a dotfiles change; try again'],
-		['locked', 'another dotfiles operation is running there'],
-	])('says try again once while the machine is %s and keeps the actions', async (code, hubText) => {
+		['busy with a dotfiles change', 'busy', 'the machine is busy with a dotfiles change; try again'],
+		['busy with a full job queue', 'busy', 'the machine is busy; try again'],
+		['locked', 'locked', 'another dotfiles operation is running there'],
+	])('says try again once while the machine is %s and keeps the actions', async (_name, code, hubText) => {
 		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer(hubText, code), 409) })
 		renderTab()
 
 		fireEvent.click(button('Check status'))
 
 		// The banner says it; the status failure does not say it again.
-		expect(await screen.findAllByText(/Another dotfiles change or operation is running there; try again/)).toHaveLength(1)
+		expect(await screen.findAllByText(/The machine is busy with another dotfiles change or other jobs; try again\./)).toHaveLength(1)
 		expect(screen.getAllByRole('alert')).toHaveLength(1)
 		expect(button('Pull')).toBeEnabled()
 		expect(button('Show plan / Link')).toBeEnabled()
@@ -277,7 +281,7 @@ describe('DotfilesTab banners', () => {
 
 		fireEvent.click(button('Check status'))
 
-		expect(await screen.findAllByText('Another dotfiles change or operation is running there; try again.')).toHaveLength(1)
+		expect(await screen.findAllByText('The machine is busy with another dotfiles change or other jobs; try again.')).toHaveLength(1)
 		expect(screen.getByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
 	})
 
@@ -417,7 +421,7 @@ describe('DotfilesTab summary and status', () => {
 		routeFetch({
 			[STATUS]: () => {
 				calls += 1
-				return jsonResponse(calls === 1 ? { ...statusAnswer, repo: { git: false } } : statusAnswer)
+				return jsonResponse(calls === 1 ? { ...statusAnswer, repo: repoNotGit } : statusAnswer)
 			},
 		})
 		renderTab()
@@ -493,8 +497,12 @@ describe('DotfilesTab summary and status', () => {
 
 describe('DotfilesTab summary after a change', () => {
 	const CHANGED = 'Something changed on the machine since this summary; it updates when the machine sends its next inventory.'
+	const STOPPED = 'Something changed on the machine since this summary, and no newer inventory has come in yet: reload this page later to see it.'
 	// The machine's next inventory, collected after the change.
 	const fresher = { ...grantedMachine.inventory, collectedAt: '2026-12-09T09:01:00Z' }
+	// An inventory the machine collected after the one first shown but
+	// before the action being tested answered.
+	const movedMeanwhile = { ...grantedMachine.inventory, collectedAt: '2026-12-09T09:00:30Z' }
 
 	afterEach(() => {
 		vi.useRealTimers()
@@ -544,20 +552,42 @@ describe('DotfilesTab summary after a change', () => {
 		expect(onChanged).toHaveBeenCalledTimes(3)
 	})
 
-	it('stops reloading after a bounded number of tries and keeps the notice', async () => {
+	it('stops reloading after a bounded number of tries and keeps a notice that says so', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true })
 		routeFetch({ [PULL]: () => jsonResponse(pullAnswer) })
 		const { onChanged } = renderTab()
 
 		await pullOnce()
-		for (let i = 0; i < SUMMARY_RELOADS; i++) {
+		for (let i = 0; i < SUMMARY_RELOADS - 1; i++) {
 			wait(SUMMARY_RELOAD_FIRST_MS * 2 ** i)
 		}
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** (SUMMARY_RELOADS - 1))
 
 		expect(onChanged).toHaveBeenCalledTimes(1 + SUMMARY_RELOADS)
 		wait(60 * 60_000)
 		expect(onChanged).toHaveBeenCalledTimes(1 + SUMMARY_RELOADS)
-		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+		// The tab no longer reloads by itself: the notice no longer says the
+		// summary updates on the machine's next inventory.
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
+		expect(screen.getByText(STOPPED)).toBeInTheDocument()
+	})
+
+	it('drops the notice when a later reload brings a newer inventory after the tab stopped reloading', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [PULL]: () => jsonResponse(pullAnswer) })
+		const { rerender } = renderTab()
+
+		await pullOnce()
+		for (let i = 0; i < SUMMARY_RELOADS; i++) {
+			wait(SUMMARY_RELOAD_FIRST_MS * 2 ** i)
+		}
+		expect(screen.getByText(STOPPED)).toBeInTheDocument()
+
+		// Another action, or the Retry of a failed read, reloads the machine.
+		rerender(fresher)
+		expect(screen.queryByText(STOPPED)).not.toBeInTheDocument()
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
 	})
 
 	it('clears the notice at once when the first reload already brings the fresh inventory', async () => {
@@ -577,6 +607,60 @@ describe('DotfilesTab summary after a change', () => {
 		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
 		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
 		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	// A reload that lands while the action runs (a follow-up of an earlier
+	// change) shows an inventory collected before this change: the mark
+	// compares against the inventory on screen when the answer came, not the
+	// one shown when the action started.
+	it('marks the summary after a link when the shown inventory moved while the link ran', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		let release: (r: Response) => void = () => {}
+		routeFetch({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => new Promise<Response>((resolve) => {
+				release = resolve
+			}),
+		})
+		const { onChanged, rerender } = renderTab()
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+		await waitFor(() => expect(callsTo(LINK)).toHaveLength(1))
+
+		rerender(movedMeanwhile)
+		release(jsonResponse(linkAnswer))
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+		await act(async () => {})
+
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(2)
+	})
+
+	it('marks the summary after a pull when the shown inventory moved while the pull ran', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		let release: (r: Response) => void = () => {}
+		routeFetch({
+			[PULL]: () => new Promise<Response>((resolve) => {
+				release = resolve
+			}),
+		})
+		const { onChanged, rerender } = renderTab()
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await waitFor(() => expect(callsTo(PULL)).toHaveLength(1))
+
+		rerender(movedMeanwhile)
+		release(jsonResponse(pullAnswer))
+		await screen.findByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')
+		await act(async () => {})
+
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(2)
 	})
 
 	it.each([
@@ -1053,7 +1137,7 @@ describe('DotfilesTab plan and link', () => {
 		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
 
-		expect(await within(dialog).findByText(/Another dotfiles change or operation is running there/)).toBeInTheDocument()
+		expect(await within(dialog).findByText(/The machine is busy with another dotfiles change or other jobs/)).toBeInTheDocument()
 		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
 		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
 		expect(onChanged).not.toHaveBeenCalled()
@@ -1153,6 +1237,22 @@ describe('DotfilesTab plan and link', () => {
 		// The code was typed for the other plan: it is gone, and so is Link.
 		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
 		expect(within(dialog).getByRole('button', { name: 'Link' })).toBeDisabled()
+		expect(callsTo(LINK)).toEqual([])
+	})
+
+	it('clears a typed code when the dialog is closed', async () => {
+		const { dialog } = await openPlan({ [PLAN]: () => jsonResponse(planAnswer()) })
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }))
+		await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+
+		// The same plan again: the code typed for the closed dialog is gone.
+		fireEvent.click(button('Show plan / Link'))
+		const again = await screen.findByRole('dialog')
+		await within(again).findByTestId('dotfiles-plan-id')
+		expect(within(again).getByLabelText('TOTP Code')).toHaveValue('')
+		expect(within(again).getByRole('button', { name: 'Link' })).toBeDisabled()
 		expect(callsTo(LINK)).toEqual([])
 	})
 
@@ -1389,7 +1489,7 @@ describe('DotfilesTab unlink', () => {
 	})
 
 	it.each([
-		['refused (busy)', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409), 'Another dotfiles change or operation is running there; try again.'],
+		['refused (busy)', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409), 'The machine is busy with another dotfiles change or other jobs; try again.'],
 		['never delivered', () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504), 'The machine did not take the job in time; nothing was changed.'],
 	])('keeps the dry run and reloads nothing after an unlink %s: nothing ran', async (_name, real, text) => {
 		unlinkRoutes(real)

@@ -316,8 +316,10 @@ export function MachineDetail() {
   const [tab, setTab] = useState(0)
 
   if (loading) return <LoadingState />
-  if (error) return <ErrorState message={error} onRetry={refresh} />
-  if (!machine) return <EmptyState message="Machine not found" />
+  // Only a first read that failed replaces the page. A later read that failed
+  // (a reload after a write, or one of the Dotfiles tab's follow-ups) keeps
+  // the machine as last read and the open tab with its dialogs, and says so.
+  if (!machine) return error ? <ErrorState message={error} onRetry={refresh} /> : <EmptyState message="Machine not found" />
 
   // Both may be missing: caps from an older hub when the machine holds no
   // grant, the inventory until the machine uploads one (or without the
@@ -344,6 +346,16 @@ export function MachineDetail() {
           </Typography>
         </Box>
       </Box>
+
+      {error && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={<Button color="inherit" size="small" onClick={refresh}>{content.common.retry}</Button>}
+        >
+          {content.machineDetail.reloadFailed(error)}
+        </Alert>
+      )}
 
       <Tabs value={tab} onChange={(_, v: number) => setTab(v)} sx={{ mb: 2 }}>
         <Tab label={content.machineDetail.tabSystem} />
