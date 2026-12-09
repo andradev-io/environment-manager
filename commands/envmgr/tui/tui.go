@@ -15,6 +15,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/packages"
 	"github.com/andradev-io/environment-manager/internal/packages/gopassinstall"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
 	"github.com/andradev-io/environment-manager/internal/shell"
 	tuiapp "github.com/andradev-io/environment-manager/internal/tui"
@@ -111,6 +112,11 @@ func Run(cmd *cobra.Command, shellName string) error {
 		Lookup:           shell.OSLookup,
 		StdoutIsTerminal: isTerminal(out),
 		Tick:             tea.Tick,
+	}
+	// The Requests tab reads this machine's package requests (read-only) and
+	// hands approve and reject to envmgr's own `packages pending` commands.
+	if dir, err := remote.AgentDir(); err == nil {
+		o.AgentDir = dir
 	}
 	if interactive {
 		r := tuiapp.NewRenderer(errOut)
