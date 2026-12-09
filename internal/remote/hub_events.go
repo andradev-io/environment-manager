@@ -242,13 +242,15 @@ func (h *Hub) writeUnanswered(pj *pendingJob) {
 // and then for the state lock. Each holder of capsState.mu (an
 // announcement, another drop) waits at most lockWait for the state lock,
 // and the caps budget (capsChangeBurst) bounds how many changing
-// announcements can queue ahead, so the wait is bounded, and long only
-// while another process holds the state lock. The relay passes the answer
-// through pendingJob.answer, so a refusal stays a refusal. Otherwise the
-// relay claims the job itself, so a late answer is refused (404) and fires
-// nothing. A job that may change the child (changesChild) and that the
-// child was handed may or may not have been applied: operation.failed says
-// so, unless the hub has stopped, and the error is ErrRelayNoAnswer
+// announcements can queue ahead. An announcement that changes nothing, or
+// one the spent budget refuses, holds capsState.mu only for one read of
+// agents.json, never for the state lock. So the wait is bounded, and long
+// only while another process holds the state lock. The relay passes the
+// answer through pendingJob.answer, so a refusal stays a refusal. Otherwise
+// the relay claims the job itself, so a late answer is refused (404) and
+// fires nothing. A job that may change the child (changesChild) and that
+// the child was handed may or may not have been applied: operation.failed
+// says so, unless the hub has stopped, and the error is ErrRelayNoAnswer
 // (stopped hub included). A job that never left the hub, a read, a plan or
 // a dry run that changes nothing reports nothing and returns
 // ErrRelayTimeout.
