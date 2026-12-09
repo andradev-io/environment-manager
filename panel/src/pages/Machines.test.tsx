@@ -3,6 +3,7 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router-dom'
 import { Machines } from './Machines'
 import { callsTo, jsonResponse, pending, routeFetch } from '../test-utils/fetchRoutes'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
 // GET /api/v1/machines exactly as the hub writes it: `caps` is always an
 // array, `[]` for a machine holding no grant; `system` is left out until the
@@ -52,6 +53,7 @@ describe('Machines', () => {
 		expect(screen.getByText('inventory')).toBeInTheDocument()
 		expect(screen.getByText('hosts')).toBeInTheDocument()
 		expect(await screen.findByText('work')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('copes with an older hub that leaves caps out for a machine without grants', async () => {
@@ -133,6 +135,7 @@ describe('Machines', () => {
 		fireEvent.click(screen.getByRole('button', { name: 'Tags for desktop' }))
 		const dialog = screen.getByRole('dialog', { name: 'Tags for desktop' })
 		expect(within(dialog).getByText('work')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('seeds the tags editor from the loaded list, so a save keeps the existing tags', async () => {

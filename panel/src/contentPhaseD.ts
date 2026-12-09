@@ -102,6 +102,10 @@ export const contentPhaseD = {
       `Queued as a new delivery${id ? ` (${id})` : ''}. It shows up here after its first attempt; use Refresh to see it.`,
     refreshButton: 'Refresh',
     closeButton: 'Close',
+    // Accessible name of the close button of the Send again notice, which
+    // shows next to the dialog's own Close button: "Close" plus what it
+    // closes.
+    sendAgainNoticeCloseLabel: 'Close send again notice',
     createError: 'Subscription creation failed',
     deleteError: 'Subscription deletion failed',
     deliveriesError: 'Deliveries failed to load',

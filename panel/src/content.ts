@@ -78,6 +78,8 @@ export const content = {
     // are told apart.
     setLabel: (machine: string) => `Set variable on ${machine}`,
     setDialogTitle: (machine: string) => `Set variable on ${machine}`,
+    // The page's notice after a successful set, once the dialog has closed.
+    setApplied: (variable: string, machine: string) => `${variable} set on ${machine}.`,
     variableLabel: 'Variable',
     valueLabel: 'Value',
     unsetButton: 'Unset',
@@ -101,6 +103,14 @@ export const content = {
     enableButton: 'Enable group',
     disableButton: 'Disable group',
     dryRunButton: 'Dry run',
+    // Accessible names of the Hosts tab's repeated controls (two Dry run
+    // buttons, three Group fields): the visible text plus the form each
+    // belongs to, so the forms' controls are told apart.
+    dryRunApplyLabel: 'Dry run apply',
+    dryRunUnapplyLabel: 'Dry run unapply',
+    addGroupLabel: 'Group (add entry)',
+    removeGroupLabel: 'Group (remove entry)',
+    toggleGroupLabel: 'Group (enable or disable)',
     diffTitle: 'Result',
     applyDialogTitle: (machine: string, profile: string) => `Apply ${profile} hosts on ${machine}`,
     unapplyDialogTitle: (machine: string) => `Unapply hosts on ${machine}`,

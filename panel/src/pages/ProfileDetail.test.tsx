@@ -4,6 +4,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { ProfileDetail, REVEAL_VISIBLE_MS } from './ProfileDetail'
 import { callsTo, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
 import type { RouteHandler } from '../test-utils/fetchRoutes'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
 // GET /api/v1/profiles/{name} exactly as the hub writes it: varNames comes
 // from the child's inventory as uploaded, so a Go nil slice arrives as null.
@@ -61,6 +62,7 @@ describe('ProfileDetail', () => {
 		expect(screen.getByText('No variables')).toBeInTheDocument()
 		expect(screen.getByText('2 hosts entries')).toBeInTheDocument()
 		expect(screen.getAllByText(/••••••••/)).toHaveLength(2)
+		expectUniqueControlNames()
 	})
 
 	it('reveals a value with the exact reveal body, and Hide masks it again', async () => {
@@ -236,6 +238,122 @@ describe('ProfileDetail', () => {
 			expect(callsTo('GET /api/v1/profiles/dev')).toHaveLength(2)
 		})
 		expect(screen.getByRole('dialog')).toBeInTheDocument()
+	})
+
+	it('closes the Set variable dialog after a successful set: the typed value leaves the page and the profile is read again', async () => {
+		renderDetail({ 'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ ok: true }) })
+		await screen.findByText('API_KEY')
+		expect(callsTo('GET /api/v1/profiles/dev')).toHaveLength(1)
+
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog', { name: 'Set variable on laptop' })
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'API_KEY' } })
+		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'sk-rotated' } })
+		expect(screen.getByDisplayValue('sk-rotated')).toBeInTheDocument()
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+		// The value typed in the plain-text field is nowhere on the page.
+		expect(screen.queryByDisplayValue('sk-rotated')).not.toBeInTheDocument()
+		expect(document.body).not.toHaveTextContent('sk-rotated')
+		expect(callsTo('POST /api/v1/machines/laptop/profiles/dev/set')).toEqual([{ variable: 'API_KEY', value: 'sk-rotated' }])
+		await waitFor(() => {
+			expect(callsTo('GET /api/v1/profiles/dev')).toHaveLength(2)
+		})
+		// The page says what was set, never the value.
+		expect(screen.getByRole('alert')).toHaveTextContent('API_KEY set on laptop.')
+		expectUniqueControlNames()
+
+		fireEvent.click(screen.getByRole('button', { name: 'Close' }))
+		expect(screen.queryByText('API_KEY set on laptop.')).not.toBeInTheDocument()
+	})
+
+	it('keeps the Set variable dialog open with its error and the typed value after a failed set', async () => {
+		renderDetail({
+			'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ error: 'agent did not answer in time' }, 504),
+		})
+		await screen.findByText('API_KEY')
+
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog', { name: 'Set variable on laptop' })
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'API_KEY' } })
+		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'sk-rotated' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+
+		expect(await within(dialog).findByText('agent did not answer in time')).toBeInTheDocument()
+		await waitFor(() => {
+			expect(callsTo('GET /api/v1/profiles/dev')).toHaveLength(2)
+		})
+		// Another try needs no retyping, and nothing claims the set worked.
+		expect(screen.getByRole('dialog', { name: 'Set variable on laptop' })).toBe(dialog)
+		expect(within(dialog).getByLabelText('Variable')).toHaveValue('API_KEY')
+		expect(within(dialog).getByLabelText('Value')).toHaveValue('sk-rotated')
+		expect(screen.queryByText(/set on laptop/)).not.toBeInTheDocument()
+	})
+
+	it('takes the set notice off the page when another write starts', async () => {
+		renderDetail({
+			'POST /api/v1/machines/laptop/profiles/dev/set': () => jsonResponse({ ok: true }),
+			'POST /api/v1/machines/laptop/profiles/dev/unset': () => jsonResponse({ error: 'agent did not answer in time' }, 504),
+		})
+		await screen.findByText('API_KEY')
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on laptop' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('Variable'), { target: { value: 'NEW_VAR' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
+		expect(await screen.findByText('NEW_VAR set on laptop.')).toBeInTheDocument()
+
+		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on laptop' }))
+
+		expect(await screen.findByText('agent did not answer in time')).toBeInTheDocument()
+		expect(screen.queryByText('NEW_VAR set on laptop.')).not.toBeInTheDocument()
+		expect(screen.getAllByRole('alert')).toHaveLength(1)
+	})
+
+	it('gives every control on each of its screens a name of its own, dialogs included', async () => {
+		renderDetail({
+			'GET /api/v1/profiles/dev': () => jsonResponse({
+				name: 'dev',
+				instances: [
+					{ machine: 'laptop', varNames: ['API_KEY', 'EMPTY_VAR'], hostsEntryCount: 0, remoteWritten: false, hasReferences: false, locked: false },
+					{ machine: 'desktop', varNames: ['API_KEY'], hostsEntryCount: 0, remoteWritten: false, hasReferences: false, locked: false },
+				],
+			}),
+			'POST /api/v1/profiles/dev/reveal': () => jsonResponse({ value: 'sk-test-123' }),
+			'POST /api/v1/machines/desktop/profiles/dev/unset': () => jsonResponse({ error: 'agent did not answer in time' }, 504),
+		})
+		await screen.findByText('desktop')
+		expectUniqueControlNames()
+
+		await reveal('API_KEY', 'sk-test-123', 'desktop')
+		expectUniqueControlNames()
+
+		fireEvent.click(screen.getByRole('button', { name: 'Reveal API_KEY on laptop' }))
+		expectUniqueControlNames()
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: 'Set variable on desktop' }))
+		expectUniqueControlNames()
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: 'Delete profile on desktop' }))
+		expectUniqueControlNames()
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on desktop' }))
+		expect(await screen.findByText('agent did not answer in time')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('masks a revealed value again after a while', async () => {

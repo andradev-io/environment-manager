@@ -4,6 +4,7 @@ import { Templates } from './Templates'
 import * as api from '../api/phasec'
 import { ApiError } from '../api/http'
 import { useTemplates } from '../hooks/usePhaseC'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
 vi.mock('../api/phasec', () => ({
 	putTemplate: vi.fn(),
@@ -43,6 +44,7 @@ describe('Templates', () => {
 		expect(screen.getByText('dev-template')).toBeInTheDocument()
 		expect(screen.getByText('API_URL')).toBeInTheDocument()
 		expect(screen.getByText('DB_HOST')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 
 	it('creates a template: PUT then form cleared and refreshed from the server', async () => {
@@ -246,6 +248,78 @@ describe('Templates', () => {
 
 		expect(screen.getByText('Variable API_URL appears twice.')).toBeInTheDocument()
 		expect(vi.mocked(api.putTemplate)).not.toHaveBeenCalled()
+	})
+
+	it('names a row that repeats a variable after its position too, so the two rows stay apart', () => {
+		mockUseTemplates()
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /edit/i }))
+		fireEvent.click(screen.getByRole('button', { name: /add variable/i }))
+		const valueFields = screen.getAllByLabelText('Value')
+		fireEvent.change(screen.getAllByLabelText('Variable')[2], { target: { value: 'API_URL' } })
+
+		// The first API_URL row keeps its name; the repeat adds its position.
+		expect(screen.getByLabelText('Value for API_URL')).toBe(valueFields[0])
+		expect(screen.getByLabelText('Value for API_URL (row 3)')).toBe(valueFields[2])
+		expect(screen.getByRole('button', { name: 'Remove API_URL' })).toHaveTextContent(/^Remove$/)
+		expect(screen.getByRole('button', { name: 'Remove API_URL (row 3)' })).toHaveTextContent(/^Remove$/)
+		expectUniqueControlNames()
+
+		// Removing the repeat leaves the first row as it was.
+		fireEvent.click(screen.getByRole('button', { name: 'Remove API_URL (row 3)' }))
+		expect(screen.getAllByLabelText('Value')).toHaveLength(2)
+		expect(screen.getByRole('textbox', { name: 'Variable for row 1' })).toHaveValue('API_URL')
+		expect(screen.queryByLabelText('Value for API_URL (row 3)')).not.toBeInTheDocument()
+	})
+
+	it('names the close buttons of the saved note and the delete error apart when both show', async () => {
+		mockUseTemplates({ templates: [...templates, { name: 'prod-template', varNames: [] }] })
+		vi.mocked(api.putTemplate).mockResolvedValueOnce({ ok: true })
+		vi.mocked(api.deleteTemplate).mockRejectedValueOnce(new ApiError(500, 'internal error'))
+		vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: 'Edit template dev-template' }))
+		fireEvent.click(screen.getByRole('button', { name: /save/i }))
+		expect(await screen.findByText(/never shown again/)).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('button', { name: 'Delete template prod-template' }))
+		expect(await screen.findByText('internal error')).toBeInTheDocument()
+
+		expect(screen.getByRole('button', { name: 'Close saved note' })).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Close delete error' })).toBeInTheDocument()
+		expectUniqueControlNames()
+
+		// Each closes its own message.
+		fireEvent.click(screen.getByRole('button', { name: 'Close delete error' }))
+		expect(screen.queryByText('internal error')).not.toBeInTheDocument()
+		expect(screen.getByText(/never shown again/)).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('button', { name: 'Close saved note' }))
+		expect(screen.queryByText(/never shown again/)).not.toBeInTheDocument()
+	})
+
+	it('gives every control in its dialogs a name of its own', async () => {
+		mockUseTemplates()
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: 'New template' }))
+		fireEvent.click(screen.getByRole('button', { name: /add variable/i }))
+		expectUniqueControlNames()
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: 'Edit template dev-template' }))
+		fireEvent.click(screen.getByRole('button', { name: /add variable/i }))
+		expectUniqueControlNames()
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: 'Push to tags from template dev-template' }))
+		expectUniqueControlNames()
 	})
 
 	it('deletes a template after confirmation', async () => {

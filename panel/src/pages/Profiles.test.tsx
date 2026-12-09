@@ -3,6 +3,7 @@ import { render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { Profiles } from './Profiles'
 import { jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
+import { expectUniqueControlNames } from '../test-utils/uniqueNames'
 
 // GET /api/v1/profiles as the hub writes it, sorted by machine then name.
 // varNames is the child's list as uploaded, so it can be null; a profile
@@ -36,5 +37,6 @@ describe('Profiles', () => {
 		const vaultRow = screen.getByRole('row', { name: /^vault / })
 		expect(within(vaultRow).getByText('0')).toBeInTheDocument()
 		expect(within(vaultRow).getByText('🔒')).toBeInTheDocument()
+		expectUniqueControlNames()
 	})
 })

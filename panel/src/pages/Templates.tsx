@@ -49,6 +49,20 @@ function buildVars(rows: readonly VarRow[]): { vars: TemplateVars } | { error: s
   return { vars }
 }
 
+// rowName names a dialog row's Value field and Remove button for assistive
+// technology: the row's variable, its position while the name is empty, and
+// both when an earlier row has the same variable (Save refuses that, and
+// until it is fixed the two rows' controls are still told apart).
+function rowName(rows: readonly VarRow[], index: number): string {
+  const position = contentPhaseC.templates.unnamedRow(index + 1)
+  const variable = rows[index].variable.trim()
+  if (variable === '') {
+    return position
+  }
+  const repeated = rows.slice(0, index).some((row) => row.variable.trim() === variable)
+  return repeated ? contentPhaseC.templates.repeatedRow(variable, position) : variable
+}
+
 interface TemplateDialogState {
   name: string
   isNew: boolean
@@ -163,7 +177,12 @@ export function Templates() {
       </Box>
 
       {deleteError && (
-        <Alert severity="error" sx={{ mb: 2 }} onClose={() => setDeleteError(null)}>
+        <Alert
+          severity="error"
+          sx={{ mb: 2 }}
+          onClose={() => setDeleteError(null)}
+          closeText={contentPhaseC.templates.deleteErrorCloseLabel}
+        >
           {deleteError}
         </Alert>
       )}
@@ -241,11 +260,11 @@ export function Templates() {
               disabled={saving || !dialog.isNew}
             />
             {dialog.rows.map((row, index) => {
-              // The row's variable names its Value field and Remove button for
-              // assistive technology (its position while the name is empty);
-              // the Variable field, which holds that name, goes by position.
+              // The row's name (rowName) names its Value field and Remove
+              // button; the Variable field, which holds that name, goes by
+              // position.
               const position = contentPhaseC.templates.unnamedRow(index + 1)
-              const rowName = row.variable.trim() || position
+              const name = rowName(dialog.rows, index)
               return (
                 <Box key={index} sx={{ display: 'flex', gap: 1, mt: 1 }}>
                   <TextField
@@ -276,12 +295,12 @@ export function Templates() {
                       setDialog({ ...dialog, rows })
                     }}
                     disabled={saving}
-                    slotProps={{ htmlInput: { 'aria-label': contentPhaseC.templates.valueLabelFor(rowName) } }}
+                    slotProps={{ htmlInput: { 'aria-label': contentPhaseC.templates.valueLabelFor(name) } }}
                     sx={{ flex: 1 }}
                   />
                   <Button
                     size="small"
-                    aria-label={contentPhaseC.templates.removeVariableLabel(rowName)}
+                    aria-label={contentPhaseC.templates.removeVariableLabel(name)}
                     onClick={() => setDialog({ ...dialog, rows: dialog.rows.filter((_, i) => i !== index) })}
                     disabled={saving || dialog.rows.length === 1}
                     sx={{ mt: 1 }}
@@ -322,7 +341,12 @@ export function Templates() {
       )}
 
       {saved && (
-        <Alert severity="success" sx={{ mt: 2 }} onClose={() => setSaved(false)}>
+        <Alert
+          severity="success"
+          sx={{ mt: 2 }}
+          onClose={() => setSaved(false)}
+          closeText={contentPhaseC.templates.savedNoteCloseLabel}
+        >
           {contentPhaseC.templates.savedNote}
         </Alert>
       )}

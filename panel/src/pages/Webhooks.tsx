@@ -414,7 +414,12 @@ function DeliveriesDialog({ subscription, onClose }: { subscription: Subscriptio
       <DialogTitle>{contentPhaseD.webhooks.deliveriesDialogTitle(subscription.name)}</DialogTitle>
       <DialogContent>
         {notice && (
-          <Alert severity={notice.severity} sx={{ mb: 2 }} onClose={() => setNotice(null)}>
+          <Alert
+            severity={notice.severity}
+            sx={{ mb: 2 }}
+            onClose={() => setNotice(null)}
+            closeText={contentPhaseD.webhooks.sendAgainNoticeCloseLabel}
+          >
             {notice.text}
           </Alert>
         )}
