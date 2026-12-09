@@ -495,6 +495,9 @@ describe('DotfilesTab summary after a change', () => {
 	const CHANGED = 'Something changed on the machine since this summary; it updates when the machine sends its next inventory.'
 	// The machine's next inventory, collected after the change.
 	const fresher = { ...grantedMachine.inventory, collectedAt: '2026-12-09T09:01:00Z' }
+	// An inventory the machine collected after the one first shown but
+	// before the action being tested answered.
+	const movedMeanwhile = { ...grantedMachine.inventory, collectedAt: '2026-12-09T09:00:30Z' }
 
 	afterEach(() => {
 		vi.useRealTimers()
@@ -577,6 +580,60 @@ describe('DotfilesTab summary after a change', () => {
 		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
 		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
 		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	// A reload that lands while the action runs (a follow-up of an earlier
+	// change) shows an inventory collected before this change: the mark
+	// compares against the inventory on screen when the answer came, not the
+	// one shown when the action started.
+	it('marks the summary after a link when the shown inventory moved while the link ran', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		let release: (r: Response) => void = () => {}
+		routeFetch({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => new Promise<Response>((resolve) => {
+				release = resolve
+			}),
+		})
+		const { onChanged, rerender } = renderTab()
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+		await waitFor(() => expect(callsTo(LINK)).toHaveLength(1))
+
+		rerender(movedMeanwhile)
+		release(jsonResponse(linkAnswer))
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+		await act(async () => {})
+
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(2)
+	})
+
+	it('marks the summary after a pull when the shown inventory moved while the pull ran', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		let release: (r: Response) => void = () => {}
+		routeFetch({
+			[PULL]: () => new Promise<Response>((resolve) => {
+				release = resolve
+			}),
+		})
+		const { onChanged, rerender } = renderTab()
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await waitFor(() => expect(callsTo(PULL)).toHaveLength(1))
+
+		rerender(movedMeanwhile)
+		release(jsonResponse(pullAnswer))
+		await screen.findByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')
+		await act(async () => {})
+
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(2)
 	})
 
 	it.each([

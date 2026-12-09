@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Alert, Box, Button, Paper, Typography } from '@mui/material'
 import { content } from '../../content'
 import { ALLOW_DOTFILES_COMMAND, contentPhaseE, failureText } from '../../contentPhaseE'
@@ -174,6 +174,13 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
   // is the one that was shown when the change happened.
   const collectedAt = typeof inventory?.collectedAt === 'string' ? inventory.collectedAt : null
   const summaryStale = summaryWait !== null && summaryWait.collectedAt === collectedAt
+  // The collection time on screen now, for settle: an action's answer is
+  // settled in a closure made when it started, and a reload may have
+  // brought another inventory while it ran.
+  const shownCollectedAt = useRef(collectedAt)
+  useEffect(() => {
+    shownCollectedAt.current = collectedAt
+  }, [collectedAt])
 
   useEffect(() => {
     if (summaryWait === null || summaryWait.collectedAt !== collectedAt || summaryWait.reloads >= SUMMARY_RELOADS) {
@@ -219,7 +226,7 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
     const mayHaveChanged = outcome.ok ? outcome.changed : outcome.mayHaveChanged
     if (mayHaveChanged) {
       status.markStale()
-      setSummaryWait({ collectedAt, reloads: 0 })
+      setSummaryWait({ collectedAt: shownCollectedAt.current, reloads: 0 })
     }
     if (mayHaveChanged || (!outcome.ok && outcome.failure.code !== null && RELOAD_CODES.has(outcome.failure.code))) {
       onChanged()
