@@ -20,7 +20,7 @@ Phase D of the admin panel as fixed on branch `phase-d` (not merged or released 
 
    - stderr shows `token "ci" created (prefix envmgr_xxxxx, scopes read, expires ...)` and a reminder that the token is shown only once. Only its bcrypt hash is kept.
    - `--name`: 1 to 64 characters, the first a letter or digit, the rest letters, digits, `.`, `_` or `-`.
-   - `--scope` repeats: `read`, `profiles:write`, `hosts:write`, `webhooks:admin`. `dotfiles:write` and `packages:request` are accepted but no route uses them yet.
+   - `--scope` repeats: `read`, `profiles:write`, `hosts:write`, `webhooks:admin`. `dotfiles:write` (phase E, branch `phase-e`) lets the token run a machine's dotfiles status, plan, pull and unlink (`.claude/docs/admin-panel.md`, "Dotfiles (phase E)"); a link is never open to a token, and the machine must still allow dotfiles control itself. In link mode a pull changes what every linked file shows at once, so give this scope only to callers you trust that far. `packages:request` is accepted but no route uses it yet.
    - `--expires` is required: a day count from `1d` to `366d` (`30d`, `90d`, `365d`), or a date `YYYY-MM-DD`, valid through that whole day in UTC and at most 366 days ahead. Tokens always expire.
    - At most 20 active tokens; a name already used by an active token is refused.
 2. Or from the panel's Tokens screen (it asks for your current TOTP code and shows the token once with a Copy button). Through the API this is `POST /api/v1/tokens` `{"name","scopes","expires","totp"}` with the session cookie and CSRF header; tokens cannot create tokens. A TOTP code is accepted once for the admin account: a code you just used to log in or for another check, in any session, is refused (401 `invalid TOTP code`); wait for the next one.
@@ -94,7 +94,7 @@ The listing shows name, prefix, scopes, created, expires and last used (updated 
 2. Store the signing secret: it is shown once and never served back (the hub keeps it in clear in `subscriptions.json` to sign).
 3. A running hub picks the subscription up with the next event; no restart is needed.
 
-What a receiver gets: `POST`, `Content-Type: application/json`, `User-Agent: envmgr-webhooks`, the header `X-Envmgr-Signature: t=<unix>,v1=<hex>` and a JSON body with only the keys `event`, `ts`, `machine`, `op`, `profile`, `variable`, `error`, `user`, `ip` (empty ones left out), for example `{"event":"profile.changed","ts":"2026-12-09T12:00:00Z","machine":"laptop","profile":"dev","variable":"API_URL"}`. Never a value or a secret reference; but `operation.failed` carries the child's error text and `admin.login_failed` the client IP. Field details: `.claude/docs/admin-panel.md`, "Webhooks".
+What a receiver gets: `POST`, `Content-Type: application/json`, `User-Agent: envmgr-webhooks`, the header `X-Envmgr-Signature: t=<unix>,v1=<hex>` and a JSON body with only the keys `event`, `ts`, `machine`, `op`, `profile`, `variable`, `error`, `user`, `ip` (empty ones left out), for example `{"event":"profile.changed","ts":"2026-12-09T12:00:00Z","machine":"laptop","profile":"dev","variable":"API_URL"}`. Never a value or a secret reference; but `operation.failed` carries the child's error text (for a dotfiles job the hub's fixed text for its code instead) and `admin.login_failed` the client IP. `dotfiles.changed` carries only `machine` and `op` (`dotfiles.pull`, `dotfiles.link` or `dotfiles.unlink`). Field details: `.claude/docs/admin-panel.md`, "Webhooks".
 
 ## Verify deliveries in the receiver
 
