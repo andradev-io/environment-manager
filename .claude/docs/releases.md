@@ -14,11 +14,19 @@ Files: `.github/workflows/ci.yml`, `.github/workflows/release.yml`, `scripts/pac
 
 ## Workflow
 
-`release.yml`: a `build` matrix (6 jobs on ubuntu-latest) runs `scripts/package.sh "${GITHUB_REF_NAME#v}" <os> <arch> dist` and uploads the archive; the `release` job (the only one with `contents: write`) downloads them all, writes `checksums.txt` with `sha256sum`, and runs `gh release create <tag> dist/* --generate-notes --verify-tag` (plus `--prerelease` when the tag contains `-`). Release notes are generated from the merged PRs and commits since the previous tag.
+`release.yml` runs three jobs, one after the other:
 
-`ci.yml`: on push to `main` and on pull requests, `go vet ./...` and `go test ./...` on ubuntu, windows and macos. `go vet` is clean (the former `signal.Notify` warning in `helpers/spinner.go` was fixed by buffering the channel).
+1. `panel` builds the admin panel UI once: setup-node 22 with the npm cache on `panel/package-lock.json`, then `npm ci` and `npm run build` in `panel/` (the steps of `make panel`; the panel's typecheck, lint and tests run in `ci.yml` only). It uploads `panel/dist` as the artifact `panel-dist` and fails if there is nothing to upload.
+2. `build`, a matrix of 6 jobs on ubuntu-latest, waits for `panel`. Each job downloads `panel-dist`, replaces `internal/web/dist` with it (the folder `go:embed` takes the panel from; in git it holds only the placeholder page), runs `scripts/package.sh "${GITHUB_REF_NAME#v}" <os> <arch> dist` with `ENVMGR_REQUIRE_PANEL=1` and uploads the archive as `envmgr_<os>_<arch>`. All six binaries embed the same panel files.
+3. `release` (the only job with `contents: write`) downloads only the `envmgr_*` artifacts (`pattern: envmgr_*`; every file in `dist/` becomes a release asset, so `panel-dist` must stay out), writes `checksums.txt` with `sha256sum`, and runs `gh release create <tag> dist/* --generate-notes --verify-tag` (plus `--prerelease` when the tag contains `-`). Release notes are generated from the merged PRs and commits since the previous tag.
 
-`scripts/package.sh <version> <os> <arch> <outdir>` builds and packages one target; it works in Git Bash on Windows (zip via `zip`, else `bsdtar`, else `python3`). Use it locally to check packaging.
+The placeholder guard is `ENVMGR_REQUIRE_PANEL=1` in `package.sh`. Before the build, `internal/web/dist/index.html` must exist, must not be the placeholder page (which holds the text `Admin panel UI not built`) and must load at least one file from `assets/`, each of them present and not empty. After the build, the binary must contain the name of each of those files (only that build's `index.html` and file list hold them). A failed check exits 1 and writes no archive, so that `build` job fails, `release` never runs and a release cannot ship the placeholder. The variable takes `1` or `0` (unset or empty means `0`); any other value exits 2.
+
+Not run on GitHub yet (2026-12-09): both workflow files were parsed with strict keys and the jobs, step order, `needs`, the `ENVMGR_REQUIRE_PANEL` value and the download pattern were asserted; the embed and package steps' shell ran on copies of the source in Git Bash and in WSL, for all six targets, with the committed `panel/dist` standing in for the artifact. Only a tag push proves the `panel` job on a runner (`npm ci`, `npm run build`), the artifact upload and download between jobs, the `pattern` filter of `download-artifact@v4`, and the release built from them.
+
+`ci.yml`: on push to `main` and on pull requests, on ubuntu, windows and macos, builds the panel UI (typecheck, lint, tests, build) into `internal/web/dist`, then runs `go vet ./...` and `go test ./...`. `go vet` is clean (the former `signal.Notify` warning in `helpers/spinner.go` was fixed by buffering the channel).
+
+`scripts/package.sh <version> <os> <arch> <outdir>` builds and packages one target; it works in Git Bash on Windows (zip via `zip`, else `bsdtar`, else `python3`). Use it locally to check packaging. It embeds whatever `internal/web/dist` holds: without `make panel` first that is the placeholder page, and the script says so in a `note:` line on stderr but still packages (`go build` and `go install` embed the placeholder too). To package the way a release does, run `make panel` and then the script with `ENVMGR_REQUIRE_PANEL=1`.
 
 ## How the updater finds things
 
