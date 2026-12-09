@@ -315,6 +315,12 @@ func TestDotfilesTimings(t *testing.T) {
 	if len(dotfilesTimings) != len(dotfilesOpsAll) {
 		t.Fatalf("timings for %d ops, want %d", len(dotfilesTimings), len(dotfilesOpsAll))
 	}
+	// The allowance check before the child's deadline starts (allowanceSettled:
+	// the allow lock's wait and two reads of parent.json) leaves the hub's
+	// margin at least 5 s for the network and the answer's post.
+	if left := dotfilesMargin - allowSettleWait - 2*stateReadTries*stateReadPause; left < 5*time.Second {
+		t.Fatalf("margin left after the allowance check: %v", left)
+	}
 	if h.relayTimeoutFor(Job{Op: OpSet}) != 7*time.Second || dotfilesChildDeadline(OpSet) != 0 || dotfilesRunTimeout(OpList) != 0 {
 		t.Fatal("a non-dotfiles op got a dotfiles timing")
 	}
