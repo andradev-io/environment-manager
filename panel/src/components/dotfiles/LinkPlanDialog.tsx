@@ -53,6 +53,8 @@ export function LinkPlanDialog({ open, machine, windows, flow, onMode, onLink, o
   const resultEntries = entriesOf(result)
   const symlinkRefused = [...planEntries, ...resultEntries].some((e) => e.reason === 'symlink_not_permitted')
   const failed = result !== null && typeof result.counts?.failed === 'number' ? result.counts.failed : 0
+  // A changed plan asks for a new code only when it has something to link.
+  const changedText = (flow.changed.size > 0 ? t.changed : t.changedUnlisted) + (canLink ? ` ${t.newCode}` : '')
 
   const submit = () => {
     // A code is good for one attempt: the hub claims its time step before
@@ -101,9 +103,7 @@ export function LinkPlanDialog({ open, machine, windows, flow, onMode, onLink, o
 
           {(windows || symlinkRefused) && flow.mode === 'link' && <Alert severity="info">{t.copyHint}</Alert>}
 
-          {notice === 'changed' && (
-            <Alert severity="warning">{flow.changed.size > 0 ? t.changed : t.changedUnlisted}</Alert>
-          )}
+          {notice === 'changed' && <Alert severity="warning">{changedText}</Alert>}
           {notice === 'stale' && (
             <Alert
               severity="warning"

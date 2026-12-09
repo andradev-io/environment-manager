@@ -12,6 +12,7 @@ import {
 	grantedMachine,
 	inPlacePlan,
 	linkAnswer,
+	linkedMeanwhilePlan,
 	planAnswer,
 	planChangedAnswer,
 	pullAnswer,
@@ -796,7 +797,9 @@ describe('DotfilesTab plan and link', () => {
 		// it changed: it is not marked.
 		expect(within(rows[1]).getByText('✓ .gitconfig.envmgr-bak-20261209-101530')).toBeInTheDocument()
 		expect(within(rows[1]).queryByText('Changed')).not.toBeInTheDocument()
-		expect(within(dialog).getByText(/Rows marked Changed differ from the plan you saw/)).toBeInTheDocument()
+		expect(within(dialog).getByText(
+			'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw. Enter a new code to link.',
+		)).toBeInTheDocument()
 
 		const totp = within(dialog).getByLabelText('TOTP Code')
 		expect(totp).toHaveValue('')
@@ -830,6 +833,30 @@ describe('DotfilesTab plan and link', () => {
 		expect(within(rows[1]).getByText('✓ .gitconfig.envmgr-bak-20261209-101530')).toBeInTheDocument()
 		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
 		// Nothing was written: the machine is not reloaded.
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
+	// The person at the machine linked meantime (rows marked), or the
+	// manifest lost the entries left to link (no row differs): the new plan
+	// has nothing to change, so no code is asked for.
+	it.each([
+		['linked meantime', linkedMeanwhilePlan, 'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw.'],
+		['entries removed', { ...inPlacePlan, planId: PLAN_B }, 'The plan changed; review the new plan. No row differs from the plan you saw: what changed is not listed (for example a file in the way was modified).'],
+	])('asks for no new code when the changed plan has nothing left to link (%s)', async (_name, newPlan, text) => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(planChangedAnswer(newPlan), 409),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(text)).toBeInTheDocument()
+		expect(within(dialog).queryByText(/Enter a new code/)).not.toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_B)
+		expect(within(dialog).getByText('Everything is in place: there is nothing to link.')).toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
 		expect(onChanged).not.toHaveBeenCalled()
 	})
 

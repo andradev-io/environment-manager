@@ -216,12 +216,15 @@ export const contentPhaseE = {
     totpHelper: 'Linking asks for a fresh TOTP code.',
     link: 'Link',
     reload: 'Show the plan again',
-    changed: 'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw. Enter a new code to link.',
+    changed: 'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw.',
     // No listed row differs: what changed is something the rows do not show
     // (a file in the way that was modified, an entry that left the
     // manifest, envmgr's record, the repository's HEAD).
     changedUnlisted:
-      'The plan changed; review the new plan. No row differs from the plan you saw: what changed is not listed (for example a file in the way was modified). Enter a new code to link.',
+      'The plan changed; review the new plan. No row differs from the plan you saw: what changed is not listed (for example a file in the way was modified).',
+    // Follows changed or changedUnlisted while the new plan has something to
+    // link: the code sent was spent.
+    newCode: 'Enter a new code to link.',
     stale: 'The plan you saw may no longer be current: show the plan again before linking.',
     linked: (changed: number, ok: number, skipped: number) =>
       `Done: ${changed} changed, ${ok} already in place, ${skipped} skipped.`,
