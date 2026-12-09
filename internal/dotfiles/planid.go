@@ -248,7 +248,8 @@ var revParseArgs = []string{"rev-parse", "--verify", "-q", "HEAD"}
 
 // planHead is the full object id of the repository's HEAD for a plan id,
 // read with one hardened `git rev-parse --verify -q HEAD` in the environment
-// of this process; "" when repo has no .git of its own (git does not run),
+// of this process, run as a process tree (runTree); "" when repo has no .git
+// of its own (git does not run),
 // git is missing or HEAD has no commit yet. Any other failure is an error:
 // a plan id is never computed without the HEAD it should cover.
 func (s Service) planHead(ctx context.Context, repo string) (string, error) {
@@ -271,7 +272,7 @@ func (s Service) planHead(ctx context.Context, repo string) (string, error) {
 	cmd.Stdout = out
 	cmd.Stderr = errOut
 	cmd.WaitDelay = gitWaitDelay
-	err = cmd.Run()
+	err = runTree(ctx, cmd)
 	v := strings.TrimSpace(out.String())
 	var exit *exec.ExitError
 	switch {

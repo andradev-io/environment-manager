@@ -1,6 +1,7 @@
 package dotfiles
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -47,7 +48,11 @@ type GitOptions struct {
 	//     forget it), GIT_TERMINAL_PROMPT=0 and GIT_CEILING_DIRECTORIES set to
 	//     the repository's parent folder (git finds only a repository at the
 	//     folder itself, never one around it);
-	//   - reads the null device as stdin, and NoPrompt is implied.
+	//   - reads the null device as stdin, and NoPrompt is implied;
+	//   - runs detached as a process tree (runTree: Unix its own session,
+	//     Windows a job object) that is killed whole when the context ends,
+	//     also after git exited while a process it started still holds its
+	//     output, and returns only once that output is closed.
 	// A hardened pull is also refused, before git pull runs, when a remote
 	// names an upload-pack program (ErrRemoteUploadPack) or a hook defined in
 	// git's configuration could still run (ErrHookConfigured).
@@ -63,7 +68,10 @@ type GitOptions struct {
 }
 
 // gitWaitDelay bounds the wait for git's output after a cancelled context has
-// killed git (a helper such as ssh may still hold the output open).
+// killed git (a helper such as ssh may still hold the output open), and after
+// git exited on its own. A hardened run kills git's whole process tree at its
+// deadline (runTree), so it does not wait this long for a helper git
+// started.
 const gitWaitDelay = 10 * time.Second
 
 // GitWaitDelay is gitWaitDelay for callers that budget a deadline around a
@@ -515,7 +523,7 @@ func gitVersion(ctx context.Context, env []string, dir string, prefix []string) 
 	out := &limitedBuffer{max: 256}
 	q.Stdout = out
 	q.WaitDelay = gitWaitDelay
-	if err := q.Run(); err != nil {
+	if err := runTree(ctx, q); err != nil {
 		return "", gitRunError(ctx, "version", err)
 	}
 	line, _, _ := strings.Cut(out.String(), "\n")
@@ -550,8 +558,10 @@ func remoteURLs(ctx context.Context, env []string, dir string) []configEntry {
 
 // configEntries reads the configuration entries of the repository at dir
 // whose keys match the regular expression keys, with prefix (the hardening
-// overrides) before git's arguments; an error when git is missing, fails or
-// cannot be read. "No such entry" (exit status 1) is no error.
+// overrides of a hardened run, which then runs as a process tree: runTree;
+// nil for any other run) before git's arguments; an error when git is
+// missing, fails or cannot be read. "No such entry" (exit status 1) is no
+// error.
 func configEntries(ctx context.Context, env []string, dir string, prefix []string, keys string) ([]configEntry, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, ErrGitMissing
@@ -561,7 +571,10 @@ func configEntries(ctx context.Context, env []string, dir string, prefix []strin
 	q := exec.CommandContext(ctx, "git", args...)
 	q.Env = env
 	q.WaitDelay = gitWaitDelay
-	b, err := q.Output()
+	var stdout bytes.Buffer
+	q.Stdout = &stdout
+	err := gitRun(ctx, q, prefix != nil)
+	b := stdout.Bytes()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(b) == 0 && ctx.Err() == nil {
 		return nil, nil // no remote configured
@@ -634,7 +647,7 @@ func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, source
 	cmd.Stdout = w
 	cmd.Stderr = w
 	cmd.WaitDelay = gitWaitDelay
-	err := cmd.Run()
+	err := gitRun(ctx, cmd, opt.Hardened)
 	if cerr := w.Close(); err == nil && cerr != nil {
 		err = cerr
 	}
@@ -668,7 +681,8 @@ func noPromptEnvWith(ctx context.Context, env []string, repo string, prefix []st
 // only the system, global and command-line ones. The clone query runs in a
 // new empty folder that git may not search above, so a repository around the
 // current folder is not read. Reading configuration runs no program. prefix
-// (the hardening overrides) goes before git's arguments.
+// (the hardening overrides of a hardened run, which then runs as a process
+// tree: runTree; nil for any other run) goes before git's arguments.
 func sshConfigured(ctx context.Context, env []string, repo string, prefix []string) bool {
 	args := []string{"config", "--get", "core.sshCommand"}
 	q := exec.CommandContext(ctx, "git")
@@ -687,8 +701,10 @@ func sshConfigured(ctx context.Context, env []string, repo string, prefix []stri
 	}
 	q.Args = append(q.Args, args...)
 	q.WaitDelay = gitWaitDelay
-	b, err := q.Output()
-	return err == nil && strings.TrimSpace(string(b)) != ""
+	var out bytes.Buffer
+	q.Stdout = &out
+	err := gitRun(ctx, q, prefix != nil)
+	return err == nil && strings.TrimSpace(out.String()) != ""
 }
 
 func lookupEnv(env []string, key string) string {

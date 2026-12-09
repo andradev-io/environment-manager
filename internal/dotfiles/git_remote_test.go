@@ -68,6 +68,10 @@ func fillHooksFolder(args []string) {
 const fakeOID = "0123456789abcdef0123456789abcdef01234567"
 
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeGitChildEnv) != "" {
+		time.Sleep(time.Minute) // a process the fake git started, holding its output open
+		os.Exit(0)
+	}
 	if rec := os.Getenv(fakeGitRecordEnv); rec != "" {
 		os.Exit(fakeGitMain(rec, os.Getenv(fakeGitModeEnv)))
 	}
@@ -101,6 +105,9 @@ func fakeGitMain(rec, mode string) int {
 	}
 	f.Write(append(b, '\n'))
 	f.Close()
+	if code, ok := fakeGitHold(call.Args); ok {
+		return code
+	}
 	if mode == fakeGitSlow {
 		time.Sleep(time.Minute)
 		return 0

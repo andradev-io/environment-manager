@@ -121,7 +121,8 @@ func hasGitDir(repo string) (bool, error) {
 // statusArgs are git status's fixed arguments after the overrides and -C.
 var statusArgs = []string{"status", "--porcelain=v2", "--branch", "--untracked-files=no"}
 
-// gitStatus runs the one hardened `git status` of RepoState in repo.
+// gitStatus runs the one hardened `git status` of RepoState in repo, as a
+// process tree (runTree).
 func gitStatus(ctx context.Context, repo string, env []string, hooks string) (RepoState, error) {
 	args := append(hardenArgs(hooks), "-C", repo)
 	cmd := exec.CommandContext(ctx, "git", append(args, statusArgs...)...)
@@ -131,7 +132,7 @@ func gitStatus(ctx context.Context, repo string, env []string, hooks string) (Re
 	cmd.Stdout = p
 	cmd.Stderr = errOut
 	cmd.WaitDelay = gitWaitDelay
-	if err := cmd.Run(); err != nil {
+	if err := runTree(ctx, cmd); err != nil {
 		return RepoState{}, gitRunError(ctx, "status", withStderr(err, errOut))
 	}
 	st, err := p.result()
