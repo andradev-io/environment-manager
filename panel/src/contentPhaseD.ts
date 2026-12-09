@@ -11,6 +11,12 @@ export const WEBHOOK_EVENTS = [
   'operation.failed',
   'admin.login_failed',
   'dotfiles.changed',
+  // Phase F package requests (internal/webhooks Events): the hub fires them
+  // from a machine's request reports.
+  'packages.requested',
+  'packages.approved',
+  'packages.finished',
+  'packages.failed',
 ] as const
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]
