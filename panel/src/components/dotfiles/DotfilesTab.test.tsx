@@ -283,6 +283,39 @@ describe('DotfilesTab summary and status', () => {
 		expect(within(rows[2]).getByText('/etc/motd')).toBeInTheDocument()
 		expect(within(rows[2]).getByText('Refused by a safety rule')).toBeInTheDocument()
 	})
+
+	// A failed read changed nothing on the machine: the codes that say its
+	// record may have changed (grant, presence, enrollment, envmgr, a read
+	// that ran out of time) reload it, and none marks the status it shows.
+	it.each([
+		['not_granted', 403, true],
+		['offline', 409, true],
+		['not_found', 404, true],
+		['unknown_operation', 409, true],
+		['timeout', 504, true],
+		['not_delivered', 504, false],
+		['busy', 409, false],
+		['locked', 409, false],
+	])('keeps the shown status current after a later status answered %s', async (code, httpStatus, reloads) => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return calls === 1 ? jsonResponse(statusAnswer) : jsonResponse(errorAnswer('the hub text', code), httpStatus)
+			},
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+
+		fireEvent.click(button('Check status'))
+		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(2))
+		await waitFor(() => expect(button('Check status')).toBeEnabled())
+
+		expect(onChanged).toHaveBeenCalledTimes(reloads ? 1 : 0)
+		expect(screen.getByText('3 entries: 1 in place, 2 not in place')).toBeInTheDocument()
+		expect(screen.queryByText(/Something changed on the machine since this status/)).not.toBeInTheDocument()
+	})
 })
 
 describe('DotfilesTab pull', () => {
