@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router-dom'
 import { Profiles } from './Profiles'
 import { jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
 import { expectUniqueControlNames } from '../test-utils/uniqueNames'
@@ -39,4 +39,32 @@ describe('Profiles', () => {
 		expect(within(vaultRow).getByText('🔒')).toBeInTheDocument()
 		expectUniqueControlNames()
 	})
+
+	it('opens a profile from a link on its name, which the keyboard reaches', async () => {
+		routeFetch({ 'GET /api/v1/profiles': () => jsonResponse(profilesBody) })
+		render(
+			<MemoryRouter initialEntries={['/profiles']}>
+				<Routes>
+					<Route path="/profiles" element={<Profiles />} />
+					<Route path="/profiles/:name" element={<LocationProbe />} />
+				</Routes>
+			</MemoryRouter>,
+		)
+
+		const link = await screen.findByRole('link', { name: 'dev' })
+		expect(within(screen.getByRole('row', { name: /^dev / })).getByRole('link')).toBe(link)
+		expect(link).toHaveAttribute('href', '/profiles/dev')
+		expect(screen.getByRole('link', { name: 'vault' })).toHaveAttribute('href', '/profiles/vault')
+		link.focus()
+		expect(link).toHaveFocus()
+
+		fireEvent.click(link)
+		expect(await screen.findByTestId('location')).toHaveTextContent(/^\/profiles\/dev$/)
+	})
 })
+
+// LocationProbe shows where the router went.
+function LocationProbe() {
+	const location = useLocation()
+	return <div data-testid="location">{location.pathname + location.search}</div>
+}

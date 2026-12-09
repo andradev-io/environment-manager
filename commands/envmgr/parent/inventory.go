@@ -3,6 +3,7 @@ package parent
 import (
 	"errors"
 	"fmt"
+	"net/http"
 	"text/tabwriter"
 
 	agent "github.com/andradev-io/environment-manager/internal/remote"
@@ -38,7 +39,7 @@ func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra
 	command := newLeaf(parent, "inventory <agent>", "Show the configuration inventory of a child machine", 1,
 		func(cmd *cobra.Command, args []string) error {
 			child := args[0]
-			inv, live, err := fetchInventory(child)
+			inv, note, err := fetchInventory(child)
 			if errors.Is(err, errOlderChild) {
 				// Informational, not a failure: nothing is wrong on either side.
 				fmt.Fprintf(cmd.ErrOrStderr(), "agent %q runs an older envmgr version; run 'envmgr update' on that machine to enable inventory\n", child)
@@ -47,10 +48,10 @@ func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra
 			if err != nil {
 				return err
 			}
-			if live {
+			if note != "" {
 				// On stderr in both modes, so --json keeps stdout pure JSON
 				// and still tells a live answer from a stored copy.
-				fmt.Fprintf(cmd.ErrOrStderr(), "the hub has no stored inventory for %q yet (it stores only what the child uploads); this is the child's live answer\n", child)
+				fmt.Fprintln(cmd.ErrOrStderr(), note)
 			}
 			if jsonOut {
 				return writeJSON(cmd.OutOrStdout(), inv)
@@ -63,26 +64,44 @@ func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra
 }
 
 // fetchInventory returns the inventory the running hub stored for child or,
-// when it has none, the child's live answer: the hub relays that answer but
-// does not store it (it keeps only the child's own uploads), so asking it
-// again would find nothing. live reports that the answer is the live one.
-func fetchInventory(child string) (inv agent.InventoryResult, live bool, err error) {
+// when it has none or could not read it, the child's live answer: the hub
+// relays that answer but does not store it (it keeps only the child's own
+// uploads), so asking it again would find nothing. note is empty for the
+// stored copy; with a live answer it is the line that says why the stored
+// copy was not shown (liveAnswerNote).
+func fetchInventory(child string) (inv agent.InventoryResult, note string, err error) {
 	c, err := newInventoryClient()
 	if err != nil {
-		return inv, false, hubDown(err)
+		return inv, "", hubDown(err)
 	}
-	if stored, err := c.Inventory(child); err == nil {
-		return stored, false, nil
+	stored, readErr := c.Inventory(child)
+	if readErr == nil {
+		return stored, "", nil
 	}
 	res, err := c.Relay(child, agent.Job{Op: agent.OpInventory})
 	if err != nil {
 		if errors.Is(err, agent.ErrHubNotRunning) {
-			return inv, false, hubDown(err)
+			return inv, "", hubDown(err)
 		}
-		return inv, false, fmt.Errorf("%s: %w", child, err)
+		return inv, "", fmt.Errorf("%s: %w", child, err)
 	}
-	inv, err = liveInventory(child, res)
-	return inv, err == nil, err
+	if inv, err = liveInventory(child, res); err != nil {
+		return inv, "", err
+	}
+	return inv, liveAnswerNote(child, readErr), nil
+}
+
+// liveAnswerNote is the line shown with a live answer; readErr is the error
+// the stored copy was asked with. The hub answers 404 when it keeps no copy
+// for the child (AdminClient.Inventory turns that into an error of its own,
+// without a status). Any other error status (remote.StatusOf) means the hub
+// could not tell, such as its 500 when the file it keeps cannot be read: a
+// copy may exist then, so the line says only that it could not be read.
+func liveAnswerNote(child string, readErr error) string {
+	if status := agent.StatusOf(readErr); status != 0 && status != http.StatusNotFound {
+		return fmt.Sprintf("the hub's stored inventory for %q could not be read; this is the child's live answer", child)
+	}
+	return fmt.Sprintf("the hub has no stored inventory for %q yet (it stores only what the child uploads); this is the child's live answer", child)
 }
 
 // liveInventory takes the inventory out of a child's answer to the inventory

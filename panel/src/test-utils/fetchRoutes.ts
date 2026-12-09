@@ -19,6 +19,23 @@ export function pending(): Promise<Response> {
 	return new Promise<Response>(() => {})
 }
 
+// inTurn answers a route with each handler in turn, then with the last one
+// for every later request.
+export function inTurn(...handlers: RouteHandler[]): RouteHandler {
+	let next = 0
+	return (init) => handlers[Math.min(next++, handlers.length - 1)](init)
+}
+
+// deferred is a route whose answer the test gives when it wants: handler
+// keeps each request in flight until answer is called (for the latest one).
+export function deferred(): { handler: RouteHandler; answer: (response: Response) => void } {
+	let resolve: (response: Response) => void = () => {}
+	const handler: RouteHandler = () => new Promise<Response>((r) => {
+		resolve = r
+	})
+	return { handler, answer: (response) => resolve(response) }
+}
+
 // routeFetch replaces the global fetch with the route table. An unknown
 // route fails the request loudly with the method and path.
 export function routeFetch(routes: Record<string, RouteHandler>) {

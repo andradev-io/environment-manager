@@ -64,9 +64,9 @@ func TestPanelAuditOpsMatchTheHub(t *testing.T) {
 }
 
 // TestAuditOpsCheckerCatchesDrift proves the checker: it follows ops through
-// parameters and local variables, ignores other types' Op fields, reports
-// every op it cannot follow, and finds a renamed op in the handlers and an op
-// missing from the panel's list or the docs.
+// parameters, local variables and the Op field's address, ignores other
+// types' Op fields, reports every op it cannot follow, and finds a renamed op
+// in the handlers and an op missing from the panel's list or the docs.
 func TestAuditOpsCheckerCatchesDrift(t *testing.T) {
 	t.Run("collector", func(t *testing.T) {
 		dir := t.TempDir()
@@ -139,6 +139,88 @@ func viaValue(op string) { record(&auditEntry{Op: op}) }
 		}
 		if len(problems) != 4 {
 			t.Errorf("%d problems, want 4: %q", len(problems), problems)
+		}
+	})
+
+	// C10 L4: an op written through the address of the Op field is followed
+	// when it can be (*(&e.Op) = op, or a local p := &e.Op then *p = op), and
+	// reported when it cannot (the address passed on, a pointer copied), as
+	// are an op set by a range loop and an entry converted from another type.
+	// The collector used to miss all of them without a word.
+	t.Run("ops written through an address or a conversion", func(t *testing.T) {
+		dir := t.TempDir()
+		src := `package fake
+
+import "fmt"
+
+type auditEntry struct{ Op, Profile string }
+
+type lookalike struct{ Op, Profile string }
+
+func record(e *auditEntry) {}
+
+func setOp(p *string, op string) { *p = op }
+
+func run(ops []string) {
+	e := auditEntry{Profile: "p"}
+	*(&e.Op) = "fake.star"
+	p := &e.Op
+	*p = "fake.pointer"
+	if *p != "" {
+		record(&e)
+	}
+	setOp(&e.Op, "fake.passed")
+	fmt.Sscan("fake.scanned", &e.Op)
+	q := &e.Op
+	setOp(q, "fake.copied")
+	for _, e.Op = range ops {
+		record(&e)
+	}
+	record((*auditEntry)(&lookalike{Op: "fake.converted"}))
+	f := auditEntry(lookalike{Op: "fake.converted.value"})
+	record(&f)
+	g := auditEntry(e)
+	record(&g)
+	record((*auditEntry)(nil))
+}
+`
+		if err := os.WriteFile(filepath.Join(dir, "fake.go"), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		ops, problems := collectAuditOps(dir)
+		want := []string{"fake.pointer", "fake.star"}
+		if got := sortedAuditOps(ops); strings.Join(got, " ") != strings.Join(want, " ") {
+			t.Errorf("collected %q, want %q", got, want)
+		}
+		lineOf := func(code string) string {
+			t.Helper()
+			for i, l := range strings.Split(src, "\n") {
+				if strings.Contains(l, code) {
+					return fmt.Sprintf("fake.go:%d: ", i+1)
+				}
+			}
+			t.Fatalf("no line of the source holds %q", code)
+			return ""
+		}
+		wantProblems := []string{
+			lineOf(`setOp(&e.Op, "fake.passed")`) + "the address of an audit entry's Op field",
+			lineOf(`fmt.Sscan(`) + "the address of an audit entry's Op field",
+			lineOf(`setOp(q, "fake.copied")`) + "the op pointer q",
+			lineOf(`for _, e.Op = range ops`) + "an op set by a range loop",
+			lineOf(`(*auditEntry)(&lookalike`) + "a conversion to (*auditEntry)",
+			lineOf(`auditEntry(lookalike{`) + "a conversion to auditEntry",
+		}
+		for _, w := range wantProblems {
+			found := false
+			for _, p := range problems {
+				found = found || strings.HasPrefix(p, w)
+			}
+			if !found {
+				t.Errorf("no problem reported as %q: %q", w, problems)
+			}
+		}
+		if len(problems) != len(wantProblems) {
+			t.Errorf("%d problems, want %d: %q", len(problems), len(wantProblems), problems)
 		}
 	})
 
@@ -249,13 +331,18 @@ type auditOpParam struct {
 
 // auditOpCollector finds the audit ops the non-test Go files of one package
 // can write: the Op field of every auditEntry composite literal and every
-// assignment to an auditEntry's Op field, each followed back to string
-// literals (or string constants) through function parameters (to every call
-// site) and local variables (to every assignment). Anything else is reported
-// as a problem. The files are type-checked on their own: imported packages
-// are left empty, which keeps this package's own types (the entry and the
-// functions that build one) and leaves every other type unresolved, so an Op
-// field of another type (remote.Job) is never taken for an audit op.
+// assignment to an auditEntry's Op field, also through the field's address
+// (*(&e.Op) = op, or a local p := &e.Op and then *p = op), each followed back
+// to string literals (or string constants) through function parameters (to
+// every call site) and local variables (to every assignment). Anything else
+// is reported as a problem, among them the field's address passed on or
+// stored, an op set by a range loop and an entry converted from another
+// type. The files are type-checked on their own: imported packages are left
+// empty, which keeps this package's own types (the entry and the functions
+// that build one) and leaves every other type unresolved, so an Op field of
+// another type (remote.Job) is never taken for an audit op. An entry filled
+// by reflection (json.Unmarshal into it) is out of its sight; the package
+// does that only to read entries back for paging.
 type auditOpCollector struct {
 	fset      *token.FileSet
 	files     []*ast.File
@@ -266,6 +353,7 @@ type auditOpCollector struct {
 	parents   map[ast.Node]ast.Node
 	params    map[*types.Var]auditOpParam
 	following map[*types.Var]bool
+	pointers  map[*types.Var]bool // local variables that hold an Op field's address
 	ops       auditOpSites
 	problems  []string
 }
@@ -288,6 +376,7 @@ func collectAuditOps(dir string) (auditOpSites, []string) {
 		parents:   map[ast.Node]ast.Node{},
 		params:    map[*types.Var]auditOpParam{},
 		following: map[*types.Var]bool{},
+		pointers:  map[*types.Var]bool{},
 		ops:       auditOpSites{},
 	}
 	entries, err := os.ReadDir(dir)
@@ -326,6 +415,12 @@ func collectAuditOps(dir string) (auditOpSites, []string) {
 				}
 			case *ast.AssignStmt:
 				c.assign(n)
+			case *ast.UnaryExpr:
+				c.address(n)
+			case *ast.RangeStmt:
+				c.rangeOp(n)
+			case *ast.CallExpr:
+				c.conversion(n)
 			}
 			return true
 		})
@@ -483,6 +578,188 @@ func (c *auditOpCollector) rewritesItself(sel *ast.SelectorExpr, rhs ast.Expr) b
 	x, ok1 := ast.Unparen(sel.X).(*ast.Ident)
 	y, ok2 := ast.Unparen(arg.X).(*ast.Ident)
 	return ok1 && ok2 && c.info.Uses[x] != nil && c.info.Uses[x] == c.info.Uses[y]
+}
+
+// outer returns the outermost expression that is n in parentheses (n itself
+// when n has none) and that expression's parent.
+func (c *auditOpCollector) outer(n ast.Node) (ast.Node, ast.Node) {
+	for {
+		p := c.parents[n]
+		pe, ok := p.(*ast.ParenExpr)
+		if !ok {
+			return n, p
+		}
+		n = pe
+	}
+}
+
+// isOpAddress reports whether e is the address of an auditEntry's Op field
+// (&x.Op).
+func (c *auditOpCollector) isOpAddress(e ast.Expr) bool {
+	u, ok := ast.Unparen(e).(*ast.UnaryExpr)
+	if !ok || u.Op != token.AND {
+		return false
+	}
+	sel, ok := ast.Unparen(u.X).(*ast.SelectorExpr)
+	return ok && c.isOpField(sel)
+}
+
+// address follows an op written through the address of an auditEntry's Op
+// field: *(&e.Op) = op, or a local variable p := &e.Op (or var p = &e.Op)
+// and then *p = op. Any other use of the address (passed to a function,
+// stored, returned) is reported: what is written through it cannot be
+// followed.
+func (c *auditOpCollector) address(u *ast.UnaryExpr) {
+	if !c.isOpAddress(u) {
+		return
+	}
+	n, parent := c.outer(u)
+	switch p := parent.(type) {
+	case *ast.StarExpr:
+		c.throughPointer(p)
+		return
+	case *ast.AssignStmt:
+		if (p.Tok == token.DEFINE || p.Tok == token.ASSIGN) && len(p.Lhs) == len(p.Rhs) {
+			for i, rhs := range p.Rhs {
+				if rhs != n {
+					continue
+				}
+				if v := c.localVar(p.Lhs[i]); v != nil {
+					c.pointer(v)
+					return
+				}
+			}
+		}
+	case *ast.ValueSpec:
+		if len(p.Names) == len(p.Values) {
+			for i, value := range p.Values {
+				if value != n {
+					continue
+				}
+				if v := c.localVar(p.Names[i]); v != nil {
+					c.pointer(v)
+					return
+				}
+			}
+		}
+	}
+	c.problem(u, "the address of an audit entry's Op field is taken here, so the op written through it cannot be followed; set the field directly")
+}
+
+// localVar returns the local variable e names, or nil.
+func (c *auditOpCollector) localVar(e ast.Expr) *types.Var {
+	id, ok := ast.Unparen(e).(*ast.Ident)
+	if !ok {
+		return nil
+	}
+	obj := c.info.Defs[id]
+	if obj == nil {
+		obj = c.info.Uses[id]
+	}
+	v, ok := obj.(*types.Var)
+	if !ok || v.Parent() == nil || v.Parent() == c.pkg.Scope() {
+		return nil
+	}
+	return v
+}
+
+// pointer follows the local variable v, which holds the address of an Op
+// field: *v = op adds op and a read of *v adds nothing; v set to such an
+// address again is followed there; any other use of v (passed on, copied,
+// set to something else) is reported.
+func (c *auditOpCollector) pointer(v *types.Var) {
+	if c.pointers[v] {
+		return
+	}
+	c.pointers[v] = true
+	for id, obj := range c.info.Uses {
+		if obj != v {
+			continue
+		}
+		n, parent := c.outer(id)
+		switch p := parent.(type) {
+		case *ast.StarExpr:
+			c.throughPointer(p)
+			continue
+		case *ast.AssignStmt:
+			if c.setsOpAddress(p, n) {
+				continue
+			}
+		}
+		c.problem(id, "the op pointer %s is used other than as *%s, so what is written through it cannot be followed", v.Name(), v.Name())
+	}
+}
+
+// setsOpAddress reports whether lhs is set to the address of an Op field by
+// as.
+func (c *auditOpCollector) setsOpAddress(as *ast.AssignStmt, lhs ast.Node) bool {
+	if (as.Tok != token.DEFINE && as.Tok != token.ASSIGN) || len(as.Lhs) != len(as.Rhs) {
+		return false
+	}
+	for i, l := range as.Lhs {
+		if l == lhs {
+			return c.isOpAddress(as.Rhs[i])
+		}
+	}
+	return false
+}
+
+// throughPointer handles *x, where x is the address of an Op field. Set by
+// an assignment, its value is an op (set with = and one value, like the
+// field itself); taken by address again or set by a range loop, it is
+// reported; read, it adds nothing.
+func (c *auditOpCollector) throughPointer(star *ast.StarExpr) {
+	n, parent := c.outer(star)
+	switch p := parent.(type) {
+	case *ast.AssignStmt:
+		for i, lhs := range p.Lhs {
+			if lhs != n {
+				continue
+			}
+			if p.Tok != token.ASSIGN || len(p.Rhs) != len(p.Lhs) {
+				c.problem(p, "an op set with %s; set it with = and one value", p.Tok)
+				return
+			}
+			c.add(p.Rhs[i])
+			return
+		}
+	case *ast.UnaryExpr:
+		if p.Op == token.AND {
+			c.problem(p, "the address of an audit entry's Op field is taken again, so the op written through it cannot be followed")
+		}
+	case *ast.RangeStmt:
+		if p.Key == n || p.Value == n {
+			c.problem(p, "an op set by a range loop cannot be followed")
+		}
+	}
+}
+
+// rangeOp reports an Op field set by a range loop (for _, e.Op = range
+// ops): the op comes from the ranged value, which is not followed.
+func (c *auditOpCollector) rangeOp(r *ast.RangeStmt) {
+	for _, x := range []ast.Expr{r.Key, r.Value} {
+		if sel, ok := ast.Unparen(x).(*ast.SelectorExpr); ok && c.isOpField(sel) {
+			c.problem(r, "an op set by a range loop cannot be followed")
+		}
+	}
+}
+
+// conversion reports a conversion to auditEntry or *auditEntry from another
+// type: the op then comes from a value of that type, which is not followed.
+// A conversion from the entry's own type, or of nil, carries no new op.
+func (c *auditOpCollector) conversion(call *ast.CallExpr) {
+	tv, ok := c.info.Types[call.Fun]
+	if !ok || !tv.IsType() || len(call.Args) != 1 || !c.isEntry(tv.Type) {
+		return
+	}
+	arg := c.info.TypeOf(call.Args[0])
+	if b, ok := arg.(*types.Basic); ok && b.Kind() == types.UntypedNil {
+		return
+	}
+	if arg != nil && types.Identical(arg, tv.Type) {
+		return
+	}
+	c.problem(call, "a conversion to %s from another type; build the entry as an auditEntry literal so its op can be found", types.ExprString(call.Fun))
 }
 
 // resolve follows e to the string literals it can hold.

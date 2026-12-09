@@ -161,6 +161,42 @@ type pendingJob struct {
 	// deliveredCh is closed when delivered is set (dotfiles jobs only; nil
 	// otherwise): their run timeout counts from delivery.
 	deliveredCh chan struct{}
+	// refused is the hub's own refusal of a job a poll took off the queue
+	// and did not hand over (refuseQueued); the relay returns it as its
+	// error. It is set under Hub.mu before the job's only send on done, so
+	// the relay reads it after it received from done (answer).
+	refused error
+}
+
+// answer is the relay's return for the answer res (and err, from timedOut)
+// of pj: the hub's own refusal when a poll refused the job, else res and err.
+// Every return of Relay that follows an answer goes through it, the
+// dotfiles paths included (dotfilesAnswered), so the refusal wins over
+// ErrNotDelivered and a timeout.
+func (pj *pendingJob) answer(res Result, err error) (Result, error) {
+	if err == nil && pj.refused != nil {
+		return Result{}, pj.refused
+	}
+	return res, err
+}
+
+// grantRefusal returns the hub's refusal of job for the agent whose current
+// record is rec, or nil: a hosts job needs CapHosts, the inventory operation
+// CapInventory, a dotfiles job the hub's mirror of the child's own allowance
+// (CapDotfiles). Relay checks it when it queues the job, and poll again when
+// it would hand the job over, so a grant removed (or a dotfiles mirror
+// dropped) while the job waited in the queue stops the job on the hub.
+func grantRefusal(rec AgentRecord, job Job) error {
+	if job.IsHosts() && !HasCap(rec.Caps, CapHosts) {
+		return ErrAgentNoHosts
+	}
+	if job.Op == OpInventory && !HasCap(rec.Caps, CapInventory) {
+		return ErrAgentNoInventory
+	}
+	if job.IsDotfiles() && !HasCap(rec.Caps, CapDotfiles) {
+		return ErrAgentNoDotfiles
+	}
+	return nil
 }
 
 // NewHub validates cfg and returns a Hub.
@@ -344,9 +380,10 @@ func (h *Hub) authUnavailable(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusServiceUnavailable, "the parent cannot check this agent right now")
 }
 
-// stillEnrolled re-checks the credential of an open long-poll. When it returns
-// false the request has been answered.
-func (h *Hub) stillEnrolled(w http.ResponseWriter, cred, name string) bool {
+// stillEnrolled re-checks the credential of an open long-poll and returns the
+// agent's current record, whose grants may have changed since the poll was
+// authenticated. When ok is false the request has been answered.
+func (h *Hub) stillEnrolled(w http.ResponseWriter, cred, name string) (cur AgentRecord, ok bool) {
 	cur, err := h.state.AuthenticateAgent(cred)
 	switch {
 	case err != nil && !errors.Is(err, ErrUnauthorized):
@@ -354,9 +391,9 @@ func (h *Hub) stillEnrolled(w http.ResponseWriter, cred, name string) bool {
 	case err != nil || cur.Name != name:
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 	default:
-		return true
+		return cur, true
 	}
-	return false
+	return AgentRecord{}, false
 }
 
 func (h *Hub) touch(name string) {
@@ -400,7 +437,7 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	for {
 		select {
 		case <-recheck.C:
-			if !h.stillEnrolled(w, cred, a.Name) {
+			if _, ok := h.stillEnrolled(w, cred, a.Name); !ok {
 				return
 			}
 			continue
@@ -409,9 +446,20 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 				continue // the waiting parent gave up
 			}
 			// Re-check the credential: a revoke during the long-poll wins.
-			if !h.stillEnrolled(w, cred, a.Name) {
+			cur, ok := h.stillEnrolled(w, cred, a.Name)
+			if !ok {
 				h.finish(pj, Result{Error: "agent not authorized (revoked, or the parent could not check it)"})
 				return
+			}
+			// Re-check the grants on the current record: a grant removed
+			// while the job waited in the queue (the panel's grant removal),
+			// or a dotfiles mirror dropped meanwhile, refuses it here as
+			// Relay would have, and the child, which keeps the grant in its
+			// own binding, never sees it. A refused dotfiles job ends the
+			// machine's job in hand when its relay returns the refusal.
+			if err := grantRefusal(cur, pj.job); err != nil {
+				h.refuseQueued(pj, err)
+				continue // nothing was handed over: the poll stays open
 			}
 			if !h.markDelivered(pj) {
 				continue // the relay gave up meanwhile
@@ -463,6 +511,21 @@ func (h *Hub) finish(pj *pendingJob, res Result) {
 	if h.jobs[pj.job.ID] == pj {
 		delete(h.jobs, pj.job.ID)
 		pj.deliver(res)
+	}
+}
+
+// refuseQueued ends a job a poll took off the queue and may not hand over
+// with the hub's own refusal err, which the relay returns as its error,
+// unless someone claimed the job already. Like finish, it fires no event and
+// logs nothing (nor does Relay when it refuses at queue time): nothing
+// reached the child.
+func (h *Hub) refuseQueued(pj *pendingJob, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.jobs[pj.job.ID] == pj {
+		delete(h.jobs, pj.job.ID)
+		pj.refused = err
+		pj.deliver(Result{})
 	}
 }
 
@@ -918,13 +981,17 @@ func (h *Hub) onlineLocked(name string) bool {
 }
 
 // Relay sends job to the named agent and waits for its answer. A relay that
-// ends before anything reached the child (offline, busy, or a caller that
-// stopped waiting before a poll took the job) fires no event. A job that may
-// change the child (changesChild) and that the child was handed is accounted
-// for whether or not the caller still waits: the child's answer fires its
-// events (result), and when none comes within its timeout, operation.failed
-// says so (timedOut; callerGone for a caller that left, drainDotfiles for a
-// dotfiles job).
+// ends before anything reached the child (offline, busy, a grant removed
+// while the job waited in the queue, or a caller that stopped waiting before
+// a poll took the job) fires no event. A job whose grant was removed (or, for
+// a dotfiles job, whose mirror of the child's allowance was dropped) while it
+// waited gets the refusal of a job relayed after the removal (grantRefusal),
+// never ErrNotDelivered or a timeout. A job that may change the child
+// (changesChild) and that the child was handed is accounted for whether or
+// not the caller still waits: the child's answer fires its events (result),
+// and when none comes within its timeout, operation.failed says so
+// (timedOut; callerGone for a caller that left, drainDotfiles for a dotfiles
+// job).
 //
 // A machine takes one dotfiles job at a time (decision 18): while one is in
 // hand, every other relay to the machine, dotfiles or not, gets
@@ -942,14 +1009,8 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
-	if job.IsHosts() && !HasCap(rec.Caps, CapHosts) {
-		return Result{}, ErrAgentNoHosts
-	}
-	if job.Op == OpInventory && !HasCap(rec.Caps, CapInventory) {
-		return Result{}, ErrAgentNoInventory
-	}
-	if job.IsDotfiles() && !HasCap(rec.Caps, CapDotfiles) {
-		return Result{}, ErrAgentNoDotfiles
+	if err := grantRefusal(rec, job); err != nil {
+		return Result{}, err
 	}
 	if job.Mutates() && rec.Role != RoleReadWrite {
 		return Result{}, ErrAgentReadOnly
@@ -974,9 +1035,11 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	defer timer.Stop()
 	select {
 	case res := <-pj.done:
-		return res, nil
+		return pj.answer(res, nil)
 	case <-timer.C:
-		return h.timedOut(pj)
+		// An answer or a refusal that claimed the job at the last moment
+		// comes back through timedOut.
+		return pj.answer(h.timedOut(pj))
 	case <-ctx.Done():
 		h.callerGone(pj, time.Until(deadline))
 		return Result{}, ctx.Err()
@@ -1057,7 +1120,9 @@ func (h *Hub) awaitDotfiles(ctx context.Context, c *agentConn, pj *pendingJob) (
 		stopRun()
 		return h.dotfilesAnswered(pj, res)
 	case <-run:
-		return h.timedOut(pj)
+		// An answer that claimed the job at the last moment comes back
+		// through timedOut.
+		return pj.answer(h.timedOut(pj))
 	case <-ctx.Done():
 		handedOff = true
 		go h.drainDotfiles(c, pj, run, stopRun)
@@ -1088,17 +1153,23 @@ func (h *Hub) withdraw(pj *pendingJob) jobState {
 	return jobWithdrawn
 }
 
-// dotfilesAnswered returns the answer to a dotfiles job. An answer to a job
-// that was never delivered can only come from a poll that refused the child
-// before handing it over (finish): nothing ran, so it is ErrNotDelivered.
+// dotfilesAnswered returns the answer to a dotfiles job. The hub's own
+// refusal of a job a poll took off the queue (refuseQueued: a grant or the
+// dotfiles mirror gone while it waited) is returned as itself (answer). Any
+// other answer to a job that was never delivered can only come from a poll
+// that refused the child before handing it over (finish): nothing ran, so it
+// is ErrNotDelivered.
 func (h *Hub) dotfilesAnswered(pj *pendingJob, res Result) (Result, error) {
+	if pj.refused != nil {
+		return pj.answer(res, nil)
+	}
 	h.mu.Lock()
 	delivered := pj.delivered
 	h.mu.Unlock()
 	if !delivered {
 		return Result{}, ErrNotDelivered
 	}
-	return res, nil
+	return pj.answer(res, nil)
 }
 
 // drainDotfiles keeps a delivered dotfiles job, whose relay stopped waiting,

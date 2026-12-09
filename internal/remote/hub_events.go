@@ -233,10 +233,11 @@ func (h *Hub) writeUnanswered(pj *pendingJob) {
 
 // timedOut ends a relay whose child gave no answer within its timeout
 // (RelayTimeout, or a dotfiles job's run timeout from delivery). An answer
-// that claimed the job at the last moment is used: only result and finish
-// claim a job besides the relay itself, and both deliver right away (result
-// after the mirror drop, bounded by the state lock's wait), so the wait is
-// short. Otherwise the relay claims the job itself, so a late answer is
+// that claimed the job at the last moment is used: only result, finish and
+// refuseQueued claim a job besides the relay itself, and all deliver right
+// away (result after the mirror drop, bounded by the state lock's wait), so
+// the wait is short; the relay passes the answer through pendingJob.answer,
+// so a refusal stays a refusal. Otherwise the relay claims the job itself, so a late answer is
 // refused (404) and fires nothing. A job that may change the child
 // (changesChild) and that the child was handed may or may not have been
 // applied, and operation.failed says so, unless the hub has stopped; a job

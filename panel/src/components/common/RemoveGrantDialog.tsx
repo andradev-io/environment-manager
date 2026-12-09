@@ -16,14 +16,21 @@ interface RemoveGrantDialogProps {
   open: boolean
   machine: string
   cap: string
+  // role and caps are the machine's now: the warning gives the steps that
+  // grant them all again.
+  role: string
+  caps: readonly string[]
   onClose: () => void
   onRemoved?: () => void
 }
 
 // RemoveGrantDialog removes one capability grant from a machine (phase C7).
-// Remove-only: there is no add-grant API, so a lost grant needs the person
-// at the machine. A 6-digit TOTP re-check is required, like reveal.
-export function RemoveGrantDialog({ open, machine, cap, onClose, onRemoved }: RemoveGrantDialogProps) {
+// Remove-only: there is no add-grant API, so a lost invite grant comes back
+// only by revoking the machine, inviting it again and joining again, and the
+// dotfiles allowance only by `envmgr agent allow dotfiles` on the machine
+// (the warning gives the commands). A 6-digit TOTP re-check is required,
+// like reveal.
+export function RemoveGrantDialog({ open, machine, cap, role, caps, onClose, onRemoved }: RemoveGrantDialogProps) {
   const [totpCode, setTotpCode] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -59,7 +66,7 @@ export function RemoveGrantDialog({ open, machine, cap, onClose, onRemoved }: Re
       <DialogTitle>{content.grants.removeDialogTitle(machine, cap)}</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          {content.grants.removeWarning}
+          {content.grants.removeWarning(machine, cap, role, caps)}
         </Typography>
         <TextField
           autoFocus
