@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"crypto/subtle"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -156,19 +157,66 @@ func (b *Binding) dropAllowance(c string, drop func(LocalAllowance) bool) bool {
 	return removed
 }
 
-// localAllowances keeps the entries of list whose capability is a local one,
-// the first per capability: an entry this envmgr does not know (a newer
-// one's) is ignored, not treated as a malformed file.
-func localAllowances(list []LocalAllowance) []LocalAllowance {
-	var out []LocalAllowance
+// UnmarshalJSON reads a binding as parent.json holds it. Of "allowed", only
+// the entries of this envmgr's own capabilities (LocalCaps) go to Allowed,
+// and of those only the first per capability: it alone ever counted, so a
+// later one is dropped (a deny that removed the first must not bring a later
+// one back), and a first one that cannot be read counts as no allowance.
+// Every other entry (a capability this envmgr does not know, a newer
+// envmgr's) is ignored, not treated as a malformed file, and kept aside as
+// it was read: MarshalJSON writes it back unchanged, every field of it
+// included, so a rewrite of parent.json by this envmgr (allow, deny, the
+// reconcile) never drops what a newer one recorded. Such an entry is never
+// evaluated.
+func (b *Binding) UnmarshalJSON(data []byte) error {
+	type plain Binding // the fields without these methods
+	var in struct {
+		plain
+		Allowed []json.RawMessage `json:"allowed,omitempty"`
+	}
+	if err := json.Unmarshal(data, &in); err != nil {
+		return err
+	}
+	*b = Binding(in.plain)
+	b.Allowed, b.otherAllowed = nil, nil
 	seen := map[string]bool{}
-	for _, al := range list {
-		if IsLocalCap(al.Cap) && !seen[al.Cap] {
-			seen[al.Cap] = true
-			out = append(out, al)
+	for _, e := range in.Allowed {
+		var head struct {
+			Cap string `json:"cap"`
+		}
+		if json.Unmarshal(e, &head) != nil || !IsLocalCap(head.Cap) {
+			b.otherAllowed = append(b.otherAllowed, e)
+			continue
+		}
+		if seen[head.Cap] {
+			continue
+		}
+		seen[head.Cap] = true
+		var al LocalAllowance
+		if json.Unmarshal(e, &al) == nil {
+			b.Allowed = append(b.Allowed, al)
 		}
 	}
-	return out
+	return nil
+}
+
+// MarshalJSON writes a binding as parent.json holds it: "allowed" is Allowed
+// followed by the entries UnmarshalJSON kept aside, as they were read.
+func (b Binding) MarshalJSON() ([]byte, error) {
+	type plain Binding
+	out := struct {
+		plain
+		Allowed []json.RawMessage `json:"allowed,omitempty"`
+	}{plain: plain(b)}
+	for _, al := range b.Allowed {
+		e, err := json.Marshal(al)
+		if err != nil {
+			return nil, err
+		}
+		out.Allowed = append(out.Allowed, e)
+	}
+	out.Allowed = append(out.Allowed, b.otherAllowed...)
+	return json.Marshal(out)
 }
 
 // capAnnouncement is the body of POST /v1/agent/caps.

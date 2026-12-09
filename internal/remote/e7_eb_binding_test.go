@@ -8,10 +8,12 @@ package remote
 // next reconcile then drops the allowance itself.
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -156,6 +158,117 @@ func TestDotfilesAllowanceUnreadableAnswersLocked(t *testing.T) {
 		if res := run(); !res.OK {
 			t.Fatalf("%s, repaired: %+v", name, res)
 		}
+	}
+}
+
+// allowedEntries are the entries of "allowed" in dir's parent.json, each
+// compacted.
+func allowedEntries(t *testing.T, dir string) []string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, bindingFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f struct {
+		Allowed []json.RawMessage `json:"allowed"`
+	}
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	out := make([]string, 0, len(f.Allowed))
+	for _, e := range f.Allowed {
+		var b bytes.Buffer
+		if err := json.Compact(&b, e); err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, b.String())
+	}
+	return out
+}
+
+// Allowances a newer envmgr recorded for capabilities this one does not
+// know, with every field they carry, survive each rewrite of parent.json by
+// this envmgr (allow, deny, the reconcile); they are never evaluated. Of this
+// envmgr's own capability only the first entry counts, and a later one never
+// comes back once the first is denied.
+func TestRewriteKeepsUnknownAllowances(t *testing.T) {
+	h := newFakeHub(t)
+	b := h.binding()
+	dir := bound(t, b)
+	path := filepath.Join(dir, bindingFile)
+	const newer = `{"cap":"packages","since":"2026-12-01T10:00:00Z","scope":["apt","brew"],"by":"a newer envmgr"}`
+	const hubCap = `{"cap":"hosts","since":"2026-12-01T10:00:00Z"}`
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(readTestFile(t, path)), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["allowed"] = json.RawMessage(`[` + newer + `,{"cap":"dotfiles","since":"2026-12-01T10:00:00Z"},` + hubCap + `,{"cap":"dotfiles","since":"2026-12-02T10:00:00Z"}]`)
+	raw, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got := loadBound(t, dir)
+	if !got.Allows(CapDotfiles) || got.Allows("packages") || got.Allows(CapHosts) || len(got.Allowed) != 1 || got.Allowed[0].Since.Day() != 1 {
+		t.Fatalf("allowances: %+v", got.Allowed)
+	}
+	kept := func(stage string, dotfilesEntries int) {
+		t.Helper()
+		var others []string
+		n := 0
+		for _, e := range allowedEntries(t, dir) {
+			if strings.Contains(e, `"cap":"dotfiles"`) {
+				n++
+				continue
+			}
+			others = append(others, e)
+		}
+		if len(others) != 2 || others[0] != newer || others[1] != hubCap || n != dotfilesEntries {
+			t.Fatalf("%s: allowed %v", stage, allowedEntries(t, dir))
+		}
+	}
+
+	if _, err := AllowLocalCap(context.Background(), dir, b, CapDotfiles); err != nil {
+		t.Fatal(err)
+	}
+	kept("allow", 1)
+	if res, err := DenyLocalCap(context.Background(), dir, CapDotfiles); err != nil || !res.Removed {
+		t.Fatalf("deny: %+v %v", res, err)
+	}
+	kept("deny", 0)
+	if loadBound(t, dir).Allows(CapDotfiles) {
+		t.Fatal("a later dotfiles entry came back after the deny")
+	}
+	writeAllowance(t, dir, CapDotfiles, time.Now().Add(-time.Hour))
+	kept("allow again", 1)
+	a, _ := reconcileAgent(t, b, dir)
+	a.reconcileAllowances(time.Now(), AgentInfo{})
+	kept("reconcile", 0)
+
+	// Only the first dotfiles entry ever counts: one that cannot be read is
+	// no allowance, and the readable one after it does not stand in for it.
+	if err := json.Unmarshal([]byte(readTestFile(t, path)), &m); err != nil {
+		t.Fatal(err)
+	}
+	m["allowed"] = json.RawMessage(`[{"cap":"dotfiles","since":"not a time"},{"cap":"dotfiles","since":"2026-12-02T10:00:00Z"},` + newer + `]`)
+	if raw, err = json.Marshal(m); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadBound(t, dir); got.Allows(CapDotfiles) || len(got.Allowed) != 0 {
+		t.Fatalf("an unreadable first entry: %+v", got.Allowed)
+	}
+
+	// A join --force starts a new binding: nothing of the old one stays.
+	if err := SaveBinding(dir, h.binding()); err != nil {
+		t.Fatal(err)
+	}
+	if e := allowedEntries(t, dir); len(e) != 0 {
+		t.Fatalf("a new binding: %v", e)
 	}
 }
 

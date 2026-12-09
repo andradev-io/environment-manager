@@ -93,10 +93,16 @@ type Binding struct {
 	// binding: a leave or a new join drops them. An older envmgr ignores the
 	// field.
 	Allowed []LocalAllowance `json:"allowed,omitempty"`
+	// otherAllowed are the entries of "allowed" in parent.json for
+	// capabilities this envmgr does not know, as they were read; they are
+	// never evaluated and are written back unchanged (UnmarshalJSON,
+	// MarshalJSON in allow.go).
+	otherAllowed []json.RawMessage
 }
 
 // LoadBinding reads parent.json from dir. Allowances for a capability this
-// envmgr does not know are ignored (a newer envmgr's), not refused.
+// envmgr does not know are ignored (a newer envmgr's), not refused, and kept
+// in the file when it is written again (Binding.UnmarshalJSON).
 //
 // The file is read as readStateFile reads the hub's state files: allow,
 // deny, join and the reconcile replace it (writeFileAtomic), and on Windows
@@ -121,7 +127,6 @@ func LoadBinding(dir string) (*Binding, error) {
 	if bd.Fingerprint, err = NormalizeFingerprint(bd.Fingerprint); err != nil {
 		return nil, err
 	}
-	bd.Allowed = localAllowances(bd.Allowed)
 	return &bd, nil
 }
 
