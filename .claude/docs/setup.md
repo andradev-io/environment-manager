@@ -106,7 +106,7 @@ Flags reach the steps only as answers keyed by `Question.ID` (`setup.Env.Inputs.
 
 ## Exit codes
 
-`internal/exitcode` (`OK` 0, `Failed` 1, `Refused` 2, `NeedsPerson` 3, `Interrupted` 130). `main.go` calls `exitcode.Report(os.Stderr, err)`: an ordinary error prints its text and exits 1 as before; an `*exitcode.Error` exits with its code and prints nothing when its `Err` is nil (the report was already printed).
+`internal/exitcode` (`OK` 0, `Failed` 1, `Refused` 2, `NeedsPerson` 3, `Interrupted` 130). `main.go` calls `exitcode.Report(os.Stderr, err)`: an ordinary error prints its text and exits 1 as before; an `*exitcode.Error` exits with its code and prints nothing when its `Err` is nil (the report was already printed). That call is the only printer of a returned error: the root command sets `SilenceErrors`, which covers every subcommand, so cobra never prints its own `Error: ...` line. A bare `envmgr` returns the errors of the wizard it offers and of the TUI to `main` too, instead of exiting itself.
 
 | Code | Meaning |
 |---|---|

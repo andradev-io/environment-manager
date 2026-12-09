@@ -85,10 +85,10 @@ The listing shows name, prefix, scopes, created, expires and last used (updated 
    PowerShell: `$SECRET = envmgr parent webhook add --name audit --url https://receiver.example.internal/hook --event machine.online --event profile.changed`.
 
    - stderr shows `subscription "audit" created (events ...; id wh-...)`; keep the id for `remove` and `deliveries`.
-   - `--event` repeats and takes literal names only (no `*`): `machine.online`, `machine.offline`, `machine.inventory_changed`, `profile.changed`, `hosts.changed`, `operation.failed`, `admin.login_failed`. `dotfiles.changed`, `packages.requested`, `packages.approved`, `packages.finished` and `packages.failed` are accepted but nothing emits them yet. `envmgr parent webhook add --help` lists every name on the `--event` line, the reserved ones too (not marked).
+   - `--event` repeats and takes literal names only (no `*`): `machine.online`, `machine.offline`, `machine.inventory_changed`, `profile.changed`, `hosts.changed`, `operation.failed`, `admin.login_failed`. `dotfiles.changed`, `packages.requested`, `packages.approved`, `packages.finished` and `packages.failed` are accepted but nothing emits them yet. `envmgr parent webhook add --help` lists every name on the `--event` line, the reserved ones too (not marked). Without `--event` the command fails with `at least one --event is required (valid: ...)`, naming every event.
    - The URL must be `https`, or plain `http` only to `localhost`, `*.localhost`, `127.0.0.0/8` or `::1`, without a user or password in it. Redirects are never followed.
    - At most 20 subscriptions; names follow the token name rule.
-   - From the panel's Webhooks screen or `POST /api/v1/webhooks/subscriptions` (scope `webhooks:admin`) the answer is 201 with the secret.
+   - From the panel's Webhooks screen or `POST /api/v1/webhooks/subscriptions` (scope `webhooks:admin`) the answer is 201 with the secret. A request without events (`events` left out, `null` or `[]`) is 400 `webhooks: at least one event is required (valid: ...)`, naming every event, the reserved ones included.
 2. Store the signing secret: it is shown once and never served back (the hub keeps it in clear in `subscriptions.json` to sign).
 3. A running hub picks the subscription up with the next event; no restart is needed.
 
@@ -249,7 +249,7 @@ If a trial token or subscription landed in your real store by mistake, remove it
 ## Troubleshooting
 
 - `401 unauthenticated` with a token: unknown, mistyped, expired or revoked, or created in another `ENVMGR_HOME` than the hub's. Create a new one.
-- `429 too many failed token attempts, try again later`: 10 failed token attempts from this IP within 5 minutes. Every token from that IP is refused for 5 minutes (`Retry-After`); fix the client first.
+- `429 too many failed token attempts, try again later`: 10 failed token attempts from this IP within 5 minutes. Every token from that IP is refused for 5 minutes (`Retry-After`); fix the client first. A 401 for a token that was revoked while its own request was being checked does not count toward the 10 (the token was valid a moment before).
 - `403 not available to API tokens`: the route is one no token may call (see "Pick the scopes"), or it does not exist. Use the panel.
 - `403 token lacks the required scope`: create a token with that scope; scopes of an existing token cannot change.
 - `409 a token named "<name>" already exists` or `too many active tokens (max 20); revoke one first`: revoke the old one or pick another name.
@@ -261,6 +261,7 @@ If a trial token or subscription landed in your real store by mistake, remove it
 - `409 a request with this idempotency key is still in progress`: wait for the first answer, then retry with the same key.
 - `409 idempotency key already used; the response held a one-time secret and is not kept`: a token or subscription create was repeated with a key that already succeeded. List the tokens or subscriptions; if its secret is lost, revoke or remove it and create it again with a new key.
 - `webhooks: unknown event: "<name>" (valid: machine.online, machine.offline, ...)`: event names are literal; pick one from the list the error ends with (the same list as `envmgr parent webhook add --help`, the reserved names included; see "Add a webhook subscription"). The API's 400 answer carries the same whole text.
+- `at least one --event is required (valid: ...)` from the CLI, or 400 `webhooks: at least one event is required (valid: ...)` from the API: a subscription needs at least one event; pick from the list the error ends with.
 - Receiver refuses every delivery: check that it uses the raw body bytes (not re-encoded JSON), the secret as printed (not hex-decoded), `<t>.` before the body, and a clock within 5 minutes of the hub's.
 - `failed` with `redirect refused`: the receiver answered 3xx; give the final URL. `URL not allowed` or `address not allowed`: plain `http` to a host that is not loopback; use `https`.
 - `pending` that never moves on: the hub was ended without a clean stop (SIGKILL or another hard kill, `schtasks /End`, a second Ctrl+C or SIGTERM during the stop, or a Windows logoff, shutdown or closed console window that ended the process before the stop finished); retries are not resumed after a restart. A clean stop (Ctrl+C, or SIGTERM from a systemd or launchd stop or a plain `kill`) records them `failed` with `hub stopped before the next attempt`. The panel offers "Send again" only for delivered and failed deliveries, so resend it through `POST /api/v1/webhooks/deliveries/{id}/resend`.

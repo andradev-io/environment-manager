@@ -66,6 +66,8 @@ Environment=ENVMGR_HOME=%h/.envmgr
 WantedBy=default.target
 ```
 
+> Note (2026-12-09): the unit envmgr writes now has no `Environment=` line. When `ENVMGR_HOME` is set at install time, the home reaches the service as `--home <dir>` in `ExecStart`, as on every other platform and mode; see `.claude/docs/remote.md`, "Background service".
+
 **Install:** writes unit to `$XDG_CONFIG_HOME/systemd/user/` (or `~/.config/systemd/user/`), runs `systemctl --user daemon-reload`, `systemctl --user enable <unit>`. Prints note about `loginctl enable-linger $USER` for persistence after logout.
 
 **Uninstall:** `systemctl --user disable --now <unit>`, removes unit file, `daemon-reload`.
