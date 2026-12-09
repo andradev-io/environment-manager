@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -275,6 +276,62 @@ func TestRelayTimeoutEvent(t *testing.T) {
 	assertNamesOnly(t, n, sentinelValue)
 }
 
+// TestRelayTimeoutAfterCloseFiresNothing: a write the child was handed and
+// never answered, whose relay times out after the hub was closed, fires no
+// operation.failed: a stopped hub reports nothing, as for a write whose
+// caller left (writeUnanswered). Panel relays run on context.Background(),
+// so they can time out after Close. The same write on a running hub fires
+// operation.failed (TestRelayTimeoutEvent).
+func TestRelayTimeoutAfterCloseFiresNothing(t *testing.T) {
+	n := &captureNotifier{}
+	e := startHub(t, func(cfg *HubConfig) {
+		cfg.Notifier = n
+		// Room for the hand-over and the close under a loaded race run.
+		cfg.RelayTimeout = 2 * time.Second
+		cfg.OfflineAfter = 10 * time.Second
+	})
+	c := joinChild(t, e.invite(t, "closing", RoleReadWrite), "")
+	taken, stop := muteChild(t, e, c)
+	hub := e.rh.Hub
+	relayed := make(chan error, 1)
+	go func() {
+		_, err := hub.Relay(context.Background(), "closing", Job{Op: OpSet, Args: JobArgs{Profile: "dev", Var: "API_URL", Value: ptr(sentinelValue)}})
+		relayed <- err
+	}()
+	select {
+	case <-taken:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the child never got the job")
+	}
+	stop()
+	_ = e.rh.Close()
+	hub.mu.Lock()
+	waiting := len(hub.jobs)
+	hub.mu.Unlock()
+	if waiting != 1 {
+		t.Fatalf("%d jobs waiting when the hub closed, want the handed-over write (the relay timed out too early)", waiting)
+	}
+
+	select {
+	case err := <-relayed:
+		if !errors.Is(err, ErrRelayTimeout) {
+			t.Fatalf("relay after the close: %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the relay never ended")
+	}
+	if got := n.of("operation.failed", "closing"); len(got) != 0 {
+		t.Fatalf("a closed hub reported the unanswered write: %+v", got)
+	}
+	hub.mu.Lock()
+	pending := len(hub.jobs)
+	hub.mu.Unlock()
+	if pending != 0 {
+		t.Fatalf("%d jobs still pending after the timeout", pending)
+	}
+	assertNamesOnly(t, n, sentinelValue)
+}
+
 // TestRelayCallerGone: a write the child was handed is still accounted for
 // when the relay's caller stops waiting (an aborted panel request): a late
 // answer fires its events like any answer (profile.changed, not a failure),
@@ -403,22 +460,129 @@ func TestRelayCallerGone(t *testing.T) {
 	assertNamesOnly(t, n, sentinelValue)
 }
 
-// TestRelayRefusalsFireNothing: relays the hub refuses before anything
-// reaches a child (offline, read-only, no grant) fire no event.
+// TestRelayRefusalsFireNothing: relays that end before anything reaches a
+// child fire no event: the ones the hub refuses (offline, read-only, no
+// grant, a full queue) and a queued job that a revoke ends when a poll takes
+// it.
 func TestRelayRefusalsFireNothing(t *testing.T) {
-	n := &captureNotifier{}
-	e := startHub(t, func(cfg *HubConfig) { cfg.Notifier = n })
-	joinChild(t, e.invite(t, "ro", RoleReadOnly), "")
-	if _, err := e.admin.Relay("ro", Job{Op: OpSet, Args: JobArgs{Profile: "dev", Var: "K", Value: ptr("v")}}); err == nil {
-		t.Fatal("read-only child accepted a write")
+	t.Run("offline, read-only, no grant", func(t *testing.T) {
+		n := &captureNotifier{}
+		e := startHub(t, func(cfg *HubConfig) { cfg.Notifier = n })
+		joinChild(t, e.invite(t, "ro", RoleReadOnly), "")
+		if _, err := e.admin.Relay("ro", Job{Op: OpSet, Args: JobArgs{Profile: "dev", Var: "K", Value: ptr("v")}}); err == nil {
+			t.Fatal("read-only child accepted a write")
+		}
+		if _, err := e.admin.Relay("ro", Job{Op: OpHostsList}); err == nil {
+			t.Fatal("hosts job without the grant accepted")
+		}
+		if _, err := e.admin.Relay("ro", Job{Op: OpList}); err == nil {
+			t.Fatal("offline child answered")
+		}
+		if got := n.all(); len(got) != 0 {
+			t.Fatalf("refusals fired events: %+v", got)
+		}
+	})
+
+	write := Job{Op: OpSet, Args: JobArgs{Profile: "dev", Var: "API_URL", Value: ptr(sentinelValue)}}
+	// idle returns a hub with one read-write machine, name, that polled a
+	// moment ago and has no poll open: online, with nothing taking jobs off
+	// its queue. Its poll fired machine.online; the cases check that nothing
+	// else fires.
+	idle := func(t *testing.T, name string) (*Hub, *captureNotifier, *agentConn, AgentRecord, string) {
+		t.Helper()
+		n := &captureNotifier{}
+		h := newTestHub(t, n, &fakeTimers{}, nil)
+		rec, cred := enrollAgent(t, h.state, name, RoleReadWrite)
+		c := h.pollBegins(name)
+		h.pollEnds(name, c)
+		return h, n, c, rec, cred
 	}
-	if _, err := e.admin.Relay("ro", Job{Op: OpHostsList}); err == nil {
-		t.Fatal("hosts job without the grant accepted")
+	pendingJobs := func(h *Hub) int {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		return len(h.jobs)
 	}
-	if _, err := e.admin.Relay("ro", Job{Op: OpList}); err == nil {
-		t.Fatal("offline child answered")
-	}
-	if got := n.all(); len(got) != 0 {
-		t.Fatalf("refusals fired events: %+v", got)
-	}
+
+	t.Run("busy", func(t *testing.T) {
+		h, n, c, _, _ := idle(t, "full")
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		queued := make(chan error, cap(c.queue))
+		for range cap(c.queue) {
+			go func() {
+				_, err := h.Relay(ctx, "full", write)
+				queued <- err
+			}()
+		}
+		waitFor(t, func() bool { return len(c.queue) == cap(c.queue) })
+
+		if _, err := h.Relay(context.Background(), "full", write); err == nil || !strings.Contains(err.Error(), "busy") {
+			t.Fatalf("relay to a full queue: %v", err)
+		}
+		if got := pendingJobs(h); got != cap(c.queue) {
+			t.Fatalf("%d jobs pending after the busy refusal, want only the %d queued", got, cap(c.queue))
+		}
+		wantEvents(t, n, "full", "machine.online")
+
+		// The queued writes never reached the child either: their callers
+		// leave, and they go without an event.
+		cancel()
+		for range cap(c.queue) {
+			if err := <-queued; !errors.Is(err, context.Canceled) {
+				t.Fatalf("queued relay after its caller left: %v", err)
+			}
+		}
+		if got := pendingJobs(h); got != 0 {
+			t.Fatalf("%d jobs still pending", got)
+		}
+		wantEvents(t, n, "full", "machine.online")
+		if got := n.all(); len(got) != 1 {
+			t.Fatalf("events: %+v", got)
+		}
+		assertNamesOnly(t, n, sentinelValue)
+	})
+
+	t.Run("revoked while queued", func(t *testing.T) {
+		h, n, c, rec, cred := idle(t, "gone")
+		type outcome struct {
+			res Result
+			err error
+		}
+		relayed := make(chan outcome, 1)
+		go func() {
+			res, err := h.Relay(context.Background(), "gone", write)
+			relayed <- outcome{res, err}
+		}()
+		waitFor(t, func() bool { return len(c.queue) == 1 })
+		if err := h.state.Revoke("gone"); err != nil {
+			t.Fatal(err)
+		}
+
+		// A long-poll the hub authenticated just before the revoke finds the
+		// job queued. It checks the credential again before it hands the job
+		// over: the revoke wins, and the job ends there.
+		req := httptest.NewRequest(http.MethodGet, "/v1/agent/poll", nil)
+		req.Header.Set("Authorization", "Bearer "+cred)
+		w := httptest.NewRecorder()
+		h.poll(w, req, rec)
+		if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), sentinelValue) {
+			t.Fatalf("poll after the revoke: %d %s", w.Code, w.Body)
+		}
+		select {
+		case out := <-relayed:
+			if out.err != nil || out.res.OK || !strings.Contains(out.res.Error, "not authorized") {
+				t.Fatalf("relay ended by the revoke: %+v %v", out.res, out.err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("the relay never ended")
+		}
+		if got := pendingJobs(h); got != 0 {
+			t.Fatalf("%d jobs still pending", got)
+		}
+		wantEvents(t, n, "gone", "machine.online")
+		if got := n.all(); len(got) != 1 {
+			t.Fatalf("events: %+v", got)
+		}
+		assertNamesOnly(t, n, sentinelValue)
+	})
 }

@@ -422,7 +422,9 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 
 // once performs one poll and, if a job arrived, executes it and posts the
 // result. A refusal of the credential is checked again before it counts as
-// a revocation (confirmRevoked).
+// a revocation (confirmRevoked). A result whose post was refused while the
+// check passes is posted once more: the job ran here, and the parent would
+// otherwise report it (a write this machine applied) as unanswered.
 func (a *Agent) once(ctx context.Context) error {
 	var job Job
 	status, err := doJSON(ctx, a.http, http.MethodGet, a.url("/v1/agent/poll"), a.b.Credential, nil, &job)
@@ -446,13 +448,30 @@ func (a *Agent) once(ctx context.Context) error {
 	if !validJobID(job.ID) {
 		return nil
 	}
-	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+job.ID), a.b.Credential, res, nil)
+	err = a.postResult(ctx, job.ID, res)
 	if StatusOf(err) == http.StatusUnauthorized {
-		return a.confirmRevoked(ctx)
+		// The parent refused the post before it looked at the answer.
+		if err := a.confirmRevoked(ctx); err != nil {
+			return err
+		}
+		// The refusal was a mistake of a moment: post the answer once more.
+		if err = a.postResult(ctx, job.ID, res); StatusOf(err) == http.StatusUnauthorized {
+			if err := a.confirmRevoked(ctx); err != nil {
+				return err
+			}
+			a.log.Printf("parent op=%s: the parent refused its answer twice; dropped", job.Op)
+			return nil
+		}
 	}
 	if StatusOf(err) == http.StatusNotFound {
 		return nil // parent stopped waiting
 	}
+	return err
+}
+
+// postResult posts res as the answer to job id.
+func (a *Agent) postResult(ctx context.Context, id string, res Result) error {
+	_, err := doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
 	return err
 }
 
