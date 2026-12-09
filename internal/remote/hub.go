@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 	"time"
 
@@ -40,9 +39,18 @@ type HubConfig struct {
 	// OfflineAfter: a child with no open poll for this long is offline (default 10s).
 	OfflineAfter time.Duration
 	// Notifier receives outgoing webhook events (phase D). It may be nil:
-	// every emit is nil-safe and drops the event silently.
+	// every emit is nil-safe and drops the event silently. Emit must not
+	// block or call back into the hub: the hub emits its own events (presence,
+	// job results, inventory) under its lock, so they leave in the order of
+	// what they report (see pollBegins).
 	Notifier webhooks.Notifier
-	now       func() time.Time
+	now      func() time.Time
+	// afterFunc schedules the offline checks and trailing inventory events
+	// (default time.AfterFunc); tests replace it to fire timers by hand.
+	afterFunc func(time.Duration, func()) hubTimer
+	// inventoryEventEvery throttles machine.inventory_changed (default
+	// inventoryEventEvery).
+	inventoryEventEvery time.Duration
 }
 
 // Hub relays allow-listed profile operations from the local parent CLI to
@@ -60,20 +68,38 @@ type Hub struct {
 	conns map[string]*agentConn
 	jobs  map[string]*pendingJob
 	seen  map[string]time.Time
+	// invEvents throttles machine.inventory_changed per machine.
+	invEvents map[string]*inventoryEvents
+	// stopped is set by stopTimers: no timer is armed and no timer event is
+	// emitted after it.
+	stopped bool
 }
 
 const revokeCheckInterval = 2 * time.Second
 
+// agentConn is the hub's in-memory view of one machine name: its job queue,
+// its open polls and its presence (hub_presence.go). Guarded by Hub.mu.
 type agentConn struct {
 	queue    chan *pendingJob
 	polling  int
 	lastPoll time.Time
+
+	presence presence
+	// offline is the pending offline check, armed when the last open poll
+	// ends and stopped when a poll starts: at most one per machine.
+	offline hubTimer
+	// offlineGen identifies the armed check; a check that fires after it was
+	// cancelled or replaced finds a newer value and does nothing.
+	offlineGen uint64
 }
 
 type pendingJob struct {
 	job   Job
 	agent string
 	done  chan Result
+	// delivered is set under Hub.mu when a poll hands the job to the child:
+	// from then on the child may have acted on it.
+	delivered bool
 }
 
 // NewHub validates cfg and returns a Hub.
@@ -99,19 +125,26 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 	if cfg.now == nil {
 		cfg.now = time.Now
 	}
+	if cfg.afterFunc == nil {
+		cfg.afterFunc = realAfterFunc
+	}
+	if cfg.inventoryEventEvery <= 0 {
+		cfg.inventoryEventEvery = inventoryEventEvery
+	}
 	if cfg.Label == "" {
 		cfg.Label, _ = os.Hostname()
 	}
 	return &Hub{
-		cfg:      cfg,
-		state:    cfg.State,
-		log:      cfg.Logger,
-		limiter:  newAuthLimiter(cfg.MaxAuthFailures, cfg.now),
-		now:      cfg.now,
-		notifier: cfg.Notifier,
-		conns:    map[string]*agentConn{},
-		jobs:     map[string]*pendingJob{},
-		seen:     cfg.State.LastSeen(),
+		cfg:       cfg,
+		state:     cfg.State,
+		log:       cfg.Logger,
+		limiter:   newAuthLimiter(cfg.MaxAuthFailures, cfg.now),
+		now:       cfg.now,
+		notifier:  cfg.Notifier,
+		conns:     map[string]*agentConn{},
+		jobs:      map[string]*pendingJob{},
+		seen:      cfg.State.LastSeen(),
+		invEvents: map[string]*inventoryEvents{},
 	}, nil
 }
 
@@ -122,20 +155,6 @@ func (h *Hub) emit(event string, fields map[string]string) {
 		return
 	}
 	h.notifier.Emit(event, fields)
-}
-
-// emitOfflineWhenIdle waits the offline grace window and emits
-// machine.offline when the child has not re-polled within it. An immediate
-// re-poll (the normal long-poll cycle) cancels it.
-func (h *Hub) emitOfflineWhenIdle(name string) {
-	time.Sleep(h.cfg.OfflineAfter)
-	h.mu.Lock()
-	c := h.conns[name]
-	stillIdle := c == nil || c.polling == 0
-	h.mu.Unlock()
-	if stillIdle {
-		h.emit("machine.offline", map[string]string{"machine": name})
-	}
 }
 
 // Emit exposes one webhook event to the web layer (phase D). Nil-safe: a nil
@@ -222,6 +241,9 @@ func (h *Hub) enroll(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.limiter.success(ip)
+	// The name may have belonged to a revoked machine: the new one starts
+	// with nothing the hub remembered about that one.
+	h.forgetMachine(rec.Name)
 	h.log.Printf("agent=%s enrolled (role %s, caps %v) from %s", rec.Name, rec.Role, rec.Caps, ip)
 	writeJSON(w, http.StatusOK, EnrollResponse{Name: rec.Name, Role: rec.Role, Caps: rec.Caps, Credential: cred, Parent: h.cfg.Label})
 }
@@ -299,30 +321,13 @@ func (h *Hub) conn(name string) *agentConn {
 	return c
 }
 
+// poll holds a child's long-poll open until a job for it arrives, the poll
+// times out or the child is revoked. Its start and end drive the machine's
+// presence (pollBegins, pollEnds).
 func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	cred := bearer(r)
-	h.mu.Lock()
-	c := h.conn(a.Name)
-	// machine.online fires when this poll ends an offline period (the same
-	// rule onlineLocked uses): the first poll ever, or the first after the
-	// offline grace window has passed. An immediate re-poll inside the
-	// normal long-poll cycle does not re-emit it.
-	wasOffline := c.polling == 0 && (c.lastPoll.IsZero() || h.now().Sub(c.lastPoll) >= h.cfg.OfflineAfter)
-	c.polling++
-	h.mu.Unlock()
-	if wasOffline {
-		h.emit("machine.online", map[string]string{"machine": a.Name})
-	}
-	defer func() {
-		h.mu.Lock()
-		c.polling--
-		c.lastPoll = h.now()
-		wentIdle := c.polling == 0
-		h.mu.Unlock()
-		if wentIdle {
-			go h.emitOfflineWhenIdle(a.Name)
-		}
-	}()
+	c := h.pollBegins(a.Name)
+	defer h.pollEnds(a.Name, c)
 	timer := time.NewTimer(h.cfg.PollTimeout)
 	defer timer.Stop()
 	// A revoke made by the CLI (file change) ends an open long-poll quickly.
@@ -336,16 +341,16 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 			}
 			continue
 		case pj := <-c.queue:
-			h.mu.Lock()
-			_, live := h.jobs[pj.job.ID]
-			h.mu.Unlock()
-			if !live {
+			if !h.stillPending(pj) {
 				continue // the waiting parent gave up
 			}
 			// Re-check the credential: a revoke during the long-poll wins.
 			if !h.stillEnrolled(w, cred, a.Name) {
 				h.finish(pj, Result{Error: "agent not authorized (revoked, or the parent could not check it)"})
 				return
+			}
+			if !h.markDelivered(pj) {
+				continue // the relay gave up meanwhile
 			}
 			writeJSON(w, http.StatusOK, pj.job)
 			return
@@ -358,64 +363,80 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	}
 }
 
+// stillPending reports whether pj still waits for an answer.
+func (h *Hub) stillPending(pj *pendingJob) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.jobs[pj.job.ID] == pj
+}
+
+// markDelivered records that a poll hands pj to the child, unless the job
+// was claimed meanwhile.
+func (h *Hub) markDelivered(pj *pendingJob) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.jobs[pj.job.ID] != pj {
+		return false
+	}
+	pj.delivered = true
+	return true
+}
+
+// finish answers a pending job with res unless someone claimed it already.
+// It fires no event: nothing reached the child.
 func (h *Hub) finish(pj *pendingJob, res Result) {
 	h.mu.Lock()
-	delete(h.jobs, pj.job.ID)
-	h.mu.Unlock()
-	select {
-	case pj.done <- res:
-	default:
+	defer h.mu.Unlock()
+	if h.jobs[pj.job.ID] == pj {
+		delete(h.jobs, pj.job.ID)
+		pj.deliver(res)
 	}
 }
 
+// result takes a child's answer to one of its own jobs. The answer is cleaned
+// first (the child is untrusted), then the job is claimed atomically: only
+// the first answer fires webhook events and reaches the waiting relay; a
+// later one for the same job gets 404 and changes nothing. The relay gets
+// the answer last, after the events and the log lines, so whoever acts on
+// the relay's return finds both already written; the log is written outside
+// the hub's lock.
 func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	id := r.PathValue("id")
 	var res Result
 	if !decodeBody(w, r, &res) {
 		return
 	}
+	dropped := res.Profile != nil && res.Profile.HasSecrets()
+	res = cleanChildResult(res)
 	h.mu.Lock()
-	pj, ok := h.jobs[id]
-	if ok && pj.agent != a.Name {
-		ok = false // a child can only answer its own jobs
+	pj := h.takeLocked(id, a.Name)
+	if pj != nil {
+		h.emitResultLocked(a.Name, pj.job, res)
 	}
 	h.mu.Unlock()
-	if !ok {
+	if pj == nil {
 		writeError(w, http.StatusNotFound, "unknown job")
 		return
 	}
-	if pj.job.Op == OpReveal {
-		// Never log the revealed value; log only metadata.
-		h.log.Printf("agent=%s op=reveal profile=%q variable=%q ok=%v", a.Name, pj.job.Args.Profile, pj.job.Args.Var, res.OK)
-	} else if pj.job.IsHosts() {
-		h.log.Printf("agent=%s op=%s profile=%q group=%q hostnames=%v dryRun=%v ok=%v", a.Name, pj.job.Op, pj.job.Args.Profile, pj.job.Args.Group, pj.job.Args.Hostnames, pj.job.Args.DryRun, res.OK)
-	} else {
-		h.log.Printf("agent=%s op=%s profile=%q ok=%v", a.Name, pj.job.Op, pj.job.Args.Profile, res.OK)
-	}
-	if res.Profile != nil && res.Profile.HasSecrets() {
+	h.logResult(a.Name, pj.job, res.OK)
+	if dropped {
 		h.log.Printf("agent=%s answered with secret references; dropped", a.Name)
-		res = Result{Code: CodeSecretProfile, Error: ErrChildSecrets.Error()}
 	}
-	// Normalize unknown-operation errors from older children so the parent
-	// CLI sees a structured code instead of parsing free-text.
-	if !res.OK && res.Code == "" && strings.Contains(res.Error, "unknown operation") {
-		res = Result{OK: false, Code: CodeUnknownOperation, Error: "this agent runs an older envmgr version that does not support this operation; update envmgr on that machine"}
-	}
-	h.finish(pj, res)
-	// Outgoing webhook events (phase D): fields carry names only, never
-	// values or secret references. The child's error text quotes names only
-	// (phase C), so res.Error is safe to relay.
-	if !res.OK {
-		h.emit("operation.failed", map[string]string{"machine": a.Name, "op": pj.job.Op, "profile": pj.job.Args.Profile, "error": res.Error})
-	} else {
-		switch {
-		case pj.job.Mutates() && pj.job.IsHosts() && !pj.job.Args.DryRun:
-			h.emit("hosts.changed", map[string]string{"machine": a.Name, "profile": pj.job.Args.Profile})
-		case pj.job.Mutates() && (pj.job.Op == OpPut || pj.job.Op == OpSet || pj.job.Op == OpUnset || pj.job.Op == OpDelete):
-			h.emit("profile.changed", map[string]string{"machine": a.Name, "profile": pj.job.Args.Profile})
-		}
-	}
+	pj.deliver(res)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// logResult logs one answered job: names and flags only, never a value.
+func (h *Hub) logResult(agent string, job Job, ok bool) {
+	switch {
+	case job.Op == OpReveal:
+		// Never log the revealed value; log only metadata.
+		h.log.Printf("agent=%s op=reveal profile=%q variable=%q ok=%v", agent, job.Args.Profile, job.Args.Var, ok)
+	case job.IsHosts():
+		h.log.Printf("agent=%s op=%s profile=%q group=%q hostnames=%v dryRun=%v ok=%v", agent, job.Op, job.Args.Profile, job.Args.Group, job.Args.Hostnames, job.Args.DryRun, ok)
+	default:
+		h.log.Printf("agent=%s op=%s profile=%q ok=%v", agent, job.Op, job.Args.Profile, ok)
+	}
 }
 
 // AgentInfo is what /v1/agent/ping returns to a child.
@@ -431,7 +452,14 @@ func (h *Hub) ping(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 }
 
 func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
-	if err := h.state.Revoke(a.Name); err != nil && !errors.Is(err, ErrAgentNotFound) {
+	err := h.state.Revoke(a.Name)
+	switch {
+	case errors.Is(err, errRevokeLeftovers):
+		// The agent is gone; only its tags or inventory stayed behind.
+		h.log.Printf("agent=%s left: %v", a.Name, err)
+		w.WriteHeader(http.StatusNoContent)
+		return
+	case err != nil && !errors.Is(err, ErrAgentNotFound):
 		h.log.Printf("agent=%s leave failed: %v", a.Name, err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
@@ -440,9 +468,12 @@ func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// uploadInventory accepts an unsolicited inventory report from a child.
-// The child must have CapInventory; uploads are rate-limited to one per
-// agent per minute.
+// uploadInventory accepts an unsolicited inventory report from a child that
+// holds CapInventory. The hub computes the content hash itself (the child's
+// hash is overwritten, never trusted) and decides from it whether the
+// stored inventory changed; machine.inventory_changed is throttled per
+// machine (inventoryChanged). Every accepted upload is stored, so the
+// stored copy and its collectedAt stay current.
 func (h *Hub) uploadInventory(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	if !HasCap(a.Caps, CapInventory) {
 		writeError(w, http.StatusForbidden, "inventory was not granted to this agent")
@@ -452,20 +483,25 @@ func (h *Hub) uploadInventory(w http.ResponseWriter, r *http.Request, a AgentRec
 	if !decodeBody(w, r, &inv) {
 		return
 	}
-	// Hash-before-save compare: the inventory hash excludes the timestamp
-	// (phase A), so an equal hash means the content did not change and no
-	// machine.inventory_changed event fires.
-	prev, _ := h.cfg.State.LoadInventory()
-	oldHash := prev[a.Name].Hash
-	if err := h.cfg.State.SaveInventory(a.Name, inv); err != nil {
+	inv.Hash = computeInventoryHash(inv)
+	changed, err := h.state.saveUploadedInventory(a, inv)
+	switch {
+	case errors.Is(err, ErrUnauthorized):
+		// Revoked (or replaced) since the request was authenticated.
+		writeError(w, http.StatusUnauthorized, "unauthorized")
+		return
+	case errors.Is(err, errInventoryNotGranted):
+		writeError(w, http.StatusForbidden, "inventory was not granted to this agent")
+		return
+	case err != nil:
 		h.log.Printf("agent=%s inventory save failed: %v", a.Name, err)
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	if oldHash != inv.Hash {
-		h.emit("machine.inventory_changed", map[string]string{"machine": a.Name})
+	if changed {
+		h.inventoryChanged(a.Name)
 	}
-	h.log.Printf("agent=%s inventory uploaded (hash=%s)", a.Name, inv.Hash)
+	h.log.Printf("agent=%s inventory uploaded (hash=%s changed=%v)", a.Name, inv.Hash, changed)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -507,7 +543,10 @@ func (h *Hub) onlineLocked(name string) bool {
 	return c != nil && (c.polling > 0 || h.now().Sub(c.lastPoll) < h.cfg.OfflineAfter)
 }
 
-// Relay sends job to the named agent and waits for its answer.
+// Relay sends job to the named agent and waits for its answer. A relay that
+// ends without an answer from the child (offline, busy, timeout, cancelled)
+// fires no event, except a timeout of a mutating job the child was already
+// handed (timedOut).
 func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) {
 	if err := job.Validate(); err != nil {
 		return Result{}, err
@@ -535,11 +574,7 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	c := h.conn(rec.Name)
 	h.jobs[job.ID] = pj
 	h.mu.Unlock()
-	defer func() {
-		h.mu.Lock()
-		delete(h.jobs, job.ID)
-		h.mu.Unlock()
-	}()
+	defer h.abandon(pj) // no-op once the job was claimed
 	select {
 	case c.queue <- pj:
 	default:
@@ -551,7 +586,7 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	case res := <-pj.done:
 		return res, nil
 	case <-timer.C:
-		return Result{}, ErrRelayTimeout
+		return h.timedOut(pj)
 	case <-ctx.Done():
 		return Result{}, ctx.Err()
 	}

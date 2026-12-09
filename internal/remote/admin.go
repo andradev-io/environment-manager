@@ -145,7 +145,10 @@ func (rh *RunningHub) Done() <-chan error { return rh.publicErr }
 
 // Close shuts all listeners down and removes admin.json.
 // Long-polls and in-flight relays are cut immediately (children reconnect).
+// The hub's pending offline checks and trailing inventory events are
+// stopped first, so nothing is emitted after the hub went down.
 func (rh *RunningHub) Close() error {
+	rh.Hub.stopTimers()
 	// Remove admin.json only if it is still ours (another hub may have replaced it).
 	if ai, err := ReadAdminInfo(rh.dir); err == nil && ai.Token == rh.adminToken {
 		_ = os.Remove(filepath.Join(rh.dir, adminFile))

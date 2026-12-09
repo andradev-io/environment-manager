@@ -21,9 +21,30 @@ const tagsFile = "tags.json"
 // maxTagsPerMachine bounds the tag set of one machine.
 const maxTagsPerMachine = 8
 
-// Tags returns the stored tags keyed by agent name. A missing file is the
-// normal empty state.
+// Tags returns the stored tags of the enrolled machines, keyed by agent name.
+// A missing file is the normal empty state. Tags of a machine that is no
+// longer enrolled are left out: revoke removes them, but an older envmgr may
+// have left some behind, and they must never put a revoked name (or a new
+// machine enrolled under it) into a tag group.
 func (h *HubState) Tags() (map[string][]string, error) {
+	all, err := h.readTags()
+	if err != nil {
+		return nil, err
+	}
+	names, err := h.enrolledNames()
+	if err != nil {
+		return nil, err
+	}
+	for machine := range all {
+		if !names[machine] {
+			delete(all, machine)
+		}
+	}
+	return all, nil
+}
+
+// readTags reads tags.json as stored, entries of revoked machines included.
+func (h *HubState) readTags() (map[string][]string, error) {
 	b, err := readStateFile(filepath.Join(h.dir, tagsFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return map[string][]string{}, nil
@@ -42,7 +63,10 @@ func (h *HubState) Tags() (map[string][]string, error) {
 }
 
 // SetTags replaces the tag set of one enrolled machine. Tag names are
-// validated like profile names, at most 8 per machine.
+// validated like profile names, at most 8 per machine. The tags of a machine
+// that is not enrolled cannot be set (ErrAgentNotFound). The rewrite keeps
+// only enrolled machines, so it also drops entries an older envmgr left for
+// revoked ones.
 func (h *HubState) SetTags(machine string, tags []string) error {
 	if len(tags) > maxTagsPerMachine {
 		return fmt.Errorf("at most %d tags per machine", maxTagsPerMachine)

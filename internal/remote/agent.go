@@ -203,7 +203,8 @@ type Agent struct {
 	// InventoryDirtyCh signals that local state changed and the next
 	// inventory upload should be forced. Buffered(1) so callers never
 	// block; multiple mutations within one loop iteration collapse into
-	// one upload. External callers (TUI, tray, local commands) use
+	// one upload. The agent signals it after every parent job that changed
+	// this machine; other callers (TUI, tray, local commands) may use
 	// MarkInventoryDirty to signal without coupling to agent internals.
 	InventoryDirtyCh chan struct{}
 }
@@ -262,8 +263,9 @@ func (a *Agent) Leave(ctx context.Context) error {
 // Run polls until ctx is cancelled (returns nil) or the parent revokes this
 // child (returns ErrRevoked). Network errors reconnect with capped
 // exponential backoff. When CapInventory is granted, the agent uploads a
-// full inventory on connect and then every InventoryInterval (default 10
-// minutes), sending only the hash when nothing changed.
+// full inventory on connect, after every parent job that changed this
+// machine (markDirtyAfter), and every InventoryInterval (default 10
+// minutes) when it changed since the last upload.
 func (a *Agent) Run(ctx context.Context) error {
 	if a.store == nil {
 		return errors.New("remote: agent has no store")
@@ -404,6 +406,7 @@ func (a *Agent) once(ctx context.Context) error {
 	} else {
 		a.log.Printf("parent op=%s profile=%q ok=%v", job.Op, job.Args.Profile, res.OK)
 	}
+	a.markDirtyAfter(job, res)
 	if !validJobID(job.ID) {
 		return nil
 	}
@@ -415,6 +418,18 @@ func (a *Agent) once(ctx context.Context) error {
 		return nil // parent stopped waiting
 	}
 	return err
+}
+
+// markDirtyAfter marks the inventory dirty after a job that changed this
+// machine (a successful put, set, unset, delete or hosts edit; not a dry run),
+// so the hub's copy, which the panel shows, follows soon. The upload itself
+// goes through the usual dirty signal: the loop sends it before its next
+// poll, and signals of several jobs collapse into one upload. Nothing is
+// marked without the inventory grant (no upload would be sent).
+func (a *Agent) markDirtyAfter(job Job, res Result) {
+	if res.OK && job.changesChild() && HasCap(a.b.Caps, CapInventory) {
+		a.MarkInventoryDirty()
+	}
 }
 
 func errSuffix(res Result) string {
