@@ -7,8 +7,15 @@ import (
 )
 
 // Phase C REST endpoints (audit view, tags, fan-out, templates), wired into
-// NewHandler. All routes run under the same withSessionAndCSRF middleware as
-// the rest of /api/v1: GET needs a session only, mutations need session + CSRF.
+// NewHandler. Like the rest of /api/v1 they run behind withAuth
+// (middleware.go): a request is either the admin session (a state-changing
+// method also needs the CSRF token) or an API token holding the scope its
+// route has in apiRouteRules (handler.go), which is the place to look before
+// assuming who can call a route. Here: GET /api/v1/audit, /tags and
+// /templates are open to tokens with the read scope, so whatever an audit
+// entry holds can be read with a read token; the fan-out routes, template
+// push included, take profiles:write tokens; tag and template writes are
+// session-only (scopeNever).
 func registerPhaseCRest(api routeRegistrar, h *apiHandlers) {
 	api.HandleFunc("GET /api/v1/audit", h.listAudit)
 	api.HandleFunc("POST /api/v1/tags", h.setMachineTags)

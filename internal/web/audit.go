@@ -30,7 +30,9 @@ import (
 // Rotation: before an append that would push the file past maxBytes, the
 // file is renamed audit-<unixnano>.jsonl and only the newest rotations are
 // kept alongside the current file. A failed rotation never costs the entry:
-// it is appended to the current file and the next append tries again.
+// it is appended to the current file and the next append tries again. An
+// old rotation that could not be removed is tried again on every later
+// append until the removal works.
 
 const (
 	maxAuditBytes     = 1 << 20 // 1 MiB
@@ -69,12 +71,17 @@ type auditEntry struct {
 }
 
 // auditLogger appends JSON lines under a mutex. maxBytes is the rotation
-// threshold, overridable in tests; renameHook and removeHook replace
-// os.Rename and os.Remove in tests that make a rotation fail.
+// threshold, overridable in tests; statHook, renameHook and removeHook
+// replace os.Stat (the size check before an append), os.Rename and
+// os.Remove in tests that make a rotation fail. trimDue is set by a
+// rotation and cleared once the rotations past maxAuditRotations are
+// removed, so a removal that failed is tried again on the next append.
 type auditLogger struct {
 	path       string
 	maxBytes   int
 	mu         sync.Mutex
+	trimDue    bool
+	statHook   func(path string) (os.FileInfo, error)
 	renameHook func(oldPath, newPath string) error
 	removeHook func(path string) error
 }
@@ -201,9 +208,11 @@ func hdlBoundEntry(e auditEntry) auditEntry {
 
 // Append marshals the entry and appends it. Rotation happens before the
 // append that would overflow, under the same lock. When the rotation fails
-// (a reader or a scanner holds the file open on Windows, an old rotation
-// cannot be removed), the entry still goes to the current file and the
-// returned error says what failed; the next append tries to rotate again.
+// (the size check fails, or a reader or a scanner holds the file open on
+// Windows), the entry still goes to the current file and the next append
+// tries to rotate again. When the file rotated but an old rotation could not
+// be removed, the next appends try the removal again until it works. The
+// returned error says what failed, on one line (record logs it).
 func (a *auditLogger) Append(e auditEntry) error {
 	line, err := json.Marshal(e)
 	if err != nil {
@@ -212,21 +221,87 @@ func (a *auditLogger) Append(e auditEntry) error {
 	line = append(line, '\n')
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	var rotErr error
-	if st, err := os.Stat(a.path); err == nil && st.Size()+int64(len(line)) > int64(a.maxBytes) {
-		rotErr = a.rotateLocked()
+	rotErr := a.rotateIfFullLocked(int64(len(line)))
+	var trimErr error
+	if a.trimDue {
+		if trimErr = a.trimLocked(); trimErr == nil {
+			a.trimDue = false
+		}
 	}
-	if err := hdlAppendLine(a.path, line); err != nil {
-		return errors.Join(err, rotErr)
+	return hdlAppendResult(filepath.Base(a.path), hdlAppendLine(a.path, line), rotErr, trimErr)
+}
+
+// rotateIfFullLocked rotates the current file when n more bytes would push
+// it past maxBytes, and marks the trim due. A missing file needs no
+// rotation; a size check that fails otherwise is a failed rotation.
+func (a *auditLogger) rotateIfFullLocked(n int64) error {
+	st, err := a.hdlStat(a.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
 	}
-	if rotErr != nil {
-		return fmt.Errorf("entry kept in %s, rotation failed: %w", filepath.Base(a.path), rotErr)
+	if err != nil {
+		return err
 	}
+	if st.Size()+n <= int64(a.maxBytes) {
+		return nil
+	}
+	if err := a.rotateLocked(); err != nil {
+		return err
+	}
+	a.trimDue = true
 	return nil
 }
 
-// hdlAppendLine appends one line to path, creating it 0600.
+// hdlAppendResult is what one append reports: nil when nothing failed, else
+// every failure in one error on one line (errors.Join would split the log
+// entry over several): the append itself, the rotation before it (after
+// which the entry stays in the current file, whose base name is name) and
+// the removal of old rotations.
+func hdlAppendResult(name string, appendErr, rotErr, trimErr error) error {
+	var errs hdlLineErrors
+	switch {
+	case appendErr != nil:
+		errs = append(errs, appendErr)
+		if rotErr != nil {
+			errs = append(errs, fmt.Errorf("rotation failed: %w", rotErr))
+		}
+	case rotErr != nil:
+		errs = append(errs, fmt.Errorf("entry kept in %s, rotation failed: %w", name, rotErr))
+	}
+	if trimErr != nil {
+		errs = append(errs, fmt.Errorf("old rotated audit files could not be removed (tried again on the next append): %w", trimErr))
+	}
+	switch len(errs) {
+	case 0:
+		return nil
+	case 1:
+		return errs[0]
+	}
+	return errs
+}
+
+// hdlLineErrors joins errors on one line, separated by "; ".
+type hdlLineErrors []error
+
+func (es hdlLineErrors) Error() string {
+	msgs := make([]string, len(es))
+	for i, e := range es {
+		msgs[i] = e.Error()
+	}
+	return strings.Join(msgs, "; ")
+}
+
+func (es hdlLineErrors) Unwrap() []error { return es }
+
+// hdlAppendLine appends one line to path, creating it 0600. When the file
+// does not end in a newline (a crash or a full disk cut its last entry
+// short), the line starts with one: the entry is never glued onto the
+// fragment, which stays a line of its own that paging skips. Line indexes
+// do not move, so cursors stay valid.
 func hdlAppendLine(path string, line []byte) error {
+	if hdlEndsMidLine(path) {
+		line = append([]byte{'\n'}, line...)
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_APPEND, 0o600)
 	if err != nil {
 		return err
@@ -237,6 +312,33 @@ func hdlAppendLine(path string, line []byte) error {
 		return werr
 	}
 	return cerr
+}
+
+// hdlEndsMidLine reports whether path is a file that is not empty and whose
+// last byte is not a newline. A file it cannot read counts as ending in one,
+// so the append goes ahead as it always did.
+func hdlEndsMidLine(path string) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || st.Size() == 0 {
+		return false
+	}
+	var last [1]byte
+	if _, err := f.ReadAt(last[:], st.Size()-1); err != nil {
+		return false
+	}
+	return last[0] != '\n'
+}
+
+func (a *auditLogger) hdlStat(path string) (os.FileInfo, error) {
+	if a.statHook != nil {
+		return a.statHook(path)
+	}
+	return os.Stat(path)
 }
 
 func (a *auditLogger) hdlRename(oldPath, newPath string) error {
@@ -326,9 +428,9 @@ func hdlDigits(s string) bool {
 }
 
 // rotateLocked renames the current file (called only when an overflow is
-// already known) and trims old rotations. The stamp is strictly newer than
-// every existing rotation, so the rotation order never depends on the clock
-// moving forward or on a name collision.
+// already known); the caller trims old rotations. The stamp is strictly
+// newer than every existing rotation, so the rotation order never depends on
+// the clock moving forward or on a name collision.
 func (a *auditLogger) rotateLocked() error {
 	rotated, err := a.hdlRotatedLocked()
 	if err != nil {
@@ -343,10 +445,7 @@ func (a *auditLogger) rotateLocked() error {
 		name := base + "-" + strconv.FormatInt(stamp, 10) + ".jsonl"
 		_, err := os.Lstat(name)
 		if errors.Is(err, os.ErrNotExist) {
-			if err := a.hdlRename(a.path, name); err != nil {
-				return err
-			}
-			return a.trimLocked()
+			return a.hdlRename(a.path, name)
 		}
 		if err != nil {
 			return err
@@ -355,23 +454,21 @@ func (a *auditLogger) rotateLocked() error {
 	}
 }
 
-// trimLocked keeps only the maxAuditRotations newest rotated files. Every
-// removal is tried; the errors of those that failed are returned together.
+// trimLocked removes the oldest rotated files until maxAuditRotations are
+// left, oldest first, and stops at the first removal that fails: a newer
+// file is never removed while an older one stays, so the kept rotations are
+// always the newest ones, with no gap (hdlCursorFile relies on that).
 func (a *auditLogger) trimLocked() error {
 	rotated, err := a.hdlRotatedLocked()
 	if err != nil {
 		return err
 	}
-	if len(rotated) <= maxAuditRotations {
-		return nil
-	}
-	var errs []error
-	for _, old := range rotated[:len(rotated)-maxAuditRotations] {
-		if err := a.hdlRemove(old.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			errs = append(errs, err)
+	for i := 0; i < len(rotated)-maxAuditRotations; i++ {
+		if err := a.hdlRemove(rotated[i].path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
 		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 // relayAuditMessage maps a relay transport error to a short audit message
@@ -479,7 +576,9 @@ func (a *auditLogger) hdlPage(before string, limit int) ([]auditEntry, string, e
 		}
 		end := len(lines)
 		if i == start && startIdx >= 0 {
-			if startIdx > len(lines) {
+			// The cursor names the last entry it served: a line of this
+			// file. An index at or past the end was never handed out.
+			if startIdx >= len(lines) {
 				return nil, "", errHdlBadCursor
 			}
 			end = startIdx
@@ -491,7 +590,9 @@ func (a *auditLogger) hdlPage(before string, limit int) ([]auditEntry, string, e
 		for j := end - 1; j >= 0; j-- {
 			var e auditEntry
 			if json.Unmarshal(lines[j], &e) != nil {
-				continue // a line cut short by a crash; its neighbours still count
+				// A line cut short by a crash or a full disk; its neighbours
+				// still count (the next append started a new line).
+				continue
 			}
 			if len(out) == limit {
 				// The page is full and an older entry exists.
@@ -552,9 +653,11 @@ func hdlCursorFile(files []hdlPageFile, anchor string) (int, bool) {
 	}
 	if stem != "" {
 		// The rotation after audit-<stem>.jsonl renamed it: it is the next
-		// newer file. (When audit-<stem>.jsonl is the newest rotated file,
-		// the current file carries the anchor and matched above, so the file
-		// before it in this list is a rotated one.)
+		// newer file. Trimming removes the oldest file first and stops at a
+		// removal that fails, so that file is never gone while
+		// audit-<stem>.jsonl stays. (When audit-<stem>.jsonl is the newest
+		// rotated file, the current file carries the anchor and matched
+		// above, so the file before it in this list is a rotated one.)
 		for i, f := range files {
 			if f.anchor == "r"+stem {
 				return i - 1, i > 0
