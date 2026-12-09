@@ -23,11 +23,16 @@ type profilesResponse struct {
 	Profiles []profileSummary `json:"profiles"`
 }
 
+// listProfiles handles GET /api/v1/profiles. A hub with no inventory yet
+// lists nothing (LoadInventory returns an empty map for a missing file); an
+// inventory that cannot be read is a 500, like a machine's inventory page,
+// never an empty list.
 func (h *apiHandlers) listProfiles(w http.ResponseWriter, r *http.Request) {
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
-		// A missing inventory.json is the normal empty state on a fresh hub.
-		invMap = nil
+		h.log.Printf("profiles: inventory read: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return
 	}
 	var out []profileSummary
 	for machine, inv := range invMap {
@@ -74,6 +79,9 @@ type profileDetailResponse struct {
 	Instances []profileInstance `json:"instances"`
 }
 
+// getProfile handles GET /api/v1/profiles/{name}: 404 when no machine's
+// inventory lists the profile, 500 (never 404) when the inventory cannot
+// be read.
 func (h *apiHandlers) getProfile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if name == "" {
@@ -82,8 +90,9 @@ func (h *apiHandlers) getProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
-		// A missing inventory.json is the normal empty state on a fresh hub.
-		invMap = nil
+		h.log.Printf("profile: inventory read: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return
 	}
 	var instances []profileInstance
 	for machine, inv := range invMap {
@@ -156,16 +165,17 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	if !h.hdlTOTPGate(w, r, req.TOTPCode, "totpCode") {
 		return
 	}
+	// Every refusal from here on comes after a spent TOTP code, so it is
+	// audited like a refusal from the child: a reveal attempt that passed the
+	// re-check always leaves a line, a failed inventory read included.
 	// Check profile is not locked (has references) from inventory cache.
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
 		h.log.Printf("reveal: inventory read: %v", err)
+		revealAudit(h, r, req, profileName, false, "internal error")
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	// Every refusal from here on comes after a spent TOTP code, so it is
-	// audited like a refusal from the child: a reveal attempt that passed the
-	// re-check always leaves a line.
 	machInv, ok := invMap[req.Machine]
 	if !ok {
 		// Unknown, or revoked (revoking deletes the stored inventory).
@@ -207,12 +217,9 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !res.OK {
-		if res.Code == remote.CodeSecretProfile {
-			revealAudit(h, r, req, profileName, false, "profile has secret references")
-			writeJSONError(w, http.StatusBadRequest, "profile has secret references; values cannot be revealed")
-			return
-		}
-		out := hdlChildRefusal(res)
+		// The child's own words, a reference refusal included (it also
+		// refuses a profile that exists but cannot be read).
+		out := hdlProfileRefusal(res)
 		revealAudit(h, r, req, profileName, false, out.Audit)
 		writeJSONError(w, out.Status, out.Message)
 		return
