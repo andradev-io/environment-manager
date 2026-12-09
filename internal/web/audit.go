@@ -506,7 +506,9 @@ func (a *auditLogger) hdlPage(before string, limit int) ([]auditEntry, string, e
 		}
 		end := len(lines)
 		if i == start && startIdx >= 0 {
-			if startIdx > len(lines) {
+			// The cursor names the last entry it served: a line of this
+			// file. An index at or past the end was never handed out.
+			if startIdx >= len(lines) {
 				return nil, "", errHdlBadCursor
 			}
 			end = startIdx
