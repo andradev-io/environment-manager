@@ -249,24 +249,56 @@ func TestReasonedErrorKeepsMessage(t *testing.T) {
 	}
 }
 
-// symlinkReason names the system's refusal and nothing else.
+// symlinkReason names the system's refusal to make symlinks and nothing
+// else: ERROR_PRIVILEGE_NOT_HELD on Windows, EPERM elsewhere (also a file
+// system without symlinks). A folder the user may not write to (EACCES,
+// ERROR_ACCESS_DENIED, both matching fs.ErrPermission) is other: there a
+// symlink is not what is refused.
 func TestSymlinkReason(t *testing.T) {
-	perm := &os.LinkError{Op: "symlink", Old: "a", New: "b", Err: fs.ErrPermission}
-	if r := symlinkReason(perm); r != ReasonSymlinkNotPermitted {
-		t.Fatalf("permission: %s", r)
-	}
-	privilege := &os.LinkError{Op: "symlink", Old: "a", New: "b", Err: syscall.Errno(1314)}
-	want := ReasonOther
-	if runtime.GOOS == "windows" {
-		want = ReasonSymlinkNotPermitted
-	}
-	if r := symlinkReason(privilege); r != want {
-		t.Fatalf("ERROR_PRIVILEGE_NOT_HELD: %s, want %s", r, want)
-	}
-	for _, err := range []error{nil, fs.ErrExist, &os.LinkError{Op: "symlink", Err: fs.ErrNotExist}, errors.New("x")} {
-		if r := symlinkReason(err); r != ReasonOther {
-			t.Fatalf("%v: %s", err, r)
+	link := func(err error) error { return &os.LinkError{Op: "symlink", Old: "a", New: "b", Err: err} }
+	const (
+		privilegeNotHeld = syscall.Errno(1314) // ERROR_PRIVILEGE_NOT_HELD
+		accessDenied     = syscall.Errno(5)    // ERROR_ACCESS_DENIED
+	)
+	for _, tc := range []struct {
+		goos string
+		err  error
+		want string
+	}{
+		{"windows", link(privilegeNotHeld), ReasonSymlinkNotPermitted},
+		{"windows", fmt.Errorf("wrapped: %w", link(privilegeNotHeld)), ReasonSymlinkNotPermitted},
+		{"windows", link(accessDenied), ReasonOther},
+		{"windows", link(syscall.EACCES), ReasonOther},
+		{"windows", link(syscall.EPERM), ReasonOther},
+		{"windows", fs.ErrPermission, ReasonOther},
+		{"linux", link(syscall.EPERM), ReasonSymlinkNotPermitted},
+		{"darwin", fmt.Errorf("wrapped: %w", link(syscall.EPERM)), ReasonSymlinkNotPermitted},
+		{"linux", link(syscall.EACCES), ReasonOther},
+		{"freebsd", link(syscall.EACCES), ReasonOther},
+		{"linux", link(privilegeNotHeld), ReasonOther},
+		{"linux", fs.ErrPermission, ReasonOther},
+	} {
+		if r := symlinkReasonOn(tc.goos, tc.err); r != tc.want {
+			t.Errorf("%s, %v: %s, want %s", tc.goos, tc.err, r, tc.want)
 		}
+	}
+	for _, goos := range []string{"windows", "linux"} {
+		for _, err := range []error{nil, fs.ErrExist, link(fs.ErrNotExist), errors.New("x")} {
+			if r := symlinkReasonOn(goos, err); r != ReasonOther {
+				t.Errorf("%s, %v: %s", goos, err, r)
+			}
+		}
+	}
+	// this system's own errors
+	notPermitted, denied := link(syscall.EPERM), link(syscall.EACCES)
+	if runtime.GOOS == "windows" {
+		notPermitted, denied = link(privilegeNotHeld), link(accessDenied)
+	}
+	if r := symlinkReason(notPermitted); r != ReasonSymlinkNotPermitted {
+		t.Errorf("%v: %s", notPermitted, r)
+	}
+	if r := symlinkReason(denied); r != ReasonOther {
+		t.Errorf("%v: %s", denied, r)
 	}
 }
 

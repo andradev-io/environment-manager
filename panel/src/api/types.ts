@@ -59,6 +59,10 @@ export interface InventoryHosts {
 // every screen labels them "since the last fetch". It comes from the child
 // as uploaded: every field may be missing, and readers guard them.
 export interface InventoryDotfilesDetail {
+  // true when the registered folder is not a git work tree: the git fields
+  // then mean nothing and the panel shows none of them. Older machines never
+  // send it.
+  notGit?: boolean
   branch?: string
   // The first 12 hex digits of HEAD.
   head?: string
@@ -68,6 +72,9 @@ export interface InventoryDotfilesDetail {
   behind?: number
   // Changed tracked files.
   dirty?: number
+  // Entries not in place; left out when the machine did not count them
+  // (too many entries, or its time ran out), which the panel shows as not
+  // counted, never as 0.
   notInPlace?: number
 }
 

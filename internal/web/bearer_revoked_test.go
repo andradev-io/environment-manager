@@ -14,7 +14,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/admin"
 )
 
-const bearerRevokedLog = "was revoked while its request was checked"
+const bearerRevokedLog = "was revoked, or expired and was dropped, while its request was checked"
 
 // bearerGet sends GET /api/v1/machines from ip with tok as its bearer token.
 func (e *coreEnv) bearerGet(tok, ip string) *httptest.ResponseRecorder {

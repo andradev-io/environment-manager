@@ -36,6 +36,7 @@ const codes: Record<DotfilesErrorCode, string> = {
   hooks_dir_not_empty: "envmgr's empty git hooks folder on that machine is not empty; see the agent log.",
   unknown_operation: UPDATE_MACHINE,
   invalid_answer: 'The machine sent an invalid answer.',
+  failed: 'The dotfiles operation failed on the machine; see the agent log on that machine.',
   not_delivered: 'The machine did not take the job in time; nothing was changed.',
   timeout: CHECK_STATUS,
   stopped: CHECK_STATUS,
@@ -139,9 +140,12 @@ export const contentPhaseE = {
     localChanges: 'Local changes',
     localChangesValue: (n: number) => (n === 0 ? 'none' : plural(n, 'changed tracked file', 'changed tracked files')),
     notInPlace: 'Not in place',
+    // The machine did not count the entries (too many, or out of time).
+    notCounted: 'not counted',
     noUpstream: '(none)',
     noHead: '(no commit yet)',
     notGit: 'The registered folder is not a git repository.',
+    changedSince: 'Something changed on the machine since this summary; it updates when the machine sends its next inventory.',
     noInventory: 'No inventory collected yet: the summary appears after the machine uploads one.',
     notConfigured: 'No dotfiles repository or links recorded in the last inventory.',
   },
@@ -167,6 +171,7 @@ export const contentPhaseE = {
     close: 'Close',
     cancel: 'Cancel',
     pullDirtyHint: 'Pull is off: the repository there has local changes. Commit or discard them on that machine first.',
+    pullNotGitHint: 'Pull is off: the registered folder there is not a git repository.',
   },
   status: {
     title: 'Status',
@@ -212,17 +217,23 @@ export const contentPhaseE = {
     totpHelper: 'Linking asks for a fresh TOTP code.',
     link: 'Link',
     reload: 'Show the plan again',
-    changed: 'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw. Enter a new code to link.',
+    changed: 'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw.',
     // No listed row differs: what changed is something the rows do not show
     // (a file in the way that was modified, an entry that left the
     // manifest, envmgr's record, the repository's HEAD).
     changedUnlisted:
-      'The plan changed; review the new plan. No row differs from the plan you saw: what changed is not listed (for example a file in the way was modified). Enter a new code to link.',
+      'The plan changed; review the new plan. No row differs from the plan you saw: what changed is not listed (for example a file in the way was modified).',
+    // Follows changed or changedUnlisted while the new plan has something to
+    // link: the code sent was spent.
+    newCode: 'Enter a new code to link.',
     stale: 'The plan you saw may no longer be current: show the plan again before linking.',
     linked: (changed: number, ok: number, skipped: number) =>
       `Done: ${changed} changed, ${ok} already in place, ${skipped} skipped.`,
-    linkedWithFailures: (failed: number) =>
-      `${plural(failed, 'entry', 'entries')} failed; the others were done. The causes are in the agent log on that machine.`,
+    linkedWithFailures: (changed: number, ok: number, skipped: number, failed: number) =>
+      `Done: ${changed} changed, ${ok} already in place, ${skipped} skipped; ${plural(failed, 'entry', 'entries')} failed. The causes are in the agent log on that machine.`,
+    // Every entry of the link failed: nothing changed, nothing was in place.
+    linkedNothing: (failed: number) =>
+      `Nothing was done: ${plural(failed, 'entry', 'entries')} failed. The causes are in the agent log on that machine.`,
   },
   unlink: {
     title: (machine: string) => `Unlink dotfiles on ${machine}`,
@@ -244,6 +255,9 @@ export const contentPhaseE = {
   // unknownCode answers a failure whose code the panel does not know: its
   // text is never shown, since it may not be the hub's own.
   unknownCode: (code: string) => `The request failed (${code}).`,
+  // Heads the entries a link or unlink that was stopped (504 stopped) did
+  // before its time ran out.
+  stoppedDone: 'Done before the time limit:',
   failedStatus: (status: number) => `The request failed (HTTP ${status}).`,
   copy: {
     button: 'Copy',

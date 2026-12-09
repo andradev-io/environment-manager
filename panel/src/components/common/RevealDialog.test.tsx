@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { RevealDialog } from './RevealDialog'
 import * as client from '../../api/client'
 
@@ -13,11 +13,43 @@ describe('RevealDialog', () => {
 		profile: 'dev',
 		machine: 'laptop',
 		variable: 'API_KEY',
+		visibleMs: 60_000,
 		onClose: vi.fn(),
 	}
 
 	beforeEach(() => {
 		vi.clearAllMocks()
+	})
+
+	afterEach(() => {
+		vi.useRealTimers()
+	})
+
+	it('closes itself and drops the value visibleMs after the reveal', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		vi.mocked(client.revealValue).mockResolvedValueOnce({ value: 'secret-value' })
+		const onRevealed = vi.fn()
+		render(<RevealDialog {...defaultProps} onRevealed={onRevealed} />)
+		fireEvent.change(screen.getByLabelText(/totp/i), { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: /reveal/i }))
+		expect(await screen.findByText('secret-value')).toBeInTheDocument()
+		// The reveal's effects have run (the clock counts from there).
+		await waitFor(() => {
+			expect(onRevealed).toHaveBeenCalledWith('secret-value')
+		})
+
+		act(() => {
+			vi.advanceTimersByTime(defaultProps.visibleMs - 1_000)
+		})
+		expect(screen.getByText('secret-value')).toBeInTheDocument()
+		expect(defaultProps.onClose).not.toHaveBeenCalled()
+
+		act(() => {
+			vi.advanceTimersByTime(1_000)
+		})
+		// Gone even while the parent keeps the dialog open.
+		expect(screen.queryByText('secret-value')).not.toBeInTheDocument()
+		expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
 	})
 
 	it('renders TOTP input when open', () => {

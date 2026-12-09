@@ -14,11 +14,21 @@ import {
 	linkDotfiles,
 	planChangedPlan,
 	pullDotfiles,
+	stoppedEntries,
 	unlinkDotfiles,
 } from './phaseE'
 import type { DotfilesEntry, DotfilesMode } from './phaseE'
 import { ApiError } from './http'
-import { PLAN_A, PLAN_B, changedPlan, planAnswer, planChangedAnswer, statusAnswer, touchedPlan } from '../components/dotfiles/dotfilesFixtures'
+import {
+	PLAN_A,
+	PLAN_B,
+	changedPlan,
+	planAnswer,
+	planChangedAnswer,
+	pullUpToDate,
+	statusAnswer,
+	touchedPlan,
+} from '../components/dotfiles/dotfilesFixtures'
 
 describe('api/phaseE versions', () => {
 	it('ranks a release above its prereleases', () => {
@@ -121,6 +131,20 @@ describe('api/phaseE answers', () => {
 		expect(planChangedPlan(new Error('the plan changed'))).toBeNull()
 	})
 
+	it('reads the partial result of a 504 stopped answer only', () => {
+		const done = { src: 'bash/.bashrc', dest: '~/.bashrc', target: '~/.bashrc', op: 'ok' }
+		const result = { machine: 'devbox', mode: 'link', planId: PLAN_A, entries: [done, 'not an entry'], counts: { changed: 0, ok: 1, skipped: 0, failed: 0 } }
+		const body = { error: 'the machine stopped before it finished', code: 'stopped', result }
+		expect(stoppedEntries(new ApiError(504, body.error, body.code, body))).toEqual([done])
+
+		expect(stoppedEntries(new ApiError(504, body.error, 'timeout', body))).toEqual([])
+		expect(stoppedEntries(new ApiError(409, body.error, 'stopped', body))).toEqual([])
+		expect(stoppedEntries(new ApiError(504, body.error, 'stopped'))).toEqual([])
+		expect(stoppedEntries(new ApiError(504, body.error, 'stopped', { ...body, result: [result] }))).toEqual([])
+		expect(stoppedEntries(new ApiError(504, body.error, 'stopped', { ...body, result: { ...result, entries: null } }))).toEqual([])
+		expect(stoppedEntries(new Error('stopped'))).toEqual([])
+	})
+
 	it('keys entries by where they point and marks what differs', () => {
 		const before = planAnswer().entries
 		const after = changedPlan.entries
@@ -133,6 +157,27 @@ describe('api/phaseE answers', () => {
 		// A new entry counts as changed.
 		const added = [...after, { src: 'x/.inputrc', dest: '~/.inputrc', target: '~/.inputrc', state: 'missing', op: 'would-linked' }]
 		expect(changedDotfilesEntries(after, added).size).toBe(1)
+	})
+
+	// Each compared field on its own: the state, the reason and whether the
+	// entry failed each mark exactly that entry.
+	it('marks an entry that differs only in its state, its reason or whether it failed', () => {
+		const before = planAnswer().entries
+		const keys = dotfilesEntryKeys(before)
+
+		// ~/.gitconfig goes from a file in the way to a wrong link: it still
+		// moves something aside and would be linked, so only the state tells.
+		const stateOnly = before.map((e, i) => (i === 1 ? { ...e, state: 'wrong-link' } : e))
+		expect([...changedDotfilesEntries(before, stateOnly)]).toEqual([keys[1]])
+
+		// motd is still refused, for another reason.
+		const reasonOnly = before.map((e, i) => (i === 3 ? { ...e, reason: 'other' } : e))
+		expect([...changedDotfilesEntries(before, reasonOnly)]).toEqual([keys[3]])
+
+		// motd no longer counts as failed (failed is left out when false).
+		const failedOnly = before.map((e, i) => (i === 3 ? Object.fromEntries(Object.entries(e).filter(([k]) => k !== 'failed')) as DotfilesEntry : e))
+		expect([...changedDotfilesEntries(before, failedOnly)]).toEqual([keys[3]])
+		expect([...changedDotfilesEntries(failedOnly, before)]).toEqual([keys[3]])
 	})
 
 	it('never marks an entry whose backup differs only in the time in its name', () => {
@@ -222,8 +267,9 @@ describe('api/phaseE calls', () => {
 	})
 
 	it('pull POSTs an empty body', async () => {
-		mockFetchResponse({ machine: 'devbox', repo: null, pulled: { from: 'a', to: 'a' }, changed: false })
-		await pullDotfiles('devbox')
+		mockFetchResponse(pullUpToDate)
+		const res = await pullDotfiles('devbox')
+		expect(res.pulled).toEqual({ from: '3f2a9c1d0e4b', to: '3f2a9c1d0e4b' })
 		expectPost('/api/v1/machines/devbox/dotfiles/pull', {})
 	})
 

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
-import { DotfilesTab } from './DotfilesTab'
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { DotfilesTab, SUMMARY_RELOAD_FIRST_MS, SUMMARY_RELOADS } from './DotfilesTab'
 import type { InventoryResult } from '../../api/types'
 import { callsTo, jsonResponse, pending, routeFetch } from '../../test-utils/fetchRoutes'
 import type { RouteHandler } from '../../test-utils/fetchRoutes'
@@ -12,6 +12,7 @@ import {
 	grantedMachine,
 	inPlacePlan,
 	linkAnswer,
+	linkedMeanwhilePlan,
 	planAnswer,
 	planChangedAnswer,
 	pullAnswer,
@@ -42,8 +43,7 @@ interface TabOptions {
 
 function renderTab(options: TabOptions = {}) {
 	const onChanged = vi.fn()
-	const inventory = options.inventory === undefined ? grantedMachine.inventory : options.inventory
-	render(
+	const tab = (inventory: TabOptions['inventory']) => (
 		<DotfilesTab
 			machine="devbox"
 			online={options.online ?? true}
@@ -51,9 +51,12 @@ function renderTab(options: TabOptions = {}) {
 			caps={options.caps ?? ['inventory', 'dotfiles']}
 			inventory={inventory as unknown as InventoryResult | null}
 			onChanged={onChanged}
-		/>,
+		/>
 	)
-	return { onChanged }
+	const view = render(tab(options.inventory === undefined ? grantedMachine.inventory : options.inventory))
+	// rerender hands the mounted tab another inventory, as a reload of the
+	// machine does.
+	return { onChanged, rerender: (inventory: TabOptions['inventory']) => view.rerender(tab(inventory)) }
 }
 
 function withDetail(detail: Record<string, unknown>): Inventory {
@@ -73,6 +76,11 @@ function windowsInventory() {
 
 function button(name: string | RegExp) {
 	return screen.getByRole('button', { name })
+}
+
+// The value shown beside a label of the summary's facts.
+function summaryValue(label: string): string | null | undefined {
+	return screen.getByText(label).nextElementSibling?.textContent
 }
 
 function stubLocation(): Location {
@@ -218,15 +226,114 @@ describe('DotfilesTab banners', () => {
 		expect(screen.queryByRole('button', { name: 'Show plan / Link' })).not.toBeInTheDocument()
 	})
 
-	it('says try again while the machine is busy and keeps the actions', async () => {
-		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409) })
+	it.each([
+		['busy', 'the machine is busy with a dotfiles change; try again'],
+		['locked', 'another dotfiles operation is running there'],
+	])('says try again once while the machine is %s and keeps the actions', async (code, hubText) => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer(hubText, code), 409) })
 		renderTab()
 
 		fireEvent.click(button('Check status'))
 
-		expect(await screen.findAllByText(/Another dotfiles change or operation is running there; try again/)).toHaveLength(2)
+		// The banner says it; the status failure does not say it again.
+		expect(await screen.findAllByText(/Another dotfiles change or operation is running there; try again/)).toHaveLength(1)
+		expect(screen.getAllByRole('alert')).toHaveLength(1)
 		expect(button('Pull')).toBeEnabled()
 		expect(button('Show plan / Link')).toBeEnabled()
+	})
+
+	// The failure's own line is left out: the banner explains the refusal
+	// (for not_implemented the banner is that very line).
+	it.each([
+		['privileged', 409, 'The agent there runs as root, elevated or as a service; dotfiles control is off (hosts editing needs that mode).', 0],
+		['not_implemented', 501, 'This parent does not serve remote dotfiles yet; update envmgr on the parent.', 1],
+		['no_repository', 409, 'No dotfiles repository is registered there.', 0],
+		['read_only', 403, 'This machine is read-only for this parent.', 0],
+	])('shows a lasting refusal (%s) once, in its banner', async (code, httpStatus, failureLine, copies) => {
+		routeFetch({ [STATUS]: () => jsonResponse(errorAnswer('the hub text', code), httpStatus) })
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+
+		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(1))
+		await waitFor(() => expect(button('Check status')).toBeEnabled())
+		expect(screen.getAllByRole('alert')).toHaveLength(1)
+		expect(screen.queryAllByText(failureLine)).toHaveLength(copies)
+	})
+
+	it('still shows a later failure that the banner does not say', async () => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return calls === 1
+					? jsonResponse(errorAnswer('the agent runs privileged', 'privileged'), 409)
+					: jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409)
+			},
+		})
+		renderTab()
+		fireEvent.click(button('Check status'))
+		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findAllByText('Another dotfiles change or operation is running there; try again.')).toHaveLength(1)
+		expect(screen.getByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+	})
+
+	// A lasting refusal holds until a call succeeds: a later failure that
+	// says nothing about it (busy, offline, a timeout, no answer) leaves it.
+	it.each([
+		['busy', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409)],
+		['locked', () => jsonResponse(errorAnswer('another dotfiles operation is running there', 'locked'), 409)],
+		['offline', () => jsonResponse(errorAnswer('agent is offline', 'offline'), 409)],
+		['timeout', () => jsonResponse(errorAnswer('agent did not answer in time', 'timeout'), 504)],
+		['not_delivered', () => jsonResponse(errorAnswer('the machine did not take the job in time', 'not_delivered'), 504)],
+		['no answer', () => {
+			throw new TypeError('Failed to fetch')
+		}],
+	])('keeps a lasting refusal when a later status fails with %s', async (_name, later) => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return calls === 1 ? jsonResponse(errorAnswer('the agent runs privileged', 'privileged'), 409) : later()
+			},
+		})
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+
+		fireEvent.click(button('Check status'))
+		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(2))
+		await waitFor(() => expect(button('Check status')).toBeEnabled())
+
+		expect(screen.getByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		for (const name of ['Pull', 'Show plan / Link', 'Unlink']) {
+			expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
+		}
+	})
+
+	it('replaces a lasting refusal with a newer lasting refusal', async () => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return calls === 1
+					? jsonResponse(errorAnswer('the agent runs privileged', 'privileged'), 409)
+					: jsonResponse(errorAnswer('the registered folder breaks a safety rule', 'repo_refused'), 409)
+			},
+		})
+		renderTab()
+
+		fireEvent.click(button('Check status'))
+		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		fireEvent.click(button('Check status'))
+
+		expect(await screen.findByText(/register another there with `envmgr dotfiles register`/)).toBeInTheDocument()
+		expect(screen.queryByText(/Remote hosts editing needs exactly that/)).not.toBeInTheDocument()
+		expect(screen.queryByRole('button', { name: 'Pull' })).not.toBeInTheDocument()
 	})
 
 	it('clears a refusal banner when a later status succeeds', async () => {
@@ -263,6 +370,72 @@ describe('DotfilesTab summary and status', () => {
 		expect(screen.getByText('Not in place')).toBeInTheDocument()
 	})
 
+	it('shows the not-in-place count the machine sent, and says when it did not count it', () => {
+		routeFetch({})
+		renderTab()
+		expect(summaryValue('Not in place')).toBe('2')
+		cleanup()
+
+		// The machine leaves notInPlace out when it did not count the entries
+		// (too many of them, or its time ran out): not counted, never 0.
+		const detail = { branch: 'main', head: '3f2a9c1d0e4b', upstream: 'origin/main', ahead: 1, behind: 2, dirty: 0 }
+		renderTab({ inventory: { ...grantedMachine.inventory, dotfiles: { ...grantedMachine.inventory.dotfiles, detail } } })
+
+		expect(summaryValue('Not in place')).toBe('not counted')
+		expect(summaryValue('Behind / ahead since the last fetch')).toBe('2 behind, 1 ahead (since the last fetch)')
+	})
+
+	it('says the registered folder is not a git repository instead of git facts, and turns Pull off', () => {
+		routeFetch({})
+		// The git fields as a machine may still send them for such a folder.
+		renderTab({ inventory: withDetail({ branch: '', head: '', upstream: '', ahead: 0, behind: 0, dirty: 0, notGit: true }) })
+
+		expect(screen.getByText('The registered folder is not a git repository.')).toBeInTheDocument()
+		for (const text of ['HEAD', 'Upstream', 'Behind / ahead since the last fetch', 'Local changes', '(no commit yet)', '(none)']) {
+			expect(screen.queryByText(text), text).not.toBeInTheDocument()
+		}
+		expect(summaryValue('Not in place')).toBe('2')
+		expect(button('Pull')).toBeDisabled()
+		expect(screen.getByText('Pull is off: the registered folder there is not a git repository.')).toBeInTheDocument()
+		expect(button('Show plan / Link')).toBeEnabled()
+		expect(button('Unlink')).toBeEnabled()
+	})
+
+	it('keeps the git facts and Pull of an older machine that does not say notGit', () => {
+		routeFetch({})
+		renderTab({ inventory: withDetail({ branch: '', head: '', upstream: '', ahead: 0, behind: 0, dirty: 0 }) })
+
+		expect(screen.queryByText('The registered folder is not a git repository.')).not.toBeInTheDocument()
+		expect(summaryValue('HEAD')).toBe('(no commit yet)')
+		expect(summaryValue('Upstream')).toBe('(none)')
+		expect(button('Pull')).toBeEnabled()
+		expect(screen.queryByText(/Pull is off/)).not.toBeInTheDocument()
+	})
+
+	it('follows the last status on whether the folder is a git repository', async () => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return jsonResponse(calls === 1 ? { ...statusAnswer, repo: { git: false } } : statusAnswer)
+			},
+		})
+		renderTab()
+		expect(button('Pull')).toBeEnabled()
+
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+		await waitFor(() => expect(button('Check status')).toBeEnabled())
+		expect(button('Pull')).toBeDisabled()
+		expect(screen.getByText('Pull is off: the registered folder there is not a git repository.')).toBeInTheDocument()
+
+		// git init ran there meanwhile: the next status says git again.
+		fireEvent.click(button('Check status'))
+		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(2))
+		await waitFor(() => expect(button('Pull')).toBeEnabled())
+		expect(screen.queryByText(/Pull is off/)).not.toBeInTheDocument()
+	})
+
 	it('runs a status and lists the entries by state, with the repository since the last fetch', async () => {
 		routeFetch({ [STATUS]: () => jsonResponse(statusAnswer) })
 		renderTab({ inventory: { ...grantedMachine.inventory, dotfiles: { registered: true, linksOk: 7, linksBroken: 1 } } })
@@ -282,6 +455,148 @@ describe('DotfilesTab summary and status', () => {
 		expect(within(rows[2]).getByText('motd')).toBeInTheDocument()
 		expect(within(rows[2]).getByText('/etc/motd')).toBeInTheDocument()
 		expect(within(rows[2]).getByText('Refused by a safety rule')).toBeInTheDocument()
+	})
+
+	// A failed read changed nothing on the machine: the codes that say its
+	// record may have changed (grant, presence, enrollment, envmgr, a read
+	// that ran out of time) reload it, and none marks the status it shows.
+	it.each([
+		['not_granted', 403, true],
+		['offline', 409, true],
+		['not_found', 404, true],
+		['unknown_operation', 409, true],
+		['timeout', 504, true],
+		['not_delivered', 504, false],
+		['busy', 409, false],
+		['locked', 409, false],
+	])('keeps the shown status current after a later status answered %s', async (code, httpStatus, reloads) => {
+		let calls = 0
+		routeFetch({
+			[STATUS]: () => {
+				calls += 1
+				return calls === 1 ? jsonResponse(statusAnswer) : jsonResponse(errorAnswer('the hub text', code), httpStatus)
+			},
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+
+		fireEvent.click(button('Check status'))
+		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(2))
+		await waitFor(() => expect(button('Check status')).toBeEnabled())
+
+		expect(onChanged).toHaveBeenCalledTimes(reloads ? 1 : 0)
+		expect(screen.getByText('3 entries: 1 in place, 2 not in place')).toBeInTheDocument()
+		expect(screen.queryByText(/Something changed on the machine since this status/)).not.toBeInTheDocument()
+	})
+})
+
+describe('DotfilesTab summary after a change', () => {
+	const CHANGED = 'Something changed on the machine since this summary; it updates when the machine sends its next inventory.'
+	// The machine's next inventory, collected after the change.
+	const fresher = { ...grantedMachine.inventory, collectedAt: '2026-12-09T09:01:00Z' }
+
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+	})
+
+	async function pullOnce() {
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await screen.findByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')
+		// Let the tab's effects run, as a browser does right after it paints.
+		await act(async () => {})
+	}
+
+	function wait(ms: number) {
+		act(() => {
+			vi.advanceTimersByTime(ms)
+		})
+	}
+
+	it('marks the summary out of date after a pull and reloads the machine until a newer inventory arrives', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [PULL]: () => jsonResponse(pullAnswer) })
+		const { onChanged, rerender } = renderTab()
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
+
+		await pullOnce()
+
+		expect(onChanged).toHaveBeenCalledTimes(1)
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+
+		// The reload brought back the inventory from before the pull: the
+		// tab asks again later, each time twice as late.
+		rerender({ ...grantedMachine.inventory })
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(2)
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(2)
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(3)
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+
+		// The machine's fresh inventory: the notice goes and the reloads stop.
+		rerender(fresher)
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
+		expect(onChanged).toHaveBeenCalledTimes(3)
+	})
+
+	it('stops reloading after a bounded number of tries and keeps the notice', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [PULL]: () => jsonResponse(pullAnswer) })
+		const { onChanged } = renderTab()
+
+		await pullOnce()
+		for (let i = 0; i < SUMMARY_RELOADS; i++) {
+			wait(SUMMARY_RELOAD_FIRST_MS * 2 ** i)
+		}
+
+		expect(onChanged).toHaveBeenCalledTimes(1 + SUMMARY_RELOADS)
+		wait(60 * 60_000)
+		expect(onChanged).toHaveBeenCalledTimes(1 + SUMMARY_RELOADS)
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+	})
+
+	it('clears the notice at once when the first reload already brings the fresh inventory', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [PLAN]: () => jsonResponse(planAnswer()), [LINK]: () => jsonResponse(linkAnswer) })
+		const { onChanged, rerender } = renderTab()
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+
+		rerender(fresher)
+
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		['an up-to-date pull', () => jsonResponse(pullUpToDate), 'Already up to date.'],
+		['a refused pull', () => jsonResponse(errorAnswer('pull refused: the repository has local changes', 'repo_dirty'), 409), 'Pull refused: the repository has local changes.'],
+		['a pull that never reached the machine', () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504), 'The machine did not take the job in time; nothing was changed.'],
+	])('leaves the summary alone after %s and a status: nothing changed there', async (_name, answer, text) => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [STATUS]: () => jsonResponse(statusAnswer), [PULL]: answer })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await screen.findByText(text)
+
+		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
+		expect(onChanged).not.toHaveBeenCalled()
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
 	})
 })
 
@@ -315,6 +630,22 @@ describe('DotfilesTab pull', () => {
 		const planDialog = await screen.findByRole('dialog', { name: /Plan and link dotfiles on devbox/ })
 		expect(await within(planDialog).findByText(PLAN_A)).toBeInTheDocument()
 		expect(callsTo(PLAN)).toEqual([{ mode: 'link' }])
+	})
+
+	// A branch with no commit before the pull: HEAD was empty, which the
+	// machine may send as is or as git's null id.
+	it.each([
+		['empty', ''],
+		["git's null id", '000000000000'],
+	])('says the branch had no commit yet when the pull started from none (%s)', async (_name, from) => {
+		routeFetch({ [PULL]: () => jsonResponse({ ...pullAnswer, pulled: { from, to: '9b1c0d2e3f4a' } }) })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('Pulled: (no commit yet) → 9b1c0d2e3f4a')).toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
 	})
 
 	it('says already up to date and reloads nothing when HEAD did not move', async () => {
@@ -370,6 +701,23 @@ describe('DotfilesTab pull', () => {
 		expect(await screen.findByText(text)).toBeInTheDocument()
 		expect(onChanged).toHaveBeenCalledTimes(1)
 		expect(screen.getByText(/Something changed on the machine since this status/)).toBeInTheDocument()
+	})
+
+	it('marks nothing stale and reloads nothing when a pull never reached the machine', async () => {
+		routeFetch({
+			[STATUS]: () => jsonResponse(statusAnswer),
+			[PULL]: () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504),
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('The machine did not take the job in time; nothing was changed.')).toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+		expect(screen.queryByText(/Something changed on the machine since this status/)).not.toBeInTheDocument()
 	})
 
 	it('marks the status stale and reloads the machine when a pull got no answer', async () => {
@@ -430,7 +778,9 @@ describe('DotfilesTab plan and link', () => {
 		fireEvent.click(link)
 
 		expect(totp).toHaveValue('')
-		expect(await within(dialog).findByText(/2 entries failed; the others were done/)).toBeInTheDocument()
+		expect(await within(dialog).findByText(
+			'Done: 1 changed, 1 already in place, 0 skipped; 2 entries failed. The causes are in the agent log on that machine.',
+		)).toBeInTheDocument()
 		expect(callsTo(LINK)).toEqual([{ planId: PLAN_A, mode: 'link', totpCode: '123456' }])
 		expect(within(dialog).getByText('Linked')).toBeInTheDocument()
 		expect(within(dialog).getAllByText('Failed')).toHaveLength(2)
@@ -438,6 +788,36 @@ describe('DotfilesTab plan and link', () => {
 		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
 		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
 		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		[
+			'every entry failed',
+			[{ src: 'ssh/config', dest: '~/.ssh/config', target: '~/.ssh/config', op: 'failed', reason: 'changed_since_checked', failed: true }],
+			{ changed: 0, ok: 0, skipped: 0, failed: 1 },
+			'Nothing was done: 1 entry failed. The causes are in the agent log on that machine.',
+		],
+		[
+			'no entry failed',
+			[
+				{ src: 'bash/.bashrc', dest: '~/.bashrc', target: '~/.bashrc', op: 'ok' },
+				{ src: 'git/.gitconfig', dest: '$HOME/.gitconfig', target: '~/.gitconfig', op: 'linked', backup: '.gitconfig.envmgr-bak-20261209-101500' },
+				{ src: 'ssh/config', dest: '~/.ssh/config', target: '~/.ssh/config', op: 'linked' },
+			],
+			{ changed: 2, ok: 1, skipped: 0, failed: 0 },
+			'Done: 2 changed, 1 already in place, 0 skipped.',
+		],
+	])('reports a link where %s by its counts', async (_name, entries, counts, text) => {
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({ ...linkAnswer, entries, counts }),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(text)).toBeInTheDocument()
+		expect(within(dialog).queryByText(/the others were done/)).not.toBeInTheDocument()
 	})
 
 	it('replaces the plan on plan_changed, marks the rows that differ and asks for a new code', async () => {
@@ -465,7 +845,9 @@ describe('DotfilesTab plan and link', () => {
 		// it changed: it is not marked.
 		expect(within(rows[1]).getByText('✓ .gitconfig.envmgr-bak-20261209-101530')).toBeInTheDocument()
 		expect(within(rows[1]).queryByText('Changed')).not.toBeInTheDocument()
-		expect(within(dialog).getByText(/Rows marked Changed differ from the plan you saw/)).toBeInTheDocument()
+		expect(within(dialog).getByText(
+			'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw. Enter a new code to link.',
+		)).toBeInTheDocument()
 
 		const totp = within(dialog).getByLabelText('TOTP Code')
 		expect(totp).toHaveValue('')
@@ -499,6 +881,30 @@ describe('DotfilesTab plan and link', () => {
 		expect(within(rows[1]).getByText('✓ .gitconfig.envmgr-bak-20261209-101530')).toBeInTheDocument()
 		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
 		// Nothing was written: the machine is not reloaded.
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
+	// The person at the machine linked meantime (rows marked), or the
+	// manifest lost the entries left to link (no row differs): the new plan
+	// has nothing to change, so no code is asked for.
+	it.each([
+		['linked meantime', linkedMeanwhilePlan, 'The plan changed; review the new plan. Rows marked Changed differ from the plan you saw.'],
+		['entries removed', { ...inPlacePlan, planId: PLAN_B }, 'The plan changed; review the new plan. No row differs from the plan you saw: what changed is not listed (for example a file in the way was modified).'],
+	])('asks for no new code when the changed plan has nothing left to link (%s)', async (_name, newPlan, text) => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(planChangedAnswer(newPlan), 409),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText(text)).toBeInTheDocument()
+		expect(within(dialog).queryByText(/Enter a new code/)).not.toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_B)
+		expect(within(dialog).getByText('Everything is in place: there is nothing to link.')).toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
 		expect(onChanged).not.toHaveBeenCalled()
 	})
 
@@ -536,6 +942,57 @@ describe('DotfilesTab plan and link', () => {
 		expect(onChanged).toHaveBeenCalledTimes(1)
 	})
 
+	it('shows what a stopped link did before its time ran out, until the plan is shown again', async () => {
+		// 504 stopped with the partial result in the link response shape.
+		const partial = {
+			machine: 'devbox',
+			mode: 'link',
+			planId: PLAN_A,
+			entries: [
+				{ src: 'bash/.bashrc', dest: '~/.bashrc', target: '~/.bashrc', op: 'ok' },
+				{ src: 'git/.gitconfig', dest: '$HOME/.gitconfig', target: '~/.gitconfig', op: 'linked', backup: '.gitconfig.envmgr-bak-20261209-101500' },
+			],
+			counts: { changed: 1, ok: 1, skipped: 0, failed: 0 },
+		}
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({ ...errorAnswer('the machine stopped before it finished; part may be done', 'stopped'), result: partial }, 504),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('Time limit hit; part may be done; check status.')).toBeInTheDocument()
+		expect(within(dialog).getByText('Done before the time limit:')).toBeInTheDocument()
+		const rows = within(dialog).getAllByRole('row').slice(1)
+		expect(rows).toHaveLength(2)
+		expect(within(rows[1]).getByText('~/.gitconfig')).toBeInTheDocument()
+		expect(within(rows[1]).getByText('Linked')).toBeInTheDocument()
+		expect(within(rows[1]).getByText('.gitconfig.envmgr-bak-20261209-101500')).toBeInTheDocument()
+		// Part may be done: the plan is dropped and the machine reloaded.
+		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
+		expect(within(dialog).queryByLabelText('TOTP Code')).not.toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Show the plan again' }))
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		expect(within(dialog).queryByText('Done before the time limit:')).not.toBeInTheDocument()
+	})
+
+	it('shows no partial result for a stopped link that carries none', async () => {
+		const { dialog } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(errorAnswer('the machine stopped before it finished; part may be done', 'stopped'), 504),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('Time limit hit; part may be done; check status.')).toBeInTheDocument()
+		expect(within(dialog).queryByText('Done before the time limit:')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('table')).not.toBeInTheDocument()
+	})
+
 	it('drops the plan and reloads the machine when the link got no answer', async () => {
 		const { dialog, onChanged } = await openPlan({
 			[PLAN]: () => jsonResponse(planAnswer()),
@@ -568,6 +1025,23 @@ describe('DotfilesTab plan and link', () => {
 		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
 		expect(within(dialog).getByRole('button', { name: 'Show the plan again' })).toBeInTheDocument()
 		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it('keeps the plan and reloads nothing when the link never reached the machine', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '111111' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('The machine did not take the job in time; nothing was changed.')).toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
+		expect(within(dialog).queryByText(/show the plan again before linking/)).not.toBeInTheDocument()
+		// The code was spent at the hub: a new one links the same plan.
+		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
+		expect(onChanged).not.toHaveBeenCalled()
 	})
 
 	it('keeps the plan and reloads nothing when the machine was busy', async () => {
@@ -659,6 +1133,27 @@ describe('DotfilesTab plan and link', () => {
 
 		expect(callsTo(PLAN)).toEqual([{ mode: 'link' }, { mode: 'copy' }])
 		expect(callsTo(LINK)).toEqual([{ planId: PLAN_COPY, mode: 'copy', totpCode: '123456' }])
+	})
+
+	it('clears a typed code when the mode is switched', async () => {
+		const { dialog } = await openPlan({
+			[PLAN]: (init) => {
+				const { mode } = JSON.parse(init?.body as string) as { mode: string }
+				return jsonResponse(mode === 'copy' ? planAnswer(PLAN_COPY, 'copy') : planAnswer())
+			},
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		expect(within(dialog).getByRole('button', { name: 'Link' })).toBeEnabled()
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Copies' }))
+		await waitFor(() => {
+			expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_COPY)
+		})
+
+		// The code was typed for the other plan: it is gone, and so is Link.
+		expect(within(dialog).getByLabelText('TOTP Code')).toHaveValue('')
+		expect(within(dialog).getByRole('button', { name: 'Link' })).toBeDisabled()
+		expect(callsTo(LINK)).toEqual([])
 	})
 
 	it('never shows a plan that was asked for before the dialog was closed and opened again', async () => {
@@ -862,8 +1357,16 @@ describe('DotfilesTab unlink', () => {
 		expect(callsTo(UNLINK)).toEqual([{ dryRun: true }, { dryRun: false }, { dryRun: true }])
 	})
 
-	it('keeps the dry run and reloads nothing after a refused unlink: nothing ran', async () => {
-		unlinkRoutes(() => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409))
+	it('shows what a stopped unlink did before its time ran out, until the dry run runs again', async () => {
+		// 504 stopped with the partial result in the unlink response shape.
+		const partial = {
+			machine: 'devbox',
+			dryRun: false,
+			recorded: 3,
+			entries: [{ src: 'bash/.bashrc', target: '~/.bashrc', op: 'unlinked' }],
+			counts: { unlinked: 1, restored: 0, kept: 0, gone: 0, failed: 0 },
+		}
+		unlinkRoutes(() => jsonResponse({ ...errorAnswer('the machine stopped before it finished; part may be done', 'stopped'), result: partial }, 504))
 		const { onChanged } = renderTab()
 
 		fireEvent.click(button('Unlink'))
@@ -871,7 +1374,33 @@ describe('DotfilesTab unlink', () => {
 		await within(dialog).findByText('Will remove')
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
 
-		expect(await within(dialog).findByText(/Another dotfiles change or operation is running there/)).toBeInTheDocument()
+		expect(await within(dialog).findByText('Time limit hit; part may be done; check status.')).toBeInTheDocument()
+		expect(within(dialog).getByText('Done before the time limit:')).toBeInTheDocument()
+		const rows = within(dialog).getAllByRole('row').slice(1)
+		expect(rows).toHaveLength(1)
+		expect(within(rows[0]).getByText('~/.bashrc')).toBeInTheDocument()
+		expect(within(rows[0]).getByText('Removed')).toBeInTheDocument()
+		expect(within(dialog).getByText('The unlink may have run in part: run the dry run again before unlinking.')).toBeInTheDocument()
+		expect(onChanged).toHaveBeenCalledTimes(1)
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Show the dry run again' }))
+		expect(await within(dialog).findByText('Will remove')).toBeInTheDocument()
+		expect(within(dialog).queryByText('Done before the time limit:')).not.toBeInTheDocument()
+	})
+
+	it.each([
+		['refused (busy)', () => jsonResponse(errorAnswer('the machine is busy with a dotfiles change; try again', 'busy'), 409), 'Another dotfiles change or operation is running there; try again.'],
+		['never delivered', () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504), 'The machine did not take the job in time; nothing was changed.'],
+	])('keeps the dry run and reloads nothing after an unlink %s: nothing ran', async (_name, real, text) => {
+		unlinkRoutes(real)
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+		await within(dialog).findByText('Will remove')
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+
+		expect(await within(dialog).findByText(text)).toBeInTheDocument()
 		expect(within(dialog).getByText('Will remove')).toBeInTheDocument()
 		expect(within(dialog).queryByText(/The unlink may have run in part/)).not.toBeInTheDocument()
 		expect(within(dialog).getByRole('button', { name: 'Unlink' })).toBeEnabled()
@@ -901,6 +1430,78 @@ describe('DotfilesTab errors', () => {
 		fireEvent.click(button('Check status'))
 
 		expect(await screen.findByText('missing or wrong scope for this route')).toBeInTheDocument()
+	})
+
+	// The hub answers a failure whose code it does not know (or that has
+	// none) with code failed (502) and its own generic text.
+	it('shows its own text for a failure the hub calls failed, and reloads the machine', async () => {
+		routeFetch({
+			[STATUS]: () => jsonResponse(statusAnswer),
+			[PULL]: () => jsonResponse(errorAnswer('the dotfiles operation failed on the machine; see the agent log there', 'failed'), 502),
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+
+		expect(await screen.findByText('The dotfiles operation failed on the machine; see the agent log on that machine.')).toBeInTheDocument()
+		expect(screen.queryByText('The request failed (failed).')).not.toBeInTheDocument()
+		// Its effect is unknown: the machine may have changed.
+		expect(onChanged).toHaveBeenCalledTimes(1)
+		expect(screen.getByText(/Something changed on the machine since this status/)).toBeInTheDocument()
+	})
+
+	// The hub's own refusals of a malformed request carry no code: their text
+	// is the hub's, they change nothing, and they keep what the dialog shows.
+	it('shows a link refused for its plan id by the hub text and keeps the plan', async () => {
+		const { dialog, onChanged } = await openPlan({
+			[PLAN]: () => jsonResponse(planAnswer()),
+			[LINK]: () => jsonResponse({ error: 'invalid plan id' }, 400),
+		})
+
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+
+		expect(await within(dialog).findByText('invalid plan id')).toBeInTheDocument()
+		expect(within(dialog).getByTestId('dotfiles-plan-id')).toHaveTextContent(PLAN_A)
+		expect(within(dialog).queryByText(/show the plan again before linking/)).not.toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
+	it('shows a plan refused for its mode by the hub text', async () => {
+		routeFetch({ [PLAN]: () => jsonResponse({ error: 'invalid mode (link or copy)' }, 400) })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+
+		expect(await within(dialog).findByText('invalid mode (link or copy)')).toBeInTheDocument()
+		expect(within(dialog).queryByTestId('dotfiles-plan-id')).not.toBeInTheDocument()
+		expect(within(dialog).queryByRole('button', { name: 'Link' })).not.toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
+	})
+
+	it('shows an unlink refused for a missing dryRun by the hub text and keeps the dry run', async () => {
+		routeFetch({
+			[UNLINK]: (init) => {
+				const { dryRun } = JSON.parse(init?.body as string) as { dryRun: boolean }
+				return dryRun ? jsonResponse(unlinkPreview) : jsonResponse({ error: 'dryRun is required' }, 400)
+			},
+		})
+		const { onChanged } = renderTab()
+		fireEvent.click(button('Unlink'))
+		const dialog = screen.getByRole('dialog')
+		await within(dialog).findByText('Will remove')
+
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Unlink' }))
+
+		expect(await within(dialog).findByText('dryRun is required')).toBeInTheDocument()
+		expect(within(dialog).getByText('Will remove')).toBeInTheDocument()
+		expect(within(dialog).getByRole('button', { name: 'Unlink' })).toBeEnabled()
+		expect(within(dialog).queryByText(/may have run in part/)).not.toBeInTheDocument()
+		expect(onChanged).not.toHaveBeenCalled()
 	})
 
 	it('reloads the machine when the hub says the grant is gone', async () => {

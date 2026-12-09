@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 )
@@ -20,8 +22,12 @@ import (
 //
 //  1. j.Validate (ExecuteJobContext ran it: known op, argument allow-list,
 //     plan id form);
-//  2. the local allowance (t.Allowance, re-reading agent/parent.json), else
-//     CodeNotGranted;
+//  2. the local allowance (t.Allowance, re-reading agent/parent.json and
+//     waiting for an `agent allow` under way: allowanceSettled), else
+//     CodeNotGranted; a file that cannot be read, or an allow still under
+//     way after the wait, answers CodeLocked instead (a not_granted makes
+//     the parent drop its mirror of the allowance, and the next reconcile
+//     then removes the allowance itself);
 //  3. the role: an op that Mutates needs RoleReadWrite, else CodeReadOnly;
 //  4. the privilege: t.Privileged answers CodePrivileged;
 //  5. the registered repository only (Dir is always ""), re-checked with
@@ -31,7 +37,8 @@ import (
 //     done;
 //  7. the deadline of the op (dotfilesChildDeadline) under ctx;
 //  8. the dotfiles lock: Link and Unlink take it themselves, the executor
-//     takes it around Pull.
+//     takes it around Pull (before step 5, so the folder checked is the
+//     one git runs in).
 //
 // Force, NoRestore, Only, Clone, Register and Adopt are never called. The
 // answer carries no child free text and no absolute path (dotfiles_proto.go):
@@ -41,8 +48,17 @@ func executeDotfiles(ctx context.Context, t Target, j Job) Result {
 	if t.Allowance == nil {
 		return dotfilesNotGranted()
 	}
-	if ok, err := t.Allowance(CapDotfiles); err != nil || !ok {
-		return dotfilesNotGranted() // a file that cannot be read refuses too
+	ok, err := t.Allowance(CapDotfiles)
+	if err != nil {
+		// parent.json could not be read (LoadBinding has waited out a
+		// replace): refused, but not as not granted; the person at this
+		// machine took nothing back. The fixed text of locked speaks of
+		// another dotfiles change, so this machine's log says what it was.
+		dotfilesLogf(ctx, "dotfiles job answered locked: the allowance could not be read: %s", allowanceProblem(err))
+		return dotfilesFail(CodeLocked, dotfilesTexts[CodeLocked])
+	}
+	if !ok {
+		return dotfilesNotGranted()
 	}
 	if j.Mutates() && t.Role != RoleReadWrite {
 		return readOnlyRefusal()
@@ -256,6 +272,27 @@ func repoBlock(st dotfiles.RepoState) *DotfilesRepo {
 	return r
 }
 
+// withRepo puts repo, the repository block of a status, plan or pull answer,
+// on out, which is within the limits without it. The block is extra to the
+// answer, so it never costs the answer its success: when out breaks the
+// limits with it (a branch or upstream name past the field cap, an answer
+// near its byte cap), it goes without the branch, and if that is not enough,
+// out goes without it.
+func withRepo(out *DotfilesResult, repo *DotfilesRepo) {
+	if repo == nil {
+		return
+	}
+	if out.Repo = repo; out.CheckLimits() == nil {
+		return
+	}
+	noBranch := *repo
+	noBranch.Branch = ""
+	if out.Repo = &noBranch; out.CheckLimits() == nil {
+		return
+	}
+	out.Repo = nil
+}
+
 // status is `envmgr dotfiles status`: the plan's entries with their state
 // and the repository's git state.
 func (x *dotfilesRun) status() Result {
@@ -278,10 +315,7 @@ func (x *dotfilesRun) status() Result {
 	if err := out.CheckLimits(); err != nil {
 		return failWith(err)
 	}
-	out.Repo = x.repoState()
-	if err := out.CheckLimits(); err != nil {
-		return failWith(err)
-	}
+	withRepo(out, x.repoState())
 	return Result{OK: true, Dotfiles: out}
 }
 
@@ -309,10 +343,7 @@ func (x *dotfilesRun) plan() Result {
 	if err := out.CheckLimits(); err != nil {
 		return failWith(err)
 	}
-	out.Repo = x.repoState()
-	if err := out.CheckLimits(); err != nil {
-		return failWith(err)
-	}
+	withRepo(out, x.repoState())
 	return Result{OK: true, Dotfiles: out}
 }
 
@@ -399,16 +430,19 @@ func (x *dotfilesRun) stopped(out *DotfilesResult) Result {
 // pull is `envmgr dotfiles pull` without its link step: under the dotfiles
 // lock, after the repository state's guards, a hardened `git pull --ff-only`
 // from the configured upstream. In link mode the linked files show the
-// pulled content as soon as git writes it; no link is made or removed.
+// pulled content as soon as git writes it; no link is made or removed. The
+// registration is read and checked only once the lock is held (RepoState and
+// Pull read it again), so a register that lands while the pull waits for
+// the lock is the one checked.
 func (x *dotfilesRun) pull() Result {
-	if _, refusal := x.registered(); refusal != nil {
-		return *refusal
-	}
 	unlock, err := x.b.Lock()
 	if err != nil {
 		return failWith(err)
 	}
 	defer unlock()
+	if _, refusal := x.registered(); refusal != nil {
+		return *refusal
+	}
 	opt := remoteGitOptions()
 	before, err := x.b.RepoState(x.ctx, "", opt)
 	if err != nil {
@@ -428,10 +462,9 @@ func (x *dotfilesRun) pull() Result {
 	if err != nil {
 		return failWith(err)
 	}
-	out := &DotfilesResult{Registered: true, Repo: repoBlock(after), Pulled: &DotfilesPulled{From: pulledHead(before.Head), To: pulledHead(after.Head)}}
-	if err := out.CheckLimits(); err != nil {
-		return failWith(err)
-	}
+	// Two 12-hex heads: within the limits whatever the repository block is.
+	out := &DotfilesResult{Registered: true, Pulled: &DotfilesPulled{From: pulledHead(before.Head), To: pulledHead(after.Head)}}
+	withRepo(out, repoBlock(after))
 	return Result{OK: true, Dotfiles: out}
 }
 
@@ -722,6 +755,34 @@ func withDotfilesLog(ctx context.Context, l *log.Logger) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, dotfilesLogKey{}, l)
+}
+
+// dotfilesLogf writes one line to the agent's log the job's context carries
+// (nothing without one). The line stays on this machine.
+func dotfilesLogf(ctx context.Context, format string, args ...any) {
+	if l, _ := ctx.Value(dotfilesLogKey{}).(*log.Logger); l != nil {
+		l.Printf(format, args...)
+	}
+}
+
+// allowanceProblem says why the allowance could not be read, for this
+// machine's agent log: an error of the file system or of the allow under way
+// as it is (escaped; a path of this machine at most), a decoding error of
+// parent.json only by its kind and where it is, so that no value of the file
+// (the credential above all) ever reaches the log.
+func allowanceProblem(err error) string {
+	var syntax *json.SyntaxError
+	var kind *json.UnmarshalTypeError
+	var when *time.ParseError
+	switch {
+	case errors.As(err, &syntax):
+		return fmt.Sprintf("%s is not valid JSON (at byte %d)", bindingFile, syntax.Offset)
+	case errors.As(err, &kind):
+		return fmt.Sprintf("a field of %s has the wrong type (%s)", bindingFile, dotfiles.Printable(kind.Field))
+	case errors.As(err, &when):
+		return fmt.Sprintf("a time in %s cannot be read", bindingFile)
+	}
+	return dotfiles.Printable(err.Error())
 }
 
 // dotfilesLogFrom is the writer for git's output: each line goes to the

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { Templates } from './Templates'
 import * as api from '../api/phasec'
 import { ApiError } from '../api/http'
@@ -371,5 +371,73 @@ describe('Templates', () => {
 		})
 		expect(screen.getByText(/desktop: error/)).toBeInTheDocument()
 		expect(screen.getByText(/old-box: skipped/)).toBeInTheDocument()
+	})
+
+	it('cannot be closed while a push runs, so its answer lands in its own dialog and Push stays off until then', async () => {
+		mockUseTemplates({ templates: [{ name: 'tpl-a', varNames: ['API_URL'] }, { name: 'tpl-b', varNames: ['DB_HOST'] }] })
+		let answer: (value: { results: api.FanoutResult[] }) => void = () => {}
+		vi.mocked(api.pushTemplate).mockImplementationOnce(() => new Promise((resolve) => {
+			answer = resolve
+		}))
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: 'Push to tags from template tpl-a' }))
+		const dialog = screen.getByRole('dialog', { name: 'Push tpl-a to machines with tags' })
+		fireEvent.change(screen.getByLabelText('Tags (comma separated)'), { target: { value: 'work' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Push' }))
+
+		// While the hub relays: no Cancel, no Escape, no second push.
+		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+		fireEvent.keyDown(dialog, { key: 'Escape' })
+		expect(screen.getByRole('dialog', { name: 'Push tpl-a to machines with tags' })).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Loading...' })).toBeDisabled()
+
+		await act(async () => {
+			answer({ results: [{ machine: 'laptop', ok: true }] })
+		})
+		expect(screen.getByRole('dialog', { name: 'Push tpl-a to machines with tags' })).toHaveTextContent('laptop: ok')
+
+		// Once answered it closes, and the next dialog starts empty.
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+		fireEvent.click(screen.getByRole('button', { name: 'Push to tags from template tpl-b' }))
+		expect(screen.getByRole('dialog', { name: 'Push tpl-b to machines with tags' })).not.toHaveTextContent('laptop')
+		expect(vi.mocked(api.pushTemplate)).toHaveBeenCalledTimes(1)
+	})
+
+	it('cannot be closed while a failing push runs either, and then shows its error', async () => {
+		mockUseTemplates()
+		let fail: (reason: Error) => void = () => {}
+		vi.mocked(api.pushTemplate).mockImplementationOnce(() => new Promise((_, reject) => {
+			fail = reject
+		}))
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /push to tags/i }))
+		fireEvent.change(screen.getByLabelText('Tags (comma separated)'), { target: { value: 'work' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Push' }))
+		expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+
+		await act(async () => {
+			fail(new ApiError(500, 'internal error'))
+		})
+		expect(screen.getByText('Push failed: internal error')).toBeInTheDocument()
+		expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+		expect(screen.getByRole('button', { name: 'Push' })).toBeEnabled()
+	})
+
+	it('says so when no machine has the tags', async () => {
+		mockUseTemplates()
+		// The hub answers 200 with no results when no machine has the tags.
+		vi.mocked(api.pushTemplate).mockResolvedValueOnce({ results: [] })
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /push to tags/i }))
+		fireEvent.change(screen.getByLabelText('Tags (comma separated)'), { target: { value: 'nowhere' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Push' }))
+
+		expect(await screen.findByText('No machine has these tags, so nothing was pushed.')).toBeInTheDocument()
 	})
 })

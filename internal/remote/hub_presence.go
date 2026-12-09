@@ -149,10 +149,10 @@ func (h *Hub) endDotfilesJob(c *agentConn, pj *pendingJob) {
 // forgetMachine drops what the hub keeps in memory about a machine name, so a
 // machine newly enrolled under it starts clean (decision D18): its presence
 // is unknown again, with no pending offline check or trailing inventory
-// event, no upload budget and no last-seen time of the machine that had the
-// name before. If that earlier machine still counted as online,
-// machine.offline closes its session first, so online and offline keep
-// alternating for the name.
+// event, no upload budget, no budget or stamp of capability announcements
+// and no last-seen time of the machine that had the name before. If that
+// earlier machine still counted as online, machine.offline closes its
+// session first, so online and offline keep alternating for the name.
 func (h *Hub) forgetMachine(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -164,17 +164,20 @@ func (h *Hub) forgetMachine(name string) {
 		delete(h.conns, name)
 	}
 	h.dropInventoryStateLocked(name)
+	delete(h.caps, name)
 	delete(h.seen, name)
 }
 
 // machineLeft drops the inventory bookkeeping of a machine that revoked
 // itself (agent leave): no trailing machine.inventory_changed is emitted for
-// it, and its upload budget goes. Its presence runs its course: the offline
-// check armed when its last poll ended reports it offline.
+// it, and its upload budget goes, as does its announcement bookkeeping. Its
+// presence runs its course: the offline check armed when its last poll ended
+// reports it offline.
 func (h *Hub) machineLeft(name string) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.dropInventoryStateLocked(name)
+	delete(h.caps, name)
 }
 
 // dropInventoryStateLocked cancels name's trailing inventory event and drops

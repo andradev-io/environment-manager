@@ -230,8 +230,10 @@ func TestRelayTimeoutEvent(t *testing.T) {
 	c := joinChild(t, e.invite(t, "mute", RoleReadWrite), "")
 	taken, stop := muteChild(t, e, c)
 
+	// The child was handed the write: the timeout says it may have landed
+	// (C10 #7).
 	_, err := e.admin.Relay("mute", Job{Op: OpSet, Args: JobArgs{Profile: "dev", Var: "API_URL", Value: ptr(sentinelValue)}})
-	if err == nil || err.Error() != ErrRelayTimeout.Error() {
+	if err == nil || err.Error() != ErrRelayNoAnswer.Error() {
 		t.Fatalf("relay: %v", err)
 	}
 	job := <-taken

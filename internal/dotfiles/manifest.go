@@ -7,6 +7,8 @@
 package dotfiles
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -95,13 +97,20 @@ func (e *missingManifest) Unwrap() error { return fs.ErrNotExist }
 // *json.UnmarshalTypeError) with its line, a manifest without links
 // ErrNoLinks; all are wrapped with the file's path.
 func LoadManifest(dir string) (Manifest, error) {
+	m, _, err := loadManifest(dir)
+	return m, err
+}
+
+// loadManifest is LoadManifest that also returns the sha256 (hex) of the
+// bytes it read and parsed (the plan id covers them; they are read once).
+func loadManifest(dir string) (Manifest, string, error) {
 	p := filepath.Join(dir, ManifestFile)
 	b, err := os.ReadFile(p)
 	if errors.Is(err, os.ErrNotExist) {
-		return Manifest{}, &missingManifest{p}
+		return Manifest{}, "", &missingManifest{p}
 	}
 	if err != nil {
-		return Manifest{}, err
+		return Manifest{}, "", err
 	}
 	var m Manifest
 	stripped := StripComments(b)
@@ -110,16 +119,17 @@ func LoadManifest(dir string) (Manifest, error) {
 		var te *json.UnmarshalTypeError
 		switch {
 		case errors.As(err, &se):
-			return Manifest{}, fmt.Errorf("%s: line %d: %w", p, lineAt(stripped, se.Offset), err)
+			return Manifest{}, "", fmt.Errorf("%s: line %d: %w", p, lineAt(stripped, se.Offset), err)
 		case errors.As(err, &te):
-			return Manifest{}, fmt.Errorf("%s: line %d: %w", p, lineAt(stripped, te.Offset), err)
+			return Manifest{}, "", fmt.Errorf("%s: line %d: %w", p, lineAt(stripped, te.Offset), err)
 		}
-		return Manifest{}, fmt.Errorf("%s: %w", p, err)
+		return Manifest{}, "", fmt.Errorf("%s: %w", p, err)
 	}
 	if err := m.Validate(); err != nil {
-		return Manifest{}, fmt.Errorf("%s: %w", p, err)
+		return Manifest{}, "", fmt.Errorf("%s: %w", p, err)
 	}
-	return m, nil
+	sum := sha256.Sum256(b)
+	return m, hex.EncodeToString(sum[:]), nil
 }
 
 // lineAt is the 1-based line of byte offset off in b (StripComments keeps

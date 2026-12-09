@@ -38,12 +38,14 @@ type fakeHub struct {
 	mu          sync.Mutex
 	caps        []string // what ping says the parent lists
 	capsStatus  int      // the answer to POST /v1/agent/caps (0: 204)
+	capsError   string   // when set, the error text of that answer ({"error": ...})
 	onAnnounce  func()   // runs while the announce is in flight
 	announces   []capAnnouncement
 	auths       []string
 	jobs        []string // raw job bodies, %ID% replaced per poll
 	results     []json.RawMessage
 	resultPosts int
+	resultDelay time.Duration // how long the hub takes before it reads a result
 	inventories []json.RawMessage
 	invPosts    int
 	strictOld   bool
@@ -75,10 +77,14 @@ func newFakeHub(t *testing.T) *fakeHub {
 		if h.onAnnounce != nil {
 			h.onAnnounce() // under the hub's lock: the test reads what it saw with set
 		}
-		status := h.capsStatus
+		status, text := h.capsStatus, h.capsError
 		h.mu.Unlock()
 		if status == 0 {
 			status = http.StatusNoContent
+		}
+		if text != "" {
+			writeJSON(w, status, errorResponse{Error: text})
+			return
 		}
 		w.WriteHeader(status)
 	})
@@ -100,7 +106,17 @@ func newFakeHub(t *testing.T) *fakeHub {
 		_, _ = io.WriteString(w, body)
 	})
 	mux.HandleFunc("POST /v1/agent/result/{id}", func(w http.ResponseWriter, r *http.Request) {
-		raw, _ := io.ReadAll(r.Body)
+		raw, _ := io.ReadAll(r.Body) // read first, so a post given up ends the wait below
+		h.mu.Lock()
+		delay := h.resultDelay
+		h.mu.Unlock()
+		if delay > 0 {
+			select { // a slow parent (or uplink): a post given up meanwhile is not taken
+			case <-r.Context().Done():
+				return
+			case <-time.After(delay):
+			}
+		}
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		h.resultPosts++
@@ -471,13 +487,13 @@ func TestDenyLocalCap(t *testing.T) {
 		t.Fatalf("deny again: %+v %v (%d announces)", res, err, len(again)-len(ann))
 	}
 	// An older parent, a revoked credential, a parent that is gone.
-	for _, status := range []int{http.StatusNotFound, http.StatusUnauthorized} {
+	for status, want := range map[int]error{http.StatusNotFound: ErrParentTooOld, http.StatusUnauthorized: ErrRevoked} {
 		if _, err := AllowLocalCap(context.Background(), dir, b, CapDotfiles); err != nil {
 			t.Fatal(err)
 		}
 		h.set(func(h *fakeHub) { h.capsStatus = status })
 		res, err := DenyLocalCap(context.Background(), dir, CapDotfiles)
-		if err != nil || !res.Removed || res.Notified == nil {
+		if err != nil || !res.Removed || !errors.Is(res.Notified, want) {
 			t.Fatalf("HTTP %d: %+v %v", status, res, err)
 		}
 		if loadBound(t, dir).Allows(CapDotfiles) {
@@ -734,10 +750,12 @@ func TestJoinLeaveUnderBindingLock(t *testing.T) {
 	c := joinChild(t, e.invite(t, "kid", RoleReadWrite), "")
 	writeAllowance(t, c.dir, CapDotfiles, time.Now())
 
-	// leave with the lock held: nothing removed
+	// leave with the lock held: nothing removed; the error says to leave
+	// again and nothing about the parent (the command says whether it was
+	// told)
 	unlock := holdBindingLock(t, c.dir)
 	err := RemoveBinding(c.dir)
-	if !errors.Is(err, ErrBindingBusy) || !strings.Contains(err.Error(), "leave") {
+	if !errors.Is(err, ErrBindingBusy) || !strings.Contains(err.Error(), "leave") || strings.Contains(err.Error(), "parent was told") {
 		t.Fatalf("leave with the lock held: %v", err)
 	}
 	if !loadBound(t, c.dir).Allows(CapDotfiles) {

@@ -20,20 +20,32 @@ var ErrSessionExpired = errors.New("session expired")
 // ErrSessionNotFound means no session exists with the given ID.
 var ErrSessionNotFound = errors.New("session not found")
 
+// ErrTOTPStepUsed means a TOTP code's time step is not newer than the last
+// step accepted for the admin account, by a login or a re-check in any
+// session: the code was used already (RFC 6238 section 5.2).
+var ErrTOTPStepUsed = errors.New("TOTP code already used")
+
 // Session holds the server-side state for an authenticated admin session.
 type Session struct {
 	ID           string
 	CreatedAt    time.Time
 	LastAccessAt time.Time
 	CSRFToken    string
+	// LastTOTPStep is the last TOTP step this session claimed (its login's
+	// step, or a re-check's), 0 for none. The replay rule uses the account's
+	// step (SessionManager), which is never older than this one.
 	LastTOTPStep int64
 }
 
-// SessionManager manages in-memory sessions with automatic cleanup.
+// SessionManager manages in-memory sessions with automatic cleanup. It also
+// keeps the last TOTP step accepted for the one admin account, which login
+// and every TOTP re-check share: a code is accepted once, whatever session
+// sends it.
 type SessionManager struct {
-	mu       sync.RWMutex
-	sessions map[string]*Session
-	stopCh   chan struct{}
+	mu           sync.RWMutex
+	sessions     map[string]*Session
+	lastTOTPStep int64
+	stopCh       chan struct{}
 }
 
 // NewSessionManager creates a new SessionManager.
@@ -44,8 +56,26 @@ func NewSessionManager() *SessionManager {
 	}
 }
 
-// Create generates a new session with a random ID and CSRF token.
+// Create generates a new session with a random ID and CSRF token. It claims
+// no TOTP step (a login with a recovery code).
 func (sm *SessionManager) Create() (*Session, error) {
+	return sm.create(0)
+}
+
+// CreateWithTOTPStep creates the session of a login whose TOTP code matched
+// step, claiming step for the admin account in the same lock: it returns
+// ErrTOTPStepUsed, and creates nothing, when step is not newer than the
+// last step accepted by a login or a re-check in any session. The new
+// session starts with step used, so its first re-check cannot take the
+// code that was typed to log in.
+func (sm *SessionManager) CreateWithTOTPStep(step int64) (*Session, error) {
+	if step <= 0 {
+		return nil, ErrTOTPStepUsed
+	}
+	return sm.create(step)
+}
+
+func (sm *SessionManager) create(step int64) (*Session, error) {
 	id, err := randomHex(32)
 	if err != nil {
 		return nil, err
@@ -60,17 +90,26 @@ func (sm *SessionManager) Create() (*Session, error) {
 		CreatedAt:    now,
 		LastAccessAt: now,
 		CSRFToken:    csrf,
+		LastTOTPStep: step,
 	}
 	sm.mu.Lock()
+	defer sm.mu.Unlock()
+	if step != 0 {
+		if step <= sm.lastTOTPStep {
+			return nil, ErrTOTPStepUsed
+		}
+		sm.lastTOTPStep = step
+	}
 	sm.sessions[id] = s
-	sm.mu.Unlock()
 	return s, nil
 }
 
-// ClaimTOTPStep atomically checks and sets the last consumed TOTP step for
-// the session. It returns true exactly once per step value: a replayed code
-// (same or older step) loses the race and is refused. Call this BEFORE any
-// expensive work (relay, reveal) so a code cannot be used twice concurrently.
+// ClaimTOTPStep atomically checks and sets the last TOTP step accepted for
+// the admin account, for a TOTP re-check in session id. It returns true
+// exactly once per step value across every session and login: a replayed
+// code (same or older step), in this session or in another, is refused, as
+// is an unknown session. Call this BEFORE any expensive work (relay, reveal)
+// so a code cannot be used twice concurrently.
 func (sm *SessionManager) ClaimTOTPStep(id string, step int64) bool {
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
@@ -78,9 +117,10 @@ func (sm *SessionManager) ClaimTOTPStep(id string, step int64) bool {
 	if !ok {
 		return false
 	}
-	if step <= s.LastTOTPStep {
+	if step <= sm.lastTOTPStep {
 		return false
 	}
+	sm.lastTOTPStep = step
 	s.LastTOTPStep = step
 	return true
 }

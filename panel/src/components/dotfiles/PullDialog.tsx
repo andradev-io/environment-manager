@@ -13,6 +13,12 @@ import { contentPhaseE, failureText } from '../../contentPhaseE'
 import type { DotfilesPullFlow } from '../../hooks/usePhaseE'
 import { RepoFacts } from './RepoFacts'
 
+// A HEAD that names no commit: empty before the first commit, or git's
+// null id (all zeros), which a machine may send instead.
+function headText(head: string): string {
+  return head === '' || /^0+$/.test(head) ? contentPhaseE.summary.noHead : head
+}
+
 interface PullDialogProps {
   open: boolean
   machine: string
@@ -53,7 +59,7 @@ export function PullDialog({ open, machine, flow, onPull, onShowPlan, onClose }:
         ) : (
           <Box sx={{ display: 'grid', gap: 1.5 }}>
             <Alert severity="success">
-              {moved && pulled ? t.pulled(pulled.from, pulled.to) : t.upToDate}
+              {moved && pulled ? t.pulled(headText(pulled.from), headText(pulled.to)) : t.upToDate}
             </Alert>
             {result.repo && <RepoFacts repo={result.repo} />}
           </Box>

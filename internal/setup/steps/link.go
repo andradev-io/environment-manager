@@ -303,16 +303,24 @@ func intentMode(a dotfiles.Applied, dest string) string {
 	return ""
 }
 
-// movesAside: Link backs up what is at an entry in this state.
-func movesAside(st dotfiles.State) bool {
-	return st == dotfiles.StateConflict || st == dotfiles.StateWrongLink
+// movesAside reports whether Link moves what is at its destination aside.
+// For an entry in state conflict or wrong-link it does. For an interrupted
+// entry it depends on what settling its record leaves at the destination,
+// so a dry run of that one entry answers it, as the preview's dry run did: a
+// dry run writes nothing and leaves applied as it is.
+func movesAside(g dotfiles.Guard, it dotfiles.Item, applied dotfiles.Applied, copyMode bool) bool {
+	if it.State != dotfiles.StateInterrupted {
+		return it.State == dotfiles.StateConflict || it.State == dotfiles.StateWrongLink
+	}
+	acts := dotfiles.Apply([]dotfiles.Item{it}, &applied, dotfiles.Options{DryRun: true, Copy: copyMode, Guard: g})
+	return len(acts) == 1 && acts[0].Backup != ""
 }
 
 // differs says how it (as Link planned it, under the lock) is not the
 // previewed entry: "" when it is the same. Source (as named and resolved),
 // state, real destination, detail, an interrupted record's mode and whether
 // something is moved aside must all be as previewed.
-func (pv linkSeen) differs(g dotfiles.Guard, it dotfiles.Item, applied dotfiles.Applied) string {
+func (pv linkSeen) differs(g dotfiles.Guard, it dotfiles.Item, applied dotfiles.Applied, copyMode bool) string {
 	was := pv.item
 	switch {
 	case it.State != was.State:
@@ -327,7 +335,7 @@ func (pv linkSeen) differs(g dotfiles.Guard, it dotfiles.Item, applied dotfiles.
 		return fmt.Sprintf("was %q, now %q", was.Detail, it.Detail)
 	case intentMode(applied, it.Dest) != pv.intent:
 		return "the record of its interrupted link changed"
-	case movesAside(it.State) != pv.backup:
+	case movesAside(g, it, applied, copyMode) != pv.backup:
 		return "what would be moved aside changed"
 	}
 	return ""
@@ -416,7 +424,7 @@ func (o *linkOp) Run(ctx context.Context, term setup.IO) setup.Result {
 			return false
 		}
 		seen[k] = true
-		if why := pv.differs(o.guard, it, applied); why != "" {
+		if why := pv.differs(o.guard, it, applied, o.copy); why != "" {
 			changed = append(changed, homeShort(it.Dest, o.home)+": "+why)
 			return false
 		}

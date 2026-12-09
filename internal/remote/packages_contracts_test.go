@@ -566,6 +566,9 @@ func TestPackagesCapMirror(t *testing.T) {
 		{`{"cap":"dotfiles","allowed":false}`, false, true},
 	}
 	for i, s := range steps {
+		// One machine's budget covers both capabilities (capsChangeBurst):
+		// a new token per step keeps this test about the mirror.
+		d.clock.add(capsChangeEvery)
 		if code := d.caps(d.cred, ip, s.body); code != http.StatusNoContent {
 			t.Fatalf("step %d: HTTP %d", i, code)
 		}

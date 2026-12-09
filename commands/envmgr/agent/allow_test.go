@@ -641,8 +641,9 @@ func TestDenyBindingLockBusy(t *testing.T) {
 	}
 }
 
-// A held binding lock makes leave fail after its 10-s wait with the
-// section 2 message; the parent was told, parent.json stays.
+// A held binding lock makes leave fail after its 10-s wait; the parent was
+// told and leave says so (its own text, not RemoveBinding's, which cannot
+// know), parent.json stays.
 func TestLeaveBindingLockBusy(t *testing.T) {
 	t.Parallel()
 	p := newFakeParent(t)
@@ -650,9 +651,12 @@ func TestLeaveBindingLockBusy(t *testing.T) {
 	before := bindingBytes(t, dir)
 	holdBindingLock(t, dir)
 	start := time.Now()
-	out, _, err := run(t, (&fakeTTY{}).deps(dir), "agent", "leave")
-	if !errors.Is(err, remote.ErrBindingBusy) || !strings.Contains(err.Error(), "the parent was told; run `envmgr agent leave` again to remove the local binding") {
+	out, errOut, err := run(t, (&fakeTTY{}).deps(dir), "agent", "leave")
+	if !errors.Is(err, remote.ErrBindingBusy) || !strings.Contains(err.Error(), "the parent was told") || !strings.Contains(err.Error(), "run `envmgr agent leave` again") {
 		t.Fatalf("leave with the lock held: %v", err)
+	}
+	if strings.Contains(errOut+err.Error(), "not told") || strings.Contains(errOut, "could not notify") {
+		t.Fatalf("leave with the parent told said:\n%s\n%v", errOut, err)
 	}
 	if waited := time.Since(start); waited < 8*time.Second {
 		t.Fatalf("leave gave up after %v, before its wait", waited)

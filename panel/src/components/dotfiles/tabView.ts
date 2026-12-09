@@ -58,6 +58,41 @@ function refusalBanner(code: string | null): DotfilesBanner | undefined {
   return REFUSAL_BANNERS[code]
 }
 
+// bannerOfCode is the banner a failure with this code gives the tab: a
+// lasting refusal's own, busy for busy and locked, offline for offline.
+function bannerOfCode(code: string | null): DotfilesBanner | undefined {
+  switch (code) {
+    case 'busy':
+    case 'locked':
+      return 'busy'
+    case 'offline':
+      return 'offline'
+  }
+  return refusalBanner(code)
+}
+
+// failureInBanner reports whether the tab's banner already says what a
+// failure with this code says: its alert would only repeat the banner.
+export function failureInBanner(view: DotfilesTabView, code: string | null): boolean {
+  const banner = bannerOfCode(code)
+  return banner !== undefined && banner === view.banner
+}
+
+// nextLastCode is the code the tab keeps (lastCode) after a dotfiles call:
+// none after a success; a lasting refusal until a call succeeds or another
+// lasting refusal replaces it, since a later failure that says nothing about
+// it (busy, offline, a timeout, no answer) does not lift it; otherwise the
+// code of the new failure.
+export function nextLastCode(prev: string | null, next: { ok: true } | { ok: false; code: string | null }): string | null {
+  if (next.ok) {
+    return null
+  }
+  if (refusalBanner(prev) !== undefined && refusalBanner(next.code) === undefined) {
+    return prev
+  }
+  return next.code
+}
+
 // dotfilesTabView decides the banner and the actions, in this order:
 //  1. without the dotfiles grant: no actions, and the allow hint, or "update
 //     envmgr" when the machine's envmgr is older than MIN_DOTFILES_VERSION

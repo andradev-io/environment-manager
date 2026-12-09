@@ -28,4 +28,7 @@ export const HUB_AUDIT_OPS: readonly string[] = [
 	'webhooks.subscription.create',
 	'webhooks.subscription.delete',
 	'webhooks.delivery.resend',
+	'dotfiles.pull',
+	'dotfiles.link',
+	'dotfiles.unlink',
 ]

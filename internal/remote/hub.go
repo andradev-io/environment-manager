@@ -30,6 +30,10 @@ var (
 	ErrAgentOffline = errors.New("agent is offline (not connected to this parent)")
 	// ErrRelayTimeout means the child did not answer in time.
 	ErrRelayTimeout = errors.New("agent did not answer in time")
+	// ErrRelayNoAnswer is the ErrRelayTimeout of a change the child was
+	// handed (a poll took it) and did not answer in time: it may have been
+	// applied. errors.Is(err, ErrRelayTimeout) holds for it.
+	ErrRelayNoAnswer = fmt.Errorf("%w; the child was handed the job, so the change may have been applied", ErrRelayTimeout)
 	// ErrAgentReadOnly means the parent only has read access to the child.
 	ErrAgentReadOnly = errors.New("agent was enrolled read-only; mutations are refused")
 	// ErrAgentNoHosts means the child was not enrolled with the hosts grant.
@@ -44,13 +48,25 @@ var (
 	// it.
 	ErrAgentNoPackages = errors.New("package requests were not allowed on this agent (run `envmgr agent allow packages` on it)")
 	// ErrAgentBusy means the agent cannot take the job now: its queue is
-	// full, or a dotfiles job runs there (one at a time per machine).
+	// full, or a dotfiles job runs there (ErrDotfilesBusy, which errors.Is
+	// matches as ErrAgentBusy too).
 	ErrAgentBusy = errors.New("agent is busy, try again")
+	// ErrDotfilesBusy is the ErrAgentBusy of a machine that has a dotfiles
+	// job in hand: one at a time per machine (decision 18). Its own text lets
+	// a caller tell it from a full queue.
+	ErrDotfilesBusy error = &busyError{text: "agent is busy with a dotfiles change, try again"}
 	// ErrNotDelivered means a dotfiles or packages job waited
 	// dotfilesQueueWait without a poll taking it; the hub withdrew it, so
 	// nothing ran on the child.
 	ErrNotDelivered = errors.New("the agent did not take the job in time; nothing was changed")
 )
+
+// busyError is a refusal that errors.Is matches as ErrAgentBusy, with a text
+// that says why.
+type busyError struct{ text string }
+
+func (e *busyError) Error() string { return e.text }
+func (e *busyError) Unwrap() error { return ErrAgentBusy }
 
 // dotfilesQueueWait is the longest a dotfiles or packages job waits in the
 // queue for a poll to deliver it (a long-poll restart, an inventory upload);
@@ -147,6 +163,12 @@ type Hub struct {
 	invEvents map[string]*inventoryEvents
 	// uploads limits inventory uploads per machine (hub_uploads.go).
 	uploads map[string]*uploadBudget
+	// caps orders and limits the changes to each machine's dotfiles mirror
+	// (capsStateOf).
+	caps map[string]*capsState
+	// seq numbers job deliveries and mirror stamps in the order h.mu saw
+	// them (pendingJob.deliveredSeq, capsState.stamp).
+	seq uint64
 	// stopped is set by stopTimers: no timer is armed and no timer event is
 	// emitted after it.
 	stopped bool
@@ -171,7 +193,7 @@ type agentConn struct {
 
 	// dotfilesJob is the id of the dotfiles job the machine has in hand, ""
 	// when none: one at a time per machine (decision 18). While it is set,
-	// every other relay to the machine gets ErrAgentBusy, the machine counts
+	// every other relay to the machine gets ErrDotfilesBusy, the machine counts
 	// as online (a job may run for up to 90 s without a poll) and no
 	// machine.offline is emitted; endDotfilesJob clears it.
 	dotfilesJob string
@@ -184,10 +206,50 @@ type pendingJob struct {
 	// delivered is set under Hub.mu when a poll hands the job to the child:
 	// from then on the child may have acted on it.
 	delivered bool
+	// deliveredSeq is Hub.seq when delivered was set: a not_granted answer
+	// drops the dotfiles mirror only for a job delivered after the mirror's
+	// last stamp (dropDotfilesMirror).
+	deliveredSeq uint64
 	// deliveredCh is closed when delivered is set (dotfiles and packages jobs
 	// only, twoPhaseRelay; nil otherwise): their run timeout counts from
 	// delivery.
 	deliveredCh chan struct{}
+	// refused is the hub's own refusal of a job a poll took off the queue
+	// and did not hand over (refuseQueued); the relay returns it as its
+	// error. It is set under Hub.mu before the job's only send on done, so
+	// the relay reads it after it received from done (answer).
+	refused error
+}
+
+// answer is the relay's return for the answer res (and err, from timedOut)
+// of pj: the hub's own refusal when a poll refused the job, else res and err.
+// Every return of Relay that follows an answer goes through it, the
+// dotfiles paths included (dotfilesAnswered), so the refusal wins over
+// ErrNotDelivered and a timeout.
+func (pj *pendingJob) answer(res Result, err error) (Result, error) {
+	if err == nil && pj.refused != nil {
+		return Result{}, pj.refused
+	}
+	return res, err
+}
+
+// grantRefusal returns the hub's refusal of job for the agent whose current
+// record is rec, or nil: a hosts job needs CapHosts, the inventory operation
+// CapInventory, a dotfiles job the hub's mirror of the child's own allowance
+// (CapDotfiles). Relay checks it when it queues the job, and poll again when
+// it would hand the job over, so a grant removed (or a dotfiles mirror
+// dropped) while the job waited in the queue stops the job on the hub.
+func grantRefusal(rec AgentRecord, job Job) error {
+	if job.IsHosts() && !HasCap(rec.Caps, CapHosts) {
+		return ErrAgentNoHosts
+	}
+	if job.Op == OpInventory && !HasCap(rec.Caps, CapInventory) {
+		return ErrAgentNoInventory
+	}
+	if job.IsDotfiles() && !HasCap(rec.Caps, CapDotfiles) {
+		return ErrAgentNoDotfiles
+	}
+	return nil
 }
 
 // NewHub validates cfg and returns a Hub.
@@ -234,6 +296,7 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 		seen:      cfg.State.LastSeen(),
 		invEvents: map[string]*inventoryEvents{},
 		uploads:   map[string]*uploadBudget{},
+		caps:      map[string]*capsState{},
 	}, nil
 }
 
@@ -370,9 +433,10 @@ func (h *Hub) authUnavailable(w http.ResponseWriter, err error) {
 	writeError(w, http.StatusServiceUnavailable, "the parent cannot check this agent right now")
 }
 
-// stillEnrolled re-checks the credential of an open long-poll. When it returns
-// false the request has been answered.
-func (h *Hub) stillEnrolled(w http.ResponseWriter, cred, name string) bool {
+// stillEnrolled re-checks the credential of an open long-poll and returns the
+// agent's current record, whose grants may have changed since the poll was
+// authenticated. When ok is false the request has been answered.
+func (h *Hub) stillEnrolled(w http.ResponseWriter, cred, name string) (cur AgentRecord, ok bool) {
 	cur, err := h.state.AuthenticateAgent(cred)
 	switch {
 	case err != nil && !errors.Is(err, ErrUnauthorized):
@@ -380,9 +444,9 @@ func (h *Hub) stillEnrolled(w http.ResponseWriter, cred, name string) bool {
 	case err != nil || cur.Name != name:
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 	default:
-		return true
+		return cur, true
 	}
-	return false
+	return AgentRecord{}, false
 }
 
 func (h *Hub) touch(name string) {
@@ -426,7 +490,7 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	for {
 		select {
 		case <-recheck.C:
-			if !h.stillEnrolled(w, cred, a.Name) {
+			if _, ok := h.stillEnrolled(w, cred, a.Name); !ok {
 				return
 			}
 			continue
@@ -435,9 +499,20 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 				continue // the waiting parent gave up
 			}
 			// Re-check the credential: a revoke during the long-poll wins.
-			if !h.stillEnrolled(w, cred, a.Name) {
+			cur, ok := h.stillEnrolled(w, cred, a.Name)
+			if !ok {
 				h.finish(pj, Result{Error: "agent not authorized (revoked, or the parent could not check it)"})
 				return
+			}
+			// Re-check the grants on the current record: a grant removed
+			// while the job waited in the queue (the panel's grant removal),
+			// or a dotfiles mirror dropped meanwhile, refuses it here as
+			// Relay would have, and the child, which keeps the grant in its
+			// own binding, never sees it. A refused dotfiles job ends the
+			// machine's job in hand when its relay returns the refusal.
+			if err := grantRefusal(cur, pj.job); err != nil {
+				h.refuseQueued(pj, err)
+				continue // nothing was handed over: the poll stays open
 			}
 			if !h.markDelivered(pj) {
 				continue // the relay gave up meanwhile
@@ -472,6 +547,8 @@ func (h *Hub) markDelivered(pj *pendingJob) bool {
 	}
 	if !pj.delivered {
 		pj.delivered = true
+		h.seq++
+		pj.deliveredSeq = h.seq
 		if pj.deliveredCh != nil {
 			close(pj.deliveredCh)
 		}
@@ -490,6 +567,21 @@ func (h *Hub) finish(pj *pendingJob, res Result) {
 	}
 }
 
+// refuseQueued ends a job a poll took off the queue and may not hand over
+// with the hub's own refusal err, which the relay returns as its error,
+// unless someone claimed the job already. Like finish, it fires no event and
+// logs nothing (nor does Relay when it refuses at queue time): nothing
+// reached the child.
+func (h *Hub) refuseQueued(pj *pendingJob, err error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.jobs[pj.job.ID] == pj {
+		delete(h.jobs, pj.job.ID)
+		pj.refused = err
+		pj.deliver(Result{})
+	}
+}
+
 // result takes a child's answer to one of its own jobs. The answer is cleaned
 // first (the child is untrusted), then the job is claimed atomically: only
 // the first answer fires webhook events and reaches the waiting relay; a
@@ -502,11 +594,12 @@ func (h *Hub) finish(pj *pendingJob, res Result) {
 // (checkDotfilesAnswer, outside h.mu: a short hold only reads which job it
 // is) and replaced by what the hub accepted, with the hub's fixed text; one
 // that fails becomes CodeInvalidAnswer. A not_granted answer drops the hub's
-// mirror of the dotfiles allowance, after h.mu is released (the state lock
-// may wait) and before the relay gets the answer. On the answer to any other
-// job a dotfiles block is dropped, and a packages block on the answer to any
-// job that is not a packages job, so the hub passes on exactly what it
-// accepted before phases E and F.
+// mirror of the dotfiles allowance (unless the job was handed over before
+// the machine last announced the allowance: dropDotfilesMirror), after h.mu
+// is released (the state lock may wait) and before the relay gets the
+// answer. On the answer to any other job a dotfiles block is dropped, and a
+// packages block on the answer to any job that is not a packages job, so
+// the hub passes on exactly what it accepted before phases E and F.
 func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	id := r.PathValue("id")
 	var res Result
@@ -531,10 +624,15 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	}
 	h.mu.Lock()
 	pj := h.takeLocked(id, a.Name)
+	var deliveredSeq uint64
 	if pj != nil {
+		deliveredSeq = pj.deliveredSeq
 		h.emitResultLocked(a.Name, pj.job, res)
-		if res.OK && pj.job.changesChild() {
-			h.creditUploadLocked(a.Name) // the child reports its new state next
+		// The child reports its new state next (markDirtyAfter follows the
+		// same rule): a stopped dotfiles run that changed entries earns the
+		// upload, a pull that moved nothing does not.
+		if resultChangedChild(pj.job, res) {
+			h.creditUploadLocked(a.Name)
 		}
 	}
 	h.mu.Unlock()
@@ -551,7 +649,7 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		h.log.Printf("agent=%s answered with secret references; dropped", a.Name)
 	}
 	if pj.job.IsDotfiles() && res.Code == CodeNotGranted {
-		h.dropDotfilesMirror(a)
+		h.dropDotfilesMirror(a, deliveredSeq)
 	}
 	pj.deliver(res)
 	w.WriteHeader(http.StatusNoContent)
@@ -570,9 +668,24 @@ func (h *Hub) pendingJobOf(id, agent string) (Job, bool) {
 }
 
 // dropDotfilesMirror removes the hub's mirror of the dotfiles allowance of a,
-// which answered not_granted: the person at the machine took it back (or
-// never gave it to this enrollment). Never called under h.mu.
-func (h *Hub) dropDotfilesMirror(a AgentRecord) {
+// which answered not_granted to a job delivered at deliveredSeq: the person
+// at the machine took it back (or never gave it to this enrollment). An
+// answer to a job delivered before the machine last announced the allowance
+// (the mirror's stamp) is older than that allowance, which the child may be
+// recording right now; it keeps the mirror, or the child's next reconcile
+// would remove the fresh allowance. The drop holds the machine's capsState.mu
+// against a concurrent announcement. Never called under h.mu.
+func (h *Hub) dropDotfilesMirror(a AgentRecord, deliveredSeq uint64) {
+	cs := h.capsStateOf(a.Name)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	h.mu.Lock()
+	stamp := cs.stamp
+	h.mu.Unlock()
+	if deliveredSeq < stamp {
+		h.log.Printf("agent=%s answered not_granted to a job it was handed before it allowed dotfiles again: the dotfiles mirror is kept", a.Name)
+		return
+	}
 	if err := h.state.SetLocalCap(a, CapDotfiles, false); err != nil {
 		h.log.Printf("agent=%s answered not_granted, but the dotfiles mirror could not be dropped: %v", a.Name, err)
 		return
@@ -664,13 +777,90 @@ type capsRequest struct {
 	Allowed *bool  `json:"allowed"`
 }
 
+// Announcements that change a machine's mirror are limited per machine: each
+// one takes the state lock, rewrites agents.json (which every child request
+// reads again) and writes a log line, so an enrolled child, broken or
+// compromised, must not be able to toggle its allowance in a loop and starve
+// what waits for that lock (the inventory upload budget's reason). An
+// announcement that changes nothing takes none of these and is not limited;
+// a person runs `envmgr agent allow|deny` by hand, far below the budget.
+const (
+	// capsChangeBurst is how many changing announcements a machine may send
+	// at once.
+	capsChangeBurst = 4
+	// capsChangeEvery is how often a machine earns one more, up to the burst.
+	capsChangeEvery = 15 * time.Second
+)
+
+// capsState is the hub's in-memory bookkeeping of one machine's dotfiles
+// mirror.
+type capsState struct {
+	// mu orders the changes to the machine's mirror: an announcement
+	// (agentCaps) and the drop on a not_granted answer (dropDotfilesMirror)
+	// each hold it from their read to their write, so neither acts on what
+	// the other is about to change. It is taken before the state lock and
+	// never under h.mu.
+	mu sync.Mutex
+
+	// The fields below are guarded by Hub.mu.
+
+	// stamp is Hub.seq when an announcement last allowed the capability
+	// (0: none since the hub started or the name was enrolled again).
+	stamp uint64
+	// tokens and at are the budget of changing announcements, a token bucket
+	// like the inventory upload budget: capsChangeBurst at first, one more
+	// every capsChangeEvery up to the burst.
+	tokens float64
+	at     time.Time
+}
+
+// capsStateOf returns name's bookkeeping, made on first use. forgetMachine
+// and machineLeft drop it; whoever still holds the old one only reaches
+// SetLocalCap, which checks the enrollment again.
+func (h *Hub) capsStateOf(name string) *capsState {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	cs := h.caps[name]
+	if cs == nil {
+		cs = &capsState{tokens: capsChangeBurst, at: h.now()}
+		h.caps[name] = cs
+	}
+	return cs
+}
+
+// takeCapsChangeLocked spends one changing announcement of cs's budget. It
+// returns 0 when the change may go ahead, otherwise how long until the next
+// one may.
+func (h *Hub) takeCapsChangeLocked(cs *capsState) time.Duration {
+	now := h.now()
+	if elapsed := now.Sub(cs.at); elapsed > 0 && cs.tokens < capsChangeBurst {
+		cs.tokens = min(capsChangeBurst, cs.tokens+float64(elapsed)/float64(capsChangeEvery))
+	}
+	cs.at = now
+	if cs.tokens >= 1 {
+		cs.tokens--
+		return 0
+	}
+	return time.Duration((1 - cs.tokens) * float64(capsChangeEvery))
+}
+
 // agentCaps records a child's announcement of a child-local allowance
 // (`envmgr agent allow|deny dotfiles|packages`) in the hub's mirror
 // (SetLocalCap). It accepts only LocalCaps: a child can never add an invite
 // grant this way, and nothing else (web, admin loopback, token) can add a cap
-// at all. The enrollment is checked again under the state lock: a machine
-// revoked or re-enrolled under its name since the request was authenticated
-// gets 401 and nothing changes. It emits no webhook.
+// at all. It emits no webhook.
+//
+// Holding the machine's capsState.mu, it reads agents.json again without the
+// state lock. A machine revoked or enrolled again under its name since the
+// request was authenticated gets 401. An announcement that changes nothing
+// is answered 204 from that read: no state lock, no write, no log line. A
+// change spends one of the machine's budget (429 with Retry-After beyond
+// it, nothing changed) and is written under the state lock, which checks the
+// enrollment again (401). An allow, changed or not, stamps the mirror before
+// the 204, so a not_granted answer to a job handed over before it cannot
+// drop it (dropDotfilesMirror). When agents.json cannot be read or the
+// change cannot be recorded, the answer is 503 with Retry-After: never 401,
+// which a child takes as a revocation.
 func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	var req capsRequest
 	if !decodeBody(w, r, &req) {
@@ -684,22 +874,60 @@ func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		writeError(w, http.StatusBadRequest, "only a capability the child allows itself (dotfiles or packages) can be set here")
 		return
 	}
-	err := h.state.SetLocalCap(a, req.Cap, *req.Allowed)
-	switch {
-	case errors.Is(err, ErrUnauthorized):
+	allowed := *req.Allowed
+	cs := h.capsStateOf(a.Name)
+	cs.mu.Lock()
+	defer cs.mu.Unlock()
+	agents, err := h.state.readAgents()
+	if err != nil {
+		h.capsUnavailable(w, a.Name, req.Cap, err)
+		return
+	}
+	cur, ok := sameEnrollment(agents, a)
+	if !ok {
 		writeError(w, http.StatusUnauthorized, "unauthorized")
 		return
-	case err != nil:
-		h.log.Printf("agent=%s cap %s: could not record the change: %v", a.Name, req.Cap, err)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
 	}
-	verb := "allowed"
-	if !*req.Allowed {
-		verb = "took back"
+	if HasCap(cur.Caps, req.Cap) != allowed {
+		h.mu.Lock()
+		wait := h.takeCapsChangeLocked(cs)
+		h.mu.Unlock()
+		if wait > 0 {
+			w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+			writeError(w, http.StatusTooManyRequests, "too many capability changes, try again later")
+			return
+		}
+		err := h.state.SetLocalCap(a, req.Cap, allowed)
+		switch {
+		case errors.Is(err, ErrUnauthorized):
+			writeError(w, http.StatusUnauthorized, "unauthorized")
+			return
+		case err != nil:
+			h.capsUnavailable(w, a.Name, req.Cap, err)
+			return
+		}
+		verb := "allowed"
+		if !allowed {
+			verb = "took back"
+		}
+		h.log.Printf("agent=%s %s %s on the machine", a.Name, verb, req.Cap)
 	}
-	h.log.Printf("agent=%s %s %s on the machine", a.Name, verb, req.Cap)
+	if allowed {
+		h.mu.Lock()
+		h.seq++
+		cs.stamp = h.seq
+		h.mu.Unlock()
+	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// capsUnavailable answers an announcement whose change could not be read or
+// recorded (agents.json unreadable, the state lock held too long): 503 with
+// Retry-After. Nothing changed, and the child's command says so.
+func (h *Hub) capsUnavailable(w http.ResponseWriter, name, capName string, err error) {
+	h.log.Printf("agent=%s cap %s: could not record the change: %v", name, capName, err)
+	w.Header().Set("Retry-After", fmt.Sprint(int(lockWait.Seconds())))
+	writeError(w, http.StatusServiceUnavailable, "the parent cannot record the change right now; try again later")
 }
 
 func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
@@ -809,20 +1037,25 @@ func (h *Hub) onlineLocked(name string) bool {
 }
 
 // Relay sends job to the named agent and waits for its answer. A relay that
-// ends before anything reached the child (offline, busy, or a caller that
-// stopped waiting before a poll took the job) fires no event. A job that may
-// change the child (changesChild) and that the child was handed is accounted
-// for whether or not the caller still waits: the child's answer fires its
-// events (result), and when none comes within its timeout, operation.failed
-// says so (timedOut; callerGone for a caller that left, drainDotfiles for a
-// dotfiles job).
+// ends before anything reached the child (offline, busy, a grant removed
+// while the job waited in the queue, or a caller that stopped waiting before
+// a poll took the job) fires no event. A job whose grant was removed (or, for
+// a dotfiles job, whose mirror of the child's allowance was dropped) while it
+// waited gets the refusal of a job relayed after the removal (grantRefusal),
+// never ErrNotDelivered or a timeout. A job that may change the child
+// (changesChild) and that the child was handed is accounted for whether or
+// not the caller still waits: the child's answer fires its events (result),
+// and when none comes within its timeout, operation.failed says so
+// (timedOut; callerGone for a caller that left, drainDotfiles for a dotfiles
+// job).
 //
 // A machine takes one dotfiles job at a time (decision 18): while one is in
-// hand, every other relay to the machine, dotfiles or not, gets ErrAgentBusy
-// at once and nothing is queued, rather than waiting behind it, timing out
-// at the hub and running on the child later. A dotfiles or packages job has
-// two timers (twoPhaseRelay, awaitDotfiles): at most dotfilesQueueWait in the
-// queue (ErrNotDelivered after it: nothing ran), then its run timeout from
+// hand, every other relay to the machine, dotfiles or not, gets
+// ErrDotfilesBusy at once and nothing is queued, rather than waiting behind
+// it, timing out at the hub and running on the child later. A full queue
+// gets ErrAgentBusy. A dotfiles or packages job has two timers
+// (twoPhaseRelay, awaitDotfiles): at most dotfilesQueueWait in the queue
+// (ErrNotDelivered after it: nothing ran), then its run timeout from
 // delivery. Every other job waits RelayTimeout from enqueue. A packages job
 // never becomes the job in hand (it is short).
 func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) {
@@ -833,14 +1066,8 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	if err != nil {
 		return Result{}, err
 	}
-	if job.IsHosts() && !HasCap(rec.Caps, CapHosts) {
-		return Result{}, ErrAgentNoHosts
-	}
-	if job.Op == OpInventory && !HasCap(rec.Caps, CapInventory) {
-		return Result{}, ErrAgentNoInventory
-	}
-	if job.IsDotfiles() && !HasCap(rec.Caps, CapDotfiles) {
-		return Result{}, ErrAgentNoDotfiles
+	if err := grantRefusal(rec, job); err != nil {
+		return Result{}, err
 	}
 	if job.Mutates() && rec.Role != RoleReadWrite {
 		return Result{}, ErrAgentReadOnly
@@ -865,24 +1092,26 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	defer timer.Stop()
 	select {
 	case res := <-pj.done:
-		return res, nil
+		return pj.answer(res, nil)
 	case <-timer.C:
-		return h.timedOut(pj)
+		// An answer or a refusal that claimed the job at the last moment
+		// comes back through timedOut.
+		return pj.answer(h.timedOut(pj))
 	case <-ctx.Done():
 		h.callerGone(pj, time.Until(deadline))
 		return Result{}, ctx.Err()
 	}
 }
 
-// admit queues pj for its machine, all under h.mu: ErrAgentBusy while the
-// machine has a dotfiles job in hand or its queue is full, ErrAgentOffline
-// when it is not connected. A dotfiles job becomes the machine's job in hand
-// (endDotfilesJob ends it).
+// admit queues pj for its machine, all under h.mu: ErrDotfilesBusy while the
+// machine has a dotfiles job in hand, ErrAgentOffline when it is not
+// connected, ErrAgentBusy when its queue is full. A dotfiles job becomes the
+// machine's job in hand (endDotfilesJob ends it).
 func (h *Hub) admit(pj *pendingJob) (*agentConn, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c := h.conns[pj.agent]; c != nil && c.dotfilesJob != "" {
-		return nil, ErrAgentBusy
+		return nil, ErrDotfilesBusy
 	}
 	if !h.onlineLocked(pj.agent) {
 		return nil, ErrAgentOffline
@@ -950,7 +1179,9 @@ func (h *Hub) awaitDotfiles(ctx context.Context, c *agentConn, pj *pendingJob) (
 		stopRun()
 		return h.dotfilesAnswered(pj, res)
 	case <-run:
-		return h.timedOut(pj)
+		// An answer that claimed the job at the last moment comes back
+		// through timedOut.
+		return pj.answer(h.timedOut(pj))
 	case <-ctx.Done():
 		handedOff = true
 		go h.drainDotfiles(c, pj, run, stopRun)
@@ -981,17 +1212,23 @@ func (h *Hub) withdraw(pj *pendingJob) jobState {
 	return jobWithdrawn
 }
 
-// dotfilesAnswered returns the answer to a dotfiles job. An answer to a job
-// that was never delivered can only come from a poll that refused the child
-// before handing it over (finish): nothing ran, so it is ErrNotDelivered.
+// dotfilesAnswered returns the answer to a dotfiles job. The hub's own
+// refusal of a job a poll took off the queue (refuseQueued: a grant or the
+// dotfiles mirror gone while it waited) is returned as itself (answer). Any
+// other answer to a job that was never delivered can only come from a poll
+// that refused the child before handing it over (finish): nothing ran, so it
+// is ErrNotDelivered.
 func (h *Hub) dotfilesAnswered(pj *pendingJob, res Result) (Result, error) {
+	if pj.refused != nil {
+		return pj.answer(res, nil)
+	}
 	h.mu.Lock()
 	delivered := pj.delivered
 	h.mu.Unlock()
 	if !delivered {
 		return Result{}, ErrNotDelivered
 	}
-	return res, nil
+	return pj.answer(res, nil)
 }
 
 // drainDotfiles keeps a delivered dotfiles job, whose relay stopped waiting,

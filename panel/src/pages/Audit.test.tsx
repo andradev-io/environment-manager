@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { Audit } from './Audit'
 import * as api from '../api/phasec'
 import type { AuditEntry } from '../api/phasec'
@@ -52,6 +52,18 @@ const olderEntries: AuditEntry[] = [
 	},
 ]
 
+// Entries whose object is only in target, group or tags, as the hub writes
+// them: `profile` is always sent (empty when the op has none), `target`,
+// `group` and `tags` only when set.
+const objectEntries: AuditEntry[] = [
+	{ ts: '2026-12-07T12:00:00Z', who: 'admin', machine: 'laptop', op: 'grants.remove', profile: '', target: 'hosts', result: 'ok' },
+	{ ts: '2026-12-07T11:00:00Z', who: 'admin', machine: '', op: 'tokens.revoke', profile: '', target: 'ci', result: 'ok' },
+	{ ts: '2026-12-07T10:30:00Z', who: 'token:ci', machine: 'laptop', op: 'hosts.add', profile: '', group: 'lab', target: 'api.local,www.local', result: 'ok' },
+	{ ts: '2026-12-07T10:20:00Z', who: 'admin', machine: 'laptop', op: 'hosts.group.disable', profile: '', group: 'lab', result: 'error', error: 'offline' },
+	{ ts: '2026-12-07T10:10:00Z', who: 'admin', machine: 'laptop', op: 'fanout.set', profile: 'dev', variable: 'API_URL', tags: ['work', 'gpu'], result: 'ok' },
+	{ ts: '2026-12-07T10:05:00Z', who: 'admin', machine: 'laptop', op: 'tags.set', profile: '', tags: ['work'], result: 'ok' },
+]
+
 describe('Audit', () => {
 	beforeEach(() => {
 		vi.clearAllMocks()
@@ -95,9 +107,43 @@ describe('Audit', () => {
 	}
 
 	it('uses only ops the hub writes in its fixtures', () => {
-		for (const entry of [...entries, ...olderEntries]) {
+		for (const entry of [...entries, ...olderEntries, ...objectEntries]) {
 			expect(HUB_AUDIT_OPS).toContain(entry.op)
 		}
+	})
+
+	// detailsOf is the Details cell of the row of one op.
+	function detailsOf(op: string): HTMLElement {
+		const row = screen.getByRole('row', { name: new RegExp(op.replaceAll('.', '\\.')) })
+		const cells = within(row).getAllByRole('cell')
+		const header = screen.getAllByRole('columnheader').map((cell) => cell.textContent)
+		return cells[header.indexOf('Details')]
+	}
+
+	it('shows the grant a grants.remove removed and the token a tokens.revoke revoked', () => {
+		mockUseAudit({ entries: objectEntries })
+		render(<Audit />)
+
+		expect(detailsOf('grants.remove')).toHaveTextContent(/^Target: hosts$/)
+		expect(detailsOf('tokens.revoke')).toHaveTextContent(/^Target: ci$/)
+	})
+
+	it('shows the hosts group, the hostnames and the tags an entry carries', () => {
+		mockUseAudit({ entries: objectEntries })
+		render(<Audit />)
+
+		expect(detailsOf('hosts.add')).toHaveTextContent(/^Target: api\.local,www\.localGroup: lab$/)
+		expect(detailsOf('hosts.group.disable')).toHaveTextContent(/^Group: lab$/)
+		expect(detailsOf('fanout.set')).toHaveTextContent(/^Tags: work, gpu$/)
+		expect(detailsOf('tags.set')).toHaveTextContent(/^Tags: work$/)
+	})
+
+	it('leaves the Details cell empty for an entry with no target, group or tags', () => {
+		mockUseAudit()
+		render(<Audit />)
+
+		expect(detailsOf('profiles.set')).toHaveTextContent(/^$/)
+		expectUniqueControlNames()
 	})
 
 	it('renders audit entries with result and error text', () => {

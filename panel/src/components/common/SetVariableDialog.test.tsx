@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent, waitFor } from '@testing-library/react'
+import { act, render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { SetVariableDialog } from './SetVariableDialog'
 import * as client from '../../api/client'
 import { ApiError } from '../../api/http'
@@ -25,6 +25,27 @@ describe('SetVariableDialog', () => {
 		render(<SetVariableDialog {...defaultProps} />)
 		expect(screen.getByLabelText('Variable')).toBeInTheDocument()
 		expect(screen.getByLabelText('Value')).toBeInTheDocument()
+	})
+
+	it('keeps the multi-line value field out of spell checkers, writing assistants and autofill', () => {
+		render(<SetVariableDialog {...defaultProps} />)
+
+		const value = screen.getByLabelText('Value')
+		expect(value.tagName).toBe('TEXTAREA')
+		expect(value).toHaveAttribute('spellcheck', 'false')
+		expect(value).toHaveAttribute('autocomplete', 'off')
+		expect(value).toHaveAttribute('autocorrect', 'off')
+		expect(value).toHaveAttribute('autocapitalize', 'off')
+		expect(value).toHaveAttribute('data-gramm', 'false')
+		expect(value).toHaveAttribute('data-gramm_editor', 'false')
+		expect(value).toHaveAttribute('data-enable-grammarly', 'false')
+		// MUI sizes a multi-line field with a hidden copy of its text: that
+		// copy is not spell-checked either.
+		const copies = Array.from(screen.getByRole('dialog').querySelectorAll('textarea')).filter((area) => area !== value)
+		expect(copies.length).toBeGreaterThan(0)
+		for (const copy of copies) {
+			expect(copy.closest('[spellcheck="false"]')).not.toBeNull()
+		}
 	})
 
 	it('disables apply until a variable name is entered', () => {
@@ -99,6 +120,9 @@ describe('SetVariableDialog', () => {
 		await waitFor(() => {
 			expect(defaultProps.onApplied).toHaveBeenCalledTimes(1)
 		})
+		// With the variable as sent and the outcome, after onApplied.
+		expect(onSettled).toHaveBeenCalledWith('API_URL', true)
+		expect(vi.mocked(defaultProps.onApplied).mock.invocationCallOrder[0]).toBeLessThan(onSettled.mock.invocationCallOrder[0])
 	})
 
 	it('reports a failed attempt through onSettled: the write may still have landed', async () => {
@@ -115,29 +139,56 @@ describe('SetVariableDialog', () => {
 		await waitFor(() => {
 			expect(onSettled).toHaveBeenCalledTimes(1)
 		})
+		expect(onSettled).toHaveBeenCalledWith('API_URL', false)
 		expect(defaultProps.onApplied).not.toHaveBeenCalled()
 	})
 
-	it('reports an attempt cancelled by closing the dialog through onSettled', async () => {
-		// The request is still on its way when the dialog closes: the hub may
-		// still relay it, so the outcome is unknown.
-		vi.mocked(client.setProfileVariable).mockImplementationOnce((_profile, _machine, _variable, _value, signal) =>
-			new Promise<never>((_resolve, reject) => {
-				signal?.addEventListener('abort', () => reject(new DOMException('The operation was aborted.', 'AbortError')))
-			}))
+	it('cannot be closed while the write runs: the hub relays it anyway, so the dialog waits for the answer', async () => {
+		let answer: (response: { ok: boolean }) => void = () => {}
+		vi.mocked(client.setProfileVariable).mockImplementationOnce(() => new Promise((resolve) => {
+			answer = resolve
+		}))
 		const onSettled = vi.fn()
 
 		render(<SetVariableDialog {...defaultProps} onSettled={onSettled} />)
 		fireEvent.change(screen.getByLabelText('Variable'), { target: { value: 'API_URL' } })
 		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
-		expect(onSettled).not.toHaveBeenCalled()
 
-		fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
+		// Neither Cancel nor Escape stops the wait.
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDisabled()
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+		expect(defaultProps.onClose).not.toHaveBeenCalled()
+		expect(screen.getByRole('dialog')).toBeInTheDocument()
 
-		expect(defaultProps.onClose).toHaveBeenCalled()
-		await waitFor(() => {
-			expect(onSettled).toHaveBeenCalledTimes(1)
+		// The answer arrives and is reported; then the dialog closes again.
+		await act(async () => {
+			answer({ ok: true })
 		})
-		expect(defaultProps.onApplied).not.toHaveBeenCalled()
+		expect(defaultProps.onApplied).toHaveBeenCalledWith('API_URL')
+		expect(onSettled).toHaveBeenCalledTimes(1)
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeEnabled()
+		fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
+		expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+	})
+
+	it('cannot be closed while a failing write runs either, and then shows its error', async () => {
+		let fail: (err: Error) => void = () => {}
+		vi.mocked(client.setProfileVariable).mockImplementationOnce(() => new Promise((_resolve, reject) => {
+			fail = reject
+		}))
+
+		render(<SetVariableDialog {...defaultProps} />)
+		fireEvent.change(screen.getByLabelText('Variable'), { target: { value: 'API_URL' } })
+		fireEvent.click(screen.getByRole('button', { name: /apply/i }))
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+		expect(defaultProps.onClose).not.toHaveBeenCalled()
+
+		await act(async () => {
+			fail(new ApiError(504, 'agent did not answer in time'))
+		})
+		expect(screen.getByRole('alert')).toHaveTextContent('agent did not answer in time')
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeEnabled()
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+		expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
 	})
 })

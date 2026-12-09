@@ -68,6 +68,10 @@ func fillHooksFolder(args []string) {
 const fakeOID = "0123456789abcdef0123456789abcdef01234567"
 
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeGitChildEnv) != "" {
+		time.Sleep(time.Minute) // a process the fake git started, holding its output open
+		os.Exit(0)
+	}
 	if rec := os.Getenv(fakeGitRecordEnv); rec != "" {
 		os.Exit(fakeGitMain(rec, os.Getenv(fakeGitModeEnv)))
 	}
@@ -101,6 +105,9 @@ func fakeGitMain(rec, mode string) int {
 	}
 	f.Write(append(b, '\n'))
 	f.Close()
+	if code, ok := fakeGitHold(call.Args); ok {
+		return code
+	}
 	if mode == fakeGitSlow {
 		time.Sleep(time.Minute)
 		return 0
@@ -201,6 +208,17 @@ func (r fakeGitRecorder) calls(t *testing.T) []fakeGitCall {
 	return out
 }
 
+// argvs is what a failure message shows of recorded calls: the arguments of
+// each, never its environment (that holds every variable of this machine; a
+// test that checks a variable names it in its own message).
+func argvs(calls []fakeGitCall) [][]string {
+	out := make([][]string, len(calls))
+	for i, c := range calls {
+		out[i] = c.Args
+	}
+	return out
+}
+
 // reset forgets the calls recorded so far.
 func (r fakeGitRecorder) reset(t *testing.T) {
 	t.Helper()
@@ -245,6 +263,8 @@ func hostileGitEnv(t *testing.T) {
 		"GIT_CONFIG_KEY_0":        "core.fsmonitor",
 		"GIT_CONFIG_VALUE_0":      "/evil/fsmonitor",
 		"GIT_DIR":                 filepath.Join(t.TempDir(), "elsewhere"),
+		"GIT_CONFIG":              filepath.Join(t.TempDir(), "evil-config"),
+		"GIT_COMMON_DIR":          filepath.Join(t.TempDir(), "common"),
 		"GIT_WORK_TREE":           t.TempDir(),
 		"GIT_ASKPASS":             "/evil/askpass",
 		"SSH_ASKPASS":             "/evil/askpass",
@@ -311,7 +331,7 @@ func checkHardenedCall(t *testing.T, call fakeGitCall, hooks, repo string, tail 
 	if !slices.Equal(call.Args, want) {
 		t.Errorf("argv\n got %q\nwant %q", call.Args, want)
 	}
-	for _, k := range []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_DIR", "GIT_WORK_TREE"} {
+	for _, k := range []string{"GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0", "GIT_CONFIG", "GIT_DIR", "GIT_COMMON_DIR", "GIT_WORK_TREE"} {
 		if v, ok := envValue(call.Env, k); ok {
 			t.Errorf("%s=%q reached git", k, v)
 		}
@@ -372,7 +392,7 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 	}
 	calls := rec.calls(t)
 	if len(calls) != 1 {
-		t.Fatalf("RepoState ran git %d times: %+v", len(calls), calls)
+		t.Fatalf("RepoState ran git %d times: %q", len(calls), argvs(calls))
 	}
 	checkHardenedCall(t, calls[0], hooks, w.repo, statusArgs...)
 	if fi, err := os.Stat(hooks); err != nil || !fi.IsDir() {
@@ -393,7 +413,7 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 		wantPull,
 	}
 	if len(calls) != len(want) {
-		t.Fatalf("hardened pull ran %d git commands: %+v", len(calls), calls)
+		t.Fatalf("hardened pull ran %d git commands: %q", len(calls), argvs(calls))
 	}
 	for i, c := range calls {
 		checkHardenedCall(t, c, hooks, w.repo, want[i]...)
@@ -405,7 +425,7 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	if calls = rec.calls(t); len(calls) != len(want) {
-		t.Fatalf("hardened pull ran %d git commands: %+v", len(calls), calls)
+		t.Fatalf("hardened pull ran %d git commands: %q", len(calls), argvs(calls))
 	}
 	for i, c := range calls {
 		checkHardenedCall(t, c, hooks, w.repo, want[i]...)
@@ -418,7 +438,7 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 	}
 	calls = rec.calls(t)
 	if len(calls) != 1 {
-		t.Fatalf("the plan id ran git %d times: %+v", len(calls), calls)
+		t.Fatalf("the plan id ran git %d times: %q", len(calls), argvs(calls))
 	}
 	checkHardenedCall(t, calls[0], hooks, w.repo, revParseArgs...)
 }
@@ -436,7 +456,7 @@ func TestPlanIDOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("link: %q %v %+v", res.PlanID, err, res.Actions)
 	}
 	if calls := rec.calls(t); len(calls) != 0 {
-		t.Fatalf("a plain Link ran git: %+v", calls)
+		t.Fatalf("a plain Link ran git: %q", argvs(calls))
 	}
 	if _, err := os.Lstat(hooksOf(t, s)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("a plain Link made the hooks folder: %v", err)
@@ -445,7 +465,7 @@ func TestPlanIDOnlyWhenAsked(t *testing.T) {
 		t.Fatalf("WantPlanID: %q %v", res.PlanID, err)
 	}
 	if calls := rec.calls(t); len(calls) != 1 || fakeGitCommand(calls[0].Args) != "rev-parse" {
-		t.Fatalf("WantPlanID ran %+v", calls)
+		t.Fatalf("WantPlanID ran %q", argvs(calls))
 	}
 }
 
@@ -469,7 +489,7 @@ func TestHardenedPullGuardsRunNothingMore(t *testing.T) {
 				t.Fatalf("pull: %v, want %v", err, tc.want)
 			}
 			if calls := rec.calls(t); len(calls) != 1 || fakeGitCommand(calls[0].Args) != "status" {
-				t.Fatalf("after the refusal git ran %+v", calls)
+				t.Fatalf("after the refusal git ran %q", argvs(calls))
 			}
 		})
 	}
@@ -482,7 +502,7 @@ func TestHardenedPullGuardsRunNothingMore(t *testing.T) {
 			t.Fatalf("pull: %v", err)
 		}
 		if calls := rec.calls(t); len(calls) != 0 {
-			t.Fatalf("git ran: %+v", calls)
+			t.Fatalf("git ran: %q", argvs(calls))
 		}
 	})
 	t.Run("git missing", func(t *testing.T) {
@@ -509,7 +529,7 @@ func TestHardenedPullGuardsRunNothingMore(t *testing.T) {
 			t.Fatalf("plan id: %v", err)
 		}
 		if calls := rec.calls(t); len(calls) != 0 {
-			t.Fatalf("git ran: %+v", calls)
+			t.Fatalf("git ran: %q", argvs(calls))
 		}
 	})
 }
@@ -570,7 +590,7 @@ func TestHardenedPullConfigRefusals(t *testing.T) {
 			calls := rec.calls(t)
 			tails := append([][]string{{"status", "--porcelain=v2", "--branch", "--untracked-files=no"}}, tc.tails...)
 			if len(calls) != len(tails) {
-				t.Fatalf("git ran %d commands, want %d: %+v", len(calls), len(tails), calls)
+				t.Fatalf("git ran %d commands, want %d: %q", len(calls), len(tails), argvs(calls))
 			}
 			for i, c := range calls {
 				checkHardenedCall(t, c, hooksOf(t, s), w.repo, tails[i]...)
@@ -632,7 +652,7 @@ func TestHardenedGitOutsideServiceRefused(t *testing.T) {
 		t.Fatalf("RepoState of a plain folder: %+v %v", st, err)
 	}
 	if calls := rec.calls(t); len(calls) != 0 {
-		t.Fatalf("git ran: %+v", calls)
+		t.Fatalf("git ran: %q", argvs(calls))
 	}
 }
 
@@ -686,33 +706,44 @@ func TestNoHooksDirRules(t *testing.T) {
 }
 
 // A git that does not finish stops at the deadline with ErrGitTimeout,
-// well before git's wait delay.
+// well before git's wait delay. The deadline passes while git runs: the
+// test fires it once the fake git has recorded its call, so it can never
+// pass earlier, during the plan or the dry run before git starts (a fixed
+// 1 s deadline sometimes did). A deadline that passed before git could
+// start gives ErrGitTimeout as well, and git does not run.
 func TestHardenedGitTimeout(t *testing.T) {
 	_, s := fakeRepo(t)
-	fakeGit(t, fakeGitSlow)
-	for name, run := range map[string]func(ctx context.Context) error{
-		"RepoState": func(ctx context.Context) error {
-			_, err := s.RepoState(ctx, "", GitOptions{})
-			return err
-		},
-		"pull": func(ctx context.Context) error {
-			_, err := s.Pull(ctx, "", io.Discard, GitOptions{Hardened: true, NoPrompt: true})
-			return err
-		},
-		"plan id": func(ctx context.Context) error {
-			_, err := s.Link(ctx, LinkOptions{DryRun: true, Copy: true, WantPlanID: true})
-			return err
-		},
-	} {
-		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-		start := time.Now()
-		err := run(ctx)
-		cancel()
+	rec := fakeGit(t, fakeGitSlow)
+	for _, name := range []string{"RepoState", "pull", "plan id"} {
+		rec.reset(t)
+		ctx := newFiredCtx()
+		stop := fireWhen(ctx, func() bool { return rec.started(1) })
+		err := hardenedRuns[name](ctx, s)
+		returned := time.Now()
+		firedAt := stop()
+		if firedAt.IsZero() {
+			t.Fatalf("%s: git never ran: %v", name, err)
+		}
 		if !errors.Is(err, ErrGitTimeout) || !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("%s: %v", name, err)
 		}
-		if d := time.Since(start); d > gitWaitDelay-time.Second {
-			t.Fatalf("%s took %v", name, d)
+		if d := returned.Sub(firedAt); d > gitWaitDelay/2 {
+			t.Fatalf("%s returned %v after its deadline (git's wait delay is %v)", name, d, gitWaitDelay)
+		}
+		if calls := rec.calls(t); len(calls) != 1 {
+			t.Fatalf("%s: git ran %d times, want once (stopped)", name, len(calls))
+		}
+	}
+	// a deadline that passed before git could start
+	for _, name := range []string{"RepoState", "pull"} {
+		rec.reset(t)
+		ctx := newFiredCtx()
+		ctx.fire()
+		if err := hardenedRuns[name](ctx, s); !errors.Is(err, ErrGitTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("%s after the deadline: %v", name, err)
+		}
+		if calls := rec.calls(t); len(calls) != 0 {
+			t.Fatalf("%s after the deadline ran git %d times", name, len(calls))
 		}
 	}
 }

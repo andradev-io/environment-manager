@@ -218,6 +218,6 @@ func TestRepoStateDeadlineAlreadyPassed(t *testing.T) {
 		t.Fatalf("RepoState, cancelled: %v", err)
 	}
 	if calls := rec.calls(t); len(calls) != 0 {
-		t.Fatalf("git ran: %+v", calls)
+		t.Fatalf("git ran: %q", argvs(calls))
 	}
 }
