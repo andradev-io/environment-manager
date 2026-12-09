@@ -82,6 +82,10 @@ type Plan struct {
 	Guard   Guard
 	Items   []Item
 	Applied Applied // the record the plan was made against
+
+	// manifestSum is the sha256 (hex) of the manifest bytes the plan was
+	// made from; the plan id covers it (the file is not read again).
+	manifestSum string
 }
 
 // ErrManifestInvalid matches (errors.Is) Plan's error when the repository's
@@ -103,10 +107,11 @@ func (s Service) Plan(dir string) (Plan, error) {
 		return Plan{}, err
 	}
 	p := Plan{Repo: repo, Home: home, Guard: s.Guard(repo, home)}
-	m, err := LoadManifest(repo)
+	m, sum, err := loadManifest(repo)
 	if err != nil {
 		return p, &kindError{ErrManifestInvalid, err}
 	}
+	p.manifestSum = sum
 	if p.Applied, err = s.Store.LoadApplied(); err != nil {
 		return p, err
 	}
