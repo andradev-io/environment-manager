@@ -605,17 +605,7 @@ func safeRelative(p string) bool {
 	if p == "" || p == "." || strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\`) || strings.Contains(p, ":") {
 		return false
 	}
-	return !hasDotDot(p)
-}
-
-// hasDotDot reports whether p has a ".." element (either separator).
-func hasDotDot(p string) bool {
-	for _, el := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if el == ".." {
-			return true
-		}
-	}
-	return false
+	return !hasDotDot(p) // dotfiles_validate.go: a ".." element, either separator
 }
 
 // baseName is the base name of p, escaped; "" when it is empty, "." or "..",

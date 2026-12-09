@@ -213,41 +213,26 @@ func TestReadOnlyRefusalCarriesCode(t *testing.T) {
 	}
 }
 
-// Until E-2 builds the executor, every valid dotfiles job answers what an
-// older child answers, whatever the target allows; nothing runs.
-func TestDotfilesExecutorStubAnswersUnknownOperation(t *testing.T) {
-	home := t.TempDir()
+// The executor validates a dotfiles job before it looks at anything else: a
+// malformed job is refused with the validation text and no code, whatever the
+// target allows. (C0 pinned the stub here, which answered every valid job
+// unknown_operation; E-2 replaced the stub, and dotfiles_exec_test.go covers
+// the real executor's refusal order and codes.)
+func TestDotfilesExecutorValidatesFirst(t *testing.T) {
 	calls := 0
 	allow := func() (bool, error) { calls++; return true, nil }
-	targets := []Target{
-		{Store: &profile.Store{Dir: home}, Role: RoleReadWrite, Allowance: allow, Dotfiles: &dotfiles.Service{Store: dotfiles.Store{Dir: home}}},
+	for _, tg := range []Target{
+		{Role: RoleReadWrite, Allowance: allow},
 		{Role: RoleReadOnly},
 		{Role: RoleReadWrite, Privileged: true},
-	}
-	jobs := []Job{
-		{Op: OpDotfilesStatus},
-		{Op: OpDotfilesPlan},
-		{Op: OpDotfilesPull},
-		{Op: OpDotfilesLink, Args: JobArgs{PlanID: testPlanID}},
-		{Op: OpDotfilesUnlink},
-	}
-	for _, tg := range targets {
-		for _, j := range jobs {
-			res := ExecuteJobContext(context.Background(), tg, j)
-			if res.OK || res.Code != CodeUnknownOperation || res.Dotfiles != nil {
-				t.Fatalf("%s: %+v", j.Op, res)
-			}
-			if clean := cleanChildResult(res); clean.Code != CodeUnknownOperation {
-				t.Fatalf("%s cleaned: %+v", j.Op, clean)
-			}
+	} {
+		res := ExecuteJobContext(context.Background(), tg, Job{Op: OpDotfilesLink, Args: JobArgs{PlanID: "nope"}})
+		if res.OK || res.Error != "invalid plan id" || res.Code != "" || res.Dotfiles != nil {
+			t.Fatalf("bad plan id on %+v: %+v", tg, res)
 		}
 	}
 	if calls != 0 {
-		t.Fatalf("the stub consulted the allowance %d times", calls)
-	}
-	// Validation still runs first.
-	if res := ExecuteJob(Target{Role: RoleReadWrite}, Job{Op: OpDotfilesLink, Args: JobArgs{PlanID: "nope"}}); res.Error != "invalid plan id" || res.Code != "" {
-		t.Fatalf("bad plan id: %+v", res)
+		t.Fatalf("a malformed job consulted the allowance %d times", calls)
 	}
 }
 
