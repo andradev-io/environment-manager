@@ -23,11 +23,16 @@ type profilesResponse struct {
 	Profiles []profileSummary `json:"profiles"`
 }
 
+// listProfiles handles GET /api/v1/profiles. A hub with no inventory yet
+// lists nothing (LoadInventory returns an empty map for a missing file); an
+// inventory that cannot be read is a 500, like a machine's inventory page,
+// never an empty list.
 func (h *apiHandlers) listProfiles(w http.ResponseWriter, r *http.Request) {
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
-		// A missing inventory.json is the normal empty state on a fresh hub.
-		invMap = nil
+		h.log.Printf("profiles: inventory read: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return
 	}
 	var out []profileSummary
 	for machine, inv := range invMap {
@@ -74,6 +79,9 @@ type profileDetailResponse struct {
 	Instances []profileInstance `json:"instances"`
 }
 
+// getProfile handles GET /api/v1/profiles/{name}: 404 when no machine's
+// inventory lists the profile, 500 (never 404) when the inventory cannot
+// be read.
 func (h *apiHandlers) getProfile(w http.ResponseWriter, r *http.Request) {
 	name := r.PathValue("name")
 	if name == "" {
@@ -82,8 +90,9 @@ func (h *apiHandlers) getProfile(w http.ResponseWriter, r *http.Request) {
 	}
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
-		// A missing inventory.json is the normal empty state on a fresh hub.
-		invMap = nil
+		h.log.Printf("profile: inventory read: %v", err)
+		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		return
 	}
 	var instances []profileInstance
 	for machine, inv := range invMap {
