@@ -63,7 +63,7 @@ type fanoutResult struct {
 	Machine string `json:"machine"`
 	OK      bool   `json:"ok"`
 	// Skipped/Reason are set for an offline machine; Error/Code for a
-	// relay or child refusal.
+	// relay or child refusal, or a hub-side failure (internal_error).
 	Skipped bool   `json:"skipped,omitempty"`
 	Reason  string `json:"reason,omitempty"`
 	Error   string `json:"error,omitempty"`
@@ -149,8 +149,10 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []s
 	base := auditEntry{Op: op, Profile: profileName, Variable: variable, Tags: tags}
 	machines, err := h.machinesForTags(tags)
 	if err != nil {
-		// An attempt that failed, like a template push whose templates
-		// cannot be read: one line without a machine.
+		// The machine tags cannot be read (tags.json, or agents.json, read
+		// to keep only enrolled machines): an attempt that failed, one line
+		// without a machine. (A template push whose templates cannot be
+		// read is answered and audited before it gets here.)
 		h.log.Printf("fanout: tags read failed: %v", err)
 		h.hdlAuditResult(r, &base, false, "internal error")
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
@@ -159,21 +161,30 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []s
 	if len(machines) == 0 {
 		h.hdlAuditResult(r, &base, true, "")
 	}
+	// The stored inventory is read once, for the secret-reference check of
+	// every machine. When it cannot be read nothing is relayed, and each
+	// machine reports the hub-side failure as internal_error (relay_error
+	// would send the operator after the children).
+	var inventory map[string]remote.InventoryResult
+	var invErr error
+	if len(machines) > 0 {
+		if inventory, invErr = h.hub.State().LoadInventory(); invErr != nil {
+			h.log.Printf("fanout: inventory read failed: %v", invErr)
+		}
+	}
 	results := make([]fanoutResult, 0, len(machines))
 	for _, machine := range machines {
 		entry := base
 		entry.Machine = machine
-		// Per-machine secret-reference check from cached inventory BEFORE its
-		// relay (mirror the single-machine write handlers; the child refuses
-		// independently — defense in depth).
-		refs, rerr := h.profileHasReferences(machine, profileName)
-		if rerr != nil {
-			h.log.Printf("fanout: machine=%q inventory error: %v", machine, rerr)
-			results = append(results, fanoutResult{Machine: machine, Code: "relay_error", Error: "internal error"})
+		if invErr != nil {
+			results = append(results, fanoutResult{Machine: machine, Code: "internal_error", Error: "internal error"})
 			h.hdlAuditResult(r, &entry, false, "internal error")
 			continue
 		}
-		if refs {
+		// Per-machine secret-reference check from the stored inventory BEFORE
+		// its relay (mirror the single-machine write handlers; the child
+		// refuses independently — defense in depth).
+		if hdlHasReferences(inventory, machine, profileName) {
 			msg := "profile has secret references; the panel cannot change it (manage it on the machine)"
 			results = append(results, fanoutResult{Machine: machine, Code: remote.CodeSecretProfile, Error: msg})
 			h.hdlAuditResult(r, &entry, false, "profile has secret references")
@@ -191,6 +202,19 @@ func (h *apiHandlers) runFanout(w http.ResponseWriter, r *http.Request, tags []s
 		}
 	}
 	writeJSON(w, http.StatusOK, fanoutResponse{Results: results})
+}
+
+// hdlHasReferences reports whether the stored inventory inv marks the
+// profile of machine as holding secret references (profileHasReferences
+// over an inventory read once). A profile absent from the inventory is
+// allowed: a put may create it, and the child still guards.
+func hdlHasReferences(inv map[string]remote.InventoryResult, machine, profileName string) bool {
+	for _, p := range inv[machine].Profiles {
+		if p.Name == profileName {
+			return p.HasReferences
+		}
+	}
+	return false
 }
 
 // fanoutUse handles POST /api/v1/fanout/use {tags, profile, variable,
