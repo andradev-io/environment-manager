@@ -68,6 +68,9 @@ export interface InventoryDotfilesDetail {
   behind?: number
   // Changed tracked files.
   dirty?: number
+  // Entries not in place; left out when the machine did not count them
+  // (too many entries, or its time ran out), which the panel shows as not
+  // counted, never as 0.
   notInPlace?: number
 }
 

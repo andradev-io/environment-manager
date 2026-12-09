@@ -139,6 +139,8 @@ export const contentPhaseE = {
     localChanges: 'Local changes',
     localChangesValue: (n: number) => (n === 0 ? 'none' : plural(n, 'changed tracked file', 'changed tracked files')),
     notInPlace: 'Not in place',
+    // The machine did not count the entries (too many, or out of time).
+    notCounted: 'not counted',
     noUpstream: '(none)',
     noHead: '(no commit yet)',
     notGit: 'The registered folder is not a git repository.',

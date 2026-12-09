@@ -67,9 +67,11 @@ function Summary({ inventory }: { inventory: InventoryResult | null }) {
   }
   const detail = dotfiles.detail ?? null
   const extra: [string, string][] = []
-  const notInPlace = detail ? nonNegative(detail.notInPlace) : undefined
-  if (notInPlace !== undefined) {
-    extra.push([s.notInPlace, String(notInPlace)])
+  if (detail) {
+    // The machine leaves the count out when it did not count the entries
+    // (too many of them, or its time ran out): not counted, never 0.
+    const notInPlace = nonNegative(detail.notInPlace)
+    extra.push([s.notInPlace, notInPlace === undefined ? s.notCounted : String(notInPlace)])
   }
   return (
     <Box sx={{ display: 'grid', gap: 1 }}>

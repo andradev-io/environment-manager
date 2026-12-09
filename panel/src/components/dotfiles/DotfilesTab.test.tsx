@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
 import { DotfilesTab } from './DotfilesTab'
 import type { InventoryResult } from '../../api/types'
 import { callsTo, jsonResponse, pending, routeFetch } from '../../test-utils/fetchRoutes'
@@ -73,6 +73,11 @@ function windowsInventory() {
 
 function button(name: string | RegExp) {
 	return screen.getByRole('button', { name })
+}
+
+// The value shown beside a label of the summary's facts.
+function summaryValue(label: string): string | null | undefined {
+	return screen.getByText(label).nextElementSibling?.textContent
 }
 
 function stubLocation(): Location {
@@ -360,6 +365,21 @@ describe('DotfilesTab summary and status', () => {
 		expect(screen.getByText('2 behind, 1 ahead (since the last fetch)')).toBeInTheDocument()
 		expect(screen.getByText('origin/main')).toBeInTheDocument()
 		expect(screen.getByText('Not in place')).toBeInTheDocument()
+	})
+
+	it('shows the not-in-place count the machine sent, and says when it did not count it', () => {
+		routeFetch({})
+		renderTab()
+		expect(summaryValue('Not in place')).toBe('2')
+		cleanup()
+
+		// The machine leaves notInPlace out when it did not count the entries
+		// (too many of them, or its time ran out): not counted, never 0.
+		const detail = { branch: 'main', head: '3f2a9c1d0e4b', upstream: 'origin/main', ahead: 1, behind: 2, dirty: 0 }
+		renderTab({ inventory: { ...grantedMachine.inventory, dotfiles: { ...grantedMachine.inventory.dotfiles, detail } } })
+
+		expect(summaryValue('Not in place')).toBe('not counted')
+		expect(summaryValue('Behind / ahead since the last fetch')).toBe('2 behind, 1 ahead (since the last fetch)')
 	})
 
 	it('runs a status and lists the entries by state, with the repository since the last fetch', async () => {
