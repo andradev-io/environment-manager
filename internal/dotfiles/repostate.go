@@ -68,8 +68,10 @@ func (st RepoState) CheckPull() error {
 // A folder without a .git of its own is not a work tree: RepoState{} and no
 // error, and git does not run (nor does git look at a repository around it:
 // GIT_CEILING_DIRECTORIES). Otherwise the error wraps ErrGitMissing,
-// ErrHooksDirNotEmpty, ErrGitTimeout (ctx's deadline) or ErrGitFailed (git
-// failed, or printed what is not porcelain v2). opt.Env is the environment
+// ErrHooksDirNotEmpty, ErrGitTimeout (ctx's deadline, also one that passed
+// before git could start; it matches context.DeadlineExceeded too) or
+// ErrGitFailed (git failed, or printed what is not porcelain v2); a ctx
+// cancelled otherwise gives its error, wrapped. opt.Env is the environment
 // (nil: os.Environ()); the run is always hardened (GitOptions.Hardened), and
 // the other options do not apply.
 func (s Service) RepoState(ctx context.Context, dir string, opt GitOptions) (RepoState, error) {
@@ -88,7 +90,8 @@ func (s Service) repoState(ctx context.Context, repo string, opt GitOptions) (Re
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
-		return RepoState{}, "", err
+		// as if git had been stopped: a deadline matches ErrGitTimeout
+		return RepoState{}, "", gitRunError(ctx, "status", err)
 	}
 	ok, err := hasGitDir(repo)
 	if err != nil || !ok {

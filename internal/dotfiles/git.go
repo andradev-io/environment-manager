@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -36,15 +38,19 @@ type GitOptions struct {
 	//     core.hooksPath=<ENVMGR_HOME>/dotfiles/no-hooks, an empty folder
 	//     envmgr makes and checks before each use; core.fsmonitor= (off);
 	//     submodule.recurse=false; fetch.recurseSubmodules=false;
-	//     core.askPass=), which have the highest precedence on every git
-	//     version;
+	//     core.askPass=; hook.<event>.enabled=false for every hook event),
+	//     which have the highest precedence on every git version;
 	//   - runs only with a fixed argument list (status, rev-parse, the two
-	//     config queries, pull --ff-only; never --progress);
+	//     config queries, version when a hook is defined in configuration,
+	//     pull --ff-only --no-rebase; never --progress);
 	//   - gets RemoteGitEnv of Env (applied here as well, so a caller cannot
 	//     forget it), GIT_TERMINAL_PROMPT=0 and GIT_CEILING_DIRECTORIES set to
 	//     the repository's parent folder (git finds only a repository at the
 	//     folder itself, never one around it);
 	//   - reads the null device as stdin, and NoPrompt is implied.
+	// A hardened pull is also refused, before git pull runs, when a remote
+	// names an upload-pack program (ErrRemoteUploadPack) or a hook defined in
+	// git's configuration could still run (ErrHookConfigured).
 	// Only Service methods can run it: they check the hooks folder and pass
 	// it on. Pull and Clone called directly refuse it before git starts, and
 	// a hardened run never clones. The local pull and clone leave it off and
@@ -106,22 +112,48 @@ func gitRunError(ctx context.Context, name string, err error) error {
 	return &kindError{ErrGitFailed, fmt.Errorf("git %s: %w", name, err)}
 }
 
+// hookEvents are the hook events of githooks(5) as of git 2.56. A hardened
+// run turns every one of them off (hook.<event>.enabled=false), and a hook
+// defined in configuration for any other event refuses a hardened pull.
+var hookEvents = []string{
+	"applypatch-msg", "pre-applypatch", "post-applypatch",
+	"pre-commit", "pre-merge-commit", "prepare-commit-msg", "commit-msg", "post-commit",
+	"pre-rebase", "post-checkout", "post-merge",
+	"pre-push", "pre-receive", "update", "proc-receive", "post-receive", "post-update",
+	"reference-transaction", "push-to-checkout", "pre-auto-gc", "post-rewrite",
+	"sendemail-validate", "fsmonitor-watchman",
+	"p4-changelist", "p4-prepare-changelist", "p4-post-changelist", "p4-pre-submit",
+	"post-index-change",
+}
+
+// hookSwitchFrom is the first git version known to honour
+// hook.<event>.enabled=false for hooks defined in configuration (tried on
+// 2.55.0 and 2.56); git 2.54 brought those hooks, and older gits have none.
+var hookSwitchFrom = [2]int{2, 55}
+
 // hardenArgs are the command-line overrides that start every hardened git
 // invocation: no hooks (an empty folder instead of .git/hooks or a
 // core.hooksPath the repository names, also one inside the pulled work
-// tree), no fsmonitor program, no submodule recursion and no askpass
-// program. core.fsmonitor is given empty, not "false": git 2.36 and later
-// read the empty value as false, and before 2.36 (Debian 11, Ubuntu 20.04
-// and 22.04) the value is a program to run and only the empty one turns it
-// off (there "false" would run a program named false).
+// tree), no fsmonitor program, no submodule recursion, no askpass program,
+// and every hook event switched off, which from git 2.55 also stops the
+// hooks defined in configuration (hook.<name>.command, git 2.54 and later;
+// an older git ignores the keys). core.fsmonitor is given empty, not
+// "false": git 2.36 and later read the empty value as false, and before 2.36
+// (Debian 11, Ubuntu 20.04 and 22.04) the value is a program to run and only
+// the empty one turns it off (there "false" would run a program named
+// false).
 func hardenArgs(hooksDir string) []string {
-	return []string{
+	args := []string{
 		"-c", "core.hooksPath=" + hooksDir,
 		"-c", "core.fsmonitor=",
 		"-c", "submodule.recurse=false",
 		"-c", "fetch.recurseSubmodules=false",
 		"-c", "core.askPass=",
 	}
+	for _, ev := range hookEvents {
+		args = append(args, "-c", "hook."+ev+".enabled=false")
+	}
+	return args
 }
 
 // hardenEnv is the environment of a hardened git run in repo ("" for none):
@@ -136,20 +168,18 @@ func hardenEnv(env []string, repo string) []string {
 }
 
 // ErrHooksDirNotEmpty is returned (wrapped) when envmgr's empty git hooks
-// folder, <ENVMGR_HOME>/dotfiles/no-hooks, holds anything, is not a plain
-// folder (a link or junction), is writable by others, or lies inside the
-// repository. No hardened git run starts then.
-var ErrHooksDirNotEmpty = errors.New("envmgr's empty git hooks folder is not empty")
+// folder, <ENVMGR_HOME>/dotfiles/no-hooks, cannot be used: it holds
+// anything, is not a plain folder (a link or junction), is writable by
+// others, or lies inside the repository. The wrapping message says which.
+// No hardened git run starts then.
+var ErrHooksDirNotEmpty = errors.New("envmgr's empty git hooks folder cannot be used")
 
 // NoHooksDir is the empty folder, relative to ENVMGR_HOME, that hardened git
 // runs name as core.hooksPath.
 var NoHooksDir = filepath.Join("dotfiles", "no-hooks")
 
-// noHooksDir makes (0700) and checks the empty hooks folder of envmgrHome
-// for a hardened run in repo and returns its absolute path. The folder and
-// its parent must be plain folders (not links or junctions; ENVMGR_HOME
-// itself may be one), it must hold nothing, not be writable by group or
-// others (not on Windows), and not lie inside repo.
+// noHooksDir makes (0700) and checks (checkHooksDir) the empty hooks folder
+// of envmgrHome for a hardened run in repo and returns its absolute path.
 func noHooksDir(envmgrHome, repo string) (string, error) {
 	if envmgrHome == "" {
 		return "", errors.New("dotfiles: no envmgr home folder for the empty git hooks folder")
@@ -162,36 +192,48 @@ func noHooksDir(envmgrHome, repo string) (string, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
+	if err := checkHooksDir(dir, repo); err != nil {
+		return "", err
+	}
+	return dir, nil
+}
+
+// checkHooksDir checks the empty hooks folder dir (absolute) for a hardened
+// run in repo, right before git is started with it: dir and its parent must
+// be plain folders (not links or junctions; ENVMGR_HOME itself may be one),
+// dir must hold nothing, neither may be writable by group or others (not on
+// Windows), and dir must not lie inside repo. It creates nothing.
+func checkHooksDir(dir, repo string) error {
 	for _, p := range []string{filepath.Dir(dir), dir} {
 		fi, err := os.Lstat(p)
 		if err != nil {
-			return "", err
+			return fmt.Errorf("%w: %w", ErrHooksDirNotEmpty, err)
 		}
 		if !fi.IsDir() || fi.Mode()&(os.ModeSymlink|os.ModeIrregular) != 0 {
-			return "", fmt.Errorf("%w: %s is not a plain folder", ErrHooksDirNotEmpty, p)
+			return fmt.Errorf("%w: %s is not a plain folder", ErrHooksDirNotEmpty, p)
 		}
 		if runtime.GOOS != "windows" && fi.Mode().Perm()&0o022 != 0 {
-			return "", fmt.Errorf("%w: %s is writable by others", ErrHooksDirNotEmpty, p)
+			return fmt.Errorf("%w: %s is writable by others", ErrHooksDirNotEmpty, p)
 		}
 	}
 	f, err := os.Open(dir)
 	if err != nil {
-		return "", err
+		return fmt.Errorf("%w: %w", ErrHooksDirNotEmpty, err)
 	}
 	names, err := f.Readdirnames(1)
 	f.Close()
 	if len(names) > 0 {
-		return "", fmt.Errorf("%w: %s holds %s", ErrHooksDirNotEmpty, dir, Printable(names[0]))
+		return fmt.Errorf("%w: %s holds %s", ErrHooksDirNotEmpty, dir, Printable(names[0]))
 	}
 	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
+		return fmt.Errorf("%w: %w", ErrHooksDirNotEmpty, err)
 	}
 	if repo != "" {
 		if r, err := filepath.Abs(repo); err == nil && insidePath(dir, r) {
-			return "", fmt.Errorf("%w: %s lies inside the repository", ErrHooksDirNotEmpty, dir)
+			return fmt.Errorf("%w: %s lies inside the repository", ErrHooksDirNotEmpty, dir)
 		}
 	}
-	return dir, nil
+	return nil
 }
 
 // insidePath reports whether p is dir or lies below it (names compared as
@@ -319,8 +361,25 @@ func Clone(ctx context.Context, source, dest string, out io.Writer, opt GitOptio
 }
 
 // ErrRemoteHelperRemote is returned (wrapped) by Pull when a remote URL of the
-// repository uses a git remote helper ("<name>::"); git pull is not run.
+// repository uses a git remote helper ("<name>::"); git pull is not run. A
+// hardened pull refused for a remote's upload-pack program
+// (ErrRemoteUploadPack) matches it as well: both are a remote that would run
+// a command.
 var ErrRemoteHelperRemote = errors.New(`a remote of the repository uses a git remote helper ("<name>::"), which can run commands or wait for ever; envmgr does not pull from it (change the remote URL, or run git pull yourself if you trust it)`)
+
+// ErrRemoteUploadPack is returned (wrapped, and matching
+// ErrRemoteHelperRemote too) by a hardened pull when a remote of the
+// repository names an upload-pack program (remote.<name>.uploadpack): for a
+// remote on this machine (a path or file:// URL) git runs that program
+// here. git pull is not run.
+var ErrRemoteUploadPack = errors.New("a remote of the repository names its own upload-pack program (remote.<name>.uploadpack), which git runs for a remote on this machine; envmgr does not pull from it unattended (run git pull yourself if you trust it)")
+
+// ErrHookConfigured is returned (wrapped) by a hardened pull when a hook is
+// defined in git's configuration (hook.<name>.command, git 2.54 and later)
+// and this git cannot be told to skip it: git is older than 2.55 (or its
+// version cannot be read), or the hook names an event envmgr does not
+// switch off. git pull is not run.
+var ErrHookConfigured = errors.New("a git hook is defined in git's configuration (hook.<name>.command) and git cannot be told to skip it here; envmgr does not pull unattended then (update git to 2.55 or newer, or run git pull yourself)")
 
 // Pull fast-forwards the repository at dir; it never merges or rewrites.
 // Everything git writes reaches out with the credentials, query values and
@@ -333,11 +392,25 @@ func Pull(ctx context.Context, dir string, out io.Writer, opt GitOptions) error 
 	return pull(ctx, dir, out, opt)
 }
 
+// remoteURLKeys selects the configuration every pull reads first: the
+// remotes' URLs (remote.*.url, remote.*.pushurl, and branch.*.remote, which
+// may hold a URL instead of a remote's name).
+const remoteURLKeys = `^(remote\..*\.(url|pushurl)|branch\..*\.remote)$`
+
+// hardenedConfigKeys is remoteURLKeys plus what a hardened pull refuses or
+// checks: the remotes' upload-pack programs and the hooks defined in
+// configuration (their commands and events).
+const hardenedConfigKeys = `^(remote\..*\.(url|pushurl|uploadpack)|branch\..*\.remote|hook\..*\.(command|event))$`
+
 // pull is Pull with more sources to redact (the registered clone source).
-// Hardened, it runs exactly `git <overrides> -C dir config -z --get-regexp
-// <remote URLs>`, `... config --get core.sshCommand` (unless the
-// environment names an ssh command) and `... pull --ff-only`, and refuses
-// when the remote URLs cannot be read.
+// Hardened, it checks the hooks folder again and runs exactly `git
+// <overrides> -C dir config -z --get-regexp <hardenedConfigKeys>`, `...
+// version` (only when a hook is defined in configuration), `... config --get
+// core.sshCommand` (unless the environment names an ssh command) and `...
+// pull --ff-only --no-rebase` (--no-rebase: before git 2.34 --ff-only alone
+// still rebased when pull.rebase or branch.<name>.rebase asked for it). It
+// refuses when that configuration cannot be read, a remote names an
+// upload-pack program, or a hook defined in configuration could run.
 func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, sources ...string) error {
 	if opt.Hardened && opt.hooksDir == "" {
 		return errHardenedNeedsService // before any git query runs
@@ -346,47 +419,145 @@ func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, source
 		ctx = context.Background()
 	}
 	env := gitEnviron(opt)
+	keys := remoteURLKeys
 	if opt.Hardened {
+		if err := checkHooksDir(opt.hooksDir, dir); err != nil {
+			return err
+		}
 		env = hardenEnv(env, dir)
+		keys = hardenedConfigKeys
 	}
-	urls, err := remoteURLsChecked(ctx, env, dir, gitPrefix(opt))
+	entries, err := configEntries(ctx, env, dir, gitPrefix(opt), keys)
 	if err != nil && opt.Hardened {
 		return err // unread remotes are never pulled from unattended
 	}
-	for _, r := range urls {
-		if IsRemoteHelper(r.value) {
+	var hooks []configEntry
+	for _, r := range entries {
+		switch {
+		case isConfigKey(r.key, "hook.", ".command", ".event"):
+			hooks = append(hooks, r)
+			continue
+		case isConfigKey(r.key, "remote.", ".uploadpack"):
+			return &kindError{ErrRemoteHelperRemote, fmt.Errorf("%w: %s is set", ErrRemoteUploadPack, Printable(r.key))}
+		case IsRemoteHelper(r.value):
 			return fmt.Errorf("%w: %s is %s", ErrRemoteHelperRemote, Printable(r.key), Printable(RedactSource(r.value)))
 		}
 		sources = append(sources, r.value)
 	}
+	if opt.Hardened {
+		if err := checkConfiguredHooks(ctx, env, dir, gitPrefix(opt), hooks); err != nil {
+			return err
+		}
+	}
 	args := []string{"-C", dir, "pull", "--ff-only"}
-	if !opt.Hardened && isTerminal(out) {
+	switch {
+	case opt.Hardened:
+		args = append(args, "--no-rebase")
+	case isTerminal(out):
 		args = append(args, "--progress")
 	}
 	return git(ctx, out, opt, dir, sources, args...)
+}
+
+// isConfigKey reports whether key (as git prints it: section and name in
+// lower case) is in section (with its dot) and ends with one of names (each
+// with its dot), with a subsection between them.
+func isConfigKey(key, section string, names ...string) bool {
+	if !strings.HasPrefix(key, section) {
+		return false
+	}
+	for _, n := range names {
+		if strings.HasSuffix(key, n) && len(key) > len(section)+len(n) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkConfiguredHooks refuses a hardened pull (ErrHookConfigured) when one
+// of the hooks defined in configuration (entries: hook.<name>.command and
+// hook.<name>.event) could run although every event is switched off
+// (hardenArgs): an event envmgr does not know, or a git older than
+// hookSwitchFrom or whose version cannot be read (one `git <overrides> -C
+// dir version`). With no command defined nothing can run, and git is not
+// asked.
+func checkConfiguredHooks(ctx context.Context, env []string, dir string, prefix []string, entries []configEntry) error {
+	command := ""
+	for _, e := range entries {
+		if strings.HasSuffix(e.key, ".command") && command == "" {
+			command = e.key
+		}
+	}
+	if command == "" {
+		return nil
+	}
+	for _, e := range entries {
+		if strings.HasSuffix(e.key, ".event") && e.value != "" && !slices.Contains(hookEvents, e.value) {
+			return fmt.Errorf("%w: %s names the event %s, which envmgr does not switch off", ErrHookConfigured, Printable(e.key), Printable(e.value))
+		}
+	}
+	v, err := gitVersion(ctx, env, dir, prefix)
+	if err != nil {
+		return err
+	}
+	if !gitVersionAtLeast(v, hookSwitchFrom[0], hookSwitchFrom[1]) {
+		return fmt.Errorf("%w: %s is set and git %s cannot be told to skip it (%d.%d or newer can)", ErrHookConfigured, Printable(command), Printable(v), hookSwitchFrom[0], hookSwitchFrom[1])
+	}
+	return nil
+}
+
+// gitVersion is the version `git <prefix> -C dir version` prints ("2.56.1",
+// "2.39.5 (Apple Git-154)"): its first line without "git version ".
+func gitVersion(ctx context.Context, env []string, dir string, prefix []string) (string, error) {
+	args := append(append([]string(nil), prefix...), "-C", dir, "version")
+	q := exec.CommandContext(ctx, "git", args...)
+	q.Env = env
+	out := &limitedBuffer{max: 256}
+	q.Stdout = out
+	q.WaitDelay = gitWaitDelay
+	if err := q.Run(); err != nil {
+		return "", gitRunError(ctx, "version", err)
+	}
+	line, _, _ := strings.Cut(out.String(), "\n")
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "git version ")), nil
+}
+
+// gitVersionAtLeast reports whether v (as gitVersion gives it) is
+// major.minor or newer; false when v does not start with two numbers.
+func gitVersionAtLeast(v string, major, minor int) bool {
+	f := strings.FieldsFunc(v, func(r rune) bool { return r == '.' || r == ' ' || r == '-' })
+	if len(f) < 2 {
+		return false
+	}
+	ma, errMa := strconv.Atoi(f[0])
+	mi, errMi := strconv.Atoi(f[1])
+	if errMa != nil || errMi != nil || ma < 0 || mi < 0 {
+		return false
+	}
+	return ma > major || (ma == major && mi >= minor)
 }
 
 // configEntry is one key and value of git's configuration.
 type configEntry struct{ key, value string }
 
 // remoteURLs reads the URLs of the repository's remotes from its
-// configuration (remote.*.url, remote.*.pushurl, and branch.*.remote, which
-// may hold a URL instead of a remote's name; reading configuration runs no
-// program); none when git cannot read it.
+// configuration (remoteURLKeys; reading configuration runs no program); none
+// when git cannot read it.
 func remoteURLs(ctx context.Context, env []string, dir string) []configEntry {
-	urls, _ := remoteURLsChecked(ctx, env, dir, nil)
+	urls, _ := configEntries(ctx, env, dir, nil, remoteURLKeys)
 	return urls
 }
 
-// remoteURLsChecked is remoteURLs with prefix (the hardening overrides)
-// before git's arguments and an error when git is missing, fails or cannot
-// be read; "no such entry" (exit status 1) is no error.
-func remoteURLsChecked(ctx context.Context, env []string, dir string, prefix []string) ([]configEntry, error) {
+// configEntries reads the configuration entries of the repository at dir
+// whose keys match the regular expression keys, with prefix (the hardening
+// overrides) before git's arguments; an error when git is missing, fails or
+// cannot be read. "No such entry" (exit status 1) is no error.
+func configEntries(ctx context.Context, env []string, dir string, prefix []string, keys string) ([]configEntry, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, ErrGitMissing
 	}
 	// -z: "key\nvalue\0" per entry, so a value holding a newline stays whole
-	args := append(append([]string(nil), prefix...), "-C", dir, "config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl)|branch\..*\.remote)$`)
+	args := append(append([]string(nil), prefix...), "-C", dir, "config", "-z", "--get-regexp", keys)
 	q := exec.CommandContext(ctx, "git", args...)
 	q.Env = env
 	q.WaitDelay = gitWaitDelay
@@ -444,6 +615,10 @@ func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, source
 	env := gitEnviron(opt)
 	stdin := opt.Stdin
 	if opt.Hardened {
+		// again right before git (and its ssh configuration query) starts
+		if err := checkHooksDir(opt.hooksDir, repo); err != nil {
+			return err
+		}
 		env = hardenEnv(env, repo)
 		args = append(gitPrefix(opt), args...)
 		stdin = nil // the null device

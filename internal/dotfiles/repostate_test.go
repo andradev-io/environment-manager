@@ -196,3 +196,28 @@ func TestCheckPull(t *testing.T) {
 		}
 	}
 }
+
+// A deadline that passed before git could start gives the same error as one
+// that stopped git (ErrGitTimeout, matching context.DeadlineExceeded too),
+// for RepoState and for the hardened pull's guards; git does not run. A
+// cancelled context gives its own error.
+func TestRepoStateDeadlineAlreadyPassed(t *testing.T) {
+	_, s := fakeRepo(t)
+	rec := fakeGit(t, fakeGitClean)
+	ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+	defer cancel()
+	if _, err := s.RepoState(ctx, "", GitOptions{}); !errors.Is(err, ErrGitTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("RepoState: %v", err)
+	}
+	if _, err := s.Pull(ctx, "", &bytes.Buffer{}, GitOptions{Hardened: true}); !errors.Is(err, ErrGitTimeout) || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("hardened pull: %v", err)
+	}
+	cctx, ccancel := context.WithCancel(context.Background())
+	ccancel()
+	if _, err := s.RepoState(cctx, "", GitOptions{}); !errors.Is(err, context.Canceled) || errors.Is(err, ErrGitTimeout) {
+		t.Fatalf("RepoState, cancelled: %v", err)
+	}
+	if calls := rec.calls(t); len(calls) != 0 {
+		t.Fatalf("git ran: %+v", calls)
+	}
+}

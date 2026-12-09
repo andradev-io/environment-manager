@@ -19,19 +19,24 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
 
 const (
-	fakeGitRecordEnv = "ENVMGR_DOTFILES_FAKE_GIT_RECORD"
-	fakeGitModeEnv   = "ENVMGR_DOTFILES_FAKE_GIT_MODE"
+	fakeGitRecordEnv  = "ENVMGR_DOTFILES_FAKE_GIT_RECORD"
+	fakeGitModeEnv    = "ENVMGR_DOTFILES_FAKE_GIT_MODE"
+	fakeGitVersionEnv = "ENVMGR_DOTFILES_FAKE_GIT_VERSION" // what `git version` prints after "git version "
 )
 
 // Modes of the fake git.
@@ -43,7 +48,22 @@ const (
 	fakeGitSlow       = "slow"       // every command sleeps for a minute
 	fakeGitURLCreds   = "urlcreds"   // remote.origin.url holds a credential; pull prints it and fails
 	fakeGitBadOID     = "badoid"     // status prints an object id that is not one
+	fakeGitHookCmd    = "hookcmd"    // a hook defined in configuration for post-merge
+	fakeGitHookOdd    = "hookodd"    // a hook defined in configuration for an event envmgr does not know
+	fakeGitUploadPack = "uploadpack" // remote.origin.uploadpack is set
+	fakeGitFillHooks  = "fillhooks"  // the configuration query puts a file into the hooks folder
+	fakeGitFillEarly  = "fillearly"  // status (clean) puts a file into the hooks folder
 )
+
+// fillHooksFolder puts a file into the hooks folder that args name (as
+// core.hooksPath), as another process of the same user could.
+func fillHooksFolder(args []string) {
+	for _, a := range args {
+		if dir, ok := strings.CutPrefix(a, "core.hooksPath="); ok {
+			os.WriteFile(filepath.Join(dir, "post-merge"), []byte("#!/bin/sh\n"), 0o600)
+		}
+	}
+}
 
 const fakeOID = "0123456789abcdef0123456789abcdef01234567"
 
@@ -87,6 +107,9 @@ func fakeGitMain(rec, mode string) int {
 	}
 	switch fakeGitCommand(call.Args) {
 	case "status":
+		if mode == fakeGitFillEarly {
+			fillHooksFolder(call.Args)
+		}
 		switch mode {
 		case fakeGitInitial:
 			fmt.Print("# branch.oid (initial)\n# branch.head main\n")
@@ -106,11 +129,30 @@ func fakeGitMain(rec, mode string) int {
 		}
 		fmt.Println(fakeOID)
 	case "config":
-		if mode == fakeGitURLCreds && slices.Contains(call.Args, "--get-regexp") {
-			fmt.Print("remote.origin.url\nhttps://user:s3cr3tvalue@example.invalid/x.git\x00")
-			return 0
+		if !slices.Contains(call.Args, "--get-regexp") {
+			return 1
 		}
-		return 1
+		switch mode {
+		case fakeGitURLCreds:
+			fmt.Print("remote.origin.url\nhttps://user:s3cr3tvalue@example.invalid/x.git\x00")
+		case fakeGitHookCmd:
+			fmt.Print("remote.origin.url\nhttps://example.invalid/x.git\x00hook.lint.command\nsh tools/lint.sh\x00hook.lint.event\npost-merge\x00")
+		case fakeGitHookOdd:
+			fmt.Print("hook.lint.event\npost-merge\x00hook.lint.event\npost-fetch\x00hook.lint.command\nsh tools/lint.sh\x00")
+		case fakeGitUploadPack:
+			fmt.Print("remote.origin.url\n/srv/x.git\x00remote.origin.uploadpack\n/srv/up.sh\x00")
+		case fakeGitFillHooks:
+			fillHooksFolder(call.Args)
+			return 1
+		default:
+			return 1
+		}
+	case "version":
+		v, ok := os.LookupEnv(fakeGitVersionEnv)
+		if !ok {
+			v = "2.56.1"
+		}
+		fmt.Println("git version " + v)
 	case "pull":
 		if mode == fakeGitURLCreds {
 			fmt.Fprintln(os.Stderr, "fatal: unable to access 'https://user:s3cr3tvalue@example.invalid/x.git/'")
@@ -228,11 +270,44 @@ func envValue(env []string, key string) (string, bool) {
 	return v, ok
 }
 
+// wantHardenArgs are the overrides every hardened git call must start with,
+// written out here (not taken from hardenArgs), so a missing one fails.
+func wantHardenArgs(hooks string) []string {
+	args := []string{
+		"-c", "core.hooksPath=" + hooks,
+		"-c", "core.fsmonitor=",
+		"-c", "submodule.recurse=false",
+		"-c", "fetch.recurseSubmodules=false",
+		"-c", "core.askPass=",
+	}
+	// every hook event of githooks(5) (git 2.56): hooks defined in
+	// configuration (git 2.54 and later) do not use core.hooksPath
+	for _, ev := range strings.Fields(`applypatch-msg pre-applypatch post-applypatch
+		pre-commit pre-merge-commit prepare-commit-msg commit-msg post-commit
+		pre-rebase post-checkout post-merge
+		pre-push pre-receive update proc-receive post-receive post-update
+		reference-transaction push-to-checkout pre-auto-gc post-rewrite
+		sendemail-validate fsmonitor-watchman
+		p4-changelist p4-prepare-changelist p4-post-changelist p4-pre-submit
+		post-index-change`) {
+		args = append(args, "-c", "hook."+ev+".enabled=false")
+	}
+	return args
+}
+
+// The fixed arguments of the hardened configuration queries and the pull.
+var (
+	wantConfigQuery = []string{"config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl|uploadpack)|branch\..*\.remote|hook\..*\.(command|event))$`}
+	wantSSHQuery    = []string{"config", "--get", "core.sshCommand"}
+	wantVersion     = []string{"version"}
+	wantPull        = []string{"pull", "--ff-only", "--no-rebase"}
+)
+
 // checkHardenedCall fails unless call is exactly git <overrides> -C repo
 // <tail> in a scrubbed environment with the null device as stdin.
 func checkHardenedCall(t *testing.T, call fakeGitCall, hooks, repo string, tail ...string) {
 	t.Helper()
-	want := append(append(hardenArgs(hooks), "-C", repo), tail...)
+	want := append(append(wantHardenArgs(hooks), "-C", repo), tail...)
 	if !slices.Equal(call.Args, want) {
 		t.Errorf("argv\n got %q\nwant %q", call.Args, want)
 	}
@@ -312,10 +387,10 @@ func TestHardenedRunsFixedArgsAndScrubbedEnv(t *testing.T) {
 	}
 	calls = rec.calls(t)
 	want := [][]string{
-		statusArgs,
-		{"config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl)|branch\..*\.remote)$`},
-		{"config", "--get", "core.sshCommand"},
-		{"pull", "--ff-only"},
+		{"status", "--porcelain=v2", "--branch", "--untracked-files=no"},
+		wantConfigQuery,
+		wantSSHQuery,
+		wantPull,
 	}
 	if len(calls) != len(want) {
 		t.Fatalf("hardened pull ran %d git commands: %+v", len(calls), calls)
@@ -437,6 +512,128 @@ func TestHardenedPullGuardsRunNothingMore(t *testing.T) {
 			t.Fatalf("git ran: %+v", calls)
 		}
 	})
+}
+
+// What the hardened configuration query finds decides before git pull runs:
+// a remote's upload-pack program refuses; a hook defined in configuration
+// refuses unless git is 2.55 or newer (which honours the switched-off
+// events) and its events are all switched off; a hooks folder that gained a
+// file since RepoState checked it refuses. Every git run is hardened.
+func TestHardenedPullConfigRefusals(t *testing.T) {
+	for _, tc := range []struct {
+		name, mode string
+		version    *string // what git version prints; nil: not set (the fake's default)
+		want       []error // nil: the pull runs
+		tails      [][]string
+	}{
+		{name: "hook, git 2.54", mode: fakeGitHookCmd, version: ptr("2.54.2"),
+			want: []error{ErrHookConfigured}, tails: [][]string{wantConfigQuery, wantVersion}},
+		{name: "hook, git 2.53", mode: fakeGitHookCmd, version: ptr("2.53.0"),
+			want: []error{ErrHookConfigured}, tails: [][]string{wantConfigQuery, wantVersion}},
+		{name: "hook, version unreadable", mode: fakeGitHookCmd, version: ptr("unknown"),
+			want: []error{ErrHookConfigured}, tails: [][]string{wantConfigQuery, wantVersion}},
+		{name: "hook, no version", mode: fakeGitHookCmd, version: ptr(""),
+			want: []error{ErrHookConfigured}, tails: [][]string{wantConfigQuery, wantVersion}},
+		{name: "hook, git 2.55", mode: fakeGitHookCmd, version: ptr("2.55.0"),
+			tails: [][]string{wantConfigQuery, wantVersion, wantSSHQuery, wantPull}},
+		{name: "hook, git for Windows 2.56", mode: fakeGitHookCmd, version: ptr("2.56.1.windows.2"),
+			tails: [][]string{wantConfigQuery, wantVersion, wantSSHQuery, wantPull}},
+		{name: "hook, git 3.0", mode: fakeGitHookCmd, version: ptr("3.0.0"),
+			tails: [][]string{wantConfigQuery, wantVersion, wantSSHQuery, wantPull}},
+		{name: "hook for an unknown event", mode: fakeGitHookOdd,
+			want: []error{ErrHookConfigured}, tails: [][]string{wantConfigQuery}},
+		{name: "upload-pack program", mode: fakeGitUploadPack,
+			want: []error{ErrRemoteUploadPack, ErrRemoteHelperRemote}, tails: [][]string{wantConfigQuery}},
+		{name: "hooks folder filled after the configuration query", mode: fakeGitFillHooks,
+			want: []error{ErrHooksDirNotEmpty}, tails: [][]string{wantConfigQuery}},
+		{name: "hooks folder filled after the status", mode: fakeGitFillEarly,
+			want: []error{ErrHooksDirNotEmpty}},
+		{name: "nothing configured", mode: fakeGitClean,
+			tails: [][]string{wantConfigQuery, wantSSHQuery, wantPull}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, s := fakeRepo(t)
+			rec := fakeGit(t, tc.mode)
+			if tc.version != nil {
+				t.Setenv(fakeGitVersionEnv, *tc.version)
+			}
+			hostileGitEnv(t)
+			_, err := s.Pull(context.Background(), "", io.Discard, GitOptions{Hardened: true, NoPrompt: true})
+			for _, want := range tc.want {
+				if !errors.Is(err, want) {
+					t.Fatalf("pull: %v, want %v", err, want)
+				}
+			}
+			if tc.want == nil && err != nil {
+				t.Fatalf("pull: %v", err)
+			}
+			calls := rec.calls(t)
+			tails := append([][]string{{"status", "--porcelain=v2", "--branch", "--untracked-files=no"}}, tc.tails...)
+			if len(calls) != len(tails) {
+				t.Fatalf("git ran %d commands, want %d: %+v", len(calls), len(tails), calls)
+			}
+			for i, c := range calls {
+				checkHardenedCall(t, c, hooksOf(t, s), w.repo, tails[i]...)
+			}
+			if err != nil && strings.Contains(err.Error(), "tools/lint.sh") {
+				t.Fatalf("the refusal shows the hook's command: %v", err)
+			}
+		})
+	}
+}
+
+func ptr(s string) *string { return &s }
+
+func TestGitVersionAtLeast(t *testing.T) {
+	for v, want := range map[string]bool{
+		"2.55.0":                 true,
+		"2.55.0.rc1":             true,
+		"2.56.1.windows.2":       true,
+		"2.100.0":                true,
+		"3.0":                    true,
+		"2.54.9":                 false,
+		"2.39.5 (Apple Git-154)": false,
+		"1.99.0":                 false,
+		"":                       false,
+		"2":                      false,
+		"v2.56.0":                false,
+		"two.fifty-five":         false,
+		"2.-1.0":                 false,
+	} {
+		if got := gitVersionAtLeast(v, 2, 55); got != want {
+			t.Errorf("gitVersionAtLeast(%q, 2, 55) = %v, want %v", v, got, want)
+		}
+	}
+}
+
+// A hardened run outside the Service (which checks the empty hooks folder
+// first) is refused before git runs, and a hardened clone always is (no
+// query, no clone folder). RepoState of a folder without a .git is "not a
+// work tree", with no error and no git run. (It replaces C0's
+// TestHardenedGitStubRefuses, whose stub refused every hardened run.)
+func TestHardenedGitOutsideServiceRefused(t *testing.T) {
+	rec := fakeGit(t, fakeGitClean)
+	repo := t.TempDir()
+	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := Pull(context.Background(), repo, io.Discard, GitOptions{Hardened: true}); !errors.Is(err, errHardenedNeedsService) {
+		t.Fatalf("hardened Pull: %v", err)
+	}
+	dest := filepath.Join(t.TempDir(), "clone")
+	if err := Clone(context.Background(), "https://example.invalid/r.git", dest, io.Discard, GitOptions{Hardened: true}); !errors.Is(err, errHardenedClone) {
+		t.Fatalf("hardened Clone: %v", err)
+	}
+	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the refused clone made its folder: %v", err)
+	}
+	plain := t.TempDir()
+	if st, err := (Service{Store: Store{Dir: t.TempDir()}}).RepoState(context.Background(), plain, GitOptions{}); err != nil || st != (RepoState{}) {
+		t.Fatalf("RepoState of a plain folder: %+v %v", st, err)
+	}
+	if calls := rec.calls(t); len(calls) != 0 {
+		t.Fatalf("git ran: %+v", calls)
+	}
 }
 
 // The hooks folder must be a plain, private folder of envmgr's own, outside
@@ -695,6 +892,25 @@ func TestHardenedPullRefusals(t *testing.T) {
 		t.Fatal("the remote helper ran")
 	}
 
+	// git runs a local remote's upload-pack program here; it is never asked
+	upload := filepath.Join(rw.root, "upload-pack-ran")
+	up := filepath.Join(rw.root, "bin", "up.sh")
+	write(t, up, "#!/bin/sh\necho ran > '"+filepath.ToSlash(upload)+"'\nexit 1\n")
+	if err := os.Chmod(up, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, rw.clone, "config", "remote.origin.uploadpack", filepath.ToSlash(up))
+	refused("upload-pack program", ErrRemoteUploadPack)
+	if exists(upload) {
+		t.Fatal("the upload-pack program ran")
+	}
+	// the control: a plain pull runs it (and fails, as it exits 1)
+	exec.Command("git", "-C", rw.clone, "pull", "-q", "--ff-only").Run()
+	gitIn(t, rw.clone, "config", "--unset", "remote.origin.uploadpack")
+	if !exists(upload) {
+		t.Fatal("a plain pull did not run the upload-pack program here; the test proves nothing")
+	}
+
 	hook := filepath.Join(rw.envmgr, NoHooksDir, "post-merge")
 	write(t, hook, "#!/bin/sh\n")
 	refused("hooks folder", ErrHooksDirNotEmpty)
@@ -748,53 +964,106 @@ func TestRepoStateNotTheRepositoryAround(t *testing.T) {
 	}
 }
 
-// Nothing a repository or the environment configures runs during a hardened
-// pull or status: a hook in .git/hooks, a core.hooksPath into the pulled work
-// tree, an fsmonitor program, an askpass program, an insteadOf rewrite to
-// ext:: allowed by the repository's own configuration.
-func TestHardenedPullRunsNothingConfigured(t *testing.T) {
-	rw := newRemoteWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
-	markers := filepath.Join(rw.root, "markers")
-	if err := os.MkdirAll(markers, 0o755); err != nil {
+// markerScripts makes scripts that append a line to a marker file of their
+// own name each time they run, and counts those lines.
+type markerScripts struct {
+	t       *testing.T
+	root    string
+	markers string
+}
+
+func newMarkerScripts(t *testing.T, root string) markerScripts {
+	t.Helper()
+	m := markerScripts{t: t, root: root, markers: filepath.Join(root, "markers")}
+	if err := os.MkdirAll(m.markers, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script := func(name string) string {
-		p := filepath.Join(rw.root, "scripts", name)
-		write(t, p, "#!/bin/sh\necho ran > '"+filepath.ToSlash(filepath.Join(markers, name))+"'\nexit 1\n")
-		if err := os.Chmod(p, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
-	ran := func() []string {
-		ents, _ := os.ReadDir(markers)
-		var names []string
-		for _, e := range ents {
-			names = append(names, e.Name())
-		}
-		return names
-	}
+	return m
+}
 
-	// a post-merge hook in .git/hooks
+// body is a shell script body that appends to the marker name.
+func (m markerScripts) body(name string) string {
+	return "#!/bin/sh\necho ran >> '" + filepath.ToSlash(filepath.Join(m.markers, name)) + "'\n"
+}
+
+// script writes an executable script that appends to the marker name and
+// exits 1, and returns its path.
+func (m markerScripts) script(name string) string {
+	m.t.Helper()
+	p := filepath.Join(m.root, "scripts", name)
+	write(m.t, p, m.body(name)+"exit 1\n")
+	if err := os.Chmod(p, 0o755); err != nil {
+		m.t.Fatal(err)
+	}
+	return p
+}
+
+// counts is how often each marker's script ran so far.
+func (m markerScripts) counts() map[string]int {
+	out := map[string]int{}
+	ents, _ := os.ReadDir(m.markers)
+	for _, e := range ents {
+		b, _ := os.ReadFile(filepath.Join(m.markers, e.Name()))
+		out[e.Name()] = strings.Count(string(b), "ran\n")
+	}
+	return out
+}
+
+// same fails when anything ran since before.
+func (m markerScripts) same(before map[string]int, what string) {
+	m.t.Helper()
+	if after := m.counts(); !maps.Equal(before, after) {
+		m.t.Fatalf("ran during %s: %v, before %v", what, after, before)
+	}
+}
+
+// ranAgain fails unless the script name ran since before: the control that
+// shows a check could have failed.
+func (m markerScripts) ranAgain(before map[string]int, name, what string) {
+	m.t.Helper()
+	if m.counts()[name] <= before[name] {
+		m.t.Fatalf("%s did not run %s here (%v); the test proves nothing", what, name, m.counts())
+	}
+}
+
+// What the repository's configuration and the pulled work tree could run
+// stays off during a hardened status and pull: a hook in .git/hooks, a
+// core.hooksPath into the pulled work tree, an fsmonitor program, an
+// insteadOf rewrite to ext:: allowed by the repository's own configuration.
+// Each case has a control that shows a plain git runs it here. (Hooks
+// defined in configuration: TestHardenedPullSkipsConfiguredHooks; askpass
+// programs: TestHardenedPullAsksNoPassword; upload-pack programs refuse the
+// pull: TestHardenedPullRefusals. Kept on purpose, not covered here: the
+// user's core.sshCommand, credential helpers, and filter drivers such as
+// git-lfs that a pulled .gitattributes selects.)
+func TestHardenedPullRunsNothingConfigured(t *testing.T) {
+	rw := newRemoteWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	m := newMarkerScripts(t, rw.root)
+
+	// a post-merge hook in .git/hooks and an fsmonitor program
 	hook := filepath.Join(rw.clone, ".git", "hooks", "post-merge")
-	write(t, hook, "#!/bin/sh\necho ran > '"+filepath.ToSlash(filepath.Join(markers, "git-hooks"))+"'\n")
-	os.Chmod(hook, 0o755)
-	// an fsmonitor program
-	gitIn(t, rw.clone, "config", "core.fsmonitor", filepath.ToSlash(script("fsmonitor")))
-	// an askpass program in the agent's environment
-	t.Setenv("GIT_ASKPASS", filepath.ToSlash(script("askpass")))
-	t.Setenv("SSH_ASKPASS", filepath.ToSlash(script("ssh-askpass")))
+	write(t, hook, m.body("git-hooks"))
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, rw.clone, "config", "core.fsmonitor", filepath.ToSlash(m.script("fsmonitor")))
 
 	rw.push(t, ".zshrc", "# zsh v2")
+	before := m.counts()
 	if _, err := rw.s.RepoState(context.Background(), "", GitOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	if log, err := rw.pull(t); err != nil {
 		t.Fatalf("pull: %v\n%s", err, log)
 	}
-	if names := ran(); len(names) != 0 {
-		t.Fatalf("ran during a hardened status and pull: %v", names)
-	}
+	m.same(before, "a hardened status and pull")
+	// the controls: a plain status runs the fsmonitor program, a plain pull
+	// the hook in .git/hooks
+	gitIn(t, rw.clone, "status")
+	m.ranAgain(before, "fsmonitor", "a plain git status")
+	rw.push(t, ".zshrc", "# zsh v3")
+	gitIn(t, rw.clone, "pull", "-q", "--ff-only")
+	m.ranAgain(before, "git-hooks", "a plain git pull")
 
 	// a core.hooksPath into the work tree whose pulled hook writes a marker
 	gitIn(t, rw.clone, "config", "core.hooksPath", "hooks")
@@ -802,37 +1071,159 @@ func TestHardenedPullRunsNothingConfigured(t *testing.T) {
 	// would otherwise commit it without the bit) and in the index (where it
 	// does not)
 	seedHook := filepath.Join(rw.seed, "hooks", "post-merge")
-	write(t, seedHook, "#!/bin/sh\necho ran > '"+filepath.ToSlash(filepath.Join(markers, "worktree-hooks"))+"'\n")
+	write(t, seedHook, m.body("worktree-hooks"))
 	if err := os.Chmod(seedHook, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	gitIn(t, rw.seed, "add", "--chmod=+x", filepath.Join("hooks", "post-merge"))
-	rw.push(t, ".zshrc", "# zsh v3")
+	rw.push(t, ".zshrc", "# zsh v4")
+	before = m.counts()
 	if log, err := rw.pull(t); err != nil {
 		t.Fatalf("pull: %v\n%s", err, log)
 	}
-	if names := ran(); len(names) != 0 {
-		t.Fatalf("ran during a hardened pull: %v", names)
-	}
-
-	// the control: a plain pull runs the pulled hook (so the test above
-	// could have failed)
-	rw.push(t, ".zshrc", "# zsh v4")
+	m.same(before, "a hardened pull")
+	// the control: a plain pull runs the pulled hook
+	rw.push(t, ".zshrc", "# zsh v5")
 	gitIn(t, rw.clone, "pull", "-q", "--ff-only")
-	if !slices.Contains(ran(), "worktree-hooks") {
-		t.Fatalf("a plain pull did not run the hook here (ran %v); the test proves nothing", ran())
-	}
+	m.ranAgain(before, "worktree-hooks", "a plain git pull")
 
 	// an insteadOf rewrite to ext::, allowed by the repository's own
 	// protocol.ext.allow: GIT_ALLOW_PROTOCOL still refuses it
 	url := gitIn(t, rw.clone, "config", "--get", "remote.origin.url")
 	gitIn(t, rw.clone, "config", "protocol.ext.allow", "always")
-	gitIn(t, rw.clone, "config", "url.ext::sh -c touch% "+filepath.ToSlash(filepath.Join(markers, "ext"))+".insteadOf", url)
-	rw.push(t, ".zshrc", "# zsh v5")
+	gitIn(t, rw.clone, "config", "url.ext::sh -c echo% ran% >>% "+filepath.ToSlash(filepath.Join(m.markers, "ext"))+".insteadOf", url)
+	rw.push(t, ".zshrc", "# zsh v6")
+	before = m.counts()
 	if _, err := rw.pull(t); !errors.Is(err, ErrGitFailed) {
 		t.Fatalf("pull through ext::: %v", err)
 	}
-	if slices.Contains(ran(), "ext") {
-		t.Fatal("the ext:: command ran during a hardened pull")
+	m.same(before, "a hardened pull through ext::")
+	// the control: a plain fetch runs the ext:: command (and fails)
+	exec.Command("git", "-C", rw.clone, "fetch", "-q").Run()
+	m.ranAgain(before, "ext", "a plain git fetch")
+}
+
+// Hooks defined in git's configuration (git 2.54 and later; they do not use
+// core.hooksPath) do not run during a hardened pull: from git 2.55 the
+// switched-off events stop them, on git 2.54 the pull is refused before it
+// runs. The hook here runs a script the pull itself delivers. The control: a
+// plain pull runs it.
+func TestHardenedPullSkipsConfiguredHooks(t *testing.T) {
+	rw := newRemoteWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	v := strings.TrimPrefix(gitIn(t, rw.clone, "version"), "git version ")
+	if !gitVersionAtLeast(v, 2, 54) {
+		t.Skipf("git %s has no hooks defined in configuration (2.54 and later)", v)
+	}
+	m := newMarkerScripts(t, rw.root)
+	for name, event := range map[string]string{
+		"onmerge": "post-merge", "ontx": "reference-transaction", "onindex": "post-index-change",
+		"oncheckout": "post-checkout", "ongc": "pre-auto-gc",
+	} {
+		gitIn(t, rw.clone, "config", "hook."+name+".event", event)
+		// "|| true": before the script has arrived a failing
+		// reference-transaction hook would stop the control's fetch
+		gitIn(t, rw.clone, "config", "hook."+name+".command", "sh tools/hook.sh "+event+" || true")
+	}
+	// the script arrives with the pull (husky style, through configuration)
+	write(t, filepath.Join(rw.seed, "tools", "hook.sh"), "#!/bin/sh\necho ran >> '"+filepath.ToSlash(m.markers)+"/'\"$1\"\n")
+	start := rw.head(t)
+	rw.push(t, ".zshrc", "# zsh v2")
+	before := m.counts()
+	_, err := rw.pull(t)
+	if gitVersionAtLeast(v, 2, 55) {
+		if err != nil {
+			t.Fatalf("pull on git %s: %v", v, err)
+		}
+		if rw.head(t) == start {
+			t.Fatal("the pull did not move HEAD")
+		}
+	} else if !errors.Is(err, ErrHookConfigured) || rw.head(t) != start {
+		t.Fatalf("pull on git %s: %v, HEAD %s (was %s); want the refusal", v, err, rw.head(t), start)
+	}
+	m.same(before, "a hardened pull on git "+v)
+	// the control: a plain pull runs the delivered script through the
+	// configured hook
+	rw.push(t, ".zshrc", "# zsh v3")
+	gitIn(t, rw.clone, "pull", "-q", "--ff-only")
+	m.ranAgain(before, "post-merge", "a plain git pull")
+}
+
+// A hardened pull runs no program that asks for a password: not GIT_ASKPASS
+// or SSH_ASKPASS from the agent's environment, not core.askPass from the
+// repository. The remote is an https server that answers 401, so git does
+// ask; the controls show each program runs for a plain pull.
+func TestHardenedPullAsksNoPassword(t *testing.T) {
+	rw := newRemoteWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	m := newMarkerScripts(t, rw.root)
+	var asked atomic.Int32
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked.Add(1)
+		w.Header().Set("WWW-Authenticate", `Basic realm="envmgr-test"`)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+	gitIn(t, rw.clone, "config", "remote.origin.url", srv.URL+"/dots.git")
+	gitIn(t, rw.clone, "config", "http.sslVerify", "false")
+	gitIn(t, rw.clone, "config", "credential.helper", "")
+	gitIn(t, rw.clone, "config", "core.askPass", filepath.ToSlash(m.script("core-askpass")))
+	t.Setenv("GIT_ASKPASS", filepath.ToSlash(m.script("git-askpass")))
+	t.Setenv("SSH_ASKPASS", filepath.ToSlash(m.script("ssh-askpass")))
+	t.Setenv("GCM_INTERACTIVE", "never")
+
+	before := m.counts()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	var log bytes.Buffer
+	_, err := rw.s.Pull(ctx, "", &log, GitOptions{NoPrompt: true, Hardened: true, Env: RemoteGitEnv(os.Environ())})
+	if !errors.Is(err, ErrGitFailed) {
+		t.Fatalf("pull from a server that wants a password: %v\n%s", err, log.String())
+	}
+	if asked.Load() == 0 {
+		t.Fatalf("git never asked the server:\n%s", log.String())
+	}
+	m.same(before, "a hardened pull")
+
+	// the controls: a plain pull runs each program (and fails, as each exits
+	// 1 and no terminal prompt is allowed)
+	plain := func(env ...string) {
+		t.Helper()
+		c, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		cmd := exec.CommandContext(c, "git", "-C", rw.clone, "pull", "-q", "--ff-only")
+		cmd.Env = append(os.Environ(), append([]string{"GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"}, env...)...)
+		cmd.Run()
+	}
+	plain() // GIT_ASKPASS first
+	m.ranAgain(before, "git-askpass", "a plain git pull")
+	gitIn(t, rw.clone, "config", "--unset", "core.askPass")
+	os.Unsetenv("GIT_ASKPASS")
+	plain() // then SSH_ASKPASS
+	m.ranAgain(before, "ssh-askpass", "a plain git pull")
+	gitIn(t, rw.clone, "config", "core.askPass", filepath.ToSlash(m.script("core-askpass")))
+	os.Unsetenv("SSH_ASKPASS")
+	plain() // and core.askPass when no variable names one
+	m.ranAgain(before, "core-askpass", "a plain git pull")
+}
+
+// A hardened pull never rebases, also when pull.rebase asks for it (before
+// git 2.34 --ff-only alone rebased then): over a local commit with new
+// commits upstream it fails and leaves the local commit where it was.
+func TestHardenedPullNeverRebases(t *testing.T) {
+	rw := newRemoteWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	gitIn(t, rw.clone, "config", "pull.rebase", "true")
+	gitIn(t, rw.clone, "config", "branch.main.rebase", "true")
+	write(t, filepath.Join(rw.clone, "local.txt"), "mine")
+	gitIn(t, rw.clone, "add", "local.txt")
+	gitIn(t, rw.clone, "commit", "-qm", "local")
+	local := rw.head(t)
+	rw.push(t, ".zshrc", "# zsh v2")
+	if _, err := rw.pull(t); !errors.Is(err, ErrGitFailed) {
+		t.Fatalf("pull over a local commit: %v", err)
+	}
+	if got := rw.head(t); got != local {
+		t.Fatalf("HEAD moved from the local commit %s to %s", local, got)
+	}
+	if exists(filepath.Join(rw.clone, ".git", "rebase-merge")) || exists(filepath.Join(rw.clone, ".git", "rebase-apply")) {
+		t.Fatal("a rebase was left in progress")
 	}
 }

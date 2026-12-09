@@ -262,7 +262,11 @@ func (s Service) saveConfig(c Config) error {
 // the folder is not a work tree (ErrNotGit), git is missing (ErrGitMissing),
 // the hooks folder is not empty (ErrHooksDirNotEmpty), the branch has no
 // upstream (ErrNoUpstream) or tracked files changed (ErrRepoDirty); then a
-// remote URL in remote-helper form refuses it (ErrRemoteHelperRemote), and
+// remote URL in remote-helper form (ErrRemoteHelperRemote), a remote's
+// upload-pack program (ErrRemoteUploadPack, which matches
+// ErrRemoteHelperRemote too) or a hook defined in git's configuration that
+// git cannot be told to skip (ErrHookConfigured) refuses it, the hooks folder
+// is checked again before the configuration query and before git pull, and
 // every git run is hardened (GitOptions.Hardened). git's failures match
 // ErrGitFailed, its deadline ErrGitTimeout.
 func (s Service) Pull(ctx context.Context, dir string, out io.Writer, opt GitOptions) (string, error) {

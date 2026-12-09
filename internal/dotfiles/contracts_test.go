@@ -1,9 +1,7 @@
 package dotfiles
 
 import (
-	"context"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -94,67 +92,6 @@ func TestRemoteGitEnv(t *testing.T) {
 	}
 	if got := RemoteGitEnv(nil); len(got) != 6 {
 		t.Fatalf("RemoteGitEnv(nil) = %v, want only the six fixed variables", got)
-	}
-}
-
-// A Link that asks for a plan id in a way that cannot work is refused before
-// the lock and before any write: ExpectPlan with DryRun, a plan id with Only
-// (an id covers every entry), an ExpectPlan that is not a plan id. (The C0
-// stub that refused every plan id is gone; planid_test.go covers ids.)
-func TestLinkPlanIDRefusals(t *testing.T) {
-	dir := t.TempDir()
-	s := Service{Store: Store{Dir: dir}, Home: t.TempDir(), RealHome: t.TempDir()}
-	id := strings.Repeat("a", 64)
-	only := func(Item) bool { return true }
-	for _, opt := range []LinkOptions{
-		{ExpectPlan: id, DryRun: true},
-		{ExpectPlan: id, Only: only},
-		{WantPlanID: true, DryRun: true, Only: only},
-		{WantPlanID: true, Only: only},
-		{ExpectPlan: strings.ToUpper(id)},
-		{ExpectPlan: id[:63]},
-		{ExpectPlan: id + "\n"},
-	} {
-		res, err := s.Link(context.Background(), opt)
-		if err == nil || errors.Is(err, ErrPlanChanged) || res.PlanID != "" || len(res.Actions) != 0 {
-			t.Fatalf("%+v: res %+v err %v, want a refusal", opt, res, err)
-		}
-	}
-	if _, err := os.Lstat(filepath.Join(dir, LockFile)); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the refused Link touched the lock file: %v", err)
-	}
-	entries, err := os.ReadDir(dir)
-	if err != nil || len(entries) != 0 {
-		t.Fatalf("the refused Link wrote into ENVMGR_HOME: %v %v", entries, err)
-	}
-}
-
-// A hardened run outside the Service (which checks the empty hooks folder
-// first) is refused before git runs, and a hardened clone always is (no
-// query, no clone folder). RepoState of a folder without a .git is "not a
-// work tree", with no error and no git run.
-func TestHardenedGitOutsideServiceRefused(t *testing.T) {
-	rec := fakeGit(t, fakeGitClean)
-	repo := t.TempDir()
-	if err := os.Mkdir(filepath.Join(repo, ".git"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := Pull(context.Background(), repo, io.Discard, GitOptions{Hardened: true}); !errors.Is(err, errHardenedNeedsService) {
-		t.Fatalf("hardened Pull: %v", err)
-	}
-	dest := filepath.Join(t.TempDir(), "clone")
-	if err := Clone(context.Background(), "https://example.invalid/r.git", dest, io.Discard, GitOptions{Hardened: true}); !errors.Is(err, errHardenedClone) {
-		t.Fatalf("hardened Clone: %v", err)
-	}
-	if _, err := os.Lstat(dest); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("the refused clone made its folder: %v", err)
-	}
-	plain := t.TempDir()
-	if st, err := (Service{Store: Store{Dir: t.TempDir()}}).RepoState(context.Background(), plain, GitOptions{}); err != nil || st != (RepoState{}) {
-		t.Fatalf("RepoState of a plain folder: %+v %v", st, err)
-	}
-	if calls := rec.calls(t); len(calls) != 0 {
-		t.Fatalf("git ran: %+v", calls)
 	}
 }
 

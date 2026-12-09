@@ -390,3 +390,36 @@ func TestPlanIDNotFromAPartialPass(t *testing.T) {
 		t.Fatalf("partial pass: %q %v %+v", res.PlanID, err, res.Actions)
 	}
 }
+
+// A Link that asks for a plan id in a way that cannot work is refused before
+// the lock and before any write: ExpectPlan with DryRun, a plan id with Only
+// (an id covers every entry), an ExpectPlan that is not a plan id. (It
+// replaces C0's TestLinkPlanIDStubRefuses, whose stub refused every plan
+// id.)
+func TestLinkPlanIDRefusals(t *testing.T) {
+	dir := t.TempDir()
+	s := Service{Store: Store{Dir: dir}, Home: t.TempDir(), RealHome: t.TempDir()}
+	id := strings.Repeat("a", 64)
+	only := func(Item) bool { return true }
+	for _, opt := range []LinkOptions{
+		{ExpectPlan: id, DryRun: true},
+		{ExpectPlan: id, Only: only},
+		{WantPlanID: true, DryRun: true, Only: only},
+		{WantPlanID: true, Only: only},
+		{ExpectPlan: strings.ToUpper(id)},
+		{ExpectPlan: id[:63]},
+		{ExpectPlan: id + "\n"},
+	} {
+		res, err := s.Link(context.Background(), opt)
+		if err == nil || errors.Is(err, ErrPlanChanged) || res.PlanID != "" || len(res.Actions) != 0 {
+			t.Fatalf("%+v: res %+v err %v, want a refusal", opt, res, err)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(dir, LockFile)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the refused Link touched the lock file: %v", err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil || len(entries) != 0 {
+		t.Fatalf("the refused Link wrote into ENVMGR_HOME: %v %v", entries, err)
+	}
+}
