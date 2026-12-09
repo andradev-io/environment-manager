@@ -63,14 +63,15 @@ After a pull, link or unlink the tab reloads the machine for up to 45 s until th
 | `git_missing` | git is not installed there | install git there |
 | `remote_refused` | a remote uses a remote helper or its own upload-pack program | pull by hand on the machine if you trust it |
 | `hooks_dir_not_empty` | envmgr's empty hooks folder (`<ENVMGR_HOME>/dotfiles/no-hooks`) cannot be used | empty it, or fix its permissions or links, on the machine |
-| `git_failed`, `git_timeout` | git failed or did not finish (also a hook in git's configuration that git cannot skip) | read the agent log on the machine (`dotfiles git:` lines) |
-| `stopped` | link or unlink hit its time limit; part may be done | Check status, then run it again |
+| `git_failed`, `git_timeout` | git failed or did not finish (also a hook in git's configuration that git cannot skip); a `git_timeout` pull may still have completed | read the agent log on the machine (`dotfiles git:` lines); Check status before you pull again |
+| `stopped` | the machine's time limit was hit or its agent stopped; for link and unlink part may be done | Check status, then run it again |
 | `not_delivered` | the machine did not take the job within 30 s; nothing was changed | try again |
 | `timeout` | the machine took the job and did not answer in time; it may still have happened | Check status before you retry |
 | `unknown_operation` | the machine runs an older envmgr | update envmgr there |
-| `invalid_answer`, `failed` | the machine's answer failed the parent's check | read the agent log on the machine |
+| `invalid_answer` | the machine's answer failed the parent's check | read the agent log on the machine |
+| `failed` | the operation failed on the machine without a code the parent knows | read the agent log on the machine |
 
-The child's agent log has one line per job: `parent op=<op> plan=<12 hex> mode=<mode> changed=N failed=N code=<code> ok=<true|false>`.
+The child's agent log has one line per job: `parent op=<op> plan=<12 hex or -> mode=<mode or -> changed=N failed=N code=<code or -> ok=<true|false>`.
 
 ## 4. Take it back
 

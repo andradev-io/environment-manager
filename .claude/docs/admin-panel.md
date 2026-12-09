@@ -134,8 +134,8 @@ POST /api/v1/machines/{machine}/dotfiles/unlink   {"dryRun": true|false}        
   - link: `{machine, mode, planId, entries: [{src, dest, target, name, op, backup, reason, failed}], counts: {changed, ok, skipped, failed}}`;
   - unlink: `{machine, dryRun, recorded, entries: [{src, target, name, op, backup, reason, failed, newerBackups}], counts: {unlinked, restored, kept, gone, failed}}`.
   - `repo` is `{git, branch, head, upstream, ahead, behind, dirty}`. `target` is `~`-relative, `name` a base name; no answer carries an absolute path except the manifest's own `dest` text, and none carries the child's free text.
-- Input errors (400, not audited): `invalid machine name`, `invalid request body`, `invalid mode (link or copy)`, `invalid plan id` (not 64 lower-case hex), `dryRun is required`, and for link `totpCode is required`.
-- Link order: session only (a token gets 403 `not available to API tokens`), the machine name, the body, the plan id and mode, then the TOTP re-check, then the relay. A failed re-check (400, 401, 429) is audited as `dotfiles.link` with the error `TOTP re-check failed`. The hub's cheap refusals (unknown machine, no allowance, read-only, offline) come after the TOTP step here, so such a refusal spends the code, unlike hosts apply and grant removal; moving them first is a leftover still open.
+- Input errors (400, not audited): `invalid machine name`, `invalid request body`, `invalid mode (link or copy)`, `invalid plan id` (not 64 lower-case hex), `dryRun is required`.
+- Link order: session only (a token gets 403 `not available to API tokens`), the machine name, the body, the plan id and mode, then the TOTP re-check, then the relay. A link whose re-check fails is audited as `dotfiles.link` with the error `TOTP re-check failed`: a missing code (400 `totpCode is required`), a wrong or used one (401), a rate-limited one (429), and a re-check that answers 500 because the admin credentials cannot be loaded. The hub's cheap refusals (unknown machine, no allowance, read-only, offline) come after the TOTP step here, so such a refusal spends the code, unlike hosts apply and grant removal; moving them first is a leftover still open.
 - Failures are `{"error", "code"}`, with the hub's fixed text for the code, never the child's:
 
   | Status | Code | Text (shortened) |
@@ -149,8 +149,8 @@ POST /api/v1/machines/{machine}/dotfiles/unlink   {"dryRun": true|false}        
   | 409 | `privileged` | the agent there runs as root, elevated or as a service |
   | 409 | `no_repository`, `repo_refused`, `manifest_invalid`, `plan_too_large`, `repo_dirty`, `not_git`, `no_upstream`, `git_missing`, `remote_refused`, `hooks_dir_not_empty`, `unknown_operation` | the state of the machine refuses it; `unknown_operation` means the machine runs an older envmgr |
   | 409 | `plan_changed` | link only: the plan id no longer matches; nothing was written, and the body adds `plan` (the plan answer's shape) with the new plan and id |
-  | 502 | `git_failed`, `git_timeout`, `invalid_answer`, `failed` | git failed (its output is in the agent log), git did not finish, the machine's answer failed the hub's check, or an unknown code |
-  | 504 | `stopped` | link or unlink: the time limit was hit; part may be done; the body adds `result` (the route's answer shape) with what was done |
+  | 502 | `git_failed`, `git_timeout`, `invalid_answer`, `failed` | git failed (its output is in the agent log), git did not finish (a deadline that fires as git exits answers this too, so a `git_timeout` pull may have completed: check status; `dotfiles.md`, "Remote limits"), the machine's answer failed the hub's check, or an unknown code |
+  | 504 | `stopped` | any route: the machine's time limit was hit or its agent stopped; for link and unlink part may be done, and only they add `result` (the route's answer shape) with what was done |
   | 504 | `not_delivered` | the machine did not take the job within 30 s; **nothing was changed** |
   | 504 | `timeout` | the machine took the job and did not answer in time; **the change may still have happened, check status** |
 
