@@ -150,6 +150,16 @@ var hookSwitchFrom = [2]int{2, 55}
 // (Debian 11, Ubuntu 20.04 and 22.04) the value is a program to run and only
 // the empty one turns it off (there "false" would run a program named
 // false).
+//
+// No automatic housekeeping either: after a fetch, merge or pull git starts
+// `git maintenance run --auto` (older gits `git gc --auto`), which by default
+// detaches from the run (on Unix in a session of its own, so killing the
+// run's process tree at the deadline misses it) and would go on rewriting
+// .git after the run returned and the dotfiles lock was released, running
+// the programs that configuration names for it (maintenance.<task>, the
+// pre-auto-gc hook). gc.auto=0 and maintenance.auto=false stop it starting;
+// the autoDetach switches keep it inside the run should a git start it
+// anyway. Keys a git does not know are ignored.
 func hardenArgs(hooksDir string) []string {
 	args := []string{
 		"-c", "core.hooksPath=" + hooksDir,
@@ -157,6 +167,10 @@ func hardenArgs(hooksDir string) []string {
 		"-c", "submodule.recurse=false",
 		"-c", "fetch.recurseSubmodules=false",
 		"-c", "core.askPass=",
+		"-c", "gc.auto=0",
+		"-c", "gc.autoDetach=false",
+		"-c", "maintenance.auto=false",
+		"-c", "maintenance.autoDetach=false",
 	}
 	for _, ev := range hookEvents {
 		args = append(args, "-c", "hook."+ev+".enabled=false")

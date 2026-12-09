@@ -299,6 +299,13 @@ func wantHardenArgs(hooks string) []string {
 		"-c", "submodule.recurse=false",
 		"-c", "fetch.recurseSubmodules=false",
 		"-c", "core.askPass=",
+		// no automatic housekeeping after the pull: git would start `gc
+		// --auto` or `maintenance run --auto`, detached by default, outside
+		// the run envmgr bounds and kills
+		"-c", "gc.auto=0",
+		"-c", "gc.autoDetach=false",
+		"-c", "maintenance.auto=false",
+		"-c", "maintenance.autoDetach=false",
 	}
 	// every hook event of githooks(5) (git 2.56): hooks defined in
 	// configuration (git 2.54 and later) do not use core.hooksPath
