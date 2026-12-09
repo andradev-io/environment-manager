@@ -46,10 +46,12 @@ func TestOptions(t *testing.T) {
 		{name: "groups in file order", file: "version: 1\ngroups:\n  work: [git, jq, gh]\n  base: [jq]\n",
 			want: pkgrequest.OptionsFile{Found: true, Groups: []pkgrequest.OptionGroup{{Name: "work", Items: 3}, {Name: "base", Items: 1}}}},
 		{name: "file does not parse", file: "version: 1\ngroups: [\n", want: pkgrequest.OptionsFile{Found: true, Invalid: true}},
-		// As `envmgr packages plan` without a group: a file whose groups
-		// define one package differently cannot be planned as a whole.
+		// A file whose groups define one package differently cannot be
+		// planned as a whole (as `envmgr packages plan` without a group),
+		// but each group plans on its own: both are offered, and only a
+		// request that names both is refused (file_invalid).
 		{name: "a package defined twice differently", file: "version: 1\ngroups:\n  base:\n    - jq\n  work:\n    - jq: {via: brew}\n",
-			want: pkgrequest.OptionsFile{Found: true, Invalid: true}},
+			want: pkgrequest.OptionsFile{Found: true, Groups: []pkgrequest.OptionGroup{{Name: "base", Items: 1}, {Name: "work", Items: 1}}}},
 		{name: "someone else's file", file: "version: 1\norigin: {ref: \"hub:ana/work\", ownerId: 123}\ngroups:\n  base: [jq, git]\n",
 			want: pkgrequest.OptionsFile{Found: true, NeedsReview: true, Groups: []pkgrequest.OptionGroup{{Name: "base", Items: 2}}}},
 	}

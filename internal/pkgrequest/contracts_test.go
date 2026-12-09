@@ -374,35 +374,3 @@ func TestWireNames(t *testing.T) {
 		}
 	}
 }
-
-// Until work package F-1 builds them, the store, ValidateReport and
-// Transition answer ErrNotImplemented and touch nothing.
-func TestStubsAnswerNotImplemented(t *testing.T) {
-	dir := t.TempDir()
-	s := &Store{Dir: dir, BindingID: func() (string, error) { return "0123456789abcdef", nil }}
-	if _, err := s.List(); !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("List: %v", err)
-	}
-	if _, err := s.Get("0123456789abcdef0123456789abcdef"); !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("Get: %v", err)
-	}
-	called := false
-	if err := s.Update(func(r []Record, _ time.Time) ([]Record, error) { called = true; return r, nil }); !errors.Is(err, ErrNotImplemented) || called {
-		t.Fatalf("Update: %v (fn called %v)", err, called)
-	}
-	if n, err := s.CancelOpen(ReasonGrantRemoved); !errors.Is(err, ErrNotImplemented) || n != 0 {
-		t.Fatalf("CancelOpen: %d %v", n, err)
-	}
-	if err := ValidateReport(Report{}, nil); !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("ValidateReport: %v", err)
-	}
-	if err := Transition(StatePlanning, StateAwaitingApproval, ""); !errors.Is(err, ErrNotImplemented) {
-		t.Fatalf("Transition: %v", err)
-	}
-	if entries, _ := filepath.Glob(filepath.Join(dir, "*")); len(entries) != 0 {
-		t.Fatalf("a stub wrote %v", entries)
-	}
-	if StoreFile != "package-requests.json" || StoreLockFile != "package-requests.lock" || RunLockFile != "package-run.lock" || StoreVersion != 1 {
-		t.Fatal("store file names")
-	}
-}

@@ -32,16 +32,20 @@ func conflictf(format string, args ...any) error {
 
 // ValidateReport checks a report (section 8): the closed lists (states,
 // reasons, plan statuses, outcomes, Managers), the limits (MaxReportBytes for
-// the whole report, MaxPlanItems, MaxPlanSteps, MaxStringBytes, and no
-// control or invisible character in any string), the pkgid rules for names,
-// package ids and buckets, and the approved rules (Approved true only with
-// running, with finished without a reason or with needs_person, or with failed
-// after a run: install_failed, interrupted, stopped_unknown; and true always
-// with running, finished without a reason and those failed reasons, which only
-// follow a run; a result only with Approved and a final finished or failed,
-// stopped_unknown without one, its exit code the one of its state and reason;
-// a plan only from awaiting_approval on, and always with awaiting_approval,
-// running or Approved, since a person approves only a plan the hub saw).
+// the whole report as encoded, MaxPlanItems, MaxPlanSteps, MaxStringBytes,
+// and no control or invisible character in any string), the pkgid rules for
+// names, package ids and buckets, the source of every plan item (none, or a
+// manager with its valid package id and, on a scoop item only, a bucket; an
+// install item always names one, a decided item may), the sudo flags (on
+// install items only, elevated exactly when sudo), and the approved rules
+// (Approved true only with running, with finished without a reason or with
+// needs_person, or with failed after a run: install_failed, interrupted,
+// stopped_unknown; and true always with running, finished without a reason
+// and those failed reasons, which only follow a run; a result only with
+// Approved and a final finished or failed, stopped_unknown without one, its
+// exit code the one of its state and reason; a plan only from
+// awaiting_approval on, and always with awaiting_approval, running or
+// Approved, since a person approves only a plan the hub saw).
 //
 // prev is what the hub last accepted for the request (its mirror: the state,
 // which may be the hub-only requested, the rev, the plan and whether it saw
@@ -176,40 +180,43 @@ func checkPlanItem(at string, it PlanItem) error {
 	case !slices.Contains(PlanStatuses, it.Status):
 		return invalidf("%s.status is not a plan status", at)
 	}
-	if err := checkManagerID(at, it.Manager, it.ID, it.Bucket); err != nil {
+	if err := checkSource(at, it.Manager, it.ID, it.Bucket); err != nil {
 		return err
 	}
 	switch {
-	case it.Status == StatusInstall && (it.Manager == "" || it.ID == ""):
+	case it.Status == StatusInstall && it.Manager == "":
 		return invalidf("%s is installed by a step, so it needs its manager and package id", at)
 	case it.Status != StatusInstall && (it.Elevated || it.Sudo):
 		return invalidf("%s has no install step, so it cannot run elevated or through sudo", at)
+	case it.Elevated != it.Sudo:
+		return invalidf("%s runs elevated exactly when it runs through sudo, so elevated and sudo cannot differ", at)
 	}
 	return nil
 }
 
-// checkManagerID checks the manager (empty, or one of Managers), the package
-// id (empty, or valid for its manager) and the bucket (empty, or a valid
-// scoop bucket of a scoop item) of the item at.
-func checkManagerID(at, manager, id, bucket string) error {
-	if manager != "" && !slices.Contains(Managers, manager) {
+// checkSource checks the source the item at names, on an install item and
+// on a decided one (present, needs_person, failed, skipped) alike: none (no
+// manager, id or bucket), or a whole one, as an install step names it: a
+// manager of Managers, a package id valid for that manager
+// (pkgid.CheckID), and a bucket only on a scoop item (pkgid.CheckBucket).
+func checkSource(at, manager, id, bucket string) error {
+	switch {
+	case manager == "" && id != "":
+		return invalidf("%s.id needs a manager", at)
+	case manager == "" && bucket != "":
+		return invalidf("%s.bucket is for scoop items only", at)
+	case manager == "":
+		return nil
+	case !slices.Contains(Managers, manager):
 		return invalidf("%s.manager is not a known package manager", at)
-	}
-	if id != "" {
-		if manager == "" {
-			return invalidf("%s.id needs a manager", at)
-		}
-		if pkgid.CheckID(pkgid.Manager(manager), id) != nil {
-			return invalidf("%s.id is not a valid %s package id", at, manager)
-		}
-	}
-	if bucket != "" {
-		if manager != string(pkgid.Scoop) {
-			return invalidf("%s.bucket is for scoop items only", at)
-		}
-		if pkgid.CheckBucket(bucket) != nil {
-			return invalidf("%s.bucket is not a valid scoop bucket", at)
-		}
+	case id == "":
+		return invalidf("%s names a manager, so it needs its package id", at)
+	case pkgid.CheckID(pkgid.Manager(manager), id) != nil:
+		return invalidf("%s.id is not a valid %s package id", at, manager)
+	case bucket != "" && manager != string(pkgid.Scoop):
+		return invalidf("%s.bucket is for scoop items only", at)
+	case bucket != "" && pkgid.CheckBucket(bucket) != nil:
+		return invalidf("%s.bucket is not a valid scoop bucket", at)
 	}
 	return nil
 }

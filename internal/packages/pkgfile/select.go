@@ -1,6 +1,7 @@
 package pkgfile
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -133,15 +134,20 @@ func hasGroup(groups []Group, name string) bool {
 	return false
 }
 
+// ErrUnknownGroup is matched (errors.Is) by Select's error for a group the
+// file does not have. The error's text starts with this sentinel's text, so
+// wrapping it changes nothing that is shown.
+var ErrUnknownGroup = errors.New("unknown group")
+
 func unknownGroup(groups []Group, name string) error {
 	if len(groups) == 0 {
-		return fmt.Errorf("unknown group %s: there is no package file with groups", quote(name))
+		return fmt.Errorf("%w %s: there is no package file with groups", ErrUnknownGroup, quote(name))
 	}
 	list := make([]string, len(groups))
 	for i, g := range groups {
 		list[i] = quote(g.Name)
 	}
-	return fmt.Errorf("unknown group %s; the groups are %s", quote(name), strings.Join(list, ", "))
+	return fmt.Errorf("%w %s; the groups are %s", ErrUnknownGroup, quote(name), strings.Join(list, ", "))
 }
 
 // sameOptions reports whether a and b ask for the same thing. Line is not

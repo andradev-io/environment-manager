@@ -33,7 +33,7 @@ func planWith(id string) *Plan {
 
 // zeroStepPlan has no step: a plan nobody can approve.
 func zeroStepPlan(status string) *Plan {
-	return &Plan{PlanID: testPlanA, Items: []PlanItem{{Name: "git", Status: StatusPresent}, {Name: "7zip", Status: status, Manager: "choco"}}}
+	return &Plan{PlanID: testPlanA, Items: []PlanItem{{Name: "git", Status: StatusPresent}, {Name: "7zip", Status: status, Manager: "choco", ID: "7zip"}}}
 }
 
 func resultWith(code int) *RunResult {
