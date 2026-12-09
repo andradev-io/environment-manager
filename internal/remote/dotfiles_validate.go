@@ -415,7 +415,9 @@ func checkDotfilesAgainstJob(job Job, res Result) error {
 // Relay outcomes the web layer answers with a code of its own; they are not
 // child codes (no child sends them), only keys of DotfilesErrorText.
 const (
-	// dotfilesCodeBusy: ErrAgentBusy, another dotfiles job runs there.
+	// dotfilesCodeBusy: ErrDotfilesBusy, another dotfiles job runs there. A
+	// full queue (ErrAgentBusy alone) has the same code and the web layer's
+	// neutral text, not this one.
 	dotfilesCodeBusy = "busy"
 	// dotfilesCodeNotDelivered: ErrNotDelivered, no poll took the job.
 	dotfilesCodeNotDelivered = "not_delivered"

@@ -1205,9 +1205,17 @@ func TestDotfilesRelayErrorMapping(t *testing.T) {
 	job := remote.Job{Op: remote.OpDotfilesPull}
 	wrap := func(err error) error { return fmt.Errorf("relay to %q: %w", "kid", err) }
 
-	out := h.hdlRelayErr("kid", job, wrap(remote.ErrAgentBusy))
+	out := h.hdlRelayErr("kid", job, wrap(remote.ErrDotfilesBusy))
 	if out.Status != http.StatusConflict || out.Code != codeBusy || out.Offline || out.Message != remote.DotfilesErrorText(codeBusy) || out.Audit != "busy" {
-		t.Fatalf("busy: %+v", out)
+		t.Fatalf("busy with a dotfiles job: %+v", out)
+	}
+	// A full queue is busy too, with a text that names no dotfiles change.
+	out = h.hdlRelayErr("kid", job, wrap(remote.ErrAgentBusy))
+	if out.Status != http.StatusConflict || out.Code != codeBusy || out.Offline || out.Message != hdlBusyText || out.Audit != "busy" {
+		t.Fatalf("busy with a full queue: %+v", out)
+	}
+	if f := h.dotfilesRelayFailure("kid", job, wrap(remote.ErrAgentBusy)); f.status != http.StatusConflict || f.code != codeBusy || f.msg != hdlBusyText {
+		t.Fatalf("a dotfiles route on a full queue: %+v", f)
 	}
 	out = h.hdlRelayErr("kid", job, wrap(remote.ErrAgentNoDotfiles))
 	if out.Status != http.StatusForbidden || out.Code != remote.CodeNotGranted || out.Message != remote.DotfilesErrorText(remote.CodeNotGranted) || out.Audit != "dotfiles control was not granted" {
@@ -1223,7 +1231,7 @@ func TestDotfilesRelayErrorMapping(t *testing.T) {
 		{remote.ErrAgentOffline, http.StatusConflict, "offline"},
 		{remote.ErrAgentNotFound, http.StatusNotFound, "not_found"},
 		{remote.ErrAgentReadOnly, http.StatusForbidden, remote.CodeReadOnly},
-		{remote.ErrAgentBusy, http.StatusConflict, codeBusy},
+		{remote.ErrDotfilesBusy, http.StatusConflict, codeBusy},
 		{remote.ErrAgentNoDotfiles, http.StatusForbidden, remote.CodeNotGranted},
 	} {
 		f := h.dotfilesRelayFailure("kid", job, wrap(c.err))

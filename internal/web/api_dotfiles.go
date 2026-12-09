@@ -59,7 +59,9 @@ func writeJSONErrorCode(w http.ResponseWriter, status int, msg, code string) {
 // Codes the web layer answers besides the child's (section 9). The relay
 // outcomes not_found, offline, busy and timeout come from hdlRelayErr.
 const (
-	// codeBusy: the machine has a dotfiles job in hand (remote.ErrAgentBusy).
+	// codeBusy: the machine cannot take the job now (remote.ErrAgentBusy): it
+	// has a dotfiles job in hand (remote.ErrDotfilesBusy, the hub's dotfiles
+	// text) or its job queue is full (hdlBusyText).
 	codeBusy = "busy"
 	// dotfilesCodeNotDelivered: no poll took the job in time; nothing ran.
 	dotfilesCodeNotDelivered = "not_delivered"
@@ -108,12 +110,13 @@ var dotfilesChildStatus = map[string]int{
 }
 
 // dotfilesRelayTexts are the relay outcomes whose hdlRelayErr message is
-// replaced by the hub's dotfiles text (remote.DotfilesErrorText).
+// replaced by the hub's dotfiles text (remote.DotfilesErrorText). Busy is
+// not one: hdlRelayErr already gives the dotfiles text to a machine with a
+// dotfiles job in hand and the neutral one to a full queue.
 var dotfilesRelayTexts = map[string]bool{
 	"not_found":           true,
 	"offline":             true,
 	"timeout":             true,
-	codeBusy:              true,
 	remote.CodeNotGranted: true,
 	remote.CodeReadOnly:   true,
 }

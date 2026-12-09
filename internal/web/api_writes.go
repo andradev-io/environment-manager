@@ -40,15 +40,22 @@ type relayOutcome struct {
 	Audit   string // audit error text (names only)
 }
 
+// hdlBusyText answers a relay refused because the machine's job queue is
+// full (remote.ErrAgentBusy without a dotfiles job in hand).
+const hdlBusyText = "the machine is busy; try again"
+
 // hdlRelayErr classifies an error Hub.Relay returned. Hub errors arrive
 // wrapped (ErrAgentNotFound carries the name), so they are matched with
 // errors.Is; anything else is logged for the hub operator and answered as a
 // generic internal error, never with its text.
 //
 // A machine with a dotfiles job in hand refuses every other relay at once
-// (ErrAgentBusy, phase E decision 18): 409 "busy" for every caller (profile
-// and hosts writes, reveal, fan-out, the dotfiles routes), never a 500. A
-// busy machine is not offline, so a fan-out lists it as failed, not skipped.
+// (ErrDotfilesBusy, phase E decision 18): 409 "busy" with the dotfiles text
+// for every caller (profile and hosts writes, reveal, fan-out, the dotfiles
+// routes), never a 500. A machine whose queue is full (ErrAgentBusy alone)
+// gets 409 "busy" too, with the neutral hdlBusyText: no dotfiles change may
+// be running there. A busy machine is not offline, so a fan-out lists it as
+// failed, not skipped.
 func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) relayOutcome {
 	audit := relayAuditMessage(err)
 	switch {
@@ -56,8 +63,10 @@ func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) rel
 		return relayOutcome{Offline: true, Code: "not_found", Status: http.StatusNotFound, Message: "machine not found", Audit: audit}
 	case errors.Is(err, remote.ErrAgentOffline):
 		return relayOutcome{Offline: true, Code: "offline", Status: http.StatusConflict, Message: "agent is offline", Audit: audit}
-	case errors.Is(err, remote.ErrAgentBusy):
+	case errors.Is(err, remote.ErrDotfilesBusy):
 		return relayOutcome{Code: codeBusy, Status: http.StatusConflict, Message: remote.DotfilesErrorText(codeBusy), Audit: audit}
+	case errors.Is(err, remote.ErrAgentBusy):
+		return relayOutcome{Code: codeBusy, Status: http.StatusConflict, Message: hdlBusyText, Audit: audit}
 	case errors.Is(err, remote.ErrAgentReadOnly):
 		return relayOutcome{Code: "read_only", Status: http.StatusForbidden, Message: remote.ErrAgentReadOnly.Error(), Audit: audit}
 	case errors.Is(err, remote.ErrAgentNoHosts):

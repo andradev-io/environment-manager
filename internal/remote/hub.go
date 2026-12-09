@@ -30,12 +30,24 @@ var (
 	// allow dotfiles` (or it was removed since).
 	ErrAgentNoDotfiles = errors.New("dotfiles control was not allowed on this agent (run `envmgr agent allow dotfiles` on it)")
 	// ErrAgentBusy means the agent cannot take the job now: its queue is
-	// full, or a dotfiles job runs there (one at a time per machine).
+	// full, or a dotfiles job runs there (ErrDotfilesBusy, which errors.Is
+	// matches as ErrAgentBusy too).
 	ErrAgentBusy = errors.New("agent is busy, try again")
+	// ErrDotfilesBusy is the ErrAgentBusy of a machine that has a dotfiles
+	// job in hand: one at a time per machine (decision 18). Its own text lets
+	// a caller tell it from a full queue.
+	ErrDotfilesBusy error = &busyError{text: "agent is busy with a dotfiles change, try again"}
 	// ErrNotDelivered means a dotfiles job waited dotfilesQueueWait without
 	// a poll taking it; the hub withdrew it, so nothing ran on the child.
 	ErrNotDelivered = errors.New("the agent did not take the job in time; nothing was changed")
 )
+
+// busyError is a refusal that errors.Is matches as ErrAgentBusy, with a text
+// that says why.
+type busyError struct{ text string }
+
+func (e *busyError) Error() string { return e.text }
+func (e *busyError) Unwrap() error { return ErrAgentBusy }
 
 // dotfilesQueueWait is the longest a dotfiles job waits in the queue for a
 // poll to deliver it (a long-poll restart, an inventory upload); its run
@@ -123,7 +135,7 @@ type agentConn struct {
 
 	// dotfilesJob is the id of the dotfiles job the machine has in hand, ""
 	// when none: one at a time per machine (decision 18). While it is set,
-	// every other relay to the machine gets ErrAgentBusy, the machine counts
+	// every other relay to the machine gets ErrDotfilesBusy, the machine counts
 	// as online (a job may run for up to 90 s without a poll) and no
 	// machine.offline is emitted; endDotfilesJob clears it.
 	dotfilesJob string
@@ -765,12 +777,13 @@ func (h *Hub) onlineLocked(name string) bool {
 // dotfiles job).
 //
 // A machine takes one dotfiles job at a time (decision 18): while one is in
-// hand, every other relay to the machine, dotfiles or not, gets ErrAgentBusy
-// at once and nothing is queued, rather than waiting behind it, timing out
-// at the hub and running on the child later. A dotfiles job has two timers
-// (awaitDotfiles): at most dotfilesQueueWait in the queue (ErrNotDelivered
-// after it: nothing ran), then its run timeout from delivery. Every other
-// job waits RelayTimeout from enqueue.
+// hand, every other relay to the machine, dotfiles or not, gets
+// ErrDotfilesBusy at once and nothing is queued, rather than waiting behind
+// it, timing out at the hub and running on the child later. A full queue
+// gets ErrAgentBusy. A dotfiles job has two timers (awaitDotfiles): at most
+// dotfilesQueueWait in the queue (ErrNotDelivered after it: nothing ran),
+// then its run timeout from delivery. Every other job waits RelayTimeout
+// from enqueue.
 func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) {
 	if err := job.Validate(); err != nil {
 		return Result{}, err
@@ -820,15 +833,15 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	}
 }
 
-// admit queues pj for its machine, all under h.mu: ErrAgentBusy while the
-// machine has a dotfiles job in hand or its queue is full, ErrAgentOffline
-// when it is not connected. A dotfiles job becomes the machine's job in hand
-// (endDotfilesJob ends it).
+// admit queues pj for its machine, all under h.mu: ErrDotfilesBusy while the
+// machine has a dotfiles job in hand, ErrAgentOffline when it is not
+// connected, ErrAgentBusy when its queue is full. A dotfiles job becomes the
+// machine's job in hand (endDotfilesJob ends it).
 func (h *Hub) admit(pj *pendingJob) (*agentConn, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if c := h.conns[pj.agent]; c != nil && c.dotfilesJob != "" {
-		return nil, ErrAgentBusy
+		return nil, ErrDotfilesBusy
 	}
 	if !h.onlineLocked(pj.agent) {
 		return nil, ErrAgentOffline
