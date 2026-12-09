@@ -52,7 +52,7 @@ After a pull, link or unlink the tab reloads the machine for up to 45 s until th
 | `privileged` | the agent runs as root, elevated or as a service | run `envmgr agent run` as the user instead |
 | `offline` | the machine has no open connection; nothing was sent | start its agent |
 | `busy` | a dotfiles job is running there, or its job queue is full | wait and try again |
-| `locked` | another dotfiles change runs there (a local `link` or `unlink`, or an `allow` that did not finish) | wait and try again |
+| `locked` | another dotfiles change runs there (a local `link` or `unlink`, or an `allow` that did not finish), or the machine could not read its `parent.json` (see the agent log) | wait and try again; if it stays, read the agent log on the machine |
 | `no_repository` | no repository is registered there | `envmgr dotfiles clone` or `register` on the machine |
 | `repo_refused` | the registered folder breaks a safety rule | register another folder there |
 | `manifest_invalid` | `.dotfiles.config.json` is missing or invalid | fix it in the repository |
