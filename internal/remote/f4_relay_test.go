@@ -511,6 +511,12 @@ func TestF4HubStartAndNotAtMachine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// StartHub marks them once its listeners are bound
+	// (TestFXHubStartMarksOnlyAfterTheListenersBind); this hub is made
+	// without listeners, so the test runs that step itself.
+	if err := d.st.packagesHubStart(); err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range d.mirrorRecords(t) {
 		want := r.ID == id
 		if r.Unconfirmed != want {

@@ -131,6 +131,14 @@ func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error)
 		rh.WebAddr = ws.Addr()
 		info.WebAddr = rh.WebAddr
 	}
+	// No relay survives a restart: a package request the hub was relaying is
+	// unconfirmed until its machine reports (section 3, "Hub start"). Only
+	// once every listener is bound: a second serve on the same home that
+	// fails to bind (another hub runs) changes nothing of the running hub's
+	// requests.
+	if err := cfg.State.packagesHubStart(); err != nil {
+		hub.log.Printf("package requests: the mirror (%s) could not be read or written, so the requests in relay are not marked unconfirmed", packagesMirrorFile)
+	}
 	if err := writeJSONFile(filepath.Join(dir, adminFile), info); err != nil {
 		pubLn.Close()
 		admLn.Close()
