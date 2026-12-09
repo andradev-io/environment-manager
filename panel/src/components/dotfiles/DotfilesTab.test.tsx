@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
-import { DotfilesTab } from './DotfilesTab'
+import { act, cleanup, render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { DotfilesTab, SUMMARY_RELOAD_FIRST_MS, SUMMARY_RELOADS } from './DotfilesTab'
 import type { InventoryResult } from '../../api/types'
 import { callsTo, jsonResponse, pending, routeFetch } from '../../test-utils/fetchRoutes'
 import type { RouteHandler } from '../../test-utils/fetchRoutes'
@@ -42,8 +42,7 @@ interface TabOptions {
 
 function renderTab(options: TabOptions = {}) {
 	const onChanged = vi.fn()
-	const inventory = options.inventory === undefined ? grantedMachine.inventory : options.inventory
-	render(
+	const tab = (inventory: TabOptions['inventory']) => (
 		<DotfilesTab
 			machine="devbox"
 			online={options.online ?? true}
@@ -51,9 +50,12 @@ function renderTab(options: TabOptions = {}) {
 			caps={options.caps ?? ['inventory', 'dotfiles']}
 			inventory={inventory as unknown as InventoryResult | null}
 			onChanged={onChanged}
-		/>,
+		/>
 	)
-	return { onChanged }
+	const view = render(tab(options.inventory === undefined ? grantedMachine.inventory : options.inventory))
+	// rerender hands the mounted tab another inventory, as a reload of the
+	// machine does.
+	return { onChanged, rerender: (inventory: TabOptions['inventory']) => view.rerender(tab(inventory)) }
 }
 
 function withDetail(detail: Record<string, unknown>): Inventory {
@@ -485,6 +487,115 @@ describe('DotfilesTab summary and status', () => {
 		expect(onChanged).toHaveBeenCalledTimes(reloads ? 1 : 0)
 		expect(screen.getByText('3 entries: 1 in place, 2 not in place')).toBeInTheDocument()
 		expect(screen.queryByText(/Something changed on the machine since this status/)).not.toBeInTheDocument()
+	})
+})
+
+describe('DotfilesTab summary after a change', () => {
+	const CHANGED = 'Something changed on the machine since this summary; it updates when the machine sends its next inventory.'
+	// The machine's next inventory, collected after the change.
+	const fresher = { ...grantedMachine.inventory, collectedAt: '2026-12-09T09:01:00Z' }
+
+	afterEach(() => {
+		vi.useRealTimers()
+		vi.restoreAllMocks()
+	})
+
+	async function pullOnce() {
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await screen.findByText('Pulled: 3f2a9c1d0e4b → 9b1c0d2e3f4a')
+		// Let the tab's effects run, as a browser does right after it paints.
+		await act(async () => {})
+	}
+
+	function wait(ms: number) {
+		act(() => {
+			vi.advanceTimersByTime(ms)
+		})
+	}
+
+	it('marks the summary out of date after a pull and reloads the machine until a newer inventory arrives', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [PULL]: () => jsonResponse(pullAnswer) })
+		const { onChanged, rerender } = renderTab()
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
+
+		await pullOnce()
+
+		expect(onChanged).toHaveBeenCalledTimes(1)
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+
+		// The reload brought back the inventory from before the pull: the
+		// tab asks again later, each time twice as late.
+		rerender({ ...grantedMachine.inventory })
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(2)
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(2)
+		wait(SUMMARY_RELOAD_FIRST_MS)
+		expect(onChanged).toHaveBeenCalledTimes(3)
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+
+		// The machine's fresh inventory: the notice goes and the reloads stop.
+		rerender(fresher)
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
+		expect(onChanged).toHaveBeenCalledTimes(3)
+	})
+
+	it('stops reloading after a bounded number of tries and keeps the notice', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [PULL]: () => jsonResponse(pullAnswer) })
+		const { onChanged } = renderTab()
+
+		await pullOnce()
+		for (let i = 0; i < SUMMARY_RELOADS; i++) {
+			wait(SUMMARY_RELOAD_FIRST_MS * 2 ** i)
+		}
+
+		expect(onChanged).toHaveBeenCalledTimes(1 + SUMMARY_RELOADS)
+		wait(60 * 60_000)
+		expect(onChanged).toHaveBeenCalledTimes(1 + SUMMARY_RELOADS)
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+	})
+
+	it('clears the notice at once when the first reload already brings the fresh inventory', async () => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [PLAN]: () => jsonResponse(planAnswer()), [LINK]: () => jsonResponse(linkAnswer) })
+		const { onChanged, rerender } = renderTab()
+		fireEvent.click(button('Show plan / Link'))
+		const dialog = await screen.findByRole('dialog')
+		await within(dialog).findByTestId('dotfiles-plan-id')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Link' }))
+		await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1))
+		expect(screen.getByText(CHANGED)).toBeInTheDocument()
+
+		rerender(fresher)
+
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
+		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
+		expect(onChanged).toHaveBeenCalledTimes(1)
+	})
+
+	it.each([
+		['an up-to-date pull', () => jsonResponse(pullUpToDate), 'Already up to date.'],
+		['a refused pull', () => jsonResponse(errorAnswer('pull refused: the repository has local changes', 'repo_dirty'), 409), 'Pull refused: the repository has local changes.'],
+		['a pull that never reached the machine', () => jsonResponse(errorAnswer('the machine did not take the job in time; nothing was changed', 'not_delivered'), 504), 'The machine did not take the job in time; nothing was changed.'],
+	])('leaves the summary alone after %s and a status: nothing changed there', async (_name, answer, text) => {
+		vi.useFakeTimers({ shouldAdvanceTime: true })
+		routeFetch({ [STATUS]: () => jsonResponse(statusAnswer), [PULL]: answer })
+		const { onChanged } = renderTab()
+
+		fireEvent.click(button('Check status'))
+		await screen.findByText('3 entries: 1 in place, 2 not in place')
+		fireEvent.click(button('Pull'))
+		fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Pull' }))
+		await screen.findByText(text)
+
+		wait(SUMMARY_RELOAD_FIRST_MS * 2 ** SUMMARY_RELOADS)
+		expect(onChanged).not.toHaveBeenCalled()
+		expect(screen.queryByText(CHANGED)).not.toBeInTheDocument()
 	})
 })
 

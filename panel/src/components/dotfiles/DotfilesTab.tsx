@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Alert, Box, Button, Paper, Typography } from '@mui/material'
 import { content } from '../../content'
 import { ALLOW_DOTFILES_COMMAND, contentPhaseE, failureText } from '../../contentPhaseE'
@@ -49,21 +49,42 @@ const RELOAD_CODES: ReadonlySet<string> = new Set([
   'stopped',
 ])
 
+// After something may have changed on the machine the summary shown
+// predates it: the machine sends its next inventory only after it answered.
+// The tab reloads the machine SUMMARY_RELOADS more times while the
+// inventory's collection time has not moved, the first after
+// SUMMARY_RELOAD_FIRST_MS and each next one twice as late (45 s in all).
+export const SUMMARY_RELOAD_FIRST_MS = 3_000
+export const SUMMARY_RELOADS = 4
+
+// SummaryWait is the collection time of the inventory shown when something
+// may have changed, and how many follow-up reloads were asked since.
+interface SummaryWait {
+  collectedAt: string | null
+  reloads: number
+}
+
 function nonNegative(v: unknown): number | undefined {
   return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined
 }
 
 // Summary shows the dotfiles part of the last inventory: whether a
 // repository is registered, the recorded links, and the repository's git
-// state when the machine sent it.
-function Summary({ inventory }: { inventory: InventoryResult | null }) {
+// state when the machine sent it. stale says it predates a change there.
+function Summary({ inventory, stale }: { inventory: InventoryResult | null; stale: boolean }) {
   const s = contentPhaseE.summary
   if (!inventory) {
     return <Alert severity="info">{s.noInventory}</Alert>
   }
+  const notice = stale && <Alert severity="info">{s.changedSince}</Alert>
   const dotfiles = inventory.dotfiles
   if (!dotfiles) {
-    return <Typography variant="body2" color="text.secondary">{s.notConfigured}</Typography>
+    return (
+      <Box sx={{ display: 'grid', gap: 1 }}>
+        {notice}
+        <Typography variant="body2" color="text.secondary">{s.notConfigured}</Typography>
+      </Box>
+    )
   }
   const detail = dotfiles.detail ?? null
   const extra: [string, string][] = []
@@ -75,6 +96,7 @@ function Summary({ inventory }: { inventory: InventoryResult | null }) {
   }
   return (
     <Box sx={{ display: 'grid', gap: 1 }}>
+      {notice}
       <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 2, rowGap: 0.5 }}>
         <Typography variant="body2" color="text.secondary">{s.registered}</Typography>
         <Typography variant="body2">{dotfiles.registered ? s.yes : s.no}</Typography>
@@ -146,6 +168,23 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
   const unlink = useDotfilesUnlink(machine)
   const [lastCode, setLastCode] = useState<string | null>(null)
   const [dialog, setDialog] = useState<DialogName>(null)
+  const [summaryWait, setSummaryWait] = useState<SummaryWait | null>(null)
+
+  // The summary predates a change on the machine while the inventory shown
+  // is the one that was shown when the change happened.
+  const collectedAt = typeof inventory?.collectedAt === 'string' ? inventory.collectedAt : null
+  const summaryStale = summaryWait !== null && summaryWait.collectedAt === collectedAt
+
+  useEffect(() => {
+    if (summaryWait === null || summaryWait.collectedAt !== collectedAt || summaryWait.reloads >= SUMMARY_RELOADS) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      setSummaryWait((w) => (w === null ? w : { ...w, reloads: w.reloads + 1 }))
+      onChanged()
+    }, SUMMARY_RELOAD_FIRST_MS * 2 ** summaryWait.reloads)
+    return () => window.clearTimeout(timer)
+  }, [summaryWait, collectedAt, onChanged])
 
   const version = inventory?.system?.envmgrVersion
   const registered = status.status !== null
@@ -180,6 +219,7 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
     const mayHaveChanged = outcome.ok ? outcome.changed : outcome.mayHaveChanged
     if (mayHaveChanged) {
       status.markStale()
+      setSummaryWait({ collectedAt, reloads: 0 })
     }
     if (mayHaveChanged || (!outcome.ok && outcome.failure.code !== null && RELOAD_CODES.has(outcome.failure.code))) {
       onChanged()
@@ -213,7 +253,7 @@ export function DotfilesTab({ machine, online, role, caps, inventory, onChanged 
 
   return (
     <Box sx={{ py: 2, display: 'grid', gap: 2 }}>
-      <Summary inventory={inventory} />
+      <Summary inventory={inventory} stale={summaryStale} />
       <Banner view={view} version={typeof version === 'string' ? version : undefined} />
 
       {view.actions !== 'none' && (
