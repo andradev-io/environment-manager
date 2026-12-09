@@ -64,6 +64,36 @@ func (s *servedHub) stop() {
 	s.notifier.Stop()
 }
 
+// signalNotify and signalStop are signal.Notify and signal.Stop. They are
+// variables only so a test can stand in for the system and deliver a stop
+// signal by hand; production always uses the os/signal functions.
+var (
+	signalNotify = signal.Notify
+	signalStop   = signal.Stop
+)
+
+// stopOnSignals returns a copy of parent that is cancelled when the first of
+// stopSignals (stopsignals_*.go) arrives, and a release function that stops
+// catching them and cancels the copy. Until release runs the signals do not
+// end the process. It is signal.NotifyContext, wired through signalNotify.
+func stopOnSignals(parent ctx.Context) (ctx.Context, func()) {
+	notify, stop := signalNotify, signalStop
+	c, cancel := ctx.WithCancel(parent)
+	ch := make(chan os.Signal, 1)
+	notify(ch, stopSignals...)
+	go func() {
+		select {
+		case <-ch:
+			cancel()
+		case <-c.Done():
+		}
+	}()
+	return c, func() {
+		stop(ch)
+		cancel()
+	}
+}
+
 // parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780]
 func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
 	var addr string
@@ -134,14 +164,18 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 			}
 			fmt.Fprintln(stderr, "invite a child with: envmgr parent invite --name <child>")
 
-			// Ctrl+C stops the hub, and so does the end of the command's
-			// context (a test, or an embedding caller).
+			// Ctrl+C or a service stop (SIGTERM; stopsignals_*.go) stops
+			// the hub, and so does the end of the command's context (a
+			// test, or an embedding caller).
 			base := cmd.Context()
 			if base == nil {
 				base = ctx.Background()
 			}
-			sigCtx, stop := signal.NotifyContext(base, os.Interrupt)
-			defer stop()
+			sigCtx, release := stopOnSignals(base)
+			// Deferred after hub.stop, so it runs first: the signals are let
+			// go as the stop begins, and a second one ends the process at
+			// once instead of waiting for the hub to close.
+			defer release()
 			select {
 			case err := <-hub.Done():
 				if errors.Is(err, http.ErrServerClosed) {

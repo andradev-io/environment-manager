@@ -161,8 +161,39 @@ func loadBinding() (*remote.Binding, error) {
 	return remote.LoadBinding(dir)
 }
 
-// RunLoop runs the child loop for b in the foreground until Ctrl+C (nil) or
-// until the parent revokes this machine (remote.ErrRevoked).
+// signalNotify and signalStop are signal.Notify and signal.Stop. They are
+// variables only so a test can stand in for the system and deliver a stop
+// signal by hand; production always uses the os/signal functions.
+var (
+	signalNotify = signal.Notify
+	signalStop   = signal.Stop
+)
+
+// stopOnSignals returns a copy of parent that is cancelled when the first of
+// stopSignals (stopsignals_*.go) arrives, and a release function that stops
+// catching them and cancels the copy. Until release runs the signals do not
+// end the process. It is signal.NotifyContext, wired through signalNotify.
+func stopOnSignals(parent ctx.Context) (ctx.Context, func()) {
+	notify, stop := signalNotify, signalStop
+	c, cancel := ctx.WithCancel(parent)
+	ch := make(chan os.Signal, 1)
+	notify(ch, stopSignals...)
+	go func() {
+		select {
+		case <-ch:
+			cancel()
+		case <-c.Done():
+		}
+	}()
+	return c, func() {
+		stop(ch)
+		cancel()
+	}
+}
+
+// RunLoop runs the child loop for b in the foreground. It returns nil once
+// Ctrl+C or a service stop (SIGTERM; stopsignals_*.go) ends it, and
+// remote.ErrRevoked when the parent revokes this machine.
 func RunLoop(cmd *cobra.Command, b *remote.Binding) error {
 	stderr := cmd.ErrOrStderr()
 	store, err := profile.NewStore()
@@ -178,8 +209,8 @@ func RunLoop(cmd *cobra.Command, b *remote.Binding) error {
 	if base == nil {
 		base = ctx.Background()
 	}
-	sigCtx, stop := signal.NotifyContext(base, os.Interrupt)
-	defer stop()
+	sigCtx, release := stopOnSignals(base)
+	defer release()
 	fmt.Fprintf(stderr, "connecting to parent %s (%s) as %q, role %s; Ctrl+C stops\n", b.Parent, b.Addr, b.Name, b.Role)
 	if remote.HasCap(b.Caps, remote.CapHosts) {
 		fmt.Fprintf(stderr, "this parent may edit the envmgr block of the hosts file %s\n", a.HostsFile)
