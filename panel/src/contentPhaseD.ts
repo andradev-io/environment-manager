@@ -34,6 +34,9 @@ export const contentPhaseD = {
     columnActions: '',
     lastUsedNever: 'never',
     revokeButton: 'Revoke',
+    // Accessible name of a token row's Revoke button: the visible text plus
+    // the token, so each row's button is told apart.
+    revokeLabel: (name: string) => `Revoke token ${name}`,
     revokeConfirmTitle: (name: string) => `Revoke token ${name}`,
     revokeConfirmMessage: (name: string) => `Revoke token ${name}? Requests using it fail immediately. This cannot be undone.`,
     dialogTitle: 'New API token',
@@ -69,6 +72,11 @@ export const contentPhaseD = {
     dialogTitle: 'New webhook subscription',
     deleteButton: 'Delete',
     deliveriesButton: 'Deliveries',
+    // Accessible names of a subscription card's Deliveries and Delete
+    // buttons: the visible text plus the subscription, so each card's
+    // buttons are told apart.
+    deliveriesLabel: (name: string) => `Deliveries for ${name}`,
+    deleteLabel: (name: string) => `Delete subscription ${name}`,
     deleteConfirmTitle: (name: string) => `Delete subscription ${name}`,
     deleteConfirmMessage: (name: string) => `Delete subscription ${name}? Its deliveries stop and its signing secret becomes useless. This cannot be undone.`,
     createdTitle: 'Subscription created — copy the signing secret now',

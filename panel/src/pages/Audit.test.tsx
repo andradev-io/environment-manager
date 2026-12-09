@@ -5,6 +5,7 @@ import * as api from '../api/phasec'
 import type { AuditEntry } from '../api/phasec'
 import { ApiError } from '../api/http'
 import { useAudit } from '../hooks/usePhaseC'
+import { HUB_AUDIT_OPS } from '../test-utils/hubAuditOps'
 
 vi.mock('../api/phasec', () => ({
 	exportAuditJsonl: vi.fn(),
@@ -37,13 +38,14 @@ const entries: AuditEntry[] = [
 	},
 ]
 
-// An entry of the next older page.
+// An entry of the next older page: a profile's hosts applied from the panel,
+// which the hub audits as "hosts.apply-profile".
 const olderEntries: AuditEntry[] = [
 	{
 		ts: '2026-12-06T08:00:00Z',
 		who: 'admin',
 		machine: 'laptop',
-		op: 'hosts.apply',
+		op: 'hosts.apply-profile',
 		profile: 'dev',
 		result: 'ok',
 	},
@@ -90,6 +92,12 @@ describe('Audit', () => {
 		})
 		return { blobs, fileNames, createObjectURL, revokeObjectURL, clickSpy }
 	}
+
+	it('uses only ops the hub writes in its fixtures', () => {
+		for (const entry of [...entries, ...olderEntries]) {
+			expect(HUB_AUDIT_OPS).toContain(entry.op)
+		}
+	})
 
 	it('renders audit entries with result and error text', () => {
 		mockUseAudit()
@@ -189,7 +197,7 @@ describe('Audit', () => {
 		mockUseAudit({ entries: olderEntries })
 		rerender(<Audit />)
 
-		expect(screen.getByText('hosts.apply')).toBeInTheDocument()
+		expect(screen.getByText('hosts.apply-profile')).toBeInTheDocument()
 		expect(screen.queryByText('profiles.set')).not.toBeInTheDocument()
 		expect(screen.getByText('Page 2')).toBeInTheDocument()
 		expect(screen.queryByText('Page 1')).not.toBeInTheDocument()
@@ -209,7 +217,7 @@ describe('Audit', () => {
 		fireEvent.click(screen.getByRole('button', { name: /^newer$/i }))
 
 		expect(lastQuery()).toEqual([200, undefined])
-		expect(screen.getByText('hosts.apply')).toBeInTheDocument()
+		expect(screen.getByText('hosts.apply-profile')).toBeInTheDocument()
 		expect(screen.getByText('Page 2')).toBeInTheDocument()
 		expect(screen.getByRole('progressbar')).toBeInTheDocument()
 

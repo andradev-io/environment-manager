@@ -164,7 +164,25 @@ describe('MachineDetail', () => {
 
 		expect(screen.getByRole('row', { name: /inventory/ })).toBeInTheDocument()
 		expect(screen.getByRole('row', { name: /hosts/ })).toBeInTheDocument()
-		expect(screen.getAllByRole('button', { name: 'Remove grant' })).toHaveLength(2)
+		expect(screen.getAllByRole('button', { name: /^Remove grant / })).toHaveLength(2)
+	})
+
+	it('names each Remove grant button after its grant, keeping the visible text', async () => {
+		routeFetch({ 'GET /api/v1/machines/winbox': () => jsonResponse(windowsMachine) })
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+
+		for (const cap of ['inventory', 'hosts']) {
+			const button = screen.getByRole('button', { name: `Remove grant ${cap}` })
+			expect(screen.getByRole('row', { name: new RegExp(`^${cap} `) })).toContainElement(button)
+			expect(button).toHaveTextContent(/^Remove grant$/)
+		}
+
+		// The button opens the removal of its own grant.
+		fireEvent.click(screen.getByRole('button', { name: 'Remove grant hosts' }))
+		expect(screen.getByRole('dialog', { name: 'Remove hosts grant from winbox' })).toBeInTheDocument()
 	})
 
 	it('survives removing the last grant: the refreshed machine has an empty caps list', async () => {
@@ -183,7 +201,7 @@ describe('MachineDetail', () => {
 		renderDetail('winbox')
 		await screen.findByText('windows')
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
-		fireEvent.click(screen.getByRole('button', { name: 'Remove grant' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Remove grant inventory' }))
 		const dialog = screen.getByRole('dialog')
 		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant' }))

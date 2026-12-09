@@ -178,13 +178,29 @@ export function Templates() {
                 <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
                   <Typography variant="h6">{template.name}</Typography>
                   <Box sx={{ flex: 1 }} />
-                  <Button size="small" variant="outlined" onClick={() => openEdit(template.name, template.varNames)}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    aria-label={contentPhaseC.templates.editLabel(template.name)}
+                    onClick={() => openEdit(template.name, template.varNames)}
+                  >
                     {contentPhaseC.templates.editButton}
                   </Button>
-                  <Button size="small" variant="outlined" onClick={() => openPush(template.name)}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    aria-label={contentPhaseC.templates.pushLabel(template.name)}
+                    onClick={() => openPush(template.name)}
+                  >
                     {contentPhaseC.templates.pushButton}
                   </Button>
-                  <Button size="small" variant="outlined" color="error" onClick={() => void handleDelete(template.name)}>
+                  <Button
+                    size="small"
+                    variant="outlined"
+                    color="error"
+                    aria-label={contentPhaseC.templates.deleteLabel(template.name)}
+                    onClick={() => void handleDelete(template.name)}
+                  >
                     {contentPhaseC.templates.deleteButton}
                   </Button>
                 </Box>
@@ -226,8 +242,10 @@ export function Templates() {
             />
             {dialog.rows.map((row, index) => {
               // The row's variable names its Value field and Remove button for
-              // assistive technology (its position while the name is empty).
-              const rowName = row.variable.trim() || contentPhaseC.templates.unnamedRow(index + 1)
+              // assistive technology (its position while the name is empty);
+              // the Variable field, which holds that name, goes by position.
+              const position = contentPhaseC.templates.unnamedRow(index + 1)
+              const rowName = row.variable.trim() || position
               return (
                 <Box key={index} sx={{ display: 'flex', gap: 1, mt: 1 }}>
                   <TextField
@@ -241,6 +259,7 @@ export function Templates() {
                       setDialog({ ...dialog, rows })
                     }}
                     disabled={saving || row.stored}
+                    slotProps={{ htmlInput: { 'aria-label': contentPhaseC.templates.variableLabelFor(position) } }}
                     sx={{ flex: 1 }}
                   />
                   <TextField

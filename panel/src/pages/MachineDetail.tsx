@@ -256,7 +256,13 @@ function GrantsTab({ machine, caps, onChanged }: { machine: string; caps: string
               <TableRow key={cap}>
                 <TableCell>{cap}</TableCell>
                 <TableCell align="right">
-                  <Button size="small" color="error" variant="outlined" onClick={() => setDialogCap(cap)}>
+                  <Button
+                    size="small"
+                    color="error"
+                    variant="outlined"
+                    aria-label={content.grants.removeLabel(cap)}
+                    onClick={() => setDialogCap(cap)}
+                  >
                     {content.grants.removeButton}
                   </Button>
                 </TableCell>

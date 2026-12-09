@@ -148,6 +148,7 @@ export function ProfileDetail() {
                       <Button
                         size="small"
                         variant="outlined"
+                        aria-label={content.writes.setLabel(instance.machine)}
                         onClick={() => setSetTarget({ machine: instance.machine, variable: '' })}
                       >
                         {content.writes.setButton}
@@ -156,6 +157,7 @@ export function ProfileDetail() {
                         size="small"
                         variant="outlined"
                         color="error"
+                        aria-label={content.writes.deleteLabel(instance.machine)}
                         onClick={() => setDeleteTarget(instance.machine)}
                       >
                         {content.writes.deleteButton}

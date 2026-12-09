@@ -181,6 +181,59 @@ describe('Templates', () => {
 		expect(screen.getByRole('button', { name: 'Remove LOG_LEVEL' })).toBeInTheDocument()
 	})
 
+	it('names each row\'s Variable field after its position, keeping the visible label', () => {
+		mockUseTemplates()
+
+		render(<Templates />)
+		fireEvent.click(screen.getByRole('button', { name: /edit/i }))
+		fireEvent.click(screen.getByRole('button', { name: /add variable/i }))
+
+		const varFields = screen.getAllByLabelText('Variable')
+		expect(varFields).toHaveLength(3)
+		expect(screen.getByLabelText('Variable for row 1')).toBe(varFields[0])
+		expect(screen.getByLabelText('Variable for row 2')).toBe(varFields[1])
+		expect(screen.getByLabelText('Variable for row 3')).toBe(varFields[2])
+		expect(screen.getByRole('textbox', { name: 'Variable for row 1' })).toHaveValue('API_URL')
+
+		// Typing the name keeps the field's own name: it goes by position.
+		fireEvent.change(varFields[2], { target: { value: 'LOG_LEVEL' } })
+		expect(screen.getByRole('textbox', { name: 'Variable for row 3' })).toHaveValue('LOG_LEVEL')
+	})
+
+	it('names each template\'s Edit, Push to tags and Delete buttons after the template, keeping the visible text', async () => {
+		mockUseTemplates({ templates: [...templates, { name: 'prod-template', varNames: ['API_URL'] }] })
+		vi.spyOn(window, 'confirm').mockReturnValue(true)
+
+		render(<Templates />)
+
+		for (const name of ['dev-template', 'prod-template']) {
+			expect(screen.getByRole('button', { name: `Edit template ${name}` })).toHaveTextContent(/^Edit$/)
+			expect(screen.getByRole('button', { name: `Push to tags from template ${name}` })).toHaveTextContent(/^Push to tags$/)
+			expect(screen.getByRole('button', { name: `Delete template ${name}` })).toHaveTextContent(/^Delete$/)
+		}
+
+		// Each button acts on its own template.
+		fireEvent.click(screen.getByRole('button', { name: 'Edit template prod-template' }))
+		expect(screen.getByRole('dialog', { name: /^Edit prod-template/ })).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		fireEvent.click(screen.getByRole('button', { name: 'Push to tags from template prod-template' }))
+		expect(screen.getByRole('dialog', { name: 'Push prod-template to machines with tags' })).toBeInTheDocument()
+		fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+
+		vi.mocked(api.deleteTemplate).mockResolvedValueOnce({ ok: true })
+		fireEvent.click(screen.getByRole('button', { name: 'Delete template prod-template' }))
+		await waitFor(() => {
+			expect(vi.mocked(api.deleteTemplate)).toHaveBeenCalledWith('prod-template')
+		})
+	})
+
 	it('refuses a variable listed twice instead of sending it', () => {
 		mockUseTemplates()
 

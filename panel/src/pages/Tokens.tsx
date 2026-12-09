@@ -171,7 +171,13 @@ export function Tokens() {
                   : contentPhaseD.tokens.lastUsedNever}
               </TableCell>
               <TableCell>
-                <Button size="small" variant="outlined" color="error" onClick={() => setRevokeTarget(token)}>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  aria-label={contentPhaseD.tokens.revokeLabel(token.name)}
+                  onClick={() => setRevokeTarget(token)}
+                >
                   {contentPhaseD.tokens.revokeButton}
                 </Button>
               </TableCell>
