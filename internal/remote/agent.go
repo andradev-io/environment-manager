@@ -260,8 +260,34 @@ func (a *Agent) Leave(ctx context.Context) error {
 	return err
 }
 
+// revokeConfirmDelay is how long the child waits before it asks again after
+// the parent refused its credential (confirmRevoked).
+const revokeConfirmDelay = 500 * time.Millisecond
+
+// confirmRevoked checks a refusal (401) again before the child gives up for
+// good: a revocation is permanent, so a ping after a short pause is refused
+// too (ErrRevoked). A ping that passes means the parent refused this machine
+// by mistake for a moment (an older parent did, when a read of its state met
+// a rewrite of it on Windows): the loop goes on (nil). Any other outcome is
+// an ordinary error; the loop reconnects and checks again.
+func (a *Agent) confirmRevoked(ctx context.Context) error {
+	t := time.NewTimer(revokeConfirmDelay)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+	}
+	_, err := a.Ping(ctx)
+	if err == nil {
+		a.log.Printf("the parent refused this machine's credential once, then accepted it again; going on")
+	}
+	return err
+}
+
 // Run polls until ctx is cancelled (returns nil) or the parent revokes this
-// child (returns ErrRevoked). Network errors reconnect with capped
+// child (returns ErrRevoked): the parent refused the credential twice, half
+// a second apart (confirmRevoked). Network errors reconnect with capped
 // exponential backoff. When CapInventory is granted, the agent uploads a
 // full inventory on connect, after every parent job that changed this
 // machine (markDirtyAfter), and every InventoryInterval (default 10
@@ -299,7 +325,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		if !connected {
 			// Confirm the credential before the first long-poll so the user
 			// sees "connected" (or "revoked") right away.
-			if _, err = a.Ping(ctx); err == nil {
+			if _, err = a.Ping(ctx); errors.Is(err, ErrRevoked) {
+				err = a.confirmRevoked(ctx)
+			}
+			if err == nil {
 				connected = true
 				backoff = time.Second
 				state("connected")
@@ -378,6 +407,11 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 		return true // unchanged; not a failure
 	}
 	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	if StatusOf(err) == http.StatusTooManyRequests {
+		// The parent limits uploads; the periodic one sends the state later.
+		a.log.Printf("inventory upload deferred: the parent limits how often it takes one")
+		return false
+	}
 	if err != nil {
 		a.log.Printf("inventory upload failed: %v", err)
 		return false
@@ -386,12 +420,14 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 	return true
 }
 
-// once performs one poll and, if a job arrived, executes it and posts the result.
+// once performs one poll and, if a job arrived, executes it and posts the
+// result. A refusal of the credential is checked again before it counts as
+// a revocation (confirmRevoked).
 func (a *Agent) once(ctx context.Context) error {
 	var job Job
 	status, err := doJSON(ctx, a.http, http.MethodGet, a.url("/v1/agent/poll"), a.b.Credential, nil, &job)
 	if StatusOf(err) == http.StatusUnauthorized {
-		return ErrRevoked
+		return a.confirmRevoked(ctx)
 	}
 	if err != nil {
 		return err
@@ -412,7 +448,7 @@ func (a *Agent) once(ctx context.Context) error {
 	}
 	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+job.ID), a.b.Credential, res, nil)
 	if StatusOf(err) == http.StatusUnauthorized {
-		return ErrRevoked
+		return a.confirmRevoked(ctx)
 	}
 	if StatusOf(err) == http.StatusNotFound {
 		return nil // parent stopped waiting

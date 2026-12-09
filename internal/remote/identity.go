@@ -212,15 +212,20 @@ func writeExclusive(path string, data []byte) error {
 	return f.Close()
 }
 
-// writeFileAtomic writes data to a 0600 temp file in the same directory and
-// renames it over path, retrying briefly (Windows refuses to replace a file
-// another process is reading at that instant).
+// tempSuffix ends the name of writeFileAtomic's temp files; readStateFile
+// looks for them (replaceUnderway).
+const tempSuffix = ".tmp"
+
+// writeFileAtomic writes data to a 0600 temp file in the same directory
+// (path's base name, a dot, a random part, tempSuffix) and renames it over
+// path, retrying briefly (Windows refuses to replace a file another process is
+// reading at that instant).
 func writeFileAtomic(path string, data []byte) error {
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, filepath.Base(path)+".*.tmp")
+	f, err := os.CreateTemp(dir, filepath.Base(path)+".*"+tempSuffix)
 	if err != nil {
 		return err
 	}

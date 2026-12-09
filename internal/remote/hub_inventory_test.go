@@ -85,6 +85,9 @@ func TestInventoryEventThrottle(t *testing.T) {
 	ft := &fakeTimers{}
 	clock := &fakeClock{t: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
 	h := newTestHub(t, n, ft, clock)
+	// Inventories change only for enrolled machines, and a trailing event
+	// checks that the machine still is.
+	enrollNames(t, h.state, "m")
 	count := func(machine string) int { return n.count("machine.inventory_changed", machine) }
 
 	h.inventoryChanged("m") // first change: at once
@@ -150,6 +153,113 @@ func TestInventoryEventThrottle(t *testing.T) {
 		t.Fatalf("stopped hub emitted: late %d, fresh %d", count("late"), count("fresh"))
 	}
 	wantPending(t, ft, 0)
+}
+
+// enrollNames enrolls each name in st with the inventory grant.
+func enrollNames(t *testing.T, st *HubState, names ...string) {
+	t.Helper()
+	for _, name := range names {
+		secret, _, err := st.CreateInvite(name, RoleReadOnly, time.Hour, CapInventory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := st.Enroll(secret, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestTrailingInventoryEventSkipsRevoked: a trailing machine.inventory_changed
+// is never emitted for a machine that is no longer enrolled: not after a
+// revoke made by the CLI (which the hub learns from the state files), and
+// not after the machine left (the hub drops it at once).
+func TestTrailingInventoryEventSkipsRevoked(t *testing.T) {
+	n := &captureNotifier{}
+	ft := &fakeTimers{}
+	clock := &fakeClock{t: time.Date(2026, 12, 9, 10, 0, 0, 0, time.UTC)}
+	h := newTestHub(t, n, ft, clock)
+	enrollNames(t, h.state, "cli-revoked", "left", "kept")
+	count := func(machine string) int { return n.count("machine.inventory_changed", machine) }
+	changeTwice := func(machine string) *fakeTimer {
+		t.Helper()
+		h.inventoryChanged(machine) // at once
+		clock.add(time.Second)
+		h.inventoryChanged(machine) // trailing
+		p := ft.pending()
+		return p[len(p)-1]
+	}
+
+	trailing := changeTwice("cli-revoked")
+	if err := h.state.Revoke("cli-revoked"); err != nil {
+		t.Fatal(err)
+	}
+	ft.fire(trailing)
+	if got := count("cli-revoked"); got != 1 {
+		t.Fatalf("revoked machine: %d events, want only the one before the revoke", got)
+	}
+	h.mu.Lock()
+	_, kept := h.invEvents["cli-revoked"]
+	h.mu.Unlock()
+	if kept {
+		t.Fatal("the hub kept throttling a revoked machine")
+	}
+
+	trailing = changeTwice("left")
+	h.machineLeft("left")
+	wantPending(t, ft, 0) // leaving cancelled the trailing event
+	ft.fire(trailing)
+	if got := count("left"); got != 1 {
+		t.Fatalf("machine that left: %d events, want 1", got)
+	}
+
+	// An enrolled machine still gets its trailing event.
+	trailing = changeTwice("kept")
+	ft.fire(trailing)
+	if got := count("kept"); got != 2 {
+		t.Fatalf("enrolled machine: %d events, want 2", got)
+	}
+}
+
+// TestLeaveDropsTrailingInventoryEvent: through the network, a child that
+// changes its inventory twice and leaves gets no trailing event.
+func TestLeaveDropsTrailingInventoryEvent(t *testing.T) {
+	n := &captureNotifier{}
+	window := 2 * time.Second
+	e := startHub(t, func(cfg *HubConfig) {
+		cfg.Notifier = n
+		cfg.inventoryEventEvery = window
+	})
+	hub := e.rh.Hub
+	c := joinChild(t, e.inviteCaps(t, "leaver", RoleReadOnly, CapInventory), "")
+	a, err := NewAgent(c.binding, c.store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"dev", "prod"} {
+		inv := InventoryResult{Profiles: []InventoryProfile{{Name: name}}}
+		if _, err := doJSON(context.Background(), a.http, http.MethodPost, a.url("/v1/agent/inventory"), c.binding.Credential, inv, nil); err != nil {
+			t.Fatalf("upload %d: %v", i, err)
+		}
+	}
+	scheduled := func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		ev := hub.invEvents["leaver"]
+		return ev != nil && ev.trailing != nil
+	}
+	if n.count("machine.inventory_changed", "leaver") != 1 || !scheduled() {
+		t.Fatalf("after two changes: %d events, trailing event scheduled %v", n.count("machine.inventory_changed", "leaver"), scheduled())
+	}
+	if err := a.Leave(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if scheduled() {
+		t.Fatal("the trailing event survived the leave")
+	}
+	time.Sleep(window + 300*time.Millisecond)
+	if got := n.count("machine.inventory_changed", "leaver"); got != 1 {
+		t.Fatalf("%d inventory_changed events, want only the first", got)
+	}
 }
 
 // TestInventoryUploadAfterRevokeRefused: an upload authenticated just before

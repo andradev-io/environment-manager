@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -24,6 +25,9 @@ func TestCleanText(t *testing.T) {
 		// U+202E (right-to-left override), U+200B (zero width space), U+FEFF
 		// (byte order mark), as UTF-8 bytes.
 		{"left\xe2\x80\xaeright\xe2\x80\x8bzero\xef\xbb\xbf", 256, "left right zero "},
+		// U+2028 (line separator) and U+2029 (paragraph separator), as UTF-8
+		// bytes: line breaks to some log viewers.
+		{"one\xe2\x80\xa8two\xe2\x80\xa9three", 256, "one two three"},
 		{"bad\xffutf8", 256, "bad utf8"},
 		{"ééé", 5, "éé"}, // cut on a character boundary
 		{"abcdef", 3, "abc"},
@@ -38,14 +42,14 @@ func TestCleanText(t *testing.T) {
 }
 
 // assertClean fails unless s is valid UTF-8, at most max bytes, non-empty and
-// free of control and format characters.
+// free of control and format characters and line or paragraph separators.
 func assertClean(t *testing.T, what, s string, max int) {
 	t.Helper()
 	if s == "" || len(s) > max || !utf8.ValidString(s) {
 		t.Fatalf("%s: %d bytes (max %d), valid UTF-8 %v", what, len(s), max, utf8.ValidString(s))
 	}
 	for _, r := range s {
-		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) {
 			t.Fatalf("%s holds %U", what, r)
 		}
 	}
@@ -59,9 +63,10 @@ func TestChildErrorSanitizedAndCapped(t *testing.T) {
 	n := &captureNotifier{}
 	e := startHub(t, func(cfg *HubConfig) { cfg.Notifier = n })
 	c := joinChild(t, e.invite(t, "noisy", RoleReadWrite), "")
-	// Terminal escapes, a bell, a line break, a right-to-left override
-	// (U+202E as UTF-8 bytes) and far more than the caps.
-	hostile := "\x1b[2J\x1b]0;owned\x07line1\r\nline2\xe2\x80\xae" + strings.Repeat("é", 2000)
+	// Terminal escapes, a bell, a line break, a right-to-left override and a
+	// line separator (U+202E and U+2028 as UTF-8 bytes) and far more than the
+	// caps.
+	hostile := "\x1b[2J\x1b]0;owned\x07line1\r\nline2\xe2\x80\xae\xe2\x80\xa8" + strings.Repeat("é", 2000)
 	hostileChild(t, e, c, func(Job) Result { return Result{Error: hostile, Code: "bad\x1bcode"} })
 
 	res, err := e.admin.Relay("noisy", Job{Op: OpSet, Args: JobArgs{Profile: "dev", Var: "API_URL", Value: ptr(sentinelValue)}})
@@ -266,6 +271,134 @@ func TestRelayTimeoutEvent(t *testing.T) {
 	}
 	if got := n.count("profile.changed", "mute"); got != 0 {
 		t.Fatalf("%d profile.changed events", got)
+	}
+	assertNamesOnly(t, n, sentinelValue)
+}
+
+// TestRelayCallerGone: a write the child was handed is still accounted for
+// when the relay's caller stops waiting (an aborted panel request): a late
+// answer fires its events like any answer (profile.changed, not a failure),
+// and no answer at all fires operation.failed when the relay window ends. A
+// read, and a write no poll took yet, are dropped: nothing fires, and the
+// dropped write never reaches the child. The old hub dropped them all, so a
+// write applied after the caller left reported nothing.
+func TestRelayCallerGone(t *testing.T) {
+	n := &captureNotifier{}
+	e := startHub(t, func(cfg *HubConfig) {
+		cfg.Notifier = n
+		// Room for the hand-over and the late answer under a loaded
+		// race run; the unanswered delete waits out one window.
+		cfg.RelayTimeout = 2 * time.Second
+		cfg.OfflineAfter = 10 * time.Second
+	})
+	c := joinChild(t, e.invite(t, "away", RoleReadWrite), "")
+	taken, stop := muteChild(t, e, c)
+	hub := e.rh.Hub
+	cl, err := pinnedClient(e.rh.Identity.Fingerprint, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer := func(job Job, res Result) error {
+		_, err := doJSON(context.Background(), cl, http.MethodPost, "https://"+e.rh.PublicAddr+"/v1/agent/result/"+job.ID, c.binding.Credential, res, nil)
+		return err
+	}
+	// leaveAfterHandover relays job, waits until the child took it, then
+	// stops waiting and returns the job as the child got it.
+	leaveAfterHandover := func(job Job) Job {
+		t.Helper()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		ret := make(chan error, 1)
+		go func() {
+			_, err := hub.Relay(ctx, "away", job)
+			ret <- err
+		}()
+		var got Job
+		select {
+		case got = <-taken:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the child never got the job")
+		}
+		cancel()
+		if err := <-ret; !errors.Is(err, context.Canceled) {
+			t.Fatalf("relay after its caller left: %v", err)
+		}
+		return got
+	}
+
+	// A late answer to a write fires its events as usual.
+	job := leaveAfterHandover(Job{Op: OpSet, Args: JobArgs{Profile: "dev", Var: "API_URL", Value: ptr(sentinelValue)}})
+	if err := answer(job, Result{OK: true}); err != nil {
+		t.Fatalf("late answer to a write: %v", err)
+	}
+	changed := n.of("profile.changed", "away")
+	if len(changed) != 1 || !sameFields(changed[0].fields, map[string]string{"machine": "away", "profile": "dev", "variable": "API_URL"}) {
+		t.Fatalf("profile.changed events: %+v", changed)
+	}
+
+	// No answer: operation.failed once the window ends; an answer after
+	// that is refused and fires nothing.
+	job = leaveAfterHandover(Job{Op: OpDelete, Args: JobArgs{Profile: "dev"}})
+	failed := n.waitCount(t, "operation.failed", "away", 1)
+	if !sameFields(failed[0].fields, map[string]string{"machine": "away", "op": OpDelete, "profile": "dev", "error": errNoAnswer}) {
+		t.Fatalf("operation.failed: %+v", failed[0].fields)
+	}
+	if err := answer(job, Result{OK: true}); StatusOf(err) != http.StatusNotFound {
+		t.Fatalf("answer after the window: %v", err)
+	}
+
+	// A read the child holds is dropped at once.
+	job = leaveAfterHandover(Job{Op: OpList})
+	if err := answer(job, Result{OK: true}); StatusOf(err) != http.StatusNotFound {
+		t.Fatalf("late answer to a read: %v", err)
+	}
+
+	// A write still queued (the child stopped polling, still online) is
+	// dropped and never reaches the child when it polls again.
+	stop()
+	waitFor(t, func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		conn := hub.conns["away"]
+		return conn != nil && conn.polling == 0
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	ret := make(chan error, 1)
+	go func() {
+		_, err := hub.Relay(ctx, "away", Job{Op: OpPut, Args: JobArgs{Profile: "never", Vars: map[string]string{}}})
+		ret <- err
+	}()
+	waitFor(t, func() bool {
+		hub.mu.Lock()
+		defer hub.mu.Unlock()
+		return len(hub.jobs) == 1
+	})
+	cancel()
+	if err := <-ret; !errors.Is(err, context.Canceled) {
+		t.Fatalf("queued relay after its caller left: %v", err)
+	}
+	hub.mu.Lock()
+	pending := len(hub.jobs)
+	hub.mu.Unlock()
+	if pending != 0 {
+		t.Fatalf("%d jobs still pending after the caller of a queued write left", pending)
+	}
+	again, stopAgain := muteChild(t, e, c)
+	select {
+	case j := <-again:
+		t.Fatalf("a dropped write reached the child: %+v", j)
+	case <-time.After(1500 * time.Millisecond):
+	}
+	stopAgain()
+
+	// Every window has closed by now (the set's ended before the delete's,
+	// which already reported): the answered set reported no failure on
+	// top, and the dropped put nothing at all.
+	if got := n.count("profile.changed", "away"); got != 1 {
+		t.Fatalf("%d profile.changed events, want the late answer's", got)
+	}
+	if got := n.count("operation.failed", "away"); got != 1 {
+		t.Fatalf("%d operation.failed events, want the unanswered write's", got)
 	}
 	assertNamesOnly(t, n, sentinelValue)
 }

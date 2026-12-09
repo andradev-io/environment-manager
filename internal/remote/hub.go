@@ -45,7 +45,8 @@ type HubConfig struct {
 	// what they report (see pollBegins).
 	Notifier webhooks.Notifier
 	now      func() time.Time
-	// afterFunc schedules the offline checks and trailing inventory events
+	// afterFunc schedules the offline checks, the trailing inventory events
+	// and the end of the window of a write whose caller left (callerGone)
 	// (default time.AfterFunc); tests replace it to fire timers by hand.
 	afterFunc func(time.Duration, func()) hubTimer
 	// inventoryEventEvery throttles machine.inventory_changed (default
@@ -70,6 +71,8 @@ type Hub struct {
 	seen  map[string]time.Time
 	// invEvents throttles machine.inventory_changed per machine.
 	invEvents map[string]*inventoryEvents
+	// uploads limits inventory uploads per machine (hub_uploads.go).
+	uploads map[string]*uploadBudget
 	// stopped is set by stopTimers: no timer is armed and no timer event is
 	// emitted after it.
 	stopped bool
@@ -145,6 +148,7 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 		jobs:      map[string]*pendingJob{},
 		seen:      cfg.State.LastSeen(),
 		invEvents: map[string]*inventoryEvents{},
+		uploads:   map[string]*uploadBudget{},
 	}, nil
 }
 
@@ -412,6 +416,9 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	pj := h.takeLocked(id, a.Name)
 	if pj != nil {
 		h.emitResultLocked(a.Name, pj.job, res)
+		if res.OK && pj.job.changesChild() {
+			h.creditUploadLocked(a.Name) // the child reports its new state next
+		}
 	}
 	h.mu.Unlock()
 	if pj == nil {
@@ -454,9 +461,10 @@ func (h *Hub) ping(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	err := h.state.Revoke(a.Name)
 	switch {
-	case errors.Is(err, errRevokeLeftovers):
+	case errors.Is(err, ErrCleanupIncomplete):
 		// The agent is gone; only its tags or inventory stayed behind.
 		h.log.Printf("agent=%s left: %v", a.Name, err)
+		h.machineLeft(a.Name)
 		w.WriteHeader(http.StatusNoContent)
 		return
 	case err != nil && !errors.Is(err, ErrAgentNotFound):
@@ -464,19 +472,29 @@ func (h *Hub) leave(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		writeError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
+	h.machineLeft(a.Name)
 	h.log.Printf("agent=%s left", a.Name)
 	w.WriteHeader(http.StatusNoContent)
 }
 
 // uploadInventory accepts an unsolicited inventory report from a child that
-// holds CapInventory. The hub computes the content hash itself (the child's
-// hash is overwritten, never trusted) and decides from it whether the
-// stored inventory changed; machine.inventory_changed is throttled per
-// machine (inventoryChanged). Every accepted upload is stored, so the
-// stored copy and its collectedAt stay current.
+// holds CapInventory, within the machine's upload budget (429 with
+// Retry-After beyond it; hub_uploads.go). The hub computes the content hash
+// itself (the child's hash is overwritten, never trusted) and decides from
+// it whether the stored inventory changed; machine.inventory_changed is
+// throttled per machine (inventoryChanged). Every accepted upload is stored,
+// so the stored copy and its collectedAt stay current.
 func (h *Hub) uploadInventory(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	if !HasCap(a.Caps, CapInventory) {
 		writeError(w, http.StatusForbidden, "inventory was not granted to this agent")
+		return
+	}
+	h.mu.Lock()
+	wait := h.takeUploadLocked(a.Name)
+	h.mu.Unlock()
+	if wait > 0 {
+		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+		writeError(w, http.StatusTooManyRequests, "too many inventory uploads, try again later")
 		return
 	}
 	var inv InventoryResult
@@ -544,9 +562,11 @@ func (h *Hub) onlineLocked(name string) bool {
 }
 
 // Relay sends job to the named agent and waits for its answer. A relay that
-// ends without an answer from the child (offline, busy, timeout, cancelled)
-// fires no event, except a timeout of a mutating job the child was already
-// handed (timedOut).
+// ends before anything reached the child (offline, busy, or a caller that
+// stopped waiting before a poll took the job) fires no event. A mutating job
+// the child was handed is accounted for whether or not the caller still
+// waits: the child's answer fires its events (result), and when none comes
+// within RelayTimeout, operation.failed says so (timedOut, callerGone).
 func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) {
 	if err := job.Validate(); err != nil {
 		return Result{}, err
@@ -574,12 +594,13 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	c := h.conn(rec.Name)
 	h.jobs[job.ID] = pj
 	h.mu.Unlock()
-	defer h.abandon(pj) // no-op once the job was claimed
 	select {
 	case c.queue <- pj:
 	default:
+		h.abandon(pj)
 		return Result{}, errors.New("agent is busy, try again")
 	}
+	deadline := time.Now().Add(h.cfg.RelayTimeout)
 	timer := time.NewTimer(h.cfg.RelayTimeout)
 	defer timer.Stop()
 	select {
@@ -588,6 +609,7 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	case <-timer.C:
 		return h.timedOut(pj)
 	case <-ctx.Done():
+		h.callerGone(pj, time.Until(deadline))
 		return Result{}, ctx.Err()
 	}
 }
