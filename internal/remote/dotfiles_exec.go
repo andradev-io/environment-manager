@@ -265,6 +265,27 @@ func repoBlock(st dotfiles.RepoState) *DotfilesRepo {
 	return r
 }
 
+// withRepo puts repo, the repository block of a status, plan or pull answer,
+// on out, which is within the limits without it. The block is extra to the
+// answer, so it never costs the answer its success: when out breaks the
+// limits with it (a branch or upstream name past the field cap, an answer
+// near its byte cap), it goes without the branch, and if that is not enough,
+// out goes without it.
+func withRepo(out *DotfilesResult, repo *DotfilesRepo) {
+	if repo == nil {
+		return
+	}
+	if out.Repo = repo; out.CheckLimits() == nil {
+		return
+	}
+	noBranch := *repo
+	noBranch.Branch = ""
+	if out.Repo = &noBranch; out.CheckLimits() == nil {
+		return
+	}
+	out.Repo = nil
+}
+
 // status is `envmgr dotfiles status`: the plan's entries with their state
 // and the repository's git state.
 func (x *dotfilesRun) status() Result {
@@ -287,10 +308,7 @@ func (x *dotfilesRun) status() Result {
 	if err := out.CheckLimits(); err != nil {
 		return failWith(err)
 	}
-	out.Repo = x.repoState()
-	if err := out.CheckLimits(); err != nil {
-		return failWith(err)
-	}
+	withRepo(out, x.repoState())
 	return Result{OK: true, Dotfiles: out}
 }
 
@@ -318,10 +336,7 @@ func (x *dotfilesRun) plan() Result {
 	if err := out.CheckLimits(); err != nil {
 		return failWith(err)
 	}
-	out.Repo = x.repoState()
-	if err := out.CheckLimits(); err != nil {
-		return failWith(err)
-	}
+	withRepo(out, x.repoState())
 	return Result{OK: true, Dotfiles: out}
 }
 
@@ -437,10 +452,9 @@ func (x *dotfilesRun) pull() Result {
 	if err != nil {
 		return failWith(err)
 	}
-	out := &DotfilesResult{Registered: true, Repo: repoBlock(after), Pulled: &DotfilesPulled{From: pulledHead(before.Head), To: pulledHead(after.Head)}}
-	if err := out.CheckLimits(); err != nil {
-		return failWith(err)
-	}
+	// Two 12-hex heads: within the limits whatever the repository block is.
+	out := &DotfilesResult{Registered: true, Pulled: &DotfilesPulled{From: pulledHead(before.Head), To: pulledHead(after.Head)}}
+	withRepo(out, repoBlock(after))
 	return Result{OK: true, Dotfiles: out}
 }
 
