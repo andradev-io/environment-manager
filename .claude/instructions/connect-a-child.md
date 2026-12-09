@@ -61,6 +61,9 @@ envmgr parent delete laptop dev
 
 - Commands for a child that is not connected fail right away with "agent is offline".
 - Commands for a read-only child fail on every mutation.
+- A write the child took but did not answer within about 15 s fails with `agent did not answer in time; the child was handed the job, so the change may have been applied`. Check with `envmgr parent show` before you run it again.
+- Variables named `ENVMGR_...` and values that contain a NUL byte cannot be set or pushed to a child (`variable "<NAME>" uses the reserved ENVMGR_ prefix`); `unset` still removes one stored earlier.
+- `envmgr parent inventory laptop` prints the inventory the hub stored, or the child's live answer with a line on stderr that ends in `this is the child's live answer`.
 - `push`, `set` and `unset` mark the child's profile as written from another machine; `pull` marks the local copy. Adding a gopass reference to a marked profile (`envmgr secrets ref`) is refused until its values are reviewed and `--accept-parent-values` is passed; after that the parent has no access to it (it has references). See `.claude/docs/secrets.md`.
 - `pull` never replaces a local profile that has references or cannot be read, even with `--force`, and does not copy a child's config-server source.
 
