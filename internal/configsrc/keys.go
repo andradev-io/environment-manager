@@ -71,6 +71,27 @@ func FindKeyContext(ctx context.Context, server, app, env string) (key, from str
 	return AwaitKey(ctx, func() (string, string, error) { return storedKey(server, app, env) })
 }
 
+// FindKeyScopedContext is FindKeyContext that also reports which lookup
+// answered: ScopeEnv ($ENVMGR_CONFIG_API_KEY), ScopeApp (Account(server, app,
+// env)) or ScopeServer (Account(server, "", "")). from keeps today's texts.
+//
+// C0 contract: the body is wp-cfglocal's; the stub answers ErrNoKey.
+func FindKeyScopedContext(ctx context.Context, server, app, env string) (key, from, scope string, err error) {
+	_, _, _, _ = ctx, server, app, env
+	return "", "", "", ErrNoKey
+}
+
+// FindAppKeyContext reads only Account(server, app, env) from the credential
+// store: no environment variable, no server-wide entry. It is the only key
+// lookup of a source a parent set, and its error texts do not mention
+// $ENVMGR_CONFIG_API_KEY.
+//
+// C0 contract: the body is wp-cfglocal's; the stub answers ErrNoKey.
+func FindAppKeyContext(ctx context.Context, server, app, env string) (key, from string, err error) {
+	_, _, _, _ = ctx, server, app, env
+	return "", "", ErrNoKey
+}
+
 // AwaitKey runs lookup in a goroutine and returns its answer, or an error
 // wrapping ctx.Err() as soon as ctx ends (lookup is not started when ctx has
 // already ended). Use it for any key lookup that may not honour ctx.
