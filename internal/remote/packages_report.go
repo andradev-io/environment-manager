@@ -169,10 +169,15 @@ type reportPass struct {
 // record of the current binding, when this agent still runs with an older
 // one (an agent left running after `join --force`), is left alone: the
 // current binding's agent reports it. A 204 raises reportedRev to the sent
-// rev and, for a final state after a run, marks the inventory dirty; a 400,
+// rev and, for a final state after a run, marks the inventory dirty (only a
+// 204: any other 2xx is retried like a 503); a 400,
 // 404 or 409 marks the record reportRefused (logged with the status) and
 // stops resending it; a 401 (the poll loop checks for a revocation), a 503,
 // any other answer or a network error ends the pass, to be retried.
+//
+// The same write first makes failed (plan_failed) the requests whose plan
+// outcome the planning goroutine could not store (PackagesState.lost) while
+// they are still planning; their reports go out in this pass.
 func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) reportPass {
 	var p reportPass
 	a.packagesAtStart(st)
@@ -192,8 +197,11 @@ func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) repor
 	}
 	var send []pkgrequest.Report
 	var wrote []pkgrequest.Record
+	var failed []string
+	lost := st.lostIDs()
 	err := swept.Update(func(recs []pkgrequest.Record, now time.Time) ([]pkgrequest.Record, error) {
 		send = send[:0]
+		failed = failLost(recs, lost, a.packagesBindingID, now)
 		for i := range recs {
 			r := &recs[i]
 			if r.State == pkgrequest.StateRunning {
@@ -215,6 +223,10 @@ func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) repor
 		p.pending, p.retry = true, true
 		return p
 	}
+	st.forgetLost(lost)
+	for _, id := range failed {
+		st.logff("packages request=%s state=%s reason=%s items=0", id[:8], pkgrequest.StateFailed, pkgrequest.ReasonPlanFailed)
+	}
 	st.cancelIfClosed(wrote)
 	for _, rep := range send {
 		if ctx.Err() != nil {
@@ -225,10 +237,16 @@ func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) repor
 			a.packagesReportRefused(st, rep.RequestID, "not valid")
 			continue
 		}
-		_, err := doJSON(ctx, a.http, http.MethodPost, a.url(PathPackagesReport), a.b.Credential, rep, nil)
+		code, err := doJSON(ctx, a.http, http.MethodPost, a.url(PathPackagesReport), a.b.Credential, rep, nil)
 		switch status := StatusOf(err); {
-		case err == nil:
+		case err == nil && code == http.StatusNoContent:
 			a.packagesReported(st, rep)
+		case err == nil:
+			// Another 2xx than the route's 204 (something else between this
+			// machine and its parent answered): not taken, sent again later.
+			p.failure = "the parent did not confirm a package request report"
+			p.pending, p.retry = true, true
+			return p
 		case status == http.StatusBadRequest, status == http.StatusNotFound, status == http.StatusConflict:
 			a.packagesReportRefused(st, rep.RequestID, http.StatusText(status))
 		default:

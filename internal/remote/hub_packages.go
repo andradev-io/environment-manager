@@ -9,9 +9,12 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"runtime"
 	"slices"
 	"sort"
+	"sync"
 	"time"
+	"weak"
 
 	"github.com/andradev-io/environment-manager/internal/pkgid"
 	"github.com/andradev-io/environment-manager/internal/pkgrequest"
@@ -753,24 +756,46 @@ func (h *Hub) CancelPackagesDrafts(machine string) ([]PackagesRequest, error) {
 	return out, err
 }
 
-// PackagesRequests lists machine's requests in the hub's mirror, newest
-// first, at most pkgrequest.MaxListed, after the lazy closings of held
-// drafts (alive). An unknown machine is ErrAgentNotFound.
+// PackagesRequests lists machine's requests in the hub's mirror, at most
+// pkgrequest.MaxListed of them, newest first, after the lazy closings of held
+// drafts (alive). Which records are listed goes by rank, newest first within
+// a rank: first the records that are current (held drafts and the request
+// that takes the open slot: requested, unconfirmed included, planning,
+// awaiting_approval or running, not overdue), then the overdue open ones,
+// then the final ones. The current records are at most one open request and
+// pkgrequest.MaxHeldDrafts drafts, so they are always listed, however many
+// newer records ended after them (a token's drafts created and cancelled,
+// for one): the panel always shows them and their Cancel buttons. Overdue
+// records are kept before the final ones, but a child that never reports
+// cannot make the list grow past the cap. An unknown machine is
+// ErrAgentNotFound.
 func (h *Hub) PackagesRequests(machine string, alive TokenAlive) ([]PackagesRequest, error) {
 	_, m, now, err := h.readPackages(machine, alive)
 	if err != nil {
 		return nil, err
 	}
-	out := []PackagesRequest{}
+	var ranks [3][]PackagesRequest // current, overdue, final
 	if pm := m.Machines[machine]; pm != nil {
 		for _, r := range pm.Records {
-			out = append(out, r.view(machine, now))
+			rank := 2
+			switch {
+			case r.State == pkgrequest.StateHeld || r.openOnHub(now):
+				rank = 0
+			case !pkgrequest.IsFinal(r.State):
+				rank = 1
+			}
+			ranks[rank] = append(ranks[rank], r.view(machine, now))
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
-	if len(out) > pkgrequest.MaxListed {
-		out = out[:pkgrequest.MaxListed]
+	newest := func(list []PackagesRequest) {
+		sort.SliceStable(list, func(i, j int) bool { return list[i].CreatedAt.After(list[j].CreatedAt) })
 	}
+	out := []PackagesRequest{}
+	for _, list := range ranks {
+		newest(list)
+		out = append(out, list[:min(len(list), pkgrequest.MaxListed-len(out))]...)
+	}
+	newest(out)
 	return out, nil
 }
 
@@ -1068,6 +1093,10 @@ var (
 // a request the hub issued to that enrollment, and a running install must
 // still report after the grant was removed (decision 42).
 //
+// Each machine has a report budget (takePackagesReport): beyond it the
+// answer is 429 with Retry-After, before the body is read or the state lock
+// taken, and the child backs off.
+//
 // The body is strict JSON of at most pkgrequest.MaxReportBytes (400 over).
 // Under the state lock: 401 when the machine was revoked or enrolled again
 // since; 404 for a request id the hub never issued, issued to another
@@ -1079,6 +1108,11 @@ var (
 // the packages.* events it earns are emitted (packagesEvents). 503 with
 // Retry-After when the state lock is held or a state file cannot be read.
 func (h *Hub) packagesReport(w http.ResponseWriter, r *http.Request, a AgentRecord) {
+	if wait := h.takePackagesReport(a); wait > 0 {
+		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
+		writeError(w, http.StatusTooManyRequests, "too many package request reports, try again later")
+		return
+	}
 	rep, ok := decodeReport(w, r)
 	if !ok {
 		return
@@ -1141,6 +1175,81 @@ func (h *Hub) packagesReport(w http.ResponseWriter, r *http.Request, a AgentReco
 		w.Header().Set("Retry-After", fmt.Sprint(int(lockWait.Seconds())))
 		writeError(w, http.StatusServiceUnavailable, "the parent cannot record the report right now; try again later")
 	}
+}
+
+// The package report budget. Every accepted report takes the hub state lock
+// and rewrites package-requests.json (with a plan of up to
+// pkgrequest.MaxReportBytes), and ValidateReport accepts the same state again
+// with a growing rev, so an enrolled child, compromised or broken, must not
+// be able to make the hub rewrite its state without bound. An honest child
+// sends one report per change of a record (planning, the plan, the approval,
+// the end: a few per request, one request open at a time), plus its retries.
+const (
+	// packagesReportBurst is how many reports a machine may send at once:
+	// enough for an agent that comes back with a backlog to send most of it
+	// in one pass.
+	packagesReportBurst = 20
+	// packagesReportEvery is how often a machine earns one more report, up
+	// to the burst.
+	packagesReportEvery = 3 * time.Second
+)
+
+// reportBudgets is one hub's package report budget per machine name, a token
+// bucket like the inventory upload budget (uploadBudget): packagesReportBurst
+// at first, one more every packagesReportEvery up to the burst. Each budget
+// belongs to one enrollment of the name (enrollmentOf): a machine enrolled
+// anew under the name (after a revoke or an agent leave) starts with a full
+// budget, as it starts without the upload budget forgetMachine and
+// machineLeft drop, and the map keeps one entry per name.
+type reportBudgets struct {
+	mu sync.Mutex
+	m  map[string]*reportBudget
+}
+
+type reportBudget struct {
+	enrollment string
+	uploadBudget
+}
+
+// packagesReportBudgets maps each hub (weakly: a hub that is gone takes its
+// budgets with it) to its reportBudgets. It lives here rather than in a Hub
+// field so the hub side of package requests keeps to its own file.
+var packagesReportBudgets sync.Map // weak.Pointer[Hub] -> *reportBudgets
+
+func (h *Hub) packagesReportBudgets() *reportBudgets {
+	k := weak.Make(h)
+	if v, ok := packagesReportBudgets.Load(k); ok {
+		return v.(*reportBudgets)
+	}
+	v, loaded := packagesReportBudgets.LoadOrStore(k, &reportBudgets{m: map[string]*reportBudget{}})
+	if !loaded {
+		runtime.AddCleanup(h, func(k weak.Pointer[Hub]) { packagesReportBudgets.Delete(k) }, k)
+	}
+	return v.(*reportBudgets)
+}
+
+// takePackagesReport spends one report of the budget of a's enrollment. It
+// returns 0 when the report may go ahead, otherwise how long until the next
+// one may.
+func (h *Hub) takePackagesReport(a AgentRecord) time.Duration {
+	rb := h.packagesReportBudgets()
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	now := h.now()
+	enrollment := enrollmentOf(a)
+	b := rb.m[a.Name]
+	if b == nil || b.enrollment != enrollment {
+		b = &reportBudget{enrollment: enrollment, uploadBudget: uploadBudget{tokens: packagesReportBurst, at: now}}
+		rb.m[a.Name] = b
+	} else if elapsed := now.Sub(b.at); elapsed > 0 {
+		b.tokens = min(packagesReportBurst, b.tokens+float64(elapsed)/float64(packagesReportEvery))
+	}
+	b.at = now
+	if b.tokens >= 1 {
+		b.tokens--
+		return 0
+	}
+	return time.Duration((1 - b.tokens) * float64(packagesReportEvery))
 }
 
 // decodeReport reads a report body: strict JSON (unknown keys refused, one

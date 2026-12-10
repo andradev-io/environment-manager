@@ -14,9 +14,11 @@ import (
 // reading the text: ErrReportInvalid is 400 (the report itself is malformed or
 // does not agree with itself, or it changes the plan id or takes back the
 // approval the hub saw), ErrReportConflict is 409 (the report does not follow
-// the hub's mirror: the request already ended, the state moves back, or the
-// rev does not grow). The texts name fields, positions and known states,
-// never a value from the report.
+// the hub's mirror: the request already ended, the state moves back, or ends
+// as only planning ends after the plan waited for approval, the rev does not
+// grow, an approval comes before the hub saw the plan wait for approval, or
+// the plan differs from the one the hub holds). The texts name fields,
+// positions and known states, never a value from the report.
 var (
 	ErrReportInvalid  = errors.New("invalid package request report")
 	ErrReportConflict = errors.New("the package request report does not follow what the parent has")
@@ -52,8 +54,14 @@ func conflictf(format string, args ...any) error {
 // Approved), or nil: the child checks each report with nil before it sends
 // it. With prev, the report must also follow it: the state moves forward
 // only (requested < planning < awaiting_approval < running < final; skipping
-// forward is allowed, a final state accepts nothing), the rev grows, the
-// plan id never changes once stored, and Approved never goes back to false.
+// forward is allowed, a final state accepts nothing, and after
+// awaiting_approval a request ends finished or failed only through a run),
+// the rev grows, Approved never goes back to false and turns true only after
+// the hub held the plan waiting for approval, and the plan never changes
+// once stored (followsPrev).
+//
+// A plan's step counts agree with its items (checkSteps), and no two items
+// share a name.
 //
 // A report the hub took already (the same rev again, after a lost answer)
 // does not grow the rev: the hub tells that case apart before it calls this.
@@ -160,10 +168,41 @@ func checkPlan(p Plan) error {
 	if p.Steps.Install < 0 || steps > MaxPlanSteps {
 		return invalidf("plan.steps must count 0 to %d steps", MaxPlanSteps)
 	}
+	installs, anySudo, anyApt := 0, false, false
+	names := make(map[string]bool, len(p.Items))
 	for i, it := range p.Items {
-		if err := checkPlanItem(fmt.Sprintf("plan.items[%d]", i), it); err != nil {
+		at := fmt.Sprintf("plan.items[%d]", i)
+		if err := checkPlanItem(at, it); err != nil {
 			return err
 		}
+		if names[it.Name] {
+			return invalidf("%s.name repeats an earlier item", at)
+		}
+		names[it.Name] = true
+		if it.Status == StatusInstall {
+			installs++
+			anySudo = anySudo || it.Sudo
+			anyApt = anyApt || it.Manager == string(pkgid.Apt)
+		}
+	}
+	return checkSteps(p.Steps, installs, anySudo, anyApt)
+}
+
+// checkSteps ties a plan's step counts to its items, as the engine builds
+// them (install.Prepared.Steps, summed up by remoteplan): one install step
+// per install item and none for a decided one, a sudo validation and a sudo
+// drop only around an install step that runs through sudo, and a refresh
+// (apt-get update) only before an apt install. A step that names no item of
+// the plan, or an install item without its step, is refused, so the counts
+// the panel shows agree with the items, and Plan.ZeroStepDecision with both.
+func checkSteps(s PlanSteps, installs int, anySudo, anyApt bool) error {
+	switch {
+	case s.Install != installs:
+		return invalidf("plan.steps.install must count the plan's install items")
+	case (s.SudoValidate || s.SudoDrop) && !anySudo:
+		return invalidf("plan.steps has a sudo step, but no install item runs through sudo")
+	case s.Refresh && !anyApt:
+		return invalidf("plan.steps has a refresh, but no install item is an apt install")
 	}
 	return nil
 }
@@ -301,7 +340,27 @@ func stateRank(state string) int {
 }
 
 // followsPrev checks a valid report r against prev, what the hub accepted
-// last for the request.
+// last for the request. Beyond the order of the states, the rev and the
+// approved flag:
+//
+//   - after the hub saw the plan waiting for approval (or running), a
+//     finished or failed report is approved: from there a request ends only
+//     through a run (or as rejected, plan_changed, expired or cancelled), so
+//     a report never claims a planning outcome (nothing_to_install, a plan
+//     failure, check_failed, needs_review, a no-step needs_person) then;
+//   - a report is approved for the first time only when the hub already
+//     holds the plan it waited with (prev.Plan, prev at awaiting_approval or
+//     running): a person approves only a plan the hub acknowledged
+//     (decision 13), so packages.requested always fires before
+//     packages.approved;
+//   - once the hub holds a plan, every later report carries that very plan
+//     (its id, the items with their status, manager, id, bucket and sudo
+//     flags, and the step counts), or none for an expiry or a cancel (the
+//     closings the hub can make itself); the hub keeps the plan it first
+//     accepted.
+//
+// A changed plan id is ErrReportInvalid (section 12, group 7); the other
+// differences are ErrReportConflict.
 func followsPrev(r, prev Report) error {
 	from := stateRank(prev.State)
 	switch {
@@ -317,6 +376,20 @@ func followsPrev(r, prev Report) error {
 		return invalidf("approved cannot go back to false")
 	case prev.Plan != nil && r.Plan != nil && r.Plan.PlanID != prev.Plan.PlanID:
 		return invalidf("plan.planId changed")
+	case from >= stateRank(StateAwaitingApproval) && (r.State == StateFinished || r.State == StateFailed) && !r.Approved:
+		return conflictf("after the plan waited for approval, a %s report follows a run, so it is approved", r.State)
+	case r.Approved && !prev.Approved && (prev.Plan == nil || from < stateRank(StateAwaitingApproval)):
+		return conflictf("approved is true, but the parent never saw the plan wait for approval")
+	case prev.Plan != nil && r.Plan == nil && r.State != StateExpired && r.State != StateCancelled:
+		return conflictf("a %s report carries the plan the parent holds", r.State)
+	case prev.Plan != nil && r.Plan != nil && !samePlan(*r.Plan, *prev.Plan):
+		return conflictf("the plan differs from the one the parent holds")
 	}
 	return nil
+}
+
+// samePlan reports whether a and b are the same plan summary: the plan id,
+// every item with all its fields, in order, and the step counts.
+func samePlan(a, b Plan) bool {
+	return a.PlanID == b.PlanID && a.Steps == b.Steps && slices.Equal(a.Items, b.Items)
 }

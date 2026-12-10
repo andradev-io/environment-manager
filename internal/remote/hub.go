@@ -292,11 +292,6 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 	if cfg.Label == "" {
 		cfg.Label, _ = os.Hostname()
 	}
-	// No relay survives a restart: a package request the hub was relaying
-	// is unconfirmed until its machine reports (section 3, "Hub start").
-	if err := cfg.State.packagesHubStart(); err != nil {
-		cfg.Logger.Printf("package requests: the mirror (%s) could not be read or written, so the requests in relay are not marked unconfirmed", packagesMirrorFile)
-	}
 	return &Hub{
 		cfg:       cfg,
 		state:     cfg.State,
