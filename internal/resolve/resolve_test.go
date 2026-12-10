@@ -121,7 +121,7 @@ func TestResolveNoKeyExplainsLogin(t *testing.T) {
 	r := newResolver(t, nil)
 	r.Key = func(string, string, string) (string, string, error) { return "", "", configsrc.ErrNoKey }
 	_, err := r.Resolve(context.Background(), srcProfile("http://localhost:1", nil))
-	if err == nil || !strings.Contains(err.Error(), "envmgr config login billing-service/dev") {
+	if err == nil || !strings.Contains(err.Error(), `run "envmgr config login --profile dev"`) || strings.Contains(err.Error(), "--server") {
 		t.Fatalf("err = %v", err)
 	}
 }
