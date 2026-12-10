@@ -11,6 +11,7 @@ Add one line per file: `file — what it explains`.
 - `e2e-demo.md` — run the two-machine end-to-end demo and negative checks
 - `connect-a-child.md` — connect a child machine to a parent (invite, join, operate, revoke, rotate)
 - `remote-dotfiles.md` — let a parent control a child's dotfiles (admin panel phase E): `envmgr agent allow dotfiles` on the child, status, pull, plan, link and unlink from the panel or the API, what each refusal means, taking it back
+- `remote-package-requests.md` — let a parent ask a child for packages (admin panel phase F): `envmgr agent allow packages` on the child, a request from the panel or an API token's held draft, approving with `envmgr packages pending approve` (also from the TUI and the tray), what each state and refusal means, taking it back, troubleshooting
 - `install-shell-hook.md` — install/uninstall the prompt hook that follows the tray selection (PowerShell, bash, zsh, fish), try it with a temp home, troubleshooting
 - `edit-hosts.md` — edit the hosts file locally and from a parent (`--allow-hosts`), safely with a temp file, elevation on Windows and Linux/macOS
 - `profiles-with-hosts.md` — define a profile with environment and hosts entries, apply env / hosts / both (`use --hosts`, `--only`, `hosts apply`), elevation notes, safe trial with temp files
