@@ -177,8 +177,10 @@ func attachPending(parent *cobra.Command, d pendingDeps) *cobra.Command {
 			}
 			if err == nil {
 				err = c.approve(cmd, id)
-			} else if !pause {
-				// The line did not parse: --pause anywhere in it still counts.
+			} else {
+				// The line did not parse (or the flag set stopped part way):
+				// --pause anywhere in it still counts, the last one winning
+				// as in pflag.
 				pause = pauseAsked(raw)
 			}
 			if !pause || c.d.pause == nil {
@@ -220,23 +222,26 @@ func approveArgs(cmd *cobra.Command, raw []string) (id string, help bool, err er
 	return args[0], false, nil
 }
 
-// pauseAsked reports whether a command line that did not parse holds --pause
-// (or --pause=<true>) before any "--": the console the tray opened then waits
-// with the error shown.
+// pauseAsked reports whether a command line that did not parse asks for
+// --pause before any "--": the console the tray opened then waits with the
+// error shown. As pflag does, the last --pause or --pause=<bool> wins
+// (--pause=false after --pause does not pause, --pause after --pause=false
+// does); a --pause=<value> that is not a bool changes nothing.
 func pauseAsked(raw []string) bool {
+	pause := false
 	for _, a := range raw {
 		switch {
 		case a == "--":
-			return false
+			return pause
 		case a == "--pause":
-			return true
+			pause = true
 		case strings.HasPrefix(a, "--pause="):
-			if v, err := strconv.ParseBool(strings.TrimPrefix(a, "--pause=")); err == nil && v {
-				return true
+			if v, err := strconv.ParseBool(strings.TrimPrefix(a, "--pause=")); err == nil {
+				pause = v
 			}
 		}
 	}
-	return false
+	return pause
 }
 
 // noSubcommand refuses an argument to `pending`: it is a mistyped

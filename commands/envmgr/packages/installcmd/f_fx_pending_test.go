@@ -65,7 +65,8 @@ func TestApprovableChecksExpiryAndBindingItself(t *testing.T) {
 // the error is printed, then the pause, and main prints nothing again (the
 // exit code stays). A flag error goes through the packages command's flag
 // error func (here the test root's, which adds no help pointer). --pause counts wherever it is on the line, before or
-// after the bad flag; without it (or with --pause=false) nothing waits.
+// after the bad flag, the last --pause or --pause=<bool> winning as in pflag;
+// without it (or with a last --pause=false) nothing waits.
 // Nothing is planned, asked or written in any of them.
 func TestApprovePauseCoversTheCommandLine(t *testing.T) {
 	for _, tc := range []struct {
@@ -84,6 +85,13 @@ func TestApprovePauseCoversTheCommandLine(t *testing.T) {
 		{name: "unknown flag, --pause after --", args: func(id string) []string { return []string{id, "--yes", "--", "--pause"} }, want: "unknown flag: --yes"},
 		{name: "no id, no --pause", args: func(string) []string { return nil }, want: "accepts 1 arg(s), received 0"},
 		{name: "unknown flag, no --pause", args: func(id string) []string { return []string{id, "--yes"} }, want: "unknown flag: --yes"},
+		// The last --pause wins, as in pflag, also past the bad flag.
+		{name: "--pause, then --pause=false, unknown flag", args: func(id string) []string { return []string{id, "--pause", "--pause=false", "--yes"} }, want: "unknown flag: --yes"},
+		{name: "--pause, unknown flag, then --pause=false", args: func(id string) []string { return []string{id, "--pause", "--yes", "--pause=false"} }, want: "unknown flag: --yes"},
+		{name: "--pause=false, then --pause, unknown flag", args: func(id string) []string { return []string{id, "--pause=false", "--pause", "--yes"} }, want: "unknown flag: --yes", pause: true},
+		{name: "unknown flag, --pause=false, then --pause", args: func(id string) []string { return []string{id, "--yes", "--pause=false", "--pause"} }, want: "unknown flag: --yes", pause: true},
+		{name: "no id, --pause=false, then --pause", args: func(string) []string { return []string{"--pause=false", "--pause"} }, want: "accepts 1 arg(s), received 0", pause: true},
+		{name: "no id, --pause, then --pause=false", args: func(string) []string { return []string{"--pause", "--pause=false"} }, want: "accepts 1 arg(s), received 0"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			p := newPendingWorld(t)
@@ -123,6 +131,30 @@ func TestApprovePauseCoversTheCommandLine(t *testing.T) {
 				t.Fatalf("went on: %d service calls, asked %q, store changed %v", p.serviceCalls, p.asked, !bytes.Equal(before, p.storeBytes()))
 			}
 		})
+	}
+}
+
+// pauseAsked reads a line the way pflag would: the last --pause or
+// --pause=<bool> before "--" wins, and a value that is not a bool changes
+// nothing.
+func TestPauseAskedLastOneWins(t *testing.T) {
+	for _, tc := range []struct {
+		line string
+		want bool
+	}{
+		{"--pause --pause=false --yes", false},
+		{"--pause=false --pause", true},
+		{"--pause --yes --pause=false", false},
+		{"--pause=false --yes --pause=1", true},
+		{"--pause --pause=maybe", true},
+		{"--pause=false --pause=maybe", false},
+		{"--yes --pause -- --pause=false", true},
+		{"--yes -- --pause", false},
+		{"id --yes", false},
+	} {
+		if got := pauseAsked(strings.Fields(tc.line)); got != tc.want {
+			t.Errorf("pauseAsked(%q) = %v, want %v", tc.line, got, tc.want)
+		}
 	}
 }
 
