@@ -559,6 +559,17 @@ func (h *Hub) uploadInventory(w http.ResponseWriter, r *http.Request, a AgentRec
 	if !decodeBody(w, r, &inv) {
 		return
 	}
+	// The hosts groups are untrusted: an upload whose groups break the
+	// hostspec rules or the bounds is refused whole (400), like a body that
+	// does not decode. Groups from a machine without the hosts grant are
+	// dropped, not refused: the rest of its inventory is still good.
+	if err := checkInventoryHosts(inv.Hosts); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !HasCap(a.Caps, CapHosts) {
+		inv, _ = withoutHostsGroups(inv)
+	}
 	inv.Hash = computeInventoryHash(inv)
 	changed, err := h.state.saveUploadedInventory(a, inv)
 	switch {

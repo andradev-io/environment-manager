@@ -472,6 +472,13 @@ func (h *HubState) RemoveAgentCap(name, capName string) error {
 					return fmt.Errorf("the %s grant of %q was removed, but %w: %w", capName, name, ErrCleanupIncomplete, err)
 				}
 			}
+			if capName == CapHosts {
+				// The entries of the machine's hosts block were reported
+				// under that grant: they leave the stored inventory with it.
+				// Best effort: LoadInventory never shows them without the
+				// grant, and an unreadable inventory file shows nothing.
+				_ = h.dropInventoryHostsGroupsLocked(name)
+			}
 			return nil
 		}
 		return fmt.Errorf("%w: %q", ErrAgentNotFound, name)
@@ -626,6 +633,14 @@ func (h *HubState) saveUploadedInventory(a AgentRecord, inv InventoryResult) (bo
 		if !HasCap(cur.Caps, CapInventory) {
 			return errInventoryNotGranted
 		}
+		// The hosts grant may have been removed since the request was
+		// authenticated: its groups are never stored without it.
+		if !HasCap(cur.Caps, CapHosts) {
+			var stripped bool
+			if inv, stripped = withoutHostsGroups(inv); stripped {
+				inv.Hash = computeInventoryHash(inv)
+			}
+		}
 		all, err := h.readInventory()
 		if err != nil {
 			return err
@@ -652,22 +667,55 @@ func sameEnrollment(agents []AgentRecord, a AgentRecord) (AgentRecord, bool) {
 // LoadInventory returns the stored inventory results of the enrolled agents,
 // keyed by agent name. A missing file is not an error; it returns an empty
 // map. An entry of a machine that is no longer enrolled is left out (revoke
-// removes it; an older envmgr may have left one behind).
+// removes it; an older envmgr may have left one behind), and so are the
+// hosts groups of a machine whose record lacks CapHosts (a grant removed
+// after the upload; RemoveAgentCap also strips them from the file).
 func (h *HubState) LoadInventory() (map[string]InventoryResult, error) {
 	all, err := h.readInventory()
 	if err != nil {
 		return nil, err
 	}
-	names, err := h.enrolledNames()
+	agents, err := h.readAgents()
 	if err != nil {
 		return nil, err
 	}
-	for name := range all {
-		if !names[name] {
+	caps := make(map[string][]string, len(agents))
+	for _, a := range agents {
+		caps[a.Name] = a.Caps
+	}
+	for name, inv := range all {
+		c, ok := caps[name]
+		switch {
+		case !ok:
 			delete(all, name)
+		case !HasCap(c, CapHosts):
+			if inv, stripped := withoutHostsGroups(inv); stripped {
+				inv.Hash = computeInventoryHash(inv)
+				all[name] = inv
+			}
 		}
 	}
 	return all, nil
+}
+
+// dropInventoryHostsGroupsLocked removes the hosts groups from name's stored
+// inventory, if any. The caller holds the state lock.
+func (h *HubState) dropInventoryHostsGroupsLocked(name string) error {
+	all, err := h.readInventory()
+	if err != nil {
+		return err
+	}
+	inv, ok := all[name]
+	if !ok {
+		return nil
+	}
+	inv, stripped := withoutHostsGroups(inv)
+	if !stripped {
+		return nil
+	}
+	inv.Hash = computeInventoryHash(inv)
+	all[name] = inv
+	return writeJSONFile(filepath.Join(h.dir, inventoryFile), all)
 }
 
 func (h *HubState) readInventory() (map[string]InventoryResult, error) {
