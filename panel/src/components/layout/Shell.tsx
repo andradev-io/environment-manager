@@ -12,9 +12,13 @@ export function Shell() {
   const navigate = useNavigate()
   const { pathname } = useLocation()
 
-  const handleLogout = () => {
-    logout()
-    navigate('/login')
+  // Logout ends the hub session, then the panel's, and shows the login page
+  // (without a page to return to). A later 401 from any API call is handled
+  // in one place, api/http.ts: it loads /login, whose session probe then
+  // finds no session.
+  const handleLogout = async () => {
+    await logout()
+    navigate('/login', { replace: true })
   }
 
   return (
