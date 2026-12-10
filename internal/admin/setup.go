@@ -383,7 +383,7 @@ func (s *Setup) Start(ip, code string) (*SetupSession, error) {
 	if !s.opts.Enabled {
 		return nil, ErrSetupOff
 	}
-	if !s.hadCode || s.sawAdmin || s.digest == nil || !now.Before(s.expiresAt) {
+	if !s.hadCode || s.sawAdmin || !now.Before(s.expiresAt) {
 		return nil, ErrSetupExpired
 	}
 	if wait := s.ipLockedLocked(ip, now); wait > 0 {
@@ -391,6 +391,9 @@ func (s *Setup) Start(ip, code string) (*SetupSession, error) {
 	}
 	if s.disabled {
 		return nil, ErrSetupDisabled
+	}
+	if s.digest == nil {
+		return nil, ErrSetupExpired
 	}
 	sum := sha256.Sum256([]byte(normalizeSetupCode(code)))
 	if s.compare(sum[:], s.digest) != 1 {
