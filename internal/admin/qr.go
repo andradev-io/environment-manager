@@ -7,50 +7,89 @@ import (
 	"strings"
 
 	"github.com/mattn/go-isatty"
+	"github.com/muesli/termenv"
 )
 
-// RenderTerminal writes a QR code for data to w using Unicode half-block
-// characters. If w is not a terminal, it prints the URI as text instead.
+const (
+	// qrQuietZone is the light border around the symbol, in modules
+	// (ISO/IEC 18004 section 6.3.8 requires four).
+	qrQuietZone = 4
+	// qrDarkColour and qrLightColour are xterm 256-colour indexes for pure
+	// black (#000000) and pure white (#ffffff). Terminal themes remap the 16
+	// basic colours but not these, so the code is black on white on a dark
+	// or a light theme alike.
+	qrDarkColour  = 16
+	qrLightColour = 231
+	// qrScanHint follows the code on a terminal.
+	qrScanHint = "If your app cannot scan it, enlarge the window or make the font smaller so the whole code and its white border fit, then try again."
+)
+
+// RenderTerminal writes a QR code for data to w as black-on-white Unicode
+// half blocks with a quiet zone. If w is not a terminal, it prints the URI
+// as text instead.
 func RenderTerminal(w io.Writer, data string) error {
-	if f, ok := w.(*os.File); !ok || (!isatty.IsTerminal(f.Fd()) && !isatty.IsCygwinTerminal(f.Fd())) {
+	f, ok := w.(*os.File)
+	if !ok || (!isatty.IsTerminal(f.Fd()) && !isatty.IsCygwinTerminal(f.Fd())) {
 		fmt.Fprintf(w, "Scan this URI with your authenticator app:\n%s\n", data)
 		return nil
 	}
-	matrix, err := encodeQR(data)
+	// A Windows console shows the colours only with virtual terminal
+	// processing on; elsewhere this does nothing.
+	restore, err := termenv.EnableVirtualTerminalProcessing(termenv.NewOutput(f, termenv.WithProfile(termenv.ANSI256)))
 	if err != nil {
-		fmt.Fprintf(w, "Could not generate QR code (%v). Use this URI instead:\n%s\n", err, data)
+		fmt.Fprintf(w, "Could not show a QR code here (%v). Use this URI instead:\n%s\n", err, data)
 		return nil
 	}
-	renderHalfBlock(w, matrix)
+	defer func() { _ = restore() }()
+	renderQR(w, data)
 	return nil
 }
 
-// renderHalfBlock renders a boolean QR matrix using Unicode half-block chars.
-// Two rows of modules are encoded per character line: upper-half block U+2580
-// when only the top pixel is set, lower-half block U+2584 when only the bottom
-// is set, full block U+2588 when both are set, and space when neither is set.
+// renderQR writes the QR code for data and the scan hint, or the URI when
+// data cannot be encoded.
+func renderQR(w io.Writer, data string) {
+	matrix, err := encodeQR(data)
+	if err != nil {
+		fmt.Fprintf(w, "Could not generate QR code (%v). Use this URI instead:\n%s\n", err, data)
+		return
+	}
+	renderHalfBlock(w, matrix)
+	fmt.Fprintln(w, qrScanHint)
+}
+
+// renderHalfBlock draws the matrix m (m[row][column], true for dark) with a
+// qrQuietZone-module light border. Each character cell is an upper half
+// block U+2580 showing two modules: the top one in the foreground colour
+// and the bottom one in the background colour, both set explicitly, so the
+// terminal's own colours never show. Every line ends with a colour reset.
 func renderHalfBlock(w io.Writer, m [][]bool) {
 	size := len(m)
-	for y := 0; y < size; y += 2 {
-		var b strings.Builder
-		for x := 0; x < size; x++ {
-			top := m[y][x]
-			bot := false
-			if y+1 < size {
-				bot = m[y+1][x]
-			}
-			switch {
-			case top && bot:
-				b.WriteString("█")
-			case top && !bot:
-				b.WriteString("▀")
-			case !top && bot:
-				b.WriteString("▄")
-			default:
-				b.WriteString(" ")
-			}
+	full := size + 2*qrQuietZone
+	colour := func(row, col int) int {
+		row, col = row-qrQuietZone, col-qrQuietZone
+		if row >= 0 && row < size && col >= 0 && col < size && m[row][col] {
+			return qrDarkColour
 		}
-		fmt.Fprintln(w, b.String())
+		return qrLightColour
+	}
+	var b strings.Builder
+	for row := 0; row < full; row += 2 {
+		b.Reset()
+		fg, bg := -1, -1
+		for col := 0; col < full; col++ {
+			if top := colour(row, col); top != fg {
+				fmt.Fprintf(&b, "\x1b[38;5;%dm", top)
+				fg = top
+			}
+			// The row under the last one is outside the border: light.
+			if bottom := colour(row+1, col); bottom != bg {
+				fmt.Fprintf(&b, "\x1b[48;5;%dm", bottom)
+				bg = bottom
+			}
+			b.WriteString("▀")
+		}
+		b.WriteString("\x1b[0m\n")
+		_, _ = io.WriteString(w, b.String())
 	}
 }
 
