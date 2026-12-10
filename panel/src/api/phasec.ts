@@ -18,6 +18,10 @@ export interface AuditEntry {
   tags?: string[]
   group?: string
   target?: string
+  // Phase G: the config-server app and env of profiles.source-attach
+  // (target holds its server).
+  app?: string
+  env?: string
   result: 'ok' | 'error'
   error?: string
 }

@@ -15,6 +15,7 @@ export const WEBHOOK_EVENTS = [
   'hosts.changed',
   'operation.failed',
   'admin.login_failed',
+  'admin.created',
   'dotfiles.changed',
   'packages.requested',
   'packages.approved',
