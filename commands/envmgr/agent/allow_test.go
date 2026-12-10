@@ -11,6 +11,7 @@ import (
 	"bytes"
 	gocontext "context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -105,7 +106,17 @@ func newFakeParent(t *testing.T) *fakeParent {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	p.srv = httptest.NewTLSServer(mux)
+	// A certificate of its own: every httptest TLS server shares one built-in
+	// certificate, so a test that closes its parent ("offline") could reach
+	// another test's fake parent on a reused port and pass the pin. With its
+	// own certificate a reused port fails the pin like an offline parent.
+	id, err := remote.LoadOrCreateIdentity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.srv = httptest.NewUnstartedServer(mux)
+	p.srv.TLS = &tls.Config{Certificates: []tls.Certificate{id.Cert}}
+	p.srv.StartTLS()
 	t.Cleanup(p.srv.Close)
 	return p
 }

@@ -198,10 +198,10 @@ func (w dotWorld) leaks(d *DotfilesResult) string {
 // registered one, Only, Force, NoRestore, an unhardened git run. Hooks change
 // answers to drive the paths a real repository cannot.
 type recBackend struct {
-	dotfilesBackend
 	t *testing.T
 
 	mu         sync.Mutex
+	inner      dotfilesBackend // the real backend of the latest job, under mu
 	calls      []string
 	planHook   func(*dotfiles.Plan)
 	linkHook   func(opt dotfiles.LinkOptions, res *dotfiles.LinkResult, err *error)
@@ -217,13 +217,26 @@ func recordBackend(t *testing.T) *recBackend {
 	prev := dotfilesBackendFor
 	dotfilesBackendFor = func(svc dotfiles.Service) dotfilesBackend {
 		r.mu.Lock()
-		r.dotfilesBackend = serviceBackend{svc}
+		r.inner = serviceBackend{svc}
 		r.mu.Unlock()
 		return r
 	}
 	t.Cleanup(func() { dotfilesBackendFor = prev })
 	return r
 }
+
+// backend is the real backend under mu: an inventory collection sets it
+// again for its job while a plan of an earlier collection may still run
+// (the detail deadline leaves that plan running).
+func (r *recBackend) backend() dotfilesBackend {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.inner
+}
+
+func (r *recBackend) HomeDir() (string, error) { return r.backend().HomeDir() }
+
+func (r *recBackend) LoadApplied() (dotfiles.Applied, error) { return r.backend().LoadApplied() }
 
 func (r *recBackend) note(s string) {
 	r.mu.Lock()
@@ -268,12 +281,12 @@ func (r *recBackend) RepoDir(dir string) (string, error) {
 		r.t.Errorf("RepoDir(%q)", dir)
 	}
 	r.note("repodir")
-	return r.dotfilesBackend.RepoDir(dir)
+	return r.backend().RepoDir(dir)
 }
 
 func (r *recBackend) CheckRepoDir(dir string) error {
 	r.note("checkrepo")
-	return r.dotfilesBackend.CheckRepoDir(dir)
+	return r.backend().CheckRepoDir(dir)
 }
 
 func (r *recBackend) Plan(dir string) (dotfiles.Plan, error) {
@@ -281,7 +294,7 @@ func (r *recBackend) Plan(dir string) (dotfiles.Plan, error) {
 		r.t.Errorf("Plan(%q)", dir)
 	}
 	r.note("plan")
-	p, err := r.dotfilesBackend.Plan(dir)
+	p, err := r.backend().Plan(dir)
 	if r.planHook != nil && err == nil {
 		r.planHook(&p)
 	}
@@ -294,7 +307,7 @@ func (r *recBackend) RepoState(ctx context.Context, dir string, opt dotfiles.Git
 	}
 	r.checkGit(opt)
 	r.note("state")
-	st, err := r.dotfilesBackend.RepoState(ctx, dir, opt)
+	st, err := r.backend().RepoState(ctx, dir, opt)
 	if r.stateHook != nil {
 		r.stateHook(&st, &err)
 	}
@@ -310,7 +323,7 @@ func (r *recBackend) Pull(ctx context.Context, dir string, out io.Writer, opt do
 	if r.pullErr != nil {
 		return "", r.pullErr
 	}
-	return r.dotfilesBackend.Pull(ctx, dir, out, opt)
+	return r.backend().Pull(ctx, dir, out, opt)
 }
 
 func (r *recBackend) Link(ctx context.Context, opt dotfiles.LinkOptions) (dotfiles.LinkResult, error) {
@@ -327,7 +340,7 @@ func (r *recBackend) Link(ctx context.Context, opt dotfiles.LinkOptions) (dotfil
 	default:
 		r.t.Errorf("a link without a plan id: %+v", opt)
 	}
-	res, err := r.dotfilesBackend.Link(ctx, opt)
+	res, err := r.backend().Link(ctx, opt)
 	if r.linkHook != nil {
 		r.linkHook(opt, &res, &err)
 	}
@@ -343,7 +356,7 @@ func (r *recBackend) Unlink(ctx context.Context, opt dotfiles.UnlinkOptions) (do
 	} else {
 		r.note("unlink")
 	}
-	res, err := r.dotfilesBackend.Unlink(ctx, opt)
+	res, err := r.backend().Unlink(ctx, opt)
 	if r.unlinkHook != nil {
 		r.unlinkHook(&res, &err)
 	}
@@ -355,7 +368,7 @@ func (r *recBackend) Lock() (func(), error) {
 	if r.lockHook != nil {
 		r.lockHook()
 	}
-	return r.dotfilesBackend.Lock()
+	return r.backend().Lock()
 }
 
 func isReadOnlyRefusal(res Result) bool {
