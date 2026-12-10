@@ -357,6 +357,26 @@ func TestFXHubStartMarksOnlyAfterTheListenersBind(t *testing.T) {
 		t.Fatal("a hub that could not bind wrote the mirror")
 	}
 
+	// Every listener binds but admin.json cannot be written (a non-empty
+	// folder holds its name): the start fails and still changes nothing.
+	blocker := filepath.Join(d.st.Dir(), adminFile)
+	if err := os.MkdirAll(filepath.Join(blocker, "held"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if rh, err := StartHub(HubConfig{State: d.st}, "127.0.0.1:0", WebConfig{}); err == nil {
+		_ = rh.Close()
+		t.Fatal("StartHub started although admin.json could not be written")
+	}
+	if fxUnconfirmed(t, d, id) {
+		t.Fatal("a hub that could not write admin.json marked the request unconfirmed")
+	}
+	if after, _ := os.ReadFile(mirror); !bytes.Equal(before, after) {
+		t.Fatal("a hub that could not write admin.json wrote the mirror")
+	}
+	if err := os.RemoveAll(blocker); err != nil {
+		t.Fatal(err)
+	}
+
 	rh, err := StartHub(HubConfig{State: d.st}, "127.0.0.1:0", WebConfig{})
 	if err != nil {
 		t.Fatal(err)
