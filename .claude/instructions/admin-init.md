@@ -15,7 +15,7 @@
 4. Scan the printed QR code with your authenticator app. If the terminal cannot render it, the `otpauth://` URI is printed as text to enter manually.
 5. Copy the ten recovery codes somewhere safe. Each works once at login in place of a TOTP code; only bcrypt hashes are stored, so a lost list can only be replaced with `--force`.
 6. Start the panel with `envmgr parent serve --web` (default `--web-addr 127.0.0.1:7780`). Binding a non-loopback address (`--web-addr <lan-ip>:7780`) is refused until the admin credentials with TOTP exist.
-7. Open `https://127.0.0.1:7780` in a browser, accept the self-signed-certificate warning (the hub's fingerprint is printed at start) and log in with password + TOTP.
+7. Open `https://127.0.0.1:7780` in a browser, accept the self-signed-certificate warning (the hub's fingerprint is printed at start) and log in with password + TOTP. The login holds across a reload, a new tab or a bookmark while the session lives (30 minutes idle, 12 hours at most, ended by a hub restart): the panel asks the hub on load (`GET /api/v1/session`) and opens the page you asked for without a new code. If the panel says `The parent could not be reached. Check that it is running, then sign in or reload the page.`, start the hub (or check its address), then reload.
 
 ## Re-initialize
 
@@ -44,4 +44,5 @@ The command never runs gopass or gpg and never touches the real hosts file or sh
 - `a hub is running (pid N)` — stop the hub before initializing.
 - `credentials already exist` — pass `--force` (this replaces the password, TOTP and recovery codes).
 - A correct TOTP code is rejected — check the machine's clock (tolerance is ±1 step, 30 s each side).
-- Locked out for 15 minutes — ten failed logins lock the account regardless of IP; wait for the lock to expire. Lockout state is in-memory, so a hub restart clears it.
+- Locked out for 15 minutes — ten failed logins lock the account regardless of IP; wait for the lock to expire. Lockout state is in-memory, so a hub restart clears it. The panel shows `Invalid credentials` during a lock too (the hub answers 429; a known limit in `.claude/docs/admin-panel.md`), so after many failures wait before you try again.
+- Logged out after a reload — the session ended (30 minutes without a request, 12 hours after login, or a hub restart); sign in again.
