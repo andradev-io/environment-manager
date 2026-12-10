@@ -570,6 +570,7 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	} else {
 		res.Dotfiles = nil
 	}
+	res, badGroups := checkResultInventoryHosts(res)
 	h.mu.Lock()
 	pj := h.takeLocked(id, a.Name)
 	var deliveredSeq uint64
@@ -598,6 +599,9 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	}
 	if pj.job.IsDotfiles() && res.Code == CodeNotGranted {
 		h.dropDotfilesMirror(a, deliveredSeq)
+	}
+	if badGroups {
+		h.log.Printf("agent=%s answered with invalid hosts groups in the inventory; dropped", a.Name)
 	}
 	pj.deliver(res)
 	w.WriteHeader(http.StatusNoContent)
@@ -921,6 +925,17 @@ func (h *Hub) uploadInventory(w http.ResponseWriter, r *http.Request, a AgentRec
 	if !decodeBody(w, r, &inv) {
 		return
 	}
+	// The hosts groups are untrusted: an upload whose groups break the
+	// hostspec rules or the bounds is refused whole (400), like a body that
+	// does not decode. Groups from a machine without the hosts grant are
+	// dropped, not refused: the rest of its inventory is still good.
+	if err := checkInventoryHosts(inv.Hosts); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if !HasCap(a.Caps, CapHosts) {
+		inv, _ = withoutHostsGroups(inv)
+	}
 	inv.Hash = computeInventoryHash(inv)
 	changed, err := h.state.saveUploadedInventory(a, inv)
 	switch {
@@ -1039,11 +1054,13 @@ func (h *Hub) Relay(ctx context.Context, agent string, job Job) (Result, error) 
 	defer timer.Stop()
 	select {
 	case res := <-pj.done:
-		return pj.answer(res, nil)
+		res, err := pj.answer(res, nil)
+		return h.relayedHostsGroups(rec.Name, res, err)
 	case <-timer.C:
 		// An answer or a refusal that claimed the job at the last moment
 		// comes back through timedOut.
-		return pj.answer(h.timedOut(pj))
+		res, err := pj.answer(h.timedOut(pj))
+		return h.relayedHostsGroups(rec.Name, res, err)
 	case <-ctx.Done():
 		h.callerGone(pj, time.Until(deadline))
 		return Result{}, ctx.Err()
@@ -1197,6 +1214,24 @@ func (h *Hub) relayTimer(d time.Duration) (<-chan struct{}, func()) {
 	var once sync.Once
 	t := h.cfg.afterFunc(d, func() { once.Do(func() { close(ch) }) })
 	return ch, func() { t.Stop() }
+}
+
+// relayedHostsGroups keeps the hosts groups of a relayed inventory answer to
+// the hosts grant: the record is read again when the answer arrives, and the
+// groups are removed when it lacks CapHosts (or the machine is gone). A
+// grant removal changes only the hub's record, so the child may still send
+// them; the hub never shows them to anyone then. The answer was checked when
+// it arrived (result, checkResultInventoryHosts).
+func (h *Hub) relayedHostsGroups(agent string, res Result, err error) (Result, error) {
+	if err != nil || res.Inventory == nil {
+		return res, err
+	}
+	if rec, rerr := h.state.Agent(agent); rerr == nil && HasCap(rec.Caps, CapHosts) {
+		return res, nil
+	}
+	inv, _ := withoutHostsGroups(*res.Inventory)
+	res.Inventory = &inv
+	return res, nil
 }
 
 // AdminHandler serves the loopback-only admin API used by the local parent
