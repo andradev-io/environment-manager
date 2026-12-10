@@ -14,15 +14,27 @@ function inviteFlags(role: string, caps: readonly string[]): string[] {
 // under its own name (an invite without --name makes a second machine, and
 // one with the name is refused until the revoke), and joins again with the
 // new code, replacing its parent binding (--force). A revoke drops the
-// machine's tags and stored inventory. No invite gives dotfiles: a new
-// binding starts without the machine's own dotfiles allowance, so a machine
-// that holds it is told to allow it again after the join.
+// machine's tags and stored inventory. No invite gives dotfiles or
+// packages: a new binding starts without the machine's own allowances, so a
+// machine that holds one is told to allow it again after the join.
 function grantBackSteps(machine: string, role: string, caps: readonly string[]): string {
   const invite = ['envmgr parent invite --name', machine, ...inviteFlags(role, caps)].join(' ')
   const dotfiles = caps.includes('dotfiles')
     ? ' The new join starts without dotfiles control: run `envmgr agent allow dotfiles` on the machine after it to allow it again.'
     : ''
-  return `on the parent run \`envmgr parent revoke ${machine}\`, then \`${invite}\`; on the machine run \`envmgr join <code> --force\` with the code the invite prints. The revoke also drops the machine's tags.${dotfiles}`
+  const packages = caps.includes('packages')
+    ? ' The new join starts without package requests: run `envmgr agent allow packages` on the machine after it to allow them again.'
+    : ''
+  return `on the parent run \`envmgr parent revoke ${machine}\`, then \`${invite}\`; on the machine run \`envmgr join <code> --force\` with the code the invite prints. The revoke also drops the machine's tags.${dotfiles}${packages}`
+}
+
+// LOCAL_ALLOWANCES end the warning for removing a grant the person at the
+// machine gives (`envmgr agent allow dotfiles|packages`), never an invite:
+// removing it drops the hub's copy at once, the machine deletes its
+// allowance when it next checks in, and only that person gives it back.
+const LOCAL_ALLOWANCES: Readonly<Record<string, string>> = {
+  dotfiles: 'dotfiles control is allowed on the machine itself, which deletes its allowance when it next checks in; to get it back, run `envmgr agent allow dotfiles` on the machine.',
+  packages: 'package requests are allowed on the machine itself, which deletes its allowance when it next checks in; to get it back, run `envmgr agent allow packages` on the machine.',
 }
 
 export const content = {
@@ -168,13 +180,12 @@ export const content = {
     removeLabel: (cap: string) => `Remove grant ${cap}`,
     removeDialogTitle: (machine: string, cap: string) => `Remove ${cap} grant from ${machine}`,
     // cap is the grant being removed; role and caps are the machine's now,
-    // that grant included: the steps give them all back. dotfiles is not an
-    // invite grant but the machine's own allowance: removing it drops the
-    // hub's copy at once, the machine deletes its allowance when it next
-    // checks in, and only the person at the machine gives it back.
+    // that grant included: the steps give them all back. dotfiles and
+    // packages are not invite grants but the machine's own allowances
+    // (LOCAL_ALLOWANCES): a revoke and new invite never gives them back.
     removeWarning: (machine: string, cap: string, role: string, caps: readonly string[]) =>
-      cap === 'dotfiles'
-        ? 'This reduces what the parent may do on the machine. The machine keeps working. The panel cannot add a grant back: dotfiles control is allowed on the machine itself, which deletes its allowance when it next checks in; to get it back, run `envmgr agent allow dotfiles` on the machine.'
+      Object.prototype.hasOwnProperty.call(LOCAL_ALLOWANCES, cap)
+        ? `This reduces what the parent may do on the machine. The machine keeps working. The panel cannot add a grant back: ${LOCAL_ALLOWANCES[cap]}`
         : `This reduces what the parent may do on the machine. The machine keeps working. The panel cannot add a grant back: to get this one back, ${grantBackSteps(machine, role, caps)}`,
   },
   common: {
