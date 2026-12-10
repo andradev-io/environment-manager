@@ -187,6 +187,9 @@ func TestFXCancelOpenStopsPlanningAtOnce(t *testing.T) {
 			x.planner.plan = nil
 			other := f3NewID()
 			wantState(t, "a new request", ExecuteJobContext(jctx, x.a.target(), f3Request(other)), other, pkgrequest.StatePlanning)
+			// its planning writes into the agent folder: let it end before
+			// the test's folders go
+			waitFor(t, func() bool { return x.st.slotID() == "" })
 		})
 	}
 }
