@@ -94,12 +94,21 @@ func TestExecutorAnswersPassHubCheck(t *testing.T) {
 	}
 	writeTestFile(t, filepath.Join(w.home, ".zshrc"), "mine\n")
 	if d := t.TempDir(); os.Symlink(filepath.Join(d, "x"), filepath.Join(d, "l")) == nil {
-		c.run("symlink link", bg, tg, linkJob(c.plan(tg, false), false), okAnswer)
-		if res := c.run("dry unlink", bg, tg, dryUnlink, okAnswer); !hasOpSuffix(res.Dotfiles, "+would-restore") {
+		// A world of its own: in w the copies' records stay (an unlink keeps
+		// copies), so a link there leaves ~/.zshrc to its copy record and
+		// moves nothing aside, and the unlink would have nothing to restore.
+		sw := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+		writeTestFile(t, filepath.Join(sw.home, ".zshrc"), "mine\n")
+		stg := sw.target(RoleReadWrite)
+		c.run("symlink link", bg, stg, linkJob(c.plan(stg, false), false), okAnswer)
+		if res := c.run("dry unlink", bg, stg, dryUnlink, okAnswer); !hasOpSuffix(res.Dotfiles, "+would-restore") {
 			t.Fatalf("dry unlink: %+v", res.Dotfiles.Entries)
 		}
-		if res := c.run("unlink", bg, tg, unlink, okAnswer); !hasOpSuffix(res.Dotfiles, "+restored") {
+		if res := c.run("unlink", bg, stg, unlink, okAnswer); !hasOpSuffix(res.Dotfiles, "+restored") {
 			t.Fatalf("unlink: %+v", res.Dotfiles.Entries)
+		}
+		if got := readTestFile(t, filepath.Join(sw.home, ".zshrc")); got != "mine\n" {
+			t.Fatalf("the unlink restored %q", got)
 		}
 	} else {
 		t.Log("symlinks cannot be made here: the symlink link and the unlink that restores are not run")
