@@ -1,16 +1,41 @@
 import { useState } from 'react'
 import { Alert, Box, Button, Card, CardContent, TextField, Typography } from '@mui/material'
-import { useNavigate } from 'react-router-dom'
+import { Navigate, useLocation } from 'react-router-dom'
+import { sessionContent } from '../api/session'
+import type { LoginRedirectState } from '../components/layout/ProtectedRoute'
+import { SessionLoading } from '../components/layout/ProtectedRoute'
 import { content } from '../content'
 import { useAuth } from '../hooks/useAuth'
+
+const DEFAULT_PAGE = '/machines'
+
+// landingPage is where a signed-in panel goes from /login: the page that
+// was asked for (handed over by ProtectedRoute), or the machine list. Only
+// a path inside the panel is taken, never /login itself.
+function landingPage(state: unknown): string {
+  const from = (state as Partial<LoginRedirectState> | null)?.from
+  if (typeof from !== 'string' || !from.startsWith('/') || from.startsWith('//') || from.startsWith('/login')) {
+    return DEFAULT_PAGE
+  }
+  return from
+}
 
 export function Login() {
   const [password, setPassword] = useState('')
   const [totpCode, setTotpCode] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
-  const { login } = useAuth()
-  const navigate = useNavigate()
+  const { status, unreachable, login } = useAuth()
+  const location = useLocation()
+
+  // A valid session (found by the load probe, or just made by signing in)
+  // goes straight to the page that was asked for.
+  if (status === 'authenticated') {
+    return <Navigate to={landingPage(location.state)} replace />
+  }
+  if (status === 'unknown') {
+    return <SessionLoading />
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -19,7 +44,6 @@ export function Login() {
 
     try {
       await login({ password, totpCode })
-      navigate('/machines')
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
       if (message.includes('locked') || message.includes('429')) {
@@ -47,6 +71,12 @@ export function Login() {
           <Typography variant="h5" align="center" gutterBottom sx={{ mb: 3 }}>
             {content.login.title}
           </Typography>
+
+          {unreachable && (
+            <Alert severity="warning" sx={{ mb: 2 }}>
+              {sessionContent.unreachable}
+            </Alert>
+          )}
 
           <form onSubmit={handleSubmit}>
             <TextField

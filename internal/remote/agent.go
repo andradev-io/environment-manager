@@ -616,7 +616,7 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 	if !a.omitDetail.Load() {
 		detail = inventoryDetailFor(a.target())
 	}
-	inv, err := collectInventory(ctx, a.store, a.HostsFile, a.HomeDir, detail)
+	inv, err := collectInventory(ctx, a.store, a.HostsFile, a.HomeDir, a.b.Caps, detail)
 	if err != nil {
 		a.log.Printf("inventory collect failed: %v", err)
 		return false
