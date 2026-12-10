@@ -89,7 +89,7 @@ func newRevealEnv(t *testing.T) *revealEnv {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	codes, err := admin.InitCreds(state.Dir(), "test-password")
+	codes, _, err := admin.InitCreds(state.Dir(), admin.DefaultUsername, "test-password")
 	if err != nil {
 		t.Fatal(err)
 	}

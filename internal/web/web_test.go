@@ -26,7 +26,7 @@ type testEnv struct {
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	stateDir := t.TempDir()
-	if _, err := admin.InitCreds(stateDir, testPassword); err != nil {
+	if _, _, err := admin.InitCreds(stateDir, admin.DefaultUsername, testPassword); err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
 	state := remote.NewHubState(stateDir)

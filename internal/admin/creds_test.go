@@ -9,7 +9,7 @@ import (
 
 func TestInitAndLoadCreds(t *testing.T) {
 	dir := t.TempDir()
-	codes, err := InitCreds(dir, "testpassword123")
+	codes, _, err := InitCreds(dir, DefaultUsername, "testpassword123")
 	if err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
@@ -57,7 +57,7 @@ func TestLoadCredsNotExist(t *testing.T) {
 func TestVerifyPassword(t *testing.T) {
 	dir := t.TempDir()
 	password := "correcthorsebatterystaple"
-	if _, err := InitCreds(dir, password); err != nil {
+	if _, _, err := InitCreds(dir, DefaultUsername, password); err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
 	creds, err := LoadCreds(dir)
@@ -84,7 +84,7 @@ func TestVerifyPassword(t *testing.T) {
 
 func TestConsumeRecoveryCode(t *testing.T) {
 	dir := t.TempDir()
-	codes, err := InitCreds(dir, "testpassword123")
+	codes, _, err := InitCreds(dir, DefaultUsername, "testpassword123")
 	if err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestCredsExist(t *testing.T) {
 	if CredsExist(dir) {
 		t.Fatal("CredsExist true on empty dir")
 	}
-	if _, err := InitCreds(dir, "testpassword123"); err != nil {
+	if _, _, err := InitCreds(dir, DefaultUsername, "testpassword123"); err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
 	if !CredsExist(dir) {

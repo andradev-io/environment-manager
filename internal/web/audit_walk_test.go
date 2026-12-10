@@ -149,7 +149,7 @@ func newWalkEnv(t *testing.T) *walkEnv {
 	})
 	waitOnline(t, hub, "kid")
 	waitOnline(t, hub, "kid2")
-	if _, err := admin.InitCreds(state.Dir(), testPassword); err != nil {
+	if _, _, err := admin.InitCreds(state.Dir(), admin.DefaultUsername, testPassword); err != nil {
 		t.Fatal(err)
 	}
 	creds, err := admin.LoadCreds(state.Dir())

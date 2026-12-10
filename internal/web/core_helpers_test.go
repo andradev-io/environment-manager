@@ -99,7 +99,7 @@ type coreEnv struct {
 func coreNewEnv(t *testing.T) *coreEnv {
 	t.Helper()
 	dir := t.TempDir()
-	recovery, err := admin.InitCreds(dir, testPassword)
+	recovery, _, err := admin.InitCreds(dir, admin.DefaultUsername, testPassword)
 	if err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}

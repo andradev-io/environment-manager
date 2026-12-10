@@ -57,12 +57,22 @@ func VerifyCodeAt(secret, code string, at time.Time) (matchedStep int64, err err
 	return 0, errors.New("invalid TOTP code")
 }
 
-// GenerateQRURI builds an otpauth:// URI for QR code display.
-func GenerateQRURI(hostname, secret string) string {
+// TOTPLabel is the label of the TOTP QR code, envmgr:<username>@<host>.
+//
+// C0 contract: the bounded host rule of section 15.7 (bytes outside
+// [A-Za-z0-9.-] replaced, 32 bytes, "envmgr" when empty) is wp-auth's; the
+// stub joins the parts as given.
+func TOTPLabel(username, hostname string) string {
+	return "envmgr:" + username + "@" + hostname
+}
+
+// GenerateQRURI builds an otpauth:// URI for QR code display; label is the
+// whole label (issuer prefix included), for example TOTPLabel's answer.
+func GenerateQRURI(label, secret string) string {
 	u := url.URL{
 		Scheme: "otpauth",
 		Host:   "totp",
-		Path:   "/envmgr:" + hostname,
+		Path:   "/" + label,
 	}
 	q := u.Query()
 	q.Set("secret", secret)

@@ -230,7 +230,7 @@ func dfWriteCreds(t *testing.T, dir string) {
 	t.Helper()
 	dfCreds.once.Do(func() {
 		src := t.TempDir()
-		if _, err := admin.InitCreds(src, testPassword); err != nil {
+		if _, _, err := admin.InitCreds(src, admin.DefaultUsername, testPassword); err != nil {
 			dfCreds.err = err
 			return
 		}

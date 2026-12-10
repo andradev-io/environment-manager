@@ -27,7 +27,12 @@ var ErrTOTPStepUsed = errors.New("TOTP code already used")
 
 // Session holds the server-side state for an authenticated admin session.
 type Session struct {
-	ID           string
+	ID string
+	// User is the admin username the session was made for (phase G).
+	User string
+	// AdminID is the admin id of the creds the session was made under; the
+	// hub refuses a session whose id differs from the current file's.
+	AdminID      string
 	CreatedAt    time.Time
 	LastAccessAt time.Time
 	CSRFToken    string
@@ -57,9 +62,15 @@ func NewSessionManager() *SessionManager {
 }
 
 // Create generates a new session with a random ID and CSRF token. It claims
-// no TOTP step (a login with a recovery code).
+// no TOTP step (a login with a recovery code). It is CreateFor with
+// DefaultUsername and no admin id.
 func (sm *SessionManager) Create() (*Session, error) {
-	return sm.create(0)
+	return sm.CreateFor(DefaultUsername, "")
+}
+
+// CreateFor is Create for the admin user, under the creds' admin id.
+func (sm *SessionManager) CreateFor(user, adminID string) (*Session, error) {
+	return sm.create(user, adminID, 0)
 }
 
 // CreateWithTOTPStep creates the session of a login whose TOTP code matched
@@ -69,13 +80,19 @@ func (sm *SessionManager) Create() (*Session, error) {
 // session starts with step used, so its first re-check cannot take the
 // code that was typed to log in.
 func (sm *SessionManager) CreateWithTOTPStep(step int64) (*Session, error) {
+	return sm.CreateWithTOTPStepFor(DefaultUsername, "", step)
+}
+
+// CreateWithTOTPStepFor is CreateWithTOTPStep for the admin user, under the
+// creds' admin id.
+func (sm *SessionManager) CreateWithTOTPStepFor(user, adminID string, step int64) (*Session, error) {
 	if step <= 0 {
 		return nil, ErrTOTPStepUsed
 	}
-	return sm.create(step)
+	return sm.create(user, adminID, step)
 }
 
-func (sm *SessionManager) create(step int64) (*Session, error) {
+func (sm *SessionManager) create(user, adminID string, step int64) (*Session, error) {
 	id, err := randomHex(32)
 	if err != nil {
 		return nil, err
@@ -87,6 +104,8 @@ func (sm *SessionManager) create(step int64) (*Session, error) {
 	now := time.Now()
 	s := &Session{
 		ID:           id,
+		User:         user,
+		AdminID:      adminID,
 		CreatedAt:    now,
 		LastAccessAt: now,
 		CSRFToken:    csrf,

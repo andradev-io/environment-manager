@@ -101,6 +101,10 @@ type TokenRecord struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	ExpiresAt  time.Time  `json:"expiresAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
+	// AdminID is the admin id of the creds the token was made under
+	// (phase G); the hub refuses a token whose id differs from the current
+	// file's, and an unbound token ("") never works.
+	AdminID string `json:"adminId,omitempty"`
 }
 
 // tokenPrefixOf returns the first 12 characters of a plaintext token.

@@ -68,13 +68,7 @@ func createAdminInitCommand(parent *cobra.Command) {
 			}
 
 			// Generate credentials.
-			codes, err := admin.InitCreds(dir, password)
-			if err != nil {
-				return err
-			}
-
-			// Load back to get the TOTP secret for QR display.
-			creds, err := admin.LoadCreds(dir)
+			codes, creds, err := admin.InitCreds(dir, admin.DefaultUsername, password)
 			if err != nil {
 				return err
 			}
@@ -83,7 +77,7 @@ func createAdminInitCommand(parent *cobra.Command) {
 			if hostname == "" {
 				hostname = "envmgr"
 			}
-			uri := admin.GenerateQRURI(hostname, creds.TOTPSecret)
+			uri := admin.GenerateQRURI("envmgr:"+hostname, creds.TOTPSecret)
 
 			fmt.Fprintln(stderr, "\nScan this QR code with your authenticator app:")
 			if err := admin.RenderTerminal(stderr, uri); err != nil {

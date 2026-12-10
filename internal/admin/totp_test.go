@@ -82,7 +82,7 @@ func TestVerifyCodeWrongLength(t *testing.T) {
 }
 
 func TestGenerateQRURI(t *testing.T) {
-	uri := GenerateQRURI("myhost", "JBSWY3DPEHPK3PXP")
+	uri := GenerateQRURI("envmgr:myhost", "JBSWY3DPEHPK3PXP")
 	if uri == "" {
 		t.Fatal("empty URI")
 	}

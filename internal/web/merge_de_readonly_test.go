@@ -58,7 +58,7 @@ func newReadOnlyChildEnv(t *testing.T) *hostsEnv {
 		})
 	})
 	waitOnline(t, hub, "kid")
-	if _, err := admin.InitCreds(state.Dir(), testPassword); err != nil {
+	if _, _, err := admin.InitCreds(state.Dir(), admin.DefaultUsername, testPassword); err != nil {
 		t.Fatal(err)
 	}
 	creds, err := admin.LoadCreds(state.Dir())
