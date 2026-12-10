@@ -2,7 +2,8 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router-dom'
 import { App } from '../App'
-import { AuthProvider } from './useAuth'
+import { AuthProvider, useAuth } from './useAuth'
+import { ApiError } from '../api/http'
 import { sessionContent } from '../api/session'
 import { callsTo, deferred, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
 import type { RouteHandler } from '../test-utils/fetchRoutes'
@@ -103,13 +104,43 @@ describe('AuthProvider session probe', () => {
 		expect(screen.getByTestId('location')).toHaveTextContent(/^\/login$/)
 		expect(screen.queryByText(sessionContent.unreachable)).not.toBeInTheDocument()
 
+		fireEvent.change(screen.getByLabelText(/Username/), { target: { value: 'vini' } })
 		fireEvent.change(screen.getByLabelText(/Password/), { target: { value: 'pw' } })
 		fireEvent.change(screen.getByLabelText(/TOTP Code/), { target: { value: '123456' } })
 		fireEvent.click(submit)
 
 		expect(await screen.findByRole('link', { name: 'dev' })).toBeInTheDocument()
 		expect(screen.getByTestId('location')).toHaveTextContent(/^\/profiles$/)
-		expect(callsTo('POST /api/v1/login')).toEqual([{ password: 'pw', totpCode: '123456' }])
+		expect(callsTo('POST /api/v1/login')).toEqual([{ username: 'vini', password: 'pw', totpCode: '123456' }])
+		// An answer without a username (an older hub) shows none.
+		expect(screen.queryByText(/signed in as/)).not.toBeInTheDocument()
+	})
+
+	it('shows the username the probe names in the header after a reload', async () => {
+		routeFetch({ [SESSION]: () => jsonResponse({ authenticated: true, username: 'vini' }), ...machinesRoutes })
+
+		renderPanel('/machines')
+
+		expect(await screen.findByText('signed in as vini')).toBeInTheDocument()
+	})
+
+	it('rethrows the login failure unchanged, so the page can read its status', async () => {
+		let caught: unknown
+		function Probe() {
+			const { login, status } = useAuth()
+			if (status === 'unknown') {
+				return null
+			}
+			return <button onClick={() => login({ username: 'u', password: 'p', totpCode: '000000' }).catch((e: unknown) => { caught = e })}>try</button>
+		}
+		routeFetch({ [SESSION]: noSession, 'POST /api/v1/login': () => jsonResponse({ error: 'too many failed login attempts' }, 429) })
+		render(<MemoryRouter><AuthProvider><Probe /></AuthProvider></MemoryRouter>)
+
+		fireEvent.click(await screen.findByRole('button', { name: 'try' }))
+
+		await vi.waitFor(() => expect(caught).toBeInstanceOf(ApiError))
+		expect((caught as ApiError).status).toBe(429)
+		expect((caught as ApiError).message).toBe('too many failed login attempts')
 	})
 
 	it.each([
