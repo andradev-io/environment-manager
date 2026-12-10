@@ -57,6 +57,7 @@ func newWebStack(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader fun
 func (h *apiHandlers) registerCoreRoutes(api routeRegistrar) {
 	api.HandleFunc("POST /api/v1/login", h.login)
 	api.HandleFunc("POST /api/v1/logout", h.logout)
+	api.HandleFunc("GET /api/v1/session", h.sessionProbe)
 	api.HandleFunc("GET /api/v1/machines", h.listMachines)
 	api.HandleFunc("GET /api/v1/machines/{name}", h.getMachine)
 	api.HandleFunc("GET /api/v1/machines/{name}/inventory", h.getMachineInventory)
@@ -132,13 +133,15 @@ type routeRule struct {
 // test fails when a registered route has no entry, a write has no policy, or
 // an entry has no route.
 var apiRouteRules = map[string]routeRule{
-	// Never for tokens (owner decisions): login and logout; reveal (values,
+	// Never for tokens (owner decisions): login, logout and the panel's
+	// session probe (it reports on the browser session); reveal (values,
 	// tied to the session TOTP); grant removal (tokens cannot change
 	// grants); the token endpoints (no admin actions). D11 adds the other
 	// TOTP-gated actions (hosts apply and unapply) and the hub-side tag and
 	// template writes.
 	"POST /api/v1/login":                                       {scope: scopeNever, idem: idemNone},
 	"POST /api/v1/logout":                                      {scope: scopeNever, idem: idemNone},
+	"GET /api/v1/session":                                      {scope: scopeNever},
 	"POST /api/v1/profiles/{name}/reveal":                      {scope: scopeNever, idem: idemNone},
 	"DELETE /api/v1/machines/{machine}/grants/{cap}":           {scope: scopeNever, idem: idemCache},
 	"POST /api/v1/machines/{machine}/profiles/{profile}/apply": {scope: scopeNever, idem: idemCache},
