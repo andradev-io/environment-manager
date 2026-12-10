@@ -576,6 +576,11 @@ func TestF3Options(t *testing.T) {
 			o.File.Groups = groups(pkgrequest.MaxOptionGroups + 1)
 			return o
 		}(), code: CodePlanTooLarge},
+		"a group over the file limit": {o: func() pkgrequest.Options {
+			o := f3Options()
+			o.File.Groups[0].Items = pkgrequest.MaxOptionItems + 1
+			return o
+		}(), code: CodePlanTooLarge},
 		"too many names": {o: func() pkgrequest.Options {
 			o := f3Options()
 			o.Catalog.Names = names(pkgrequest.MaxCatalogNames + 1)

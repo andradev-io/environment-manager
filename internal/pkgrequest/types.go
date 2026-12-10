@@ -305,6 +305,7 @@ const (
 	MaxRequestNames   = 32        // catalog names in one request
 	MaxOptionGroups   = 100       // groups in an options answer (pkgfile.MaxGroups; a remoteplan test pins it)
 	MaxCatalogNames   = 500       // catalog names in an options answer
+	MaxOptionItems    = 1000      // items of one group in an options answer (pkgfile.MaxItems, the most a valid file holds; a remote test pins it)
 	MaxPlanItems      = 500       // items in a plan or a result
 	MaxPlanSteps      = 1000      // steps of a plan
 	MaxStringBytes    = 256       // any string of an answer or a report
@@ -332,8 +333,8 @@ const (
 
 // Options is the answer to packages.options: the groups of the machine's
 // package file and the names of its built-in catalog. A larger answer than
-// the limits (MaxOptionGroups, MaxCatalogNames) is refused on the machine
-// with plan_too_large, never cut.
+// the limits (MaxOptionGroups, MaxOptionItems, MaxCatalogNames) is refused
+// on the machine with plan_too_large, never cut.
 type Options struct {
 	File    OptionsFile    `json:"file"`
 	Catalog OptionsCatalog `json:"catalog"`

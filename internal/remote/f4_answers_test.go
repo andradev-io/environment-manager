@@ -52,6 +52,11 @@ func TestF4CheckPackagesAnswerAccepts(t *testing.T) {
 	}
 	opts := f4Options(nil)
 	ok(OpPackagesOptions, opts, opts)
+	// a group over the plan limit, up to what a valid package file holds
+	for _, n := range []int{pkgrequest.MaxPlanItems + 100, pkgrequest.MaxOptionItems} {
+		big := f4Options(func(o *pkgrequest.Options) { o.File.Groups[1].Items = n })
+		ok(OpPackagesOptions, big, big)
+	}
 	// no package file, an empty catalog
 	empty := Result{OK: true, Packages: &pkgrequest.Answer{Options: &pkgrequest.Options{}}}
 	ok(OpPackagesOptions, empty, empty)
@@ -125,7 +130,7 @@ func TestF4CheckPackagesAnswerRefuses(t *testing.T) {
 		{"bad group name", OpPackagesOptions, f4Options(func(o *pkgrequest.Options) { o.File.Groups[0].Name = "../etc" })},
 		{"repeated group", OpPackagesOptions, f4Options(func(o *pkgrequest.Options) { o.File.Groups[1].Name = "base" })},
 		{"negative items", OpPackagesOptions, f4Options(func(o *pkgrequest.Options) { o.File.Groups[0].Items = -1 })},
-		{"items over the plan limit", OpPackagesOptions, f4Options(func(o *pkgrequest.Options) { o.File.Groups[0].Items = pkgrequest.MaxPlanItems + 1 })},
+		{"items over the file limit", OpPackagesOptions, f4Options(func(o *pkgrequest.Options) { o.File.Groups[0].Items = pkgrequest.MaxOptionItems + 1 })},
 		{"groups without a file", OpPackagesOptions, f4Options(func(o *pkgrequest.Options) { o.File.Found = false })},
 		{"invalid without a file", OpPackagesOptions, f4Options(func(o *pkgrequest.Options) { o.File = pkgrequest.OptionsFile{Invalid: true} })},
 		{"groups of an invalid file", OpPackagesOptions, f4Options(func(o *pkgrequest.Options) { o.File.Invalid = true })},

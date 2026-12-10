@@ -422,6 +422,11 @@ func checkOptions(o pkgrequest.Options) string {
 		return CodePackagesUnavailable
 	}
 	for _, g := range o.File.Groups {
+		if g.Items > pkgrequest.MaxOptionItems {
+			return CodePlanTooLarge
+		}
+	}
+	for _, g := range o.File.Groups {
 		if !pkgid.ValidName(g.Name) || g.Items < 0 {
 			return CodePackagesUnavailable
 		}
