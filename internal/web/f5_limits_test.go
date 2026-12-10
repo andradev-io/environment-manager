@@ -378,6 +378,14 @@ func TestF5Relay504ThroughTheRealRelay(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("audit entries %+v", entries)
 	}
+	// Group 9: the machine's later report completes the unconfirmed record.
+	if st := e.report(t, pkgrequest.Report{RequestID: l[0].ID, Rev: 1, State: pkgrequest.StateAwaitingApproval, Plan: f5Plan()}); st != http.StatusNoContent {
+		t.Fatalf("late report: %d", st)
+	}
+	got := f5Request(t, "get after the late report", e.do(t, http.MethodGet, pkgPath("kid", "requests", l[0].ID), e.sess, "", nil, nil), http.StatusOK)
+	if got.State != pkgrequest.StateAwaitingApproval || got.Unconfirmed || got.Plan == nil {
+		t.Fatalf("after the late report %+v", got)
+	}
 	for _, a := range entries {
 		if a.Op != auditOpPackagesRequest || a.Result != "error" {
 			t.Fatalf("audit entry %+v", a)
