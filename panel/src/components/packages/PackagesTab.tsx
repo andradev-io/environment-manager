@@ -37,10 +37,17 @@ const LASTING_CODES: ReadonlySet<string> = new Set(['not_granted', 'unknown_oper
 // role, its presence, its envmgr): reload it.
 const RELOAD_CODES: ReadonlySet<string> = new Set(['not_granted', 'offline', 'not_found', 'unknown_operation', 'read_only'])
 
+// PackageFile tells apart no inventory yet, an inventory without a packages
+// part (the machine leaves it out when it has no package file or its check
+// failed) and the file's presence the machine reported.
 function PackageFile({ inventory }: { inventory: InventoryResult | null }) {
   const s = contentPhaseF.summary
   const packages = inventory?.packages ?? null
-  const value = packages === null ? s.unknown : packages.packageFileExists === true ? s.present : s.notFound
+  const value = inventory === null
+    ? s.unknown
+    : packages === null
+      ? s.notReported
+      : packages.packageFileExists === true ? s.present : s.notFound
   return (
     <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', columnGap: 2 }}>
       <Typography variant="body2" color="text.secondary">{s.packageFile}</Typography>

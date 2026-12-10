@@ -214,6 +214,18 @@ describe('PackagesTab banners', () => {
 		expect(screen.getByText('unknown (no inventory yet)')).toBeInTheDocument()
 	})
 
+	it('says the package file was not reported when the inventory has no packages part', async () => {
+		routes()
+		// The machine leaves the part out (omitempty) without a package file.
+		const withoutPackages: Record<string, unknown> = { ...grantedInventory }
+		delete withoutPackages.packages
+		renderTab({ inventory: withoutPackages })
+		await listShown()
+
+		expect(screen.getByText('not reported (no package file there, or its check failed)')).toBeInTheDocument()
+		expect(screen.queryByText('unknown (no inventory yet)')).not.toBeInTheDocument()
+	})
+
 	it('asks for an update instead of the allow command below MIN_PACKAGES_VERSION', async () => {
 		routes()
 		renderTab({ caps: ['inventory'], inventory: withVersion('1.0.0-beta.6') })

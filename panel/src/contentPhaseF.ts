@@ -142,6 +142,9 @@ export const contentPhaseF = {
     present: 'present',
     notFound: 'not found',
     unknown: 'unknown (no inventory yet)',
+    // The machine's inventory has no packages part: no package file there,
+    // or its check failed.
+    notReported: 'not reported (no package file there, or its check failed)',
   },
   banners: {
     offline: 'This machine is offline. New requests and sending are off until it connects again.',
