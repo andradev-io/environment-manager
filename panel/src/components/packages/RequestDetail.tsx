@@ -24,7 +24,7 @@ import {
 import type { PackagesActionOutcome } from '../../hooks/usePhaseF'
 import { PlanSummaryTable } from './PlanSummaryTable'
 import { ResultTable } from './ResultTable'
-import { requestStepper, shortId, timeText } from './requestView'
+import { neverSent, requestStepper, shortId, timeText } from './requestView'
 import { canCancel } from './tabView'
 
 interface RequestDetailProps {
@@ -61,10 +61,11 @@ function stepsText(steps: PackagesPlanSteps | null | undefined): string | null {
 
 function Facts({ request }: { request: PackageRequest }) {
   const d = contentPhaseF.detail
-  const rows: [string, string][] = [
-    [d.askedFor, selectionText(selectionOf(request.spec))],
-    [d.requestedBy, requesterText(request.requestedBy)],
-  ]
+  // A draft that never left the hub was drafted, not requested.
+  const rows: [string, string][] = [[d.askedFor, selectionText(selectionOf(request.spec))]]
+  if (!neverSent(request)) {
+    rows.push([d.requestedBy, requesterText(request.requestedBy)])
+  }
   if (request.draftedBy) {
     rows.push([d.draftedBy, requesterText(request.draftedBy)])
   }

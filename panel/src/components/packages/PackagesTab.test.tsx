@@ -566,7 +566,10 @@ describe('PackagesTab request details', () => {
 
 		expect(activeStep()).toBe('Held')
 		expect(within(detail).getByText('Packages: git, jq')).toBeInTheDocument()
-		expect(within(detail).getAllByText('API token ci')).toHaveLength(2)
+		// Drafted, not yet requested: the draft has no Requested by row.
+		expect(within(detail).getAllByText('API token ci')).toHaveLength(1)
+		expect(within(detail).getByText('Drafted by')).toBeInTheDocument()
+		expect(within(detail).queryByText('Requested by')).not.toBeInTheDocument()
 		expect(within(detail).getByText(contentPhaseF.plan.none)).toBeInTheDocument()
 		expectUniqueControlNames()
 		const send = within(detail).getByRole('button', { name: 'Send to the machine' })
@@ -577,10 +580,27 @@ describe('PackagesTab request details', () => {
 		await waitFor(() => {
 			expect(activeStep()).toBe('Requested')
 		})
+		expect(within(detail).getAllByText('API token ci')).toHaveLength(2)
 		expect(callsTo(sendTo(REQ_B))).toEqual([{ totpCode: '123456' }])
 		expect(keysSent(sendTo(REQ_B))[0]).toMatch(KEY_SHAPE)
 		expect(within(detail).queryByRole('button', { name: 'Send to the machine' })).not.toBeInTheDocument()
 		expect(within(detail).getByText('Sent to the machine; waiting for its answer.')).toBeInTheDocument()
+	})
+
+	it('shows a draft cancelled on the hub as never sent', async () => {
+		const ended = { ...heldRequest, state: 'cancelled', reason: 'by_parent', message: 'cancelled from the panel' }
+		routes({
+			[LIST]: () => jsonResponse(listAnswer(ended)),
+			[getOne(REQ_B)]: () => jsonResponse(ended),
+		})
+		renderTab()
+		const detail = await openDetails(REQ_B)
+
+		const progress = within(detail).getByRole('group', { name: 'Request progress' })
+		expect(within(progress).getByText('Held')).toBeInTheDocument()
+		expect(within(progress).queryByText('Requested')).not.toBeInTheDocument()
+		expect(within(detail).getByText('Drafted by')).toBeInTheDocument()
+		expect(within(detail).queryByText('Requested by')).not.toBeInTheDocument()
 	})
 
 	it('cancels a request waiting for approval', async () => {
