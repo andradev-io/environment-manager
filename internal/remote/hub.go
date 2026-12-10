@@ -163,6 +163,9 @@ type Hub struct {
 	invEvents map[string]*inventoryEvents
 	// uploads limits inventory uploads per machine (hub_uploads.go).
 	uploads map[string]*uploadBudget
+	// reports limits package reports per machine (takePackagesReport,
+	// hub_packages.go).
+	reports map[string]*reportBudget
 	// caps orders and limits the changes to each machine's dotfiles mirror
 	// (capsStateOf).
 	caps map[string]*capsState
@@ -304,6 +307,7 @@ func NewHub(cfg HubConfig) (*Hub, error) {
 		seen:      cfg.State.LastSeen(),
 		invEvents: map[string]*inventoryEvents{},
 		uploads:   map[string]*uploadBudget{},
+		reports:   map[string]*reportBudget{},
 		caps:      map[string]*capsState{},
 	}, nil
 }
