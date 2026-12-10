@@ -46,7 +46,9 @@ const codes: Record<PackagesErrorCode, string> = {
   not_delivered: 'The machine did not take the request in time; nothing was stored there.',
   timeout: 'The machine did not answer in time; the request may have reached it, and its state shows here when it reports.',
   offline: 'The machine is offline.',
-  busy: 'A dotfiles job is running on that machine; try again when it ends.',
+  // The hub answers busy both for a dotfiles job in hand and for a full job
+  // queue: the text names both.
+  busy: 'The machine is busy with a dotfiles change or other jobs; try again in a moment.',
   not_found: 'This parent does not know that machine or request (the machine may have been revoked).',
   hub_unavailable: 'The parent cannot check this request right now; try again later.',
   not_implemented: 'This parent does not serve package requests yet; update envmgr on the parent.',

@@ -114,6 +114,10 @@ describe('contentPhaseF failureText', () => {
 		expect(failureText(timeout, 'options')).toBe('The machine did not answer in time.')
 	})
 
+	it('names both causes of busy: a dotfiles job or a full job queue', () => {
+		expect(failureText(failure({ status: 409, code: 'busy' }))).toBe('The machine is busy with a dotfiles change or other jobs; try again in a moment.')
+	})
+
 	it('explains the 503 the hub answers when it cannot check a request, never its message', () => {
 		expect(PACKAGES_ERROR_CODES).toContain('hub_unavailable')
 		const text = failureText(failure({ status: 503, code: 'hub_unavailable' }))
