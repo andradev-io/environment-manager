@@ -116,8 +116,9 @@ export type PackagesManager = (typeof PACKAGES_MANAGERS)[number]
 // Error codes of the package routes ({"error": "<hub text>", "code": ...}):
 // the machine's refusals (pkgrequest.Codes), the hub's own (drafts_full,
 // not_held, offline, busy, not_found, timeout, not_delivered,
-// invalid_answer). not_implemented answers a hub built before the package
-// routes were.
+// invalid_answer, and hub_unavailable, a 503 when the hub cannot check the
+// request: a file it cannot read). not_implemented answers a hub built
+// before the package routes were.
 export const PACKAGES_ERROR_CODES = [
   'request_open',
   'rate_limited',
@@ -144,6 +145,7 @@ export const PACKAGES_ERROR_CODES = [
   'offline',
   'busy',
   'not_found',
+  'hub_unavailable',
   'not_implemented',
 ] as const
 export type PackagesErrorCode = (typeof PACKAGES_ERROR_CODES)[number]

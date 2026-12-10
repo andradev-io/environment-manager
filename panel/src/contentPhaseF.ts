@@ -48,6 +48,7 @@ const codes: Record<PackagesErrorCode, string> = {
   offline: 'The machine is offline.',
   busy: 'A dotfiles job is running on that machine; try again when it ends.',
   not_found: 'This parent does not know that machine or request (the machine may have been revoked).',
+  hub_unavailable: 'The parent cannot check this request right now; try again later.',
   not_implemented: 'This parent does not serve package requests yet; update envmgr on the parent.',
 }
 
