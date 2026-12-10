@@ -66,8 +66,12 @@ type auditEntry struct {
 	Tags     []string `json:"tags,omitempty"`
 	Group    string   `json:"group,omitempty"`
 	Target   string   `json:"target,omitempty"`
-	Result   string   `json:"result"`
-	Error    string   `json:"error,omitempty"`
+	// App and Env name the config-server target of profiles.source-attach
+	// (phase G; Target holds its normalized server URL).
+	App    string `json:"app,omitempty"`
+	Env    string `json:"env,omitempty"`
+	Result string `json:"result"`
+	Error  string `json:"error,omitempty"`
 }
 
 // auditLogger appends JSON lines under a mutex. maxBytes is the rotation
@@ -193,6 +197,8 @@ func hdlBoundEntry(e auditEntry) auditEntry {
 	e.Variable = hdlAuditText(e.Variable)
 	e.Group = hdlAuditText(e.Group)
 	e.Target = hdlAuditText(e.Target)
+	e.App = hdlAuditText(e.App)
+	e.Env = hdlAuditText(e.Env)
 	e.Result = hdlAuditText(e.Result)
 	e.Error = hdlAuditText(e.Error)
 	if len(e.Tags) > 0 {
@@ -506,6 +512,8 @@ func relayAuditMessage(err error) string {
 		return "dotfiles control was not granted"
 	case errors.Is(err, remote.ErrAgentNoPackages):
 		return "packages requests were not granted"
+	case errors.Is(err, remote.ErrAgentNoConfig):
+		return "config-server sources were not granted"
 	case errors.Is(err, remote.ErrPackagesRequestNotFound):
 		return "package request not found"
 	case errors.Is(err, remote.ErrAgentBusy):

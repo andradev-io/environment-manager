@@ -131,7 +131,14 @@ const (
 // CSRF because the header is never ambient: a browser does not attach it on
 // its own. Every other request takes the session path: withSessionAndCSRF,
 // then the idempotency layer with the validated session as requester.
-func withAuth(api *http.ServeMux, sessMgr *admin.SessionManager, idem *idempotencyCache, guard *bearerGuard) http.Handler {
+//
+// adminID, when set, returns the current admin id (phase G, G4): a session or
+// token made under another admin is refused. nil means no check.
+//
+// C0 contract: the admin-id check itself is wp-auth's; adminID is not read
+// yet.
+func withAuth(api *http.ServeMux, sessMgr *admin.SessionManager, idem *idempotencyCache, guard *bearerGuard, adminID func() (string, error)) http.Handler {
+	_ = adminID
 	sessionPath := withSessionAndCSRF(idem.layer(sessionRequester, api), sessMgr)
 	tokenPath := idem.layer(tokenRequester, api)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

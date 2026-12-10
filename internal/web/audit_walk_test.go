@@ -56,6 +56,12 @@ var walkNotAudited = map[string]string{
 	// send and cancel are walked (packages.request, packages.send,
 	// packages.cancel).
 	"POST /api/v1/machines/{machine}/packages/options": "reading a machine's package options changes nothing; never audited (phase F section 6)",
+	// Phase G C0: the config-server source routes are registered with stub
+	// handlers that answer 501 and change nothing. wp-hub, which writes their
+	// handlers and audit ops (profiles.source-attach, profiles.source-detach),
+	// removes these two entries and walks both routes instead.
+	"PUT /api/v1/machines/{machine}/profiles/{profile}/source":    "C0 stub: answers 501 and changes nothing until wp-hub builds the handler",
+	"DELETE /api/v1/machines/{machine}/profiles/{profile}/source": "C0 stub: answers 501 and changes nothing until wp-hub builds the handler",
 }
 
 // walkEnv is a parent with three enrolled machines, all read-write and

@@ -16,25 +16,44 @@ import (
 // the Idempotency-Key layer, then its route. parentDir is the
 // ENVMGR_HOME/parent directory (recovery codes, tokens, audit log).
 func NewHandler(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func() (*admin.AdminCreds, error), parentDir string, logger *log.Logger) http.Handler {
-	return newWebStack(hub, sessMgr, credsLoader, parentDir, logger).root
+	return NewHandlerWithSetup(hub, sessMgr, credsLoader, parentDir, logger, nil, nil)
+}
+
+// NewHandlerWithSetup is NewHandler with the first-run admin setup (phase G,
+// G4) and the admin-id check. A nil setup means "admin present, no setup":
+// every non-setup request reaches withAuth unchanged and every setup path
+// answers 404. adminID, when set, returns the current admin id, against which
+// withAuth checks every session and token (nil = no check). The one
+// production caller is server.go's web starter.
+func NewHandlerWithSetup(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func() (*admin.AdminCreds, error),
+	parentDir string, logger *log.Logger, setup *admin.Setup, adminID func() (string, error)) http.Handler {
+	return newWebStackWithSetup(hub, sessMgr, credsLoader, parentDir, logger, setup, adminID).top
 }
 
 // webStack is what NewHandler builds, kept together so tests can reach the
 // registered routes, the idempotency cache and the bearer guard.
 type webStack struct {
-	root   *http.ServeMux // "/" serves the SPA, "/api/v1/" the API
-	api    *http.ServeMux // the /api/v1 routes
-	routes *routeRecorder
-	idem   *idempotencyCache
-	guard  *bearerGuard
-	h      *apiHandlers
+	top         http.Handler   // root behind the security headers: what the listener serves
+	root        *http.ServeMux // "/" serves the SPA, "/api/v1/" the API
+	api         *http.ServeMux // the /api/v1 routes
+	routes      *routeRecorder
+	setupRoutes *setupRouteRecorder // the /api/v1/setup routes, outside withAuth and apiRouteRules
+	idem        *idempotencyCache
+	guard       *bearerGuard
+	h           *apiHandlers
 }
 
 func newWebStack(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func() (*admin.AdminCreds, error), parentDir string, logger *log.Logger) *webStack {
+	return newWebStackWithSetup(hub, sessMgr, credsLoader, parentDir, logger, nil, nil)
+}
+
+func newWebStackWithSetup(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader func() (*admin.AdminCreds, error),
+	parentDir string, logger *log.Logger, setup *admin.Setup, adminID func() (string, error)) *webStack {
 	if logger == nil {
 		logger = log.Default()
 	}
-	h := &apiHandlers{hub: hub, sessMgr: sessMgr, credsLoader: credsLoader, parentDir: parentDir, limiter: admin.NewLoginLimiter(), revealLimiter: newRevealLimiter(), log: logger}
+	h := &apiHandlers{hub: hub, sessMgr: sessMgr, credsLoader: credsLoader, parentDir: parentDir, limiter: admin.NewLoginLimiter(), revealLimiter: newRevealLimiter(), log: logger,
+		loginSlots: make(chan struct{}, loginSlotCount)}
 	routes := newRouteRecorder()
 	h.registerCoreRoutes(routes)
 	// Every route registers through the recorder, so the route-coverage test
@@ -45,18 +64,23 @@ func newWebStack(hub *remote.Hub, sessMgr *admin.SessionManager, credsLoader fun
 	RegisterWebhookRest(routes, h)
 	registerDotfilesRest(routes, h)
 	registerPackagesRest(routes, h)
-	s := &webStack{api: routes.mux, routes: routes, h: h}
+	registerConfigRest(routes, h)
+	s := &webStack{api: routes.mux, routes: routes, setupRoutes: newSetupRouteRecorder(), h: h}
+	// The first-run setup routes (phase G, G4) live on their own mux behind
+	// the setup gate: no token, session or idempotency key reaches them.
+	registerSetupRest(s.setupRoutes, h)
 	s.idem = newIdempotencyCache(func(r *http.Request) idemPolicy { return routePolicy(s.api, r) })
 	s.guard = newBearerGuard(parentDir, logger)
 	s.root = http.NewServeMux()
-	s.root.Handle("/api/v1/", limitAPIBody(withAuth(s.api, sessMgr, s.idem, s.guard)))
+	s.root.Handle("/api/v1/", limitAPIBody(withSetupGate(setup, s.setupRoutes.mux, withAuth(s.api, sessMgr, s.idem, s.guard, adminID))))
 	// The child API (/v1/agent/*, /v1/enroll) lives on the child listener and
 	// the admin API (/admin/v1/*) on the loopback admin listener, never here:
 	// their paths answer 404, not the panel's page, so nothing on this
 	// listener looks like either.
 	s.root.Handle("/v1/", http.NotFoundHandler())
 	s.root.Handle("/admin/", http.NotFoundHandler())
-	s.root.Handle("/", spaHandler())
+	s.root.Handle("/", setupPageGate(setup, spaHandler()))
+	s.top = withSecurityHeaders(s.root)
 	return s
 }
 
@@ -108,6 +132,32 @@ func (rr *routeRecorder) HandleFunc(pattern string, handler func(http.ResponseWr
 	rr.patterns = append(rr.patterns, pattern)
 	rr.mux.HandleFunc(pattern, handler)
 }
+
+// setupRouteRegistrar is what registering a first-run setup route needs
+// (registerSetupRest). Only *setupRouteRecorder satisfies it, so a setup
+// route can never land on the API mux, and an API route never on the setup
+// mux.
+type setupRouteRegistrar interface {
+	HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request))
+	setupMux()
+}
+
+// setupRouteRecorder registers the setup routes on the setup mux and
+// remembers every pattern, as routeRecorder does for the API routes.
+type setupRouteRecorder struct {
+	mux      *http.ServeMux
+	patterns []string
+}
+
+func newSetupRouteRecorder() *setupRouteRecorder { return &setupRouteRecorder{mux: http.NewServeMux()} }
+
+// HandleFunc records pattern and registers handler for it on the setup mux.
+func (rr *setupRouteRecorder) HandleFunc(pattern string, handler func(http.ResponseWriter, *http.Request)) {
+	rr.patterns = append(rr.patterns, pattern)
+	rr.mux.HandleFunc(pattern, handler)
+}
+
+func (rr *setupRouteRecorder) setupMux() {}
 
 // scopeNever marks a route no token may call, whatever scopes it holds.
 const scopeNever = "(never-for-tokens)"
@@ -165,6 +215,9 @@ var apiRouteRules = map[string]routeRule{
 	// Phase F: sending a package request a token drafted needs a session and
 	// a TOTP re-check.
 	"POST /api/v1/machines/{machine}/packages/requests/{id}/send": {scope: scopeNever, idem: idemCache},
+	// Phase G: attaching a config-server source needs a session and a TOTP
+	// re-check.
+	"PUT /api/v1/machines/{machine}/profiles/{profile}/source": {scope: scopeNever, idem: idemCache},
 
 	// Reads.
 	"GET /api/v1/machines":                  {scope: "read"},
@@ -185,6 +238,8 @@ var apiRouteRules = map[string]routeRule{
 	"POST /api/v1/fanout/unset":                                {scope: "profiles:write", idem: idemCache},
 	"POST /api/v1/fanout/delete":                               {scope: "profiles:write", idem: idemCache},
 	"POST /api/v1/fanout/push-template":                        {scope: "profiles:write", idem: idemCache},
+	// Phase G: detaching a config-server source only narrows, like delete.
+	"DELETE /api/v1/machines/{machine}/profiles/{profile}/source": {scope: "profiles:write", idem: idemCache},
 
 	// Hosts writes (the hosts grant still applies on the hub and the child).
 	"POST /api/v1/machines/{machine}/hosts":                 {scope: "hosts:write", idem: idemCache},
@@ -295,7 +350,17 @@ type apiHandlers struct {
 	// loginLocks remembers which login lock was already reported (the zero
 	// value is ready to use).
 	loginLocks loginLockNotices
+	// loginSlots bounds the login credential checks running at once (phase
+	// G, decision G1-9): a login takes a slot after the lock checks and the
+	// decode, for the argon2id and recovery-code work.
+	//
+	// C0 contract: made here with capacity loginSlotCount; wp-auth uses it.
+	loginSlots chan struct{}
 }
+
+// loginSlotCount is the number of login credential checks that may run at
+// the same time.
+const loginSlotCount = 4
 
 func writeJSONError(w http.ResponseWriter, status int, msg string) {
 	w.Header().Set("Content-Type", "application/json")
