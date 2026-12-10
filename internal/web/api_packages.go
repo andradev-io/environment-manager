@@ -108,9 +108,16 @@ func packagesHubUnavailable() packagesFailure {
 	return packagesFailure{status: http.StatusServiceUnavailable, code: packagesCodeHubUnavailable, msg: packagesHubUnavailableText}
 }
 
-// packagesNotDeliveredText answers ErrNotDelivered: the hub withdrew the job
-// before any poll took it (a request's record was deleted).
-const packagesNotDeliveredText = "the machine did not take the request in time; nothing was stored there"
+// packagesNotDeliveredText answers ErrNotDelivered, per op: the hub withdrew
+// the job before any poll took it. For a request or a send the request's
+// record was deleted; for a cancel only the cancel was withdrawn, so the
+// request is unchanged and can still be approved at the machine.
+func packagesNotDeliveredText(op string) string {
+	if op == remote.OpPackagesCancel {
+		return "the machine did not take the cancel in time; the request is unchanged there and can still be approved"
+	}
+	return "the machine did not take the request in time; nothing was stored there"
+}
 
 // packagesTimeoutText is the fixed text of a delivered packages job that got
 // no answer in time, per op.
@@ -205,7 +212,7 @@ func (h *apiHandlers) packagesRelayErr(machine string, job remote.Job, err error
 	audit := relayAuditMessage(err)
 	switch {
 	case errors.Is(err, remote.ErrNotDelivered):
-		return packagesFailure{status: http.StatusGatewayTimeout, code: packagesCodeNotDelivered, msg: packagesNotDeliveredText, audit: audit}
+		return packagesFailure{status: http.StatusGatewayTimeout, code: packagesCodeNotDelivered, msg: packagesNotDeliveredText(job.Op), audit: audit}
 	case errors.Is(err, remote.ErrPackagesRequestNotFound):
 		return packagesFailure{status: http.StatusNotFound, code: packagesCodeNotFound, msg: packagesRequestNotFound, audit: audit}
 	case remote.PackagesErrorCode(err) != "":
@@ -469,7 +476,7 @@ func (h *apiHandlers) packagesCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Printf("packages: machine=%q op=%s groups=%d names=%d", machine, job.Op, len(spec.Groups), len(spec.Names))
 	view, res, err := h.hub.SendPackagesRequest(context.Background(), machine, spec, alive)
-	h.packagesSent(w, r, machine, auditOpPackagesRequest, job, spec, view, res, err)
+	h.packagesSent(w, r, machine, auditOpPackagesRequest, "", job, spec, view, res, err)
 }
 
 // packagesDraft is a token's create: a held draft on the hub, drafted by
@@ -497,9 +504,15 @@ func (h *apiHandlers) packagesDraft(w http.ResponseWriter, r *http.Request, mach
 
 // packagesSent answers and audits (as op) the outcome of a send (a session's
 // create, or a draft's send): 202 with the request when the machine took
-// it, else the hub's or the machine's refusal with its fixed text.
-func (h *apiHandlers) packagesSent(w http.ResponseWriter, r *http.Request, machine, op string, job remote.Job, spec pkgrequest.Spec, view remote.PackagesRequest, res remote.Result, err error) {
+// it, else the hub's or the machine's refusal with its fixed text. knownID
+// is the request's id when the caller has it (a draft's send: its path id),
+// "" for a session's create; a failed send returns no view and a refusal no
+// id, so the audit target takes it from knownID.
+func (h *apiHandlers) packagesSent(w http.ResponseWriter, r *http.Request, machine, op, knownID string, job remote.Job, spec pkgrequest.Spec, view remote.PackagesRequest, res remote.Result, err error) {
 	id := view.ID
+	if id == "" {
+		id = knownID
+	}
 	if id == "" && res.Packages != nil {
 		id = res.Packages.RequestID
 	}
@@ -581,10 +594,7 @@ func (h *apiHandlers) packagesSend(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Printf("packages: machine=%q op=send request=%s", machine, id[:8])
 	view, res, err := h.hub.SendPackagesDraft(context.Background(), machine, id, alive)
-	if view.ID == "" && err == nil && res.OK {
-		view.ID = id
-	}
-	h.packagesSent(w, r, machine, auditOpPackagesSend, job, spec, view, res, err)
+	h.packagesSent(w, r, machine, auditOpPackagesSend, id, job, spec, view, res, err)
 }
 
 // packagesCancel handles POST

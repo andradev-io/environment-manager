@@ -365,7 +365,7 @@ func TestF5Relay504ThroughTheRealRelay(t *testing.T) {
 	if took := time.Since(start); took < 25*time.Second {
 		t.Fatalf("answered after %v, before the hub's waits", took)
 	}
-	f5WantError(t, "never taken", brief, http.StatusGatewayTimeout, packagesCodeNotDelivered, packagesNotDeliveredText)
+	f5WantError(t, "never taken", brief, http.StatusGatewayTimeout, packagesCodeNotDelivered, packagesNotDeliveredText(remote.OpPackagesRequest))
 	f5WantError(t, "never answered", kid, http.StatusGatewayTimeout, packagesCodeTimeout, packagesTimeoutText(remote.OpPackagesRequest))
 	if l := e.list(t, "brief"); len(l) != 0 {
 		t.Fatalf("an undelivered request was kept: %+v", l)
