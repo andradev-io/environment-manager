@@ -7,7 +7,7 @@ Status (2026-12-09): phases A to C merged on `main` (formal review C10 open); ph
 - **Where:** inside `envmgr parent serve`. The hub the children already dial gains a web UI and an HTTP API; joined children appear without a new pairing.
 - **Scope:** inventory of each machine (read), profiles and hosts edits (exists today through `parent`), remote dotfiles, remote package installs.
 - **Webhooks:** both outgoing events and incoming automation through the API.
-- **Login:** admin password plus TOTP.
+- **Login:** admin username, password plus TOTP (the username added in phase G; the answer of 2026-12-05 was password plus TOTP).
 
 ## What stays as it is
 
@@ -15,7 +15,7 @@ These are earlier owner decisions; the panel does not change them unless the own
 
 - The child dials the hub; children open no port. Pairing stays the single-use join code with a pinned fingerprint.
 - **Secret references never reach the parent** (`secrets.md`). The panel shows such a profile by name with a lock, never its variables, and cannot edit it.
-- No remote command execution, no shell, no arbitrary paths or URLs in any operation. Each new operation maps 1:1 to an existing envmgr function. Phase G's `config.attach` is the one exception for URLs: the URL is stored as profile content and contacted only by an activation the person starts, with a key the person stored for exactly that URL (`admin-panel-phase-G.md`, section 5).
+- No remote command execution, no shell, no arbitrary paths or URLs in any operation. Each new operation maps 1:1 to an existing envmgr function. Phase G's `config.attach` is the one exception for URLs: the URL is stored as profile content, nothing is fetched when it arrives, and it is contacted only by an activation on the machine (the person's commands, or the prompt hook, `follow` and the tray for the selected profile) and only with the key the person stored for exactly that server, app and env with `config login`; never the environment key or a server-wide key (`admin-panel-phase-G.md`, sections 4.5 and 5).
 - The child enforces every rule again on its side; the hub is not trusted by the child.
 
 ## Architecture
@@ -34,17 +34,17 @@ envmgr parent (CLI) ──loopback──> [admin listener]     ┘          │
 
 ## Authentication and authorization
 
-- `envmgr parent admin init` (local only) creates the admin: password hashed with argon2id (or bcrypt if no new dependency is approved), TOTP secret shown as a QR in the terminal, ten one-time recovery codes. The web cannot create or reset the admin.
-- Sessions: random id in an `HttpOnly; Secure; SameSite=Strict` cookie, idle timeout 30 min, absolute 12 h, CSRF token on every write, re-enter TOTP for dangerous actions (package requests, dotfiles link, grant removal, token creation).
+- `envmgr parent admin init` (local only) creates the admin: a username (phase G; `admin` for files made before it), password hashed with argon2id (or bcrypt if no new dependency is approved), TOTP secret shown as a QR in the terminal, ten one-time recovery codes. The web cannot create or reset the admin.
+- Sessions: random id in an `HttpOnly; Secure; SameSite=Strict` cookie, idle timeout 30 min, absolute 12 h, CSRF token on every write, re-enter TOTP for dangerous actions (package requests, dotfiles link, grant removal, token creation, config-server source attach).
 - Lockout per IP and per account, like the enrollment lockout.
 - **API tokens** for automation: created in the UI or `parent token create --scope ...`, shown once, stored hashed, expiry required, scopes: `read`, `profiles:write`, `hosts:write`, `dotfiles:write`, `packages:request`, `webhooks:admin`. Tokens never get `admin` actions (users, tokens, grants).
 - Binding the web listener to a non-loopback address is refused until the admin exists with TOTP, and prints a warning, as `--addr` does.
 
 ## Machine grants (capabilities)
 
-Today a capability (`hosts`) is fixed at invite time. New capabilities: `inventory` (default on for new invites), `dotfiles`, `packages`.
+Today a capability (`hosts`) is fixed at invite time. New capabilities: `inventory` (default on for new invites), `dotfiles`, `packages`, `config` (phase G: config-server sources).
 
-- **The panel can only remove a grant, never add one.** Adding needs the person at the child: `envmgr agent allow dotfiles|packages` (or a re-invite). A stolen panel session or token cannot widen what a machine accepts.
+- **The panel can only remove a grant, never add one.** Adding needs the person at the child: `envmgr agent allow dotfiles|packages|config` (or a re-invite for the invite-time ones). A stolen panel session or token cannot widen what a machine accepts.
 - Both hub and child check the grant, as for `hosts`.
 
 ## Features
@@ -54,7 +54,7 @@ Today a capability (`hosts`) is fixed at invite time. New capabilities: `invento
 New operation `inventory`; the child also sends it unasked after it changes something and every 10 minutes (only a hash when nothing changed). Contents, no values and no secrets:
 
 - OS, distro, arch, WSL, hostname, envmgr version, shells found, hook installed per shell, tray running, selected profile;
-- profiles: names, variable names (values only on an explicit "reveal" that re-asks TOTP, never for references), hosts entry count, `remoteWritten`, has-references flag;
+- profiles: names, variable names (values only on an explicit "reveal" that re-asks TOTP, never for references), hosts entry count, `remoteWritten`, has-references flag; from phase G, for a profile with a config-server source: the source (server, app, env, set by the machine or the parent), its key state (never the key), last fetch and cache times, last error code and the remote variable names from the child's offline cache (never their values);
 - hosts managed block and applied profile;
 - dotfiles: registered repo, branch, behind/ahead, link status summary;
 - packages: package file found, groups, present/missing per package (the existing read-only `Check`).
@@ -98,7 +98,7 @@ Owner decisions of 2026-12-09, after using the panel in a browser (design note `
 
 - **G1 Admin username.** Login is username + password + TOTP code (or a recovery code). `envmgr parent admin init` asks for a username (`--username`; `admin` without a terminal); an `admin-creds.json` without one gets `admin`. Every wrong part answers the same "invalid credentials" and counts once against the IP and the one account; the audit log and `admin.login_failed` name the username (a wrong username is reported as `(unknown)`, never as typed). Still one admin account.
 - **G2 Panel layout** like arcade.nvim and `site/`: the wordmark `envmgr` + `.admin` in the accent, top navigation as outlined pills with the current page filled, the login card in the same style; the site's dark tokens copied (a test catches drift), no third-party font request.
-- **G3 Config-server profiles, with attach and detach.** The panel shows a profile's source (config-server, app/env, server, set by the machine or the parent), its local overrides (editable, revealable) apart from the names that come from the server (names only, from the child's offline cache; values never leave the child, reveal refuses them). The inventory reports per source: key state (never the key), last fetch, cached copy, last error code, remote names; read from files only, no network and no credential store. New relayed ops `config.attach` (session + TOTP) and `config.detach` (`profiles:write`) behind a new child-local allowance `config` (`envmgr agent allow config`); a parent never replaces a source the person set; a source a parent set never uses `$ENVMGR_CONFIG_API_KEY`, so a parent-chosen URL receives no key the person did not store for exactly that URL.
+- **G3 Config-server profiles, with attach and detach.** The panel shows a profile's source (config-server, app/env, server, set by the machine or the parent), its local overrides (editable, revealable) apart from the names that come from the server (names only, from the child's offline cache; values never leave the child, reveal refuses them). The inventory reports per source: key state (never the key), last fetch, cached copy, last error code, remote names; read from files only, no network and no credential store. New relayed ops `config.attach` (session + TOTP) and `config.detach` (`profiles:write`) behind a new child-local allowance `config` (`envmgr agent allow config`); a parent never replaces in one step a source the person set (an accident guard: detach or delete then attach still can); a source a parent set uses only the key the person stored for exactly its server, app and env, after the person's own `config login` for that account (never `$ENVMGR_CONFIG_API_KEY`, never a server-wide key), so a parent-chosen target reaches nothing the person did not log in to.
 
 ## Storage
 
