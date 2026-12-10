@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/hook"
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/hostspec"
 	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/selected"
@@ -68,11 +70,163 @@ type InventoryProfile struct {
 	HasReferences   bool     `json:"hasReferences"`
 }
 
-// InventoryHosts summarises the hosts file state.
+// InventoryHosts summarises the hosts file state. Groups (the entries of the
+// managed block) are sent only to a parent the child granted CapHosts, the
+// grant that lets that parent edit the block; without it the summary keeps
+// the flag, the count and the applied profile only. Truncated says a bound
+// (maxInventoryHostsGroups and the others) cut the groups.
 type InventoryHosts struct {
-	HasManagedBlock bool   `json:"hasManagedBlock"`
-	GroupCount      int    `json:"groupCount"`
-	AppliedProfile  string `json:"appliedProfile,omitempty"`
+	HasManagedBlock bool                  `json:"hasManagedBlock"`
+	GroupCount      int                   `json:"groupCount"`
+	AppliedProfile  string                `json:"appliedProfile,omitempty"`
+	Groups          []InventoryHostsGroup `json:"groups,omitempty"`
+	Truncated       bool                  `json:"truncated,omitempty"`
+}
+
+// InventoryHostsGroup is one group of the managed hosts block.
+type InventoryHostsGroup struct {
+	Name    string                `json:"name"`
+	Enabled bool                  `json:"enabled"`
+	Entries []InventoryHostsEntry `json:"entries"`
+}
+
+// InventoryHostsEntry is one line of a group: an address and its names.
+type InventoryHostsEntry struct {
+	IP        string   `json:"ip"`
+	Hostnames []string `json:"hostnames"`
+}
+
+// Bounds of the hosts groups in an inventory. The child cuts at them (the
+// first ones in file order are kept, Truncated is set); the hub refuses an
+// upload beyond them.
+const (
+	maxInventoryHostsGroups       = 64
+	maxInventoryHostsGroupEntries = 256
+	maxInventoryHostsEntries      = 1024
+	maxInventoryHostsNames        = 16
+)
+
+// inventoryHostsGroups turns the managed block's groups into the inventory's,
+// within the bounds above. Every group name, IP and hostname is checked again
+// with the rules the hosts writes use (hosts.ValidGroup, internal/hostspec):
+// a group whose name fails is left out with its entries, an entry whose IP or
+// any hostname fails is left out, never sent raw. It reports whether a bound
+// cut something.
+func inventoryHostsGroups(groups []hosts.Group) ([]InventoryHostsGroup, bool) {
+	var out []InventoryHostsGroup
+	truncated := false
+	total := 0
+	for _, g := range groups {
+		if !hosts.ValidGroup(g.Name) {
+			continue
+		}
+		if len(out) == maxInventoryHostsGroups {
+			truncated = true
+			break
+		}
+		ig := InventoryHostsGroup{Name: g.Name, Enabled: g.Enabled, Entries: []InventoryHostsEntry{}}
+		for _, e := range g.Entries {
+			entry, ok := inventoryHostsEntry(e.IP, e.Hostnames)
+			if !ok {
+				continue
+			}
+			if len(ig.Entries) == maxInventoryHostsGroupEntries || total == maxInventoryHostsEntries {
+				truncated = true
+				break
+			}
+			if len(entry.Hostnames) > maxInventoryHostsNames {
+				entry.Hostnames = entry.Hostnames[:maxInventoryHostsNames]
+				truncated = true
+			}
+			ig.Entries = append(ig.Entries, entry)
+			total++
+		}
+		out = append(out, ig)
+	}
+	return out, truncated
+}
+
+// inventoryHostsEntry checks one entry with internal/hostspec and returns it
+// in canonical form (canonical IP, lower-case names), or false when the IP or
+// any hostname fails or there is no hostname.
+func inventoryHostsEntry(ip string, names []string) (InventoryHostsEntry, bool) {
+	cip, err := hostspec.ParseIP(ip)
+	if err != nil || len(names) == 0 {
+		return InventoryHostsEntry{}, false
+	}
+	out := make([]string, 0, len(names))
+	for _, n := range names {
+		h, err := hostspec.ValidHostname(n)
+		if err != nil {
+			return InventoryHostsEntry{}, false
+		}
+		out = append(out, h)
+	}
+	return InventoryHostsEntry{IP: cip, Hostnames: out}, true
+}
+
+// errInvalidInventoryHosts refuses an uploaded inventory whose hosts groups
+// break the rules or the bounds. Its text names no value.
+var errInvalidInventoryHosts = errors.New("invalid hosts groups in the inventory")
+
+// checkInventoryHosts checks the hosts groups of an inventory the hub
+// received, which is untrusted: the bounds, every group name (hosts.ValidGroup,
+// no name twice), every IP and hostname (internal/hostspec), at least one
+// hostname per entry. A valid upload is put in canonical form in place (the
+// form a child sends). Any failure refuses the whole upload.
+func checkInventoryHosts(ih *InventoryHosts) error {
+	if ih == nil {
+		return nil
+	}
+	if len(ih.Groups) > maxInventoryHostsGroups {
+		return errInvalidInventoryHosts
+	}
+	seen := make(map[string]bool, len(ih.Groups))
+	total := 0
+	for i := range ih.Groups {
+		g := &ih.Groups[i]
+		if !hosts.ValidGroup(g.Name) || seen[g.Name] {
+			return errInvalidInventoryHosts
+		}
+		seen[g.Name] = true
+		if len(g.Entries) > maxInventoryHostsGroupEntries {
+			return errInvalidInventoryHosts
+		}
+		if total += len(g.Entries); total > maxInventoryHostsEntries {
+			return errInvalidInventoryHosts
+		}
+		if g.Entries == nil {
+			g.Entries = []InventoryHostsEntry{}
+		}
+		for j, e := range g.Entries {
+			if len(e.Hostnames) > maxInventoryHostsNames {
+				return errInvalidInventoryHosts
+			}
+			entry, ok := inventoryHostsEntry(e.IP, e.Hostnames)
+			if !ok {
+				return errInvalidInventoryHosts
+			}
+			g.Entries[j] = entry
+		}
+	}
+	if len(ih.Groups) == 0 {
+		ih.Groups = nil
+	}
+	return nil
+}
+
+// withoutHostsGroups returns inv without the hosts groups (and their
+// Truncated flag), for a machine whose record lacks CapHosts. It reports
+// whether anything was removed. inv's own Hosts is never modified.
+func withoutHostsGroups(inv InventoryResult) (InventoryResult, bool) {
+	if inv.Hosts == nil || (inv.Hosts.Groups == nil && !inv.Hosts.Truncated) {
+		return inv, false
+	}
+	ih := *inv.Hosts
+	ih.Groups = nil
+	ih.Truncated = false
+	inv.Hosts = &ih
+	return inv, true
 }
 
 // InventoryDotfiles summarises the dotfiles repository state.
@@ -90,10 +244,18 @@ type InventoryPackages struct {
 // ErrAgentNoInventory means the child was not enrolled with the inventory grant.
 var ErrAgentNoInventory = fmt.Errorf("agent was not granted inventory (revoke it and re-invite without --no-inventory)")
 
-// CollectInventory gathers the child's state summary. It never exposes values
-// or secret references. A nil store or missing subsystems produce partial
-// results rather than errors. The timeout is enforced by the caller's context.
+// CollectInventory gathers the child's state summary for a parent without
+// the hosts grant: CollectInventoryFor with no grants.
 func CollectInventory(ctx context.Context, store *profile.Store, hostsFilePath, homeDir string) (InventoryResult, error) {
+	return CollectInventoryFor(ctx, store, hostsFilePath, homeDir, nil)
+}
+
+// CollectInventoryFor gathers the child's state summary for a parent holding
+// the grants caps. It never exposes values or secret references. The entries
+// of the managed hosts block are included only when caps holds CapHosts. A
+// nil store or missing subsystems produce partial results rather than
+// errors. The timeout is enforced by the caller's context.
+func CollectInventoryFor(ctx context.Context, store *profile.Store, hostsFilePath, homeDir string, caps []string) (InventoryResult, error) {
 	now := time.Now().UTC()
 	inv := InventoryResult{CollectedAt: now}
 
@@ -170,6 +332,9 @@ func CollectInventory(ctx context.Context, store *profile.Store, hostsFilePath, 
 				HasManagedBlock: len(doc.Groups) > 0,
 				GroupCount:      len(doc.Groups),
 			}
+			if HasCap(caps, CapHosts) {
+				ih.Groups, ih.Truncated = inventoryHostsGroups(doc.Groups)
+			}
 			// Read applied profile from hosts-applied.json in home dir
 			if homeDir != "" {
 				if st, err := hostsapply.ReadState(homeDir); err == nil && st.Profile != "" {
@@ -243,7 +408,7 @@ func executeInventory(ctx context.Context, t Target, homeDir string) Result {
 	if !HasCap(t.Caps, CapInventory) {
 		return Result{Error: "inventory was not granted to this parent", Code: CodeNotGranted}
 	}
-	inv, err := CollectInventory(ctx, t.Store, t.HostsFile, homeDir)
+	inv, err := CollectInventoryFor(ctx, t.Store, t.HostsFile, homeDir, t.Caps)
 	if err != nil {
 		return Result{Error: fmt.Sprintf("inventory collection failed: %v", err)}
 	}
