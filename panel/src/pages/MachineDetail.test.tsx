@@ -186,7 +186,7 @@ describe('MachineDetail', () => {
 
 		fireEvent.click(screen.getByRole('tab', { name: 'Hosts' }))
 		expect(screen.getByText('Applied: dev')).toBeInTheDocument()
-		expect(screen.getByText('Managed Hosts Block')).toBeInTheDocument()
+		expect(screen.getByText('1 group; this machine does not report the entries')).toBeInTheDocument()
 
 		fireEvent.click(screen.getByRole('tab', { name: 'Dotfiles' }))
 		expect(screen.getByText('4')).toBeInTheDocument()
@@ -383,7 +383,7 @@ describe('MachineDetail', () => {
 		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
 		fireEvent.click(screen.getByRole('button', { name: 'Apply profile hosts' }))
 		expect(await screen.findByText('Applied: dev')).toBeInTheDocument()
-		expect(screen.getByText('Managed Hosts Block')).toBeInTheDocument()
+		expect(screen.getByText('1 group; this machine does not report the entries')).toBeInTheDocument()
 		expect(callsTo('GET /api/v1/machines/winbox')).toHaveLength(2)
 		// The tab and the write's own answer stay.
 		expect(screen.getByRole('tab', { name: 'Hosts' })).toHaveAttribute('aria-selected', 'true')
