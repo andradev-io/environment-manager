@@ -312,10 +312,10 @@ func TestF5RelayErrorMapping(t *testing.T) {
 			t.Fatalf("relayAuditMessage(%v) = %q, want %q", err, got, want)
 		}
 	}
-	// An error the routes do not know: 500 with a fixed text, nothing of the
-	// error in the answer or the log.
+	// An error the routes do not know: 503 hub_unavailable with a fixed
+	// text, nothing of the error in the answer or the log.
 	f := h.packagesRelayErr("kid", remote.Job{Op: remote.OpPackagesRequest}, errors.New("open C:/secret/path: denied"))
-	if f.status != http.StatusInternalServerError || strings.Contains(f.msg+f.audit, "secret") {
+	if f.status != http.StatusServiceUnavailable || f.code != packagesCodeHubUnavailable || strings.Contains(f.msg+f.audit, "secret") {
 		t.Fatalf("unknown error %+v", f)
 	}
 	if strings.Contains(e.webLog.String(), "secret") {
@@ -353,6 +353,13 @@ func TestF5Relay504ThroughTheRealRelay(t *testing.T) {
 	start := time.Now()
 	wg.Add(2)
 	go func() { defer wg.Done(); brief = e.serve(briefReq) }()
+	// The admin account takes each TOTP step once and never an older one
+	// after a newer: kid's (later) code is checked only once brief's record
+	// exists, that is after brief's code was accepted.
+	waitFor(t, "brief's record", func() bool {
+		l, err := e.hub.PackagesRequests("brief", nil)
+		return err == nil && len(l) == 1
+	})
 	go func() { defer wg.Done(); kid = e.serve(kidReq) }()
 	wg.Wait()
 	if took := time.Since(start); took < 25*time.Second {
