@@ -106,42 +106,80 @@ const (
 	maxInventoryHostsNames        = 16
 )
 
+// maxInventoryHostsBytes bounds the child's groups by size: about the bytes
+// they take in the JSON (inventoryHostsGroupSize, inventoryHostsEntrySize).
+// The count bounds alone allow about 4 MiB of names (1024 entries of 16
+// names of 253 characters), and the hub refuses a body over MaxBodyBytes
+// (1 MiB): the whole inventory would then stop updating. Half of that cap
+// leaves room for the rest of the inventory. The hub needs no such check:
+// its body cap already bounds what it reads.
+const maxInventoryHostsBytes = 512 << 10
+
+// inventoryHostsGroupSize and inventoryHostsEntrySize are generous counts of
+// the JSON bytes one group (without its entries) and one entry take.
+func inventoryHostsGroupSize(name string) int { return len(name) + 48 }
+
+func inventoryHostsEntrySize(e InventoryHostsEntry) int {
+	n := len(e.IP) + 32
+	for _, h := range e.Hostnames {
+		n += len(h) + 3
+	}
+	return n
+}
+
 // inventoryHostsGroups turns the managed block's groups into the inventory's,
 // within the bounds above. Every group name, IP and hostname is checked again
 // with the rules the hosts writes use (hosts.ValidGroup, internal/hostspec):
 // a group whose name fails is left out with its entries, an entry whose IP or
-// any hostname fails is left out, never sent raw. It reports whether a bound
-// cut something.
+// any hostname fails is left out, never sent raw. A cut keeps the first ones
+// in file order. Once the total bound (entries in all, or bytes) stops an
+// entry, no later group is sent either, so the report never shows a group as
+// empty that has entries. It reports whether a bound cut something.
 func inventoryHostsGroups(groups []hosts.Group) ([]InventoryHostsGroup, bool) {
 	var out []InventoryHostsGroup
 	truncated := false
-	total := 0
+	total, size := 0, 0
 	for _, g := range groups {
 		if !hosts.ValidGroup(g.Name) {
 			continue
 		}
-		if len(out) == maxInventoryHostsGroups {
+		if len(out) == maxInventoryHostsGroups || size+inventoryHostsGroupSize(g.Name) > maxInventoryHostsBytes {
 			truncated = true
 			break
 		}
 		ig := InventoryHostsGroup{Name: g.Name, Enabled: g.Enabled, Entries: []InventoryHostsEntry{}}
+		gsize := inventoryHostsGroupSize(g.Name)
+		full := false // the total bound stopped an entry
 		for _, e := range g.Entries {
 			entry, ok := inventoryHostsEntry(e.IP, e.Hostnames)
 			if !ok {
 				continue
 			}
-			if len(ig.Entries) == maxInventoryHostsGroupEntries || total == maxInventoryHostsEntries {
-				truncated = true
-				break
-			}
 			if len(entry.Hostnames) > maxInventoryHostsNames {
 				entry.Hostnames = entry.Hostnames[:maxInventoryHostsNames]
 				truncated = true
 			}
+			esize := inventoryHostsEntrySize(entry)
+			if total == maxInventoryHostsEntries || size+gsize+esize > maxInventoryHostsBytes {
+				truncated, full = true, true
+				break
+			}
+			if len(ig.Entries) == maxInventoryHostsGroupEntries {
+				truncated = true
+				break
+			}
 			ig.Entries = append(ig.Entries, entry)
+			gsize += esize
 			total++
 		}
+		if full && len(ig.Entries) == 0 {
+			break // nothing of this group fits: leave it out, do not show it empty
+		}
 		out = append(out, ig)
+		size += gsize
+		if full {
+			break
+		}
 	}
 	return out, truncated
 }

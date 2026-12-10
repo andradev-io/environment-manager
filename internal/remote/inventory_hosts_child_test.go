@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/hostspec"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
@@ -149,8 +150,10 @@ func TestInventoryHostsBounds(t *testing.T) {
 		}
 	})
 	t.Run("too many entries in all", func(t *testing.T) {
+		// The fifth group is cut by the total bound; the sixth is left out
+		// rather than shown empty although it has entries.
 		var gs []hosts.Group
-		for i := range 5 {
+		for i := range 6 {
 			gs = append(gs, group(fmt.Sprintf("g%d", i), i*256, 250))
 		}
 		out, cut := inventoryHostsGroups(gs)
@@ -158,8 +161,63 @@ func TestInventoryHostsBounds(t *testing.T) {
 		for _, g := range out {
 			total += len(g.Entries)
 		}
-		if !cut || total != maxInventoryHostsEntries || len(out[4].Entries) != maxInventoryHostsEntries-4*250 {
-			t.Fatalf("cut=%v total=%d", cut, total)
+		if !cut || total != maxInventoryHostsEntries || len(out) != 5 || len(out[4].Entries) != maxInventoryHostsEntries-4*250 {
+			t.Fatalf("cut=%v total=%d groups=%d", cut, total, len(out))
+		}
+	})
+	t.Run("total bound reached at a group's end", func(t *testing.T) {
+		// 1024 entries fill four groups exactly; a fifth group with entries
+		// is left out (and the report says it was cut), an empty one is not
+		// a cut.
+		var gs []hosts.Group
+		for i := range 4 {
+			gs = append(gs, group(fmt.Sprintf("g%d", i), i*256, 256))
+		}
+		if out, cut := inventoryHostsGroups(append(gs, hosts.Group{Name: "empty", Enabled: true})); cut || len(out) != 5 || len(out[4].Entries) != 0 {
+			t.Fatalf("an empty group after the bound: cut=%v groups=%d", cut, len(out))
+		}
+		out, cut := inventoryHostsGroups(append(gs, group("more", 5000, 1)))
+		if !cut || len(out) != 4 {
+			t.Fatalf("a group with entries after the bound: cut=%v groups=%d", cut, len(out))
+		}
+	})
+	t.Run("too many bytes", func(t *testing.T) {
+		// At the count bounds, long hostnames would make an inventory of
+		// about 4 MiB, which the hub refuses (MaxBodyBytes): the byte budget
+		// cuts it well below that, keeping the first entries in file order.
+		long := func(i, j int) string {
+			label := strings.Repeat("a", 63)
+			return fmt.Sprintf("%s.%s.%s.e%dn%d%s.local", label, label, label, i, j, strings.Repeat("b", 40))
+		}
+		var gs []hosts.Group
+		for gi := range 4 {
+			g := group(fmt.Sprintf("g%d", gi), gi*256, 256)
+			for ei := range g.Entries {
+				g.Entries[ei].Hostnames = nil
+				for j := range maxInventoryHostsNames {
+					g.Entries[ei].Hostnames = append(g.Entries[ei].Hostnames, long(gi*256+ei, j))
+				}
+			}
+			gs = append(gs, g)
+		}
+		if _, err := hostspec.ValidHostname(gs[0].Entries[0].Hostnames[0]); err != nil {
+			t.Fatalf("test hostname is not valid: %v", err)
+		}
+		out, cut := inventoryHostsGroups(gs)
+		if !cut || len(out) == 0 || len(out[0].Entries) == 0 || out[0].Entries[0].IP != "10.0.0.0" {
+			t.Fatalf("cut=%v groups=%d", cut, len(out))
+		}
+		inv := InventoryResult{Hosts: &InventoryHosts{HasManagedBlock: true, GroupCount: len(gs), Groups: out, Truncated: cut}}
+		b, err := json.Marshal(inv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) > maxInventoryHostsBytes+4096 || len(b) >= MaxBodyBytes {
+			t.Fatalf("inventory of %d bytes over the budget", len(b))
+		}
+		last := out[len(out)-1]
+		if len(last.Entries) == 0 {
+			t.Fatal("a group cut by the byte budget is shown empty")
 		}
 	})
 	t.Run("too many hostnames", func(t *testing.T) {
