@@ -128,11 +128,15 @@ func (sm *SessionManager) create(user, adminID string, step int64) (*Session, er
 
 // claimLocked claims step for the one admin account under adminID: it
 // reports false when step is not newer than the last step accepted for that
-// admin id. A step of another admin id is forgotten first. sm.mu is held.
+// admin. A step of another admin id is forgotten first; an empty id (the
+// wrappers without an admin id) never forgets a step, so it can never be
+// used to reopen one. sm.mu is held.
 func (sm *SessionManager) claimLocked(adminID string, step int64) bool {
-	if adminID != sm.lastTOTPAdmin {
-		sm.lastTOTPAdmin = adminID
+	if adminID != "" && sm.lastTOTPAdmin != "" && adminID != sm.lastTOTPAdmin {
 		sm.lastTOTPStep = 0
+	}
+	if adminID != "" {
+		sm.lastTOTPAdmin = adminID
 	}
 	if step <= sm.lastTOTPStep {
 		return false
