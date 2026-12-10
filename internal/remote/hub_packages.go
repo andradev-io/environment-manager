@@ -796,6 +796,52 @@ func (h *Hub) PackagesRequests(machine string, alive TokenAlive) ([]PackagesRequ
 	return out, nil
 }
 
+// OpenPackagesRequest returns machine's open request in the hub's mirror,
+// read from every record the hub keeps for it, not from the capped list of
+// PackagesRequests: the record that takes the machine's open slot
+// (requested, unconfirmed included, planning, awaiting_approval or running,
+// not overdue) when one does. When none does, it is the newest overdue
+// record in one of those states, one that is not running before a running
+// one (an overdue running record may still be installing on the machine);
+// the view's Overdue tells the two apart. The bool is false when the
+// machine has no record in those states. Held drafts are not open. An
+// unknown machine is ErrAgentNotFound.
+func (h *Hub) OpenPackagesRequest(machine string) (PackagesRequest, bool, error) {
+	rec, m, now, err := h.readPackages(machine, nil)
+	if err != nil {
+		return PackagesRequest{}, false, err
+	}
+	pm := m.Machines[machine]
+	if pm == nil {
+		return PackagesRequest{}, false, nil
+	}
+	enrollment := enrollmentOf(rec)
+	var overdue, overdueRunning *pkgRecord
+	for _, r := range pm.Records {
+		switch {
+		case r == nil || r.Enrollment != enrollment || !hubOpenState(r.State):
+			continue
+		case r.openOnHub(now):
+			return r.view(machine, now), true, nil
+		case r.State == pkgrequest.StateRunning:
+			if overdueRunning == nil || r.CreatedAt.After(overdueRunning.CreatedAt) {
+				overdueRunning = r
+			}
+		default:
+			if overdue == nil || r.CreatedAt.After(overdue.CreatedAt) {
+				overdue = r
+			}
+		}
+	}
+	if overdue == nil {
+		overdue = overdueRunning
+	}
+	if overdue == nil {
+		return PackagesRequest{}, false, nil
+	}
+	return overdue.view(machine, now), true, nil
+}
+
 // PackagesRequest returns request id of machine from the hub's mirror, after
 // the lazy closings of held drafts (alive): ErrAgentNotFound for an unknown
 // machine, ErrPackagesRequestNotFound for an unknown request.

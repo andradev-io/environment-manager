@@ -670,25 +670,20 @@ func (h *apiHandlers) packagesGrantRemoved(r *http.Request, machine string) (int
 	for _, d := range drafts {
 		h.packagesAudit(r, machine, auditOpPackagesCancel, packagesGrantTarget(d.ID), true, "")
 	}
-	list, err := h.hub.PackagesRequests(machine, nil)
-	if err != nil {
+	// The open request is looked up among every record the hub keeps for
+	// the machine, not in the capped list the API shows.
+	open, found, err := h.hub.OpenPackagesRequest(machine)
+	switch {
+	case err != nil:
 		h.log.Printf("grant removal: machine=%q: the package requests could not be read", machine)
 		return len(drafts), grantRequestUnknown
-	}
-	var open *remote.PackagesRequest
-	for i := range list {
-		switch list[i].State {
-		case pkgrequest.StateRunning:
-			if !list[i].Overdue {
-				return len(drafts), grantRequestRunning
-			}
-		case pkgrequest.StateRequested, pkgrequest.StatePlanning, pkgrequest.StateAwaitingApproval:
-			if open == nil {
-				open = &list[i]
-			}
-		}
-	}
-	if open == nil {
+	case !found:
+		return len(drafts), grantRequestNone
+	case open.State == pkgrequest.StateRunning && !open.Overdue:
+		return len(drafts), grantRequestRunning
+	case open.State == pkgrequest.StateRunning:
+		// overdue and running, with no other overdue open record: left to
+		// the person at the machine, as nothing was heard of it
 		return len(drafts), grantRequestNone
 	}
 	job := remote.Job{Op: remote.OpPackagesCancel, Args: remote.JobArgs{RequestID: open.ID}}
