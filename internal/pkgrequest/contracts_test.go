@@ -219,7 +219,7 @@ func TestListsAreConsistent(t *testing.T) {
 			t.Fatalf("a list repeats an entry: %v", list)
 		}
 	}
-	if MaxOptionGroups != 100 || MaxRequestGroups != 16 || MaxRequestNames != 32 || MaxPlanItems != 500 || MaxPlanSteps != 1000 || MaxStringBytes != 256 {
+	if MaxOptionGroups != 100 || MaxOptionItems != 1000 || MaxRequestGroups != 16 || MaxRequestNames != 32 || MaxPlanItems != 500 || MaxPlanSteps != 1000 || MaxStringBytes != 256 {
 		t.Fatal("limits")
 	}
 	if Expiry != 24*time.Hour || OverdueAfter <= Expiry || PlanDeadline != 3*time.Minute || ReportEvery != 5*time.Second {

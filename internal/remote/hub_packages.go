@@ -978,7 +978,8 @@ func packagesHubAnswer(job Job, res Result) (Result, error) {
 // "packages.options") and returns what the hub keeps: a file block whose
 // flags agree (no file: no flag and no group; an invalid file: no group),
 // at most pkgrequest.MaxOptionGroups groups with valid, distinct names and
-// item counts from 0 to MaxPlanItems; a catalog of at most MaxCatalogNames
+// item counts from 0 to MaxOptionItems (what a valid package file allows
+// in one group; the child refuses more with plan_too_large); a catalog of at most MaxCatalogNames
 // valid, distinct names. A catalog whose id is not a valid name (as
 // catalog.Build requires) or whose revision is below 1 is dropped, its names
 // with it, and the answer kept.
@@ -999,7 +1000,7 @@ func checkPackagesOptions(o pkgrequest.Options) (pkgrequest.Options, error) {
 			return pkgrequest.Options{}, invalidPackagesAnswer("file.groups[%d].name is not a valid name", i)
 		case seen[g.Name]:
 			return pkgrequest.Options{}, invalidPackagesAnswer("file.groups[%d].name repeats an earlier group", i)
-		case g.Items < 0 || g.Items > pkgrequest.MaxPlanItems:
+		case g.Items < 0 || g.Items > pkgrequest.MaxOptionItems:
 			return pkgrequest.Options{}, invalidPackagesAnswer("file.groups[%d].items is out of range", i)
 		}
 		seen[g.Name] = true
