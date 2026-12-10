@@ -65,15 +65,51 @@ func pkgRecord(id, bid, state string, received time.Time) pkgrequest.Record {
 	return r
 }
 
+// homeVars are the home and config folders a test of the Requests tab
+// points at temp folders (section 12), besides ENVMGR_HOME.
+var homeVars = []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"}
+
+// startHomes are those folders as this test binary started with them (the
+// real ones), before any test changed them.
+var startHomes = func() map[string]string {
+	m := map[string]string{"ENVMGR_HOME": os.Getenv("ENVMGR_HOME")}
+	for _, k := range homeVars {
+		m[k] = os.Getenv(k)
+	}
+	return m
+}()
+
+// isolateHomes points ENVMGR_HOME and every home and config folder at new
+// temp folders and returns the envmgr home.
+func isolateHomes(t *testing.T) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("ENVMGR_HOME", home)
+	for _, k := range homeVars {
+		t.Setenv(k, t.TempDir())
+	}
+	return home
+}
+
+// requireIsolatedHomes fails a test that did not point ENVMGR_HOME and every
+// home and config folder at a temp folder: each is set, differs from the one
+// this binary started with and lies under the temp folder.
+func requireIsolatedHomes(t *testing.T) {
+	t.Helper()
+	tmp := filepath.Clean(os.TempDir()) + string(filepath.Separator)
+	for k, start := range startHomes {
+		v := os.Getenv(k)
+		if v == "" || v == start || !strings.HasPrefix(filepath.Clean(v)+string(filepath.Separator), tmp) {
+			t.Fatalf("%s is not a temp folder of this test", k)
+		}
+	}
+}
+
 // reqEnv isolates the homes and returns a bound agent folder and its
 // binding id.
 func reqEnv(t *testing.T) (string, string) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("ENVMGR_HOME", home)
-	for _, k := range []string{"HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"} {
-		t.Setenv(k, t.TempDir())
-	}
+	isolateHomes(t)
 	dir, err := remote.AgentDir()
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +179,7 @@ type reqHarness struct {
 
 func newReqHarness(t *testing.T, dir string) *reqHarness {
 	t.Helper()
+	requireIsolatedHomes(t)
 	bin := t.TempDir()
 	exe := filepath.Join(bin, "envmgr.exe")
 	if err := os.WriteFile(exe, nil, 0o600); err != nil { // never run: only its path is used
@@ -410,8 +447,7 @@ func TestRequestsTabShowsNothingForAnUnreadableStore(t *testing.T) {
 }
 
 func TestRequestsTabWithoutBindingOrAgentFolder(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("ENVMGR_HOME", home)
+	isolateHomes(t)
 	dir, err := remote.AgentDir()
 	if err != nil {
 		t.Fatal(err)
@@ -428,5 +464,86 @@ func TestRequestsTabWithoutBindingOrAgentFolder(t *testing.T) {
 	plain := newHarness(t, setupOpts{})
 	if n := len(plain.app.screens); n != 2 {
 		t.Fatalf("%d screens without AgentDir", n)
+	}
+}
+
+// Opening the tab reads the store again (OnShow): a request stored after the
+// TUI started, while another tab was open, is listed as soon as the Requests
+// tab opens, and the badge counts it; leaving and opening the tab again
+// shows the next one. Nothing else reads the store meanwhile.
+func TestRequestsTabReadsTheStoreAgainWhenOpened(t *testing.T) {
+	dir, bid := reqEnv(t)
+	h := newReqHarness(t, dir)
+	s := h.requests()
+	if len(s.recs) != 0 || s.Title() != "Requests" {
+		t.Fatalf("at start: %d shown, title %q", len(s.recs), s.Title())
+	}
+	seedRequests(t, dir, pkgRecord(reqID('e'), bid, pkgrequest.StateAwaitingApproval, reqNow.Add(-2*time.Hour)))
+	h.keys("tab") // the Secrets tab: the Requests tab is not read
+	if len(s.recs) != 0 {
+		t.Fatal("the store was read before the Requests tab opened")
+	}
+	h.keys("tab")
+	if h.app.active != 2 {
+		t.Fatalf("active tab %d", h.app.active)
+	}
+	if got := shownIDs(s); !reflect.DeepEqual(got, []string{reqID('e')}) {
+		t.Fatalf("opened: shown %v", got)
+	}
+	if v := h.view(); !strings.Contains(v, "Requests (1)") || !strings.Contains(v, reqID('e')[:8]) {
+		t.Fatalf("opened:\n%s", v)
+	}
+
+	h.keys("tab") // back to Profiles
+	seedRequests(t, dir, pkgRecord(reqID('f'), bid, pkgrequest.StateAwaitingApproval, reqNow.Add(-time.Hour)))
+	if len(s.recs) != 1 {
+		t.Fatal("the store was read while the tab was closed")
+	}
+	h.send(tea.KeyMsg{Type: tea.KeyShiftTab}) // straight to Requests
+	if got := shownIDs(s); h.app.active != 2 || !reflect.DeepEqual(got, []string{reqID('e'), reqID('f')}) {
+		t.Fatalf("opened again (tab %d): shown %v", h.app.active, got)
+	}
+	if v := h.view(); !strings.Contains(v, "Requests (2)") {
+		t.Fatalf("opened again:\n%s", v)
+	}
+}
+
+// A store that cannot be read at all (a folder where the request file
+// belongs) shows nothing, the fixed status and no hand-off; neither the
+// path nor the reading error reaches the screen, and nothing is written.
+func TestRequestsTabShowsNothingForAStoreThatIsAFolder(t *testing.T) {
+	dir, _ := reqEnv(t)
+	path := filepath.Join(dir, pkgrequest.StoreFile)
+	if err := os.MkdirAll(filepath.Join(path, "inside"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	_, readErr := remote.PackagesStore(dir).List()
+	if readErr == nil {
+		t.Fatal("the store's List read a folder")
+	}
+	before := folderState(t, dir)
+	h := newReqHarness(t, dir)
+	s := h.requests()
+	h.openTab()
+	h.keys("r")
+	v := h.view()
+	if len(s.recs) != 0 || !s.readErr || s.Title() != "Requests" || !strings.Contains(v, "The package requests on this machine cannot be read; none are shown.") {
+		t.Fatalf("%d shown, title %q\n%s", len(s.recs), s.Title(), v)
+	}
+	msg, isErr := s.Status()
+	if !isErr || msg != "the package requests on this machine cannot be read" {
+		t.Fatalf("status %q", msg)
+	}
+	for _, leak := range []string{dir, path, pkgrequest.StoreFile, readErr.Error(), "inside"} {
+		if strings.Contains(v, leak) || strings.Contains(msg, leak) {
+			t.Fatalf("the screen shows %q", leak)
+		}
+	}
+	h.keys("a", "x", "enter")
+	if len(*h.ran) != 0 {
+		t.Fatal("a hand-off without a request")
+	}
+	if after := folderState(t, dir); !reflect.DeepEqual(before, after) {
+		t.Fatal("the TUI changed the agent folder")
 	}
 }

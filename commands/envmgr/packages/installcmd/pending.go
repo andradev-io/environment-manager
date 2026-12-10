@@ -34,6 +34,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -118,7 +119,9 @@ step needs it (Unix); on Windows nothing is elevated, so choco items are left
 for you to install with ` + "`envmgr packages install`" + ` in an elevated terminal.
 
 There is no --yes and no other install flag: approvals and remembered groups
-are never written by a request.
+are never written by a request. --pause waits for Enter before exiting, after
+any outcome or error, a mistyped command line included (the console the tray
+opens uses it).
 
 Exit codes: 0 installed (or rejected), 1 a failure, a changed plan or no
 answer, 2 refused before anything ran, 3 something needs you, 130
@@ -156,14 +159,28 @@ func attachPending(parent *cobra.Command, d pendingDeps) *cobra.Command {
 		RunE:          func(cmd *cobra.Command, args []string) error { return c.reject(cmd, args[0]) },
 	}
 	approve := &cobra.Command{
-		Use:           "approve <id>",
-		Short:         "Review a package request in full and install it if you answer yes",
-		Long:          approveLong,
-		Args:          cobra.ExactArgs(1),
-		SilenceUsage:  true,
-		SilenceErrors: true,
-		RunE: func(cmd *cobra.Command, args []string) error {
-			err := c.approve(cmd, args[0])
+		Use:   "approve <id>",
+		Short: "Review a package request in full and install it if you answer yes",
+		Long:  approveLong,
+		// The flags and the argument are checked in RunE, not by cobra, so
+		// --pause also holds the console open on a mistyped command line
+		// (an unknown flag, a missing or extra argument); the flag set stays
+		// --pause and help.
+		DisableFlagParsing: true,
+		Args:               cobra.ArbitraryArgs,
+		SilenceUsage:       true,
+		SilenceErrors:      true,
+		RunE: func(cmd *cobra.Command, raw []string) error {
+			id, help, err := approveArgs(cmd, raw)
+			if help {
+				return cmd.Help()
+			}
+			if err == nil {
+				err = c.approve(cmd, id)
+			} else if !pause {
+				// The line did not parse: --pause anywhere in it still counts.
+				pause = pauseAsked(raw)
+			}
 			if !pause || c.d.pause == nil {
 				return err
 			}
@@ -181,6 +198,45 @@ func attachPending(parent *cobra.Command, d pendingDeps) *cobra.Command {
 	list.AddCommand(show, approve, reject)
 	parent.AddCommand(list)
 	return list
+}
+
+// approveArgs parses the command line of `pending approve` (cobra leaves it
+// whole: DisableFlagParsing) the way cobra would: the flag set is --pause and
+// help, a flag error goes through the command's flag error func (a refusal
+// under `envmgr packages`), and exactly one argument, the id, is taken. help
+// is true for --help or -h.
+func approveArgs(cmd *cobra.Command, raw []string) (id string, help bool, err error) {
+	fs := cmd.Flags()
+	if err := fs.Parse(raw); err != nil {
+		return "", false, cmd.FlagErrorFunc()(cmd, err)
+	}
+	if h, _ := fs.GetBool("help"); h {
+		return "", true, nil
+	}
+	args := fs.Args()
+	if len(args) != 1 {
+		return "", false, refusef("accepts 1 arg(s), received %d (see %s --help)", len(args), cmd.CommandPath())
+	}
+	return args[0], false, nil
+}
+
+// pauseAsked reports whether a command line that did not parse holds --pause
+// (or --pause=<true>) before any "--": the console the tray opened then waits
+// with the error shown.
+func pauseAsked(raw []string) bool {
+	for _, a := range raw {
+		switch {
+		case a == "--":
+			return false
+		case a == "--pause":
+			return true
+		case strings.HasPrefix(a, "--pause="):
+			if v, err := strconv.ParseBool(strings.TrimPrefix(a, "--pause=")); err == nil && v {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // noSubcommand refuses an argument to `pending`: it is a mistyped
