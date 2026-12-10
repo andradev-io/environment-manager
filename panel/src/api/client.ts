@@ -1,4 +1,6 @@
 import { request } from './http'
+import { SESSION_PATH } from './session'
+import type { SessionProbeResult, SessionResponse } from './session'
 import type {
   LoginRequest,
   LoginResponse,
@@ -26,6 +28,34 @@ export async function login(
 // logout answers 204 without a body.
 export async function logout(): Promise<void> {
   await request<void>('/api/v1/logout', { method: 'POST' })
+}
+
+// getSession asks the hub whether this browser still holds a valid session.
+// It calls fetch itself instead of request(): a 401 here is an answer (no
+// session), not a lost session, so it must not send the page to /login,
+// which probes again on load and would loop. It never throws: a network
+// error, a 5xx or any other unexpected answer is 'unreachable'.
+export async function getSession(signal?: AbortSignal): Promise<SessionProbeResult> {
+  let response: Response
+  try {
+    response = await fetch(SESSION_PATH, {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      signal,
+    })
+  } catch {
+    return 'unreachable'
+  }
+  if (response.status === 401) {
+    return 'unauthenticated'
+  }
+  if (!response.ok) {
+    return 'unreachable'
+  }
+  const body: unknown = await response.json().catch(() => null)
+  const authenticated = body !== null && typeof body === 'object' && (body as Partial<SessionResponse>).authenticated === true
+  return authenticated ? 'authenticated' : 'unreachable'
 }
 
 export async function fetchMachines(signal?: AbortSignal): Promise<MachinesResponse> {
