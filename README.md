@@ -161,6 +161,8 @@ On the **child**: `envmgr join <code>`. The child dials the parent (it opens no 
 
 Not in a release yet: `envmgr parent serve --web` adds a web admin panel and HTTP API on the parent (login from `envmgr parent admin init`, API tokens from `envmgr parent token`, signed webhooks from `envmgr parent webhook`), and new invites let the parent collect a read-only inventory of the child (`--no-inventory` opts out). `envmgr parent service install` and `envmgr agent service install` install the hub and the agent as background services (tested with fakes only). See [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), [`.claude/instructions/admin-init.md`](.claude/instructions/admin-init.md) and [`.claude/instructions/admin-tokens-webhooks.md`](.claude/instructions/admin-tokens-webhooks.md).
 
+On development branches, not merged yet: with `envmgr agent allow dotfiles` on the child the panel can check, pull and link its dotfiles; with `envmgr agent allow packages` the panel can ask the child for packages, which a person at the child reviews and installs with `envmgr packages pending approve` (the parent never installs anything itself). See [`.claude/instructions/remote-dotfiles.md`](.claude/instructions/remote-dotfiles.md) and [`.claude/instructions/remote-package-requests.md`](.claude/instructions/remote-package-requests.md).
+
 ### Dotfiles
 
 Keep your dotfiles in a Git repository and describe where each file goes in its `.dotfiles.config.json` (comments allowed; other keys are ignored):
