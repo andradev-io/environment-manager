@@ -483,7 +483,16 @@ func (a *auditLogger) trimLocked() error {
 // relayAuditMessage maps a relay transport error to a short audit message
 // (names only). Hub errors arrive wrapped (ErrAgentNotFound carries the
 // name), so they are matched with errors.Is.
+//
+// The hub's own refusals of package request operations
+// (remote.PackagesErrorCode: request_open, drafts_full, invalid_answer and
+// the others) are audited with their fixed texts.
 func relayAuditMessage(err error) string {
+	if code := remote.PackagesErrorCode(err); code != "" {
+		// The code's fixed text, never err.Error(): a wrapping error may
+		// add words of its own.
+		return packagesCodeFailure(code).msg
+	}
 	switch {
 	case errors.Is(err, remote.ErrAgentOffline):
 		return "offline"
@@ -495,6 +504,10 @@ func relayAuditMessage(err error) string {
 		return "hosts editing was not granted"
 	case errors.Is(err, remote.ErrAgentNoDotfiles):
 		return "dotfiles control was not granted"
+	case errors.Is(err, remote.ErrAgentNoPackages):
+		return "packages requests were not granted"
+	case errors.Is(err, remote.ErrPackagesRequestNotFound):
+		return "package request not found"
 	case errors.Is(err, remote.ErrAgentBusy):
 		return "busy"
 	case errors.Is(err, remote.ErrNotDelivered):

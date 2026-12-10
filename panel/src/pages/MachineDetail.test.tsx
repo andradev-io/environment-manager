@@ -518,7 +518,10 @@ describe('MachineDetail', () => {
 	})
 
 	it('gives every control on each tab a name of its own, the grant dialog included', async () => {
-		routeFetch({ 'GET /api/v1/machines/devbox': () => jsonResponse(linuxMachine) })
+		routeFetch({
+			'GET /api/v1/machines/devbox': () => jsonResponse(linuxMachine),
+			'GET /api/v1/machines/devbox/packages/requests': () => jsonResponse({ requests: [] }),
+		})
 
 		renderDetail('devbox')
 		await screen.findByText('ubuntu 24.04')

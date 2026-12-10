@@ -35,8 +35,8 @@ import (
 //
 // Never audited by design, and walked here so a change that starts auditing
 // them (or stops refusing them before a handler runs) fails:
-//   - the routes in walkNotAudited (login, logout, packages options, and
-//     until F-5 the phase F stubs), with the reason;
+//   - the routes in walkNotAudited (login, logout, dotfiles status and
+//     plan, packages options), with the reason;
 //   - every GET read (reads change nothing);
 //   - the bearer-limited paths: a token on a never-for-tokens route, or
 //     without the route's scope, and a failed bearer authentication are
@@ -52,25 +52,22 @@ var walkNotAudited = map[string]string{
 	"POST /api/v1/machines/{machine}/dotfiles/status": "a dotfiles status only reads the machine's repository and links and changes nothing (decision 26: no audit line)",
 	"POST /api/v1/machines/{machine}/dotfiles/plan":   "a dotfiles plan is a dry run of a link that writes nothing (decision 26: no audit line); the link that applies it is audited",
 	// Phase F (design note section 6, Audit): options reads the machine's
-	// package file groups and catalog names and is never audited. Create,
-	// send and cancel are stubs in the phase F contracts (C0): they answer
-	// 501 and attempt nothing. Work package F-5 audits them (packages.request,
-	// packages.send, packages.cancel) and replaces these three entries with
-	// walk rows (walkCoverage refuses a route that is both).
-	"POST /api/v1/machines/{machine}/packages/options":              "reading a machine's package options changes nothing; never audited (phase F section 6)",
-	"POST /api/v1/machines/{machine}/packages/requests":             "phase F contracts (C0): the stub answers 501 and attempts nothing; F-5 audits it as packages.request",
-	"POST /api/v1/machines/{machine}/packages/requests/{id}/send":   "phase F contracts (C0): the stub answers 501 and attempts nothing; F-5 audits it as packages.send",
-	"POST /api/v1/machines/{machine}/packages/requests/{id}/cancel": "phase F contracts (C0): the stub answers 501 and attempts nothing; F-5 audits it as packages.cancel",
+	// package file groups and catalog names and is never audited; create,
+	// send and cancel are walked (packages.request, packages.send,
+	// packages.cancel).
+	"POST /api/v1/machines/{machine}/packages/options": "reading a machine's package options changes nothing; never audited (phase F section 6)",
 }
 
-// walkEnv is a parent with two enrolled machines, both read-write and granted
-// hosts and inventory: "kid" executes every relayed job against its own
-// profile store and hosts file, and answers every dotfiles job with a valid
-// scripted answer (dfAnswer: no repository or home folder is touched), with
-// the hub's mirror of its dotfiles allowance set; "sleepy" never polls, so it
-// stays offline, and has no dotfiles allowance. The hub's notifier is a
-// dispatcher stand-in that can resend (hdlFakeResender), so a resend can
-// succeed.
+// walkEnv is a parent with three enrolled machines, all read-write and
+// granted hosts and inventory: "kid" executes every relayed job against its
+// own profile store and hosts file, and answers every dotfiles and packages
+// job with a valid scripted answer (dfAnswer, pkgAnswer: no repository, home
+// folder or package manager is touched), with the hub's mirrors of its
+// dotfiles and packages allowances set; "kid2" answers the same way and has
+// the packages mirror alone (a held draft is sent to it, while kid has an
+// open request); "sleepy" never polls, so it stays offline, and has no
+// dotfiles or packages allowance. The hub's notifier is a dispatcher
+// stand-in that can resend (hdlFakeResender), so a resend can succeed.
 type walkEnv struct {
 	stack   *webStack
 	state   *remote.HubState
@@ -79,6 +76,13 @@ type walkEnv struct {
 	store   *profile.Store
 	secret  string
 	clock   *totpTestClock // moved one step ahead by every walkCode
+	drafts  walkDrafts     // held package drafts made by seed
+}
+
+// walkDrafts are the held package drafts seed makes with a packages:request
+// token: one on kid2 to send, one on kid to cancel.
+type walkDrafts struct {
+	send, cancel string
 }
 
 func newWalkEnv(t *testing.T) *walkEnv {
@@ -109,6 +113,7 @@ func newWalkEnv(t *testing.T) *walkEnv {
 		return cred
 	}
 	cred := enroll("kid")
+	cred2 := enroll("kid2")
 	enroll("sleepy")
 	kid, err := state.Agent("kid")
 	if err != nil {
@@ -117,19 +122,33 @@ func newWalkEnv(t *testing.T) *walkEnv {
 	if err := state.SetLocalCap(kid, remote.CapDotfiles, true); err != nil {
 		t.Fatal(err)
 	}
+	for _, name := range []string{"kid", "kid2"} {
+		rec, err := state.Agent(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := state.SetLocalCap(rec, remote.CapPackages, true); err != nil {
+			t.Fatal(err)
+		}
+	}
 	childDir := t.TempDir()
 	store := &profile.Store{Dir: childDir}
 	hostsPath := filepath.Join(childDir, "hosts")
 	if err := os.WriteFile(hostsPath, []byte("127.0.0.1 localhost\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	dotfilesChild := &dfChild{answer: dfAnswer, arrived: make(chan remote.Job, 64)}
 	startAgent(t, func(ctx context.Context) {
-		dfRunChild(ctx, hub.PublicHandler(), cred, remote.Target{
+		pkgRunChild(ctx, hub.PublicHandler(), cred, remote.Target{
 			Store: store, Role: remote.RoleReadWrite, Caps: caps, HostsFile: hostsPath,
-		}, dotfilesChild)
+		}, &pkgChild{answer: pkgAnswer})
+	})
+	startAgent(t, func(ctx context.Context) {
+		pkgRunChild(ctx, hub.PublicHandler(), cred2, remote.Target{
+			Store: &profile.Store{Dir: t.TempDir()}, Role: remote.RoleReadWrite, Caps: caps,
+		}, &pkgChild{answer: pkgAnswer})
 	})
 	waitOnline(t, hub, "kid")
+	waitOnline(t, hub, "kid2")
 	if _, err := admin.InitCreds(state.Dir(), testPassword); err != nil {
 		t.Fatal(err)
 	}
@@ -387,11 +406,31 @@ func (e *walkEnv) seed(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Held package drafts, made by a token (its drafts are audited as the
+	// token, so before the walk counts lines).
+	drafter := hdlNewToken(t, e.parent, "walk-drafter", "packages:request")
+	draft := func(machine string) string {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/machines/"+machine+"/packages/requests", strings.NewReader(`{"packageNames":["git"]}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Authorization", "Bearer "+drafter)
+		r.RemoteAddr = "127.0.0.1:7777"
+		rec := httptest.NewRecorder()
+		e.stack.root.ServeHTTP(rec, r)
+		var v struct {
+			ID string `json:"id"`
+		}
+		if rec.Code != http.StatusAccepted || json.Unmarshal(rec.Body.Bytes(), &v) != nil || v.ID == "" {
+			t.Fatalf("seed a package draft on %s: %d %s", machine, rec.Code, rec.Body.String())
+		}
+		return v.ID
+	}
+	e.drafts = walkDrafts{send: draft("kid2"), cancel: draft("kid")}
 	return sub.ID
 }
 
 // walkRows lists the calls of every audited state-changing route.
-func walkRows(subID string) []walkRow {
+func walkRows(subID string, drafts walkDrafts) []walkRow {
 	const m = "/api/v1/machines/"
 	reveal := func(machine, variable, code string) walkBody {
 		b := walkBody{"machine": machine, "variable": variable}
@@ -608,7 +647,51 @@ func walkRows(subID string) []walkRow {
 			walkFailed("no dotfiles allowance", m+"sleepy/dotfiles/unlink", walkBody{"dryRun": false}, http.StatusForbidden),
 			walkQuiet("dry run without an allowance", m+"sleepy/dotfiles/unlink", walkBody{"dryRun": true}, http.StatusForbidden),
 		}},
+		// Package requests (phase F): a sent request, a sent draft and a
+		// cancel write one line, and so does every refusal after the input
+		// was read (a missing or wrong TOTP code, an unknown machine or
+		// request, no packages allowance, an open request, a draft no longer
+		// held); malformed input writes none. kid's request stays open after
+		// "create", so the draft is sent to kid2.
+		{pattern: "POST /api/v1/machines/{machine}/packages/requests", op: "packages.request", calls: []walkCall{
+			walkFailed("no TOTP code", m+"kid/packages/requests", pkgs(""), http.StatusBadRequest),
+			walkFailed("wrong TOTP code", m+"kid/packages/requests", pkgs(walkWrongCode), http.StatusUnauthorized),
+			walkWrite("create", m+"kid/packages/requests", pkgs(walkCode), http.StatusAccepted),
+			walkFailed("a request already open", m+"kid/packages/requests", pkgs(walkCode), http.StatusConflict),
+			walkFailed("unknown machine", m+"walk-ghost/packages/requests", pkgs(walkCode), http.StatusNotFound),
+			walkFailed("no packages allowance", m+"sleepy/packages/requests", pkgs(walkCode), http.StatusForbidden),
+			walkQuiet("invalid package name", m+"kid/packages/requests", walkBody{"packageNames": []string{"Git"}, "totpCode": walkCode}, http.StatusBadRequest),
+			walkQuiet("a body naming a manager", m+"kid/packages/requests", walkBody{"packageNames": []string{"git"}, "via": "winget", "totpCode": walkCode}, http.StatusBadRequest),
+			walkQuiet("invalid machine name", m+"-bad/packages/requests", pkgs(walkCode), http.StatusBadRequest),
+		}},
+		{pattern: "POST /api/v1/machines/{machine}/packages/requests/{id}/send", op: "packages.send", calls: []walkCall{
+			walkFailed("no TOTP code", m+"kid2/packages/requests/"+drafts.send+"/send", walkBody{}, http.StatusBadRequest),
+			walkFailed("wrong TOTP code", m+"kid2/packages/requests/"+drafts.send+"/send", walkBody{"totpCode": walkWrongCode}, http.StatusUnauthorized),
+			walkWrite("send", m+"kid2/packages/requests/"+drafts.send+"/send", totp, http.StatusAccepted),
+			walkFailed("not held any more", m+"kid2/packages/requests/"+drafts.send+"/send", totp, http.StatusConflict),
+			walkFailed("unknown request", m+"kid2/packages/requests/"+strings.Repeat("0", 32)+"/send", totp, http.StatusNotFound),
+			walkFailed("unknown machine", m+"walk-ghost/packages/requests/"+drafts.send+"/send", totp, http.StatusNotFound),
+			walkQuiet("invalid request id", m+"kid2/packages/requests/walk/send", totp, http.StatusBadRequest),
+			walkQuiet("a body naming a command", m+"kid2/packages/requests/"+drafts.send+"/send", walkBody{"totpCode": walkCode, "command": "x"}, http.StatusBadRequest),
+		}},
+		{pattern: "POST /api/v1/machines/{machine}/packages/requests/{id}/cancel", op: "packages.cancel", calls: []walkCall{
+			walkWrite("cancel a held draft", m+"kid/packages/requests/"+drafts.cancel+"/cancel", walkBody{}, http.StatusOK),
+			walkFailed("cancel it again", m+"kid/packages/requests/"+drafts.cancel+"/cancel", walkBody{}, http.StatusConflict),
+			walkFailed("unknown request", m+"kid/packages/requests/"+strings.Repeat("0", 32)+"/cancel", walkBody{}, http.StatusNotFound),
+			walkFailed("unknown machine", m+"walk-ghost/packages/requests/"+drafts.cancel+"/cancel", walkBody{}, http.StatusNotFound),
+			walkQuiet("invalid request id", m+"kid/packages/requests/walk/cancel", walkBody{}, http.StatusBadRequest),
+			walkQuiet("a body naming a path", m+"kid/packages/requests/"+drafts.cancel+"/cancel", walkBody{"path": "/etc"}, http.StatusBadRequest),
+		}},
 	}
+}
+
+// pkgs is the body of a package request create with code ("" for none).
+func pkgs(code string) walkBody {
+	b := walkBody{"packageNames": []string{"git"}}
+	if code != "" {
+		b["totpCode"] = code
+	}
+	return b
 }
 
 // walkCoverage fails unless the rows and walkNotAudited together name every
@@ -658,9 +741,10 @@ func walkCoverage(t *testing.T, e *walkEnv, rows []walkRow) {
 
 func TestAuditWalkEveryStateChangingRoute(t *testing.T) {
 	e := newWalkEnv(t)
-	allScopes := hdlNewToken(t, e.parent, "walk-all", "read", "profiles:write", "hosts:write", "webhooks:admin", "dotfiles:write")
+	allScopes := hdlNewToken(t, e.parent, "walk-all", "read", "profiles:write", "hosts:write", "webhooks:admin", "dotfiles:write", "packages:request")
 	readOnly := hdlNewToken(t, e.parent, "walk-read", "read")
-	rows := walkRows(e.seed(t))
+	subID := e.seed(t)
+	rows := walkRows(subID, e.drafts)
 	walkCoverage(t, e, rows)
 	if t.Failed() {
 		t.FailNow()
@@ -699,6 +783,14 @@ func TestAuditWalkEveryStateChangingRoute(t *testing.T) {
 			e.walk(t, walkRow{pattern: "POST /api/v1/machines/{machine}/dotfiles/plan"}, walkCall{
 				what: "dotfiles plan", path: "/api/v1/machines/kid/dotfiles/plan", body: walkBody{"mode": "copy"},
 				auth: auth, token: dotfilesWriter, status: http.StatusOK})
+		}
+		// Package options run on the machine and write nothing, with the
+		// session and with a packages:request token alike.
+		packagesRequester := hdlNewToken(t, e.parent, "walk-packages", "packages:request")
+		for _, auth := range []walkAuth{walkSession, walkBearer} {
+			e.walk(t, walkRow{pattern: "POST /api/v1/machines/{machine}/packages/options"}, walkCall{
+				what: "package options", path: "/api/v1/machines/kid/packages/options", body: walkBody{},
+				auth: auth, token: packagesRequester, status: http.StatusOK})
 		}
 		e.walk(t, walkRow{pattern: "POST /api/v1/fanout/use"}, walkCall{
 			what: "failed bearer authentication", path: "/api/v1/fanout/use", auth: walkBearer,

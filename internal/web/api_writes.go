@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/remote"
 )
@@ -76,6 +77,8 @@ func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) rel
 		return relayOutcome{Code: remote.CodeNotGranted, Status: http.StatusForbidden, Message: remote.ErrAgentNoHosts.Error(), Audit: audit}
 	case errors.Is(err, remote.ErrAgentNoDotfiles):
 		return relayOutcome{Code: remote.CodeNotGranted, Status: http.StatusForbidden, Message: remote.DotfilesErrorText(remote.CodeNotGranted), Audit: audit}
+	case errors.Is(err, remote.ErrAgentNoPackages):
+		return relayOutcome{Code: remote.CodeNotGranted, Status: http.StatusForbidden, Message: pkgrequest.ErrorText(remote.CodeNotGranted), Audit: audit}
 	case errors.Is(err, remote.ErrRelayNoAnswer):
 		// The child was handed the change and did not answer in time: it
 		// may have been applied (C10 #7).

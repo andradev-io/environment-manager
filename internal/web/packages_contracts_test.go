@@ -1,18 +1,18 @@
 package web
 
 import (
-	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/andradev-io/environment-manager/internal/admin"
 )
 
-// Phase F contracts (C0): the six package request routes are registered with
-// the scope and idempotency of section 6, and until work package F-5 builds
-// them they answer 501 not_implemented, only behind the same authentication,
-// CSRF, scope and never-for-tokens checks as every other route. No machine is
-// involved: nothing is relayed or stored.
+// Phase F contracts (C0, kept by F-5): the six package request routes are
+// registered with the scope and idempotency of section 6, and their handlers
+// run only behind the same authentication, CSRF, scope and never-for-tokens
+// checks as every other route. No machine is enrolled here: nothing is
+// relayed or stored (the F-5 tests in f5_*_test.go cover the handlers).
 
 const pkgWebRequestID = "00112233445566778899aabbccddeeff"
 
@@ -35,15 +35,15 @@ func pkgWebRequest(method, path string) *http.Request {
 	return coreRequest(method, path, body, nil)
 }
 
-// wantNotImplemented fails unless rec is the stubs' 501.
-func wantNotImplemented(t *testing.T, what string, code int, body []byte) {
+// wantHandled fails unless rec is an answer of the route's handler: never the
+// C0 stub's 501, nor a refusal of the authentication layer.
+func wantHandled(t *testing.T, what string, rec *httptest.ResponseRecorder) {
 	t.Helper()
-	var e struct {
-		Error string `json:"error"`
-		Code  string `json:"code"`
-	}
-	if err := json.Unmarshal(body, &e); err != nil || code != http.StatusNotImplemented || e.Code != "not_implemented" || e.Error != "package requests are not implemented in this build" {
-		t.Fatalf("%s: %d %s, want 501 not_implemented", what, code, body)
+	switch {
+	case rec.Code == http.StatusNotImplemented,
+		rec.Code == http.StatusUnauthorized,
+		rec.Code == http.StatusForbidden && (coreErrorOf(rec) == scopeMissingMessage || coreErrorOf(rec) == notForTokensMessage):
+		t.Fatalf("%s: %d %s, want the handler's answer", what, rec.Code, rec.Body.String())
 	}
 }
 
@@ -74,7 +74,7 @@ func TestPackagesRoutesAreRegisteredWithTheirRules(t *testing.T) {
 	}
 }
 
-func TestPackagesStubsAnswer501BehindAuthentication(t *testing.T) {
+func TestPackagesRoutesRunBehindAuthentication(t *testing.T) {
 	e := coreNewEnv(t)
 	pkgTok := coreCreateToken(t, e.dir, "pkg", "packages:request")
 	readTok := coreCreateToken(t, e.dir, "reader", "read")
@@ -91,9 +91,9 @@ func TestPackagesStubsAnswer501BehindAuthentication(t *testing.T) {
 		if rec := e.coreServe(pkgWebRequest(r.method, r.path)); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("%s without authentication: %d", what, rec.Code)
 		}
-		// a session: the stub
+		// a session: the handler
 		rec := e.coreServe(e.coreWithSession(pkgWebRequest(r.method, r.path)))
-		wantNotImplemented(t, what+" (session)", rec.Code, rec.Body.Bytes())
+		wantHandled(t, what+" (session)", rec)
 		// a session write without its CSRF header is refused first
 		if r.method != http.MethodGet {
 			req := e.coreWithSession(pkgWebRequest(r.method, r.path))
@@ -118,7 +118,7 @@ func TestPackagesStubsAnswer501BehindAuthentication(t *testing.T) {
 					t.Fatalf("%s with a %s token: %d %q, want 403 %q", what, tc.name, rec.Code, coreErrorOf(rec), notForTokensMessage)
 				}
 			case tc.has:
-				wantNotImplemented(t, what+" ("+tc.name+" token)", rec.Code, rec.Body.Bytes())
+				wantHandled(t, what+" ("+tc.name+" token)", rec)
 			default:
 				if rec.Code != http.StatusForbidden || coreErrorOf(rec) != scopeMissingMessage {
 					t.Fatalf("%s with a %s token: %d %q, want 403 %q", what, tc.name, rec.Code, coreErrorOf(rec), scopeMissingMessage)
@@ -126,15 +126,18 @@ func TestPackagesStubsAnswer501BehindAuthentication(t *testing.T) {
 			}
 		}
 	}
-	// A 501 is never kept for an Idempotency-Key replay: the same request
-	// runs again and answers 501 again.
+	// A refusal is never kept for an Idempotency-Key replay: the same
+	// request runs again and is refused again (a session's create without
+	// its TOTP code).
 	for i := 0; i < 2; i++ {
 		req := e.coreWithSession(pkgWebRequest(http.MethodPost, "/api/v1/machines/kid/packages/requests"))
 		req.Header.Set(idempotencyKeyHeader, "pkg-c0-key")
 		rec := e.coreServe(req)
-		wantNotImplemented(t, "keyed create", rec.Code, rec.Body.Bytes())
+		if rec.Code != http.StatusBadRequest || coreErrorOf(rec) != "totpCode is required" {
+			t.Fatalf("keyed create: %d %s", rec.Code, rec.Body.String())
+		}
 	}
 	if _, done := coreCacheCounts(e.stack.idem); done != 0 {
-		t.Fatalf("the idempotency cache kept %d answers of a stub", done)
+		t.Fatalf("the idempotency cache kept %d refusals", done)
 	}
 }
