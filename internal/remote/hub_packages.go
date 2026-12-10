@@ -756,37 +756,45 @@ func (h *Hub) CancelPackagesDrafts(machine string) ([]PackagesRequest, error) {
 	return out, err
 }
 
-// PackagesRequests lists machine's requests in the hub's mirror, newest
-// first, after the lazy closings of held drafts (alive): every record that
-// has not ended (held, requested, unconfirmed included, planning,
-// awaiting_approval, running, overdue or not), then the newest final records
-// in the slots left of pkgrequest.MaxListed. An open request is never cut
-// from the list, however many newer records ended after it (a token's
-// drafts created and cancelled, for one), so the panel always shows it and
-// its Cancel button. An unknown machine is ErrAgentNotFound.
+// PackagesRequests lists machine's requests in the hub's mirror, at most
+// pkgrequest.MaxListed of them, newest first, after the lazy closings of held
+// drafts (alive). Which records are listed goes by rank, newest first within
+// a rank: first the records that are current (held drafts and the request
+// that takes the open slot: requested, unconfirmed included, planning,
+// awaiting_approval or running, not overdue), then the overdue open ones,
+// then the final ones. The current records are at most one open request and
+// pkgrequest.MaxHeldDrafts drafts, so they are always listed, however many
+// newer records ended after them (a token's drafts created and cancelled,
+// for one): the panel always shows them and their Cancel buttons. Overdue
+// records are kept before the final ones, but a child that never reports
+// cannot make the list grow past the cap. An unknown machine is
+// ErrAgentNotFound.
 func (h *Hub) PackagesRequests(machine string, alive TokenAlive) ([]PackagesRequest, error) {
 	_, m, now, err := h.readPackages(machine, alive)
 	if err != nil {
 		return nil, err
 	}
-	out, finals := []PackagesRequest{}, []PackagesRequest{}
+	var ranks [3][]PackagesRequest // current, overdue, final
 	if pm := m.Machines[machine]; pm != nil {
 		for _, r := range pm.Records {
-			if pkgrequest.IsFinal(r.State) {
-				finals = append(finals, r.view(machine, now))
-			} else {
-				out = append(out, r.view(machine, now))
+			rank := 2
+			switch {
+			case r.State == pkgrequest.StateHeld || r.openOnHub(now):
+				rank = 0
+			case !pkgrequest.IsFinal(r.State):
+				rank = 1
 			}
+			ranks[rank] = append(ranks[rank], r.view(machine, now))
 		}
 	}
 	newest := func(list []PackagesRequest) {
 		sort.SliceStable(list, func(i, j int) bool { return list[i].CreatedAt.After(list[j].CreatedAt) })
 	}
-	newest(finals)
-	if room := pkgrequest.MaxListed - len(out); room < len(finals) {
-		finals = finals[:max(room, 0)]
+	out := []PackagesRequest{}
+	for _, list := range ranks {
+		newest(list)
+		out = append(out, list[:min(len(list), pkgrequest.MaxListed-len(out))]...)
 	}
-	out = append(out, finals...)
 	newest(out)
 	return out, nil
 }
@@ -1100,7 +1108,7 @@ var (
 // the packages.* events it earns are emitted (packagesEvents). 503 with
 // Retry-After when the state lock is held or a state file cannot be read.
 func (h *Hub) packagesReport(w http.ResponseWriter, r *http.Request, a AgentRecord) {
-	if wait := h.takePackagesReport(a.Name); wait > 0 {
+	if wait := h.takePackagesReport(a); wait > 0 {
 		w.Header().Set("Retry-After", fmt.Sprint(int(wait.Seconds())+1))
 		writeError(w, http.StatusTooManyRequests, "too many package request reports, try again later")
 		return
@@ -1188,10 +1196,19 @@ const (
 
 // reportBudgets is one hub's package report budget per machine name, a token
 // bucket like the inventory upload budget (uploadBudget): packagesReportBurst
-// at first, one more every packagesReportEvery up to the burst.
+// at first, one more every packagesReportEvery up to the burst. Each budget
+// belongs to one enrollment of the name (enrollmentOf): a machine enrolled
+// anew under the name (after a revoke or an agent leave) starts with a full
+// budget, as it starts without the upload budget forgetMachine and
+// machineLeft drop, and the map keeps one entry per name.
 type reportBudgets struct {
 	mu sync.Mutex
-	m  map[string]*uploadBudget
+	m  map[string]*reportBudget
+}
+
+type reportBudget struct {
+	enrollment string
+	uploadBudget
 }
 
 // packagesReportBudgets maps each hub (weakly: a hub that is gone takes its
@@ -1204,24 +1221,26 @@ func (h *Hub) packagesReportBudgets() *reportBudgets {
 	if v, ok := packagesReportBudgets.Load(k); ok {
 		return v.(*reportBudgets)
 	}
-	v, loaded := packagesReportBudgets.LoadOrStore(k, &reportBudgets{m: map[string]*uploadBudget{}})
+	v, loaded := packagesReportBudgets.LoadOrStore(k, &reportBudgets{m: map[string]*reportBudget{}})
 	if !loaded {
 		runtime.AddCleanup(h, func(k weak.Pointer[Hub]) { packagesReportBudgets.Delete(k) }, k)
 	}
 	return v.(*reportBudgets)
 }
 
-// takePackagesReport spends one report of name's budget. It returns 0 when
-// the report may go ahead, otherwise how long until the next one may.
-func (h *Hub) takePackagesReport(name string) time.Duration {
+// takePackagesReport spends one report of the budget of a's enrollment. It
+// returns 0 when the report may go ahead, otherwise how long until the next
+// one may.
+func (h *Hub) takePackagesReport(a AgentRecord) time.Duration {
 	rb := h.packagesReportBudgets()
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 	now := h.now()
-	b := rb.m[name]
-	if b == nil {
-		b = &uploadBudget{tokens: packagesReportBurst, at: now}
-		rb.m[name] = b
+	enrollment := enrollmentOf(a)
+	b := rb.m[a.Name]
+	if b == nil || b.enrollment != enrollment {
+		b = &reportBudget{enrollment: enrollment, uploadBudget: uploadBudget{tokens: packagesReportBurst, at: now}}
+		rb.m[a.Name] = b
 	} else if elapsed := now.Sub(b.at); elapsed > 0 {
 		b.tokens = min(packagesReportBurst, b.tokens+float64(elapsed)/float64(packagesReportEvery))
 	}

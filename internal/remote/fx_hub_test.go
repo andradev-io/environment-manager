@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -118,6 +119,89 @@ func TestFXListKeepsEveryOpenRequest(t *testing.T) {
 	}
 }
 
+// The list is capped at pkgrequest.MaxListed even when a child that never
+// reports leaves more overdue requests than that: the current records (the
+// request in the open slot and the held drafts) are listed first, however
+// many overdue or final records are newer, then the newest overdue ones, and
+// the final ones only in the slots left.
+func TestFXListIsCappedWithTheCurrentRecordsFirst(t *testing.T) {
+	d := newPkgHub(t, dfOpts{})
+	open := d.sendPlanning(t, groups("base"))
+	d.clock.add(time.Second)
+	m, err := d.st.readPackagesMirror()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm := m.Machines["kid"]
+	tmpl := *pm.Records[0]
+	n := 0
+	add := func(state string, at time.Time) string {
+		n++
+		r := tmpl
+		r.ID = fmt.Sprintf("%032x", 0xf0000+n)
+		r.State, r.Reason, r.StateTimes, r.Unconfirmed = state, "", nil, false
+		r.CreatedAt, r.UpdatedAt, r.SentAt, r.LastHeardAt = at, at, at, at
+		pm.Records = append(pm.Records, &r)
+		return r.ID
+	}
+	var overdue []string
+	for i := 0; i < pkgrequest.MaxListed+5; i++ {
+		overdue = append(overdue, add(pkgrequest.StateRequested, d.clock.Now().Add(time.Duration(i)*time.Second)))
+	}
+	if err := d.st.withLock(func() error { return d.st.writePackagesMirror(m) }); err != nil {
+		t.Fatal(err)
+	}
+	// the open request is heard now, so it keeps the open slot while the
+	// newer ones went overdue
+	d.clock.add(pkgrequest.OverdueAfter + time.Hour)
+	d.mustReport(t, rep(open, 1, pkgrequest.StateAwaitingApproval, "", false, f4Plan(), nil), http.StatusNoContent)
+	held, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "tok-held", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// finals newer than everything else
+	m, err = d.st.readPackagesMirror()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pm = m.Machines["kid"]
+	for i := 0; i < 3; i++ {
+		add(pkgrequest.StateCancelled, d.clock.Now().Add(time.Duration(i+1)*time.Second))
+	}
+	if err := d.st.withLock(func() error { return d.st.writePackagesMirror(m) }); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := d.h.PackagesRequests("kid", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) != pkgrequest.MaxListed {
+		t.Fatalf("listed %d, want %d", len(out), pkgrequest.MaxListed)
+	}
+	ids := make([]string, 0, len(out))
+	for i, v := range out {
+		ids = append(ids, v.ID)
+		if i > 0 && v.CreatedAt.After(out[i-1].CreatedAt) {
+			t.Fatal("not newest first")
+		}
+		if pkgrequest.IsFinal(v.State) {
+			t.Fatalf("a final record %s is listed while overdue ones were cut", v.ID[:8])
+		}
+	}
+	if !slices.Contains(ids, open) || !slices.Contains(ids, held.ID) {
+		t.Fatalf("the open request (%v) or the held draft (%v) is not listed", slices.Contains(ids, open), slices.Contains(ids, held.ID))
+	}
+	for _, id := range overdue[len(overdue)-(pkgrequest.MaxListed-2):] {
+		if !slices.Contains(ids, id) {
+			t.Fatalf("a newer overdue record %s is not listed", id[:8])
+		}
+	}
+	if out[len(out)-1].ID != open {
+		t.Fatalf("the oldest record listed is %s, want the open request", out[len(out)-1].ID[:8])
+	}
+}
+
 // The report budget: an authenticated child cannot make the hub rewrite its
 // state without bound. packagesReportBurst reports go through at once (any
 // report spends one: an exact repeat, a refused one); the next is 429 with
@@ -165,27 +249,39 @@ func TestFXReportBudget(t *testing.T) {
 	wantPkgEvents(t, d.n, "packages.requested:awaiting_approval", "packages.approved:running")
 }
 
-// The budget is per machine and per hub: another hub on the same state has
-// its own, and so does another machine name.
+// The budget is per machine enrollment and per hub: another hub on the same
+// state has its own, another machine name has its own, and a machine
+// enrolled anew under the name (after a revoke or an agent leave) starts
+// with a full one instead of the drained budget of the enrollment before.
 func TestFXReportBudgetIsPerHubAndMachine(t *testing.T) {
 	d := newPkgHub(t, dfOpts{})
+	kid := AgentRecord{Name: "kid", CredentialHash: "first-enrollment"}
 	for i := 0; i < packagesReportBurst; i++ {
-		if wait := d.h.takePackagesReport("kid"); wait != 0 {
+		if wait := d.h.takePackagesReport(kid); wait != 0 {
 			t.Fatalf("report %d waits %v", i, wait)
 		}
 	}
-	if wait := d.h.takePackagesReport("kid"); wait <= 0 || wait > packagesReportEvery {
+	if wait := d.h.takePackagesReport(kid); wait <= 0 || wait > packagesReportEvery {
 		t.Fatalf("over the budget: wait %v", wait)
 	}
-	if wait := d.h.takePackagesReport("other"); wait != 0 {
+	if wait := d.h.takePackagesReport(AgentRecord{Name: "other", CredentialHash: "first-enrollment"}); wait != 0 {
 		t.Fatalf("another machine waits %v", wait)
 	}
 	h2, err := NewHub(HubConfig{State: d.st, now: d.clock.Now, afterFunc: d.ft.afterFunc})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if wait := h2.takePackagesReport("kid"); wait != 0 {
+	if wait := h2.takePackagesReport(kid); wait != 0 {
 		t.Fatalf("another hub's budget: wait %v", wait)
+	}
+	again := AgentRecord{Name: "kid", CredentialHash: "second-enrollment"}
+	for i := 0; i < packagesReportBurst; i++ {
+		if wait := d.h.takePackagesReport(again); wait != 0 {
+			t.Fatalf("re-enrolled, report %d waits %v", i, wait)
+		}
+	}
+	if wait := d.h.takePackagesReport(again); wait <= 0 {
+		t.Fatal("the re-enrolled machine's budget has no end")
 	}
 }
 
