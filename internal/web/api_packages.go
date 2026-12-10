@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -362,9 +363,28 @@ func (h *apiHandlers) packagesHubRefused(w http.ResponseWriter, r *http.Request,
 // packagesCreateBody is the create body: exactly one of the two lists, and
 // a session's TOTP code.
 type packagesCreateBody struct {
-	PackageGroups []string `json:"packageGroups"`
-	PackageNames  []string `json:"packageNames"`
-	TOTPCode      string   `json:"totpCode"`
+	PackageGroups []string          `json:"packageGroups"`
+	PackageNames  []string          `json:"packageNames"`
+	TOTPCode      packagesCodeField `json:"totpCode"`
+}
+
+// packagesCodeField is the create body's totpCode: its value, and whether
+// the body has the key at all. An API token may not send the key, whatever
+// its value ("" and null included), so its presence is what counts. The
+// value is a JSON string or null (null reads as ""); anything else is an
+// invalid body, as for any string field.
+type packagesCodeField struct {
+	Given bool
+	Code  string
+}
+
+func (f *packagesCodeField) UnmarshalJSON(b []byte) error {
+	f.Given = true
+	if string(b) == "null" {
+		f.Code = ""
+		return nil
+	}
+	return json.Unmarshal(b, &f.Code)
 }
 
 // packagesSendBody is the send body.
@@ -430,12 +450,12 @@ func (h *apiHandlers) packagesCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if tok := getToken(r); tok != nil {
-		h.packagesDraft(w, r, machine, spec, *tok, req.TOTPCode)
+		h.packagesDraft(w, r, machine, spec, *tok, req.TOTPCode.Given)
 		return
 	}
 	target := packagesAuditTarget("", spec)
 	job := remote.Job{Op: remote.OpPackagesRequest, Args: remote.JobArgs{PackageGroups: spec.Groups, PackageNames: spec.Names, RequestedBy: pkgrequest.RequestedByAdmin}}
-	if !hdlTOTPCodeGiven(w, r, req.TOTPCode, "totpCode") {
+	if !hdlTOTPCodeGiven(w, r, req.TOTPCode.Code, "totpCode") {
 		h.packagesAudit(r, machine, auditOpPackagesRequest, target, false, packagesTOTPFailed)
 		return
 	}
@@ -443,7 +463,7 @@ func (h *apiHandlers) packagesCreate(w http.ResponseWriter, r *http.Request) {
 	if h.packagesHubRefused(w, r, machine, auditOpPackagesRequest, target, job, func() error { return h.hub.CheckPackagesSend(machine, alive) }) {
 		return
 	}
-	if !h.checkTOTP(w, r, req.TOTPCode) {
+	if !h.checkTOTP(w, r, req.TOTPCode.Code) {
 		h.packagesAudit(r, machine, auditOpPackagesRequest, target, false, packagesTOTPFailed)
 		return
 	}
@@ -454,9 +474,10 @@ func (h *apiHandlers) packagesCreate(w http.ResponseWriter, r *http.Request) {
 
 // packagesDraft is a token's create: a held draft on the hub, drafted by
 // the token (its name is shown, its store id never is). Nothing reaches the
-// machine.
-func (h *apiHandlers) packagesDraft(w http.ResponseWriter, r *http.Request, machine string, spec pkgrequest.Spec, tok admin.TokenRecord, code string) {
-	if code != "" {
+// machine. A body with a totpCode key (codeGiven), whatever its value, is
+// refused.
+func (h *apiHandlers) packagesDraft(w http.ResponseWriter, r *http.Request, machine string, spec pkgrequest.Spec, tok admin.TokenRecord, codeGiven bool) {
+	if codeGiven {
 		writeJSONError(w, http.StatusBadRequest, packagesTokenTOTP)
 		return
 	}
