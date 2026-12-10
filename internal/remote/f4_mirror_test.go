@@ -239,6 +239,68 @@ func TestF4CancelPackagesDrafts(t *testing.T) {
 	wantPkgEvents(t, d.n)
 }
 
+// CancelPackagesDrafts applies the lazy closings first: a draft over 24 h
+// old is expired and a draft of a revoked token token_revoked, and neither
+// is returned (no grant_removed audit entry for them); only a draft still
+// held after that is closed by the grant removal. Without alive the token
+// check is skipped but the expiry still applies. An unknown machine is
+// ErrAgentNotFound.
+func TestF4CancelPackagesDraftsSweepsFirst(t *testing.T) {
+	d := newPkgHub(t, dfOpts{})
+	old, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "live", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// no read sweeps between the last create and the grant removal
+	d.clock.add(pkgrequest.Expiry - time.Second)
+	dead, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "dead", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := d.h.CreatePackagesDraft("kid", groups("dev"), "ci", "live", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.clock.add(time.Second)
+	alive := func(id string) bool { return id == "live" }
+	out, err := d.h.CancelPackagesDrafts("kid", alive)
+	if err != nil || len(out) != 1 || out[0].ID != fresh.ID || out[0].State != pkgrequest.StateCancelled || out[0].Reason != pkgrequest.ReasonGrantRemoved {
+		t.Fatalf("CancelPackagesDrafts: %+v %v", out, err)
+	}
+	if v := d.view(t, old.ID); v.State != pkgrequest.StateExpired || v.Reason != "" {
+		t.Fatalf("the old draft: %+v", v)
+	}
+	if v := d.view(t, dead.ID); v.State != pkgrequest.StateCancelled || v.Reason != pkgrequest.ReasonTokenRevoked {
+		t.Fatalf("the revoked token's draft: %+v", v)
+	}
+	if v := d.view(t, fresh.ID); v.State != pkgrequest.StateCancelled || v.Reason != pkgrequest.ReasonGrantRemoved {
+		t.Fatalf("the held draft: %+v", v)
+	}
+
+	// without alive: the expiry still applies, the token check is skipped
+	stale, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "dead", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.clock.add(pkgrequest.Expiry - time.Second)
+	held, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "dead", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.clock.add(time.Second)
+	out, err = d.h.CancelPackagesDrafts("kid")
+	if err != nil || len(out) != 1 || out[0].ID != held.ID || out[0].Reason != pkgrequest.ReasonGrantRemoved {
+		t.Fatalf("CancelPackagesDrafts without alive: %+v %v", out, err)
+	}
+	if v := d.view(t, stale.ID); v.State != pkgrequest.StateExpired {
+		t.Fatalf("the stale draft: %+v", v)
+	}
+	if _, err := d.h.CancelPackagesDrafts("ghost", alive); !errors.Is(err, ErrAgentNotFound) {
+		t.Fatalf("unknown machine: %v", err)
+	}
+	wantPkgEvents(t, d.n)
+}
+
 // The list is newest first and at most MaxListed; final records beyond
 // MaxFinalRecords go, oldest first.
 func TestF4ListAndRetention(t *testing.T) {

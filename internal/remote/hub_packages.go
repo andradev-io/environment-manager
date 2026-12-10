@@ -732,25 +732,44 @@ func (h *Hub) CancelPackagesRequest(ctx context.Context, machine, id string, ali
 
 // CancelPackagesDrafts makes every held draft of machine hub-final cancelled
 // (grant_removed), for the panel's removal of the packages grant, and
-// returns them (one audit entry each). Nothing is relayed; the caller
-// cancels an open request on the machine with CancelPackagesRequest.
-func (h *Hub) CancelPackagesDrafts(machine string) ([]PackagesRequest, error) {
+// returns them (one audit entry each). It first applies the lazy closings
+// like every other read (sweep): a draft over 24 h old becomes expired, a
+// draft of a token that alive reports gone token_revoked, and records of an
+// earlier enrollment are dropped; none of those is returned, as the grant
+// removal did not close them. alive is optional (at most one; nil or none
+// skips the token check, as for the other methods). Nothing is relayed; the
+// caller cancels an open request on the machine with CancelPackagesRequest.
+// An unknown machine is ErrAgentNotFound.
+func (h *Hub) CancelPackagesDrafts(machine string, alive ...TokenAlive) ([]PackagesRequest, error) {
+	var check TokenAlive
+	if len(alive) > 0 {
+		check = alive[0]
+	}
 	now := h.now().UTC()
 	var out []PackagesRequest
 	err := h.updatePackages(func(agents []AgentRecord, m *pkgMirror) (bool, []pkgEvent, error) {
+		rec, err := agentNamed(agents, machine)
+		if err != nil {
+			return false, nil, err
+		}
+		enrollment := enrollmentOf(rec)
+		swept := m.sweep(machine, enrollment, now, check)
 		pm := m.Machines[machine]
 		if pm == nil {
-			return false, nil, nil
+			return swept, nil, nil
 		}
 		for _, r := range pm.Records {
-			if r.State == pkgrequest.StateHeld {
+			if r.State == pkgrequest.StateHeld && r.Enrollment == enrollment {
 				r.setState(pkgrequest.StateCancelled, pkgrequest.ReasonGrantRemoved, now)
 				out = append(out, r.view(machine, now))
 			}
 		}
-		return len(out) > 0, nil, nil
+		return swept || len(out) > 0, nil, nil
 	})
-	return out, err
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // PackagesRequests lists machine's requests in the hub's mirror, at most
