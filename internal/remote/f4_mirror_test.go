@@ -221,7 +221,7 @@ func TestF4CancelPackagesDrafts(t *testing.T) {
 	id := d.sendPlanning(t, groups("base"))
 	a, _ := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "tok1", nil)
 	b, _ := d.h.CreatePackagesDraft("kid", groups("dev"), "ci", "tok1", nil)
-	out, err := d.h.CancelPackagesDrafts("kid")
+	out, err := d.h.CancelPackagesDrafts("kid", nil)
 	if err != nil || len(out) != 2 {
 		t.Fatalf("CancelPackagesDrafts: %+v %v", out, err)
 	}
@@ -233,7 +233,7 @@ func TestF4CancelPackagesDrafts(t *testing.T) {
 	if v := d.view(t, id); v.State != pkgrequest.StatePlanning {
 		t.Fatalf("the open request moved: %+v", v)
 	}
-	if out, err := d.h.CancelPackagesDrafts("kid"); err != nil || len(out) != 0 {
+	if out, err := d.h.CancelPackagesDrafts("kid", nil); err != nil || len(out) != 0 {
 		t.Fatalf("second call: %+v %v", out, err)
 	}
 	wantPkgEvents(t, d.n)
@@ -288,7 +288,7 @@ func TestF4CancelPackagesDraftsSweepsFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.clock.add(time.Second)
-	out, err = d.h.CancelPackagesDrafts("kid")
+	out, err = d.h.CancelPackagesDrafts("kid", nil)
 	if err != nil || len(out) != 1 || out[0].ID != held.ID || out[0].Reason != pkgrequest.ReasonGrantRemoved {
 		t.Fatalf("CancelPackagesDrafts without alive: %+v %v", out, err)
 	}

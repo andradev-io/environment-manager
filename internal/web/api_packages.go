@@ -693,7 +693,7 @@ func (h *apiHandlers) packagesGet(w http.ResponseWriter, r *http.Request) {
 // same way. It returns how many drafts it cancelled and what became of the
 // open request.
 func (h *apiHandlers) packagesGrantRemoved(r *http.Request, machine string) (int, string) {
-	drafts, err := h.hub.CancelPackagesDrafts(machine)
+	drafts, err := h.hub.CancelPackagesDrafts(machine, h.packagesAliveOrSkip(machine))
 	if err != nil {
 		// The drafts stay held, but no send passes the hub's grant check.
 		h.log.Printf("grant removal: machine=%q: the held package drafts could not be cancelled", machine)

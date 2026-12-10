@@ -734,17 +734,13 @@ func (h *Hub) CancelPackagesRequest(ctx context.Context, machine, id string, ali
 // (grant_removed), for the panel's removal of the packages grant, and
 // returns them (one audit entry each). It first applies the lazy closings
 // like every other read (sweep): a draft over 24 h old becomes expired, a
-// draft of a token that alive reports gone token_revoked, and records of an
+// draft of a token that check reports gone token_revoked, and records of an
 // earlier enrollment are dropped; none of those is returned, as the grant
-// removal did not close them. alive is optional (at most one; nil or none
-// skips the token check, as for the other methods). Nothing is relayed; the
+// removal did not close them. A nil check skips the token check, as for
+// the other methods. Nothing is relayed; the
 // caller cancels an open request on the machine with CancelPackagesRequest.
 // An unknown machine is ErrAgentNotFound.
-func (h *Hub) CancelPackagesDrafts(machine string, alive ...TokenAlive) ([]PackagesRequest, error) {
-	var check TokenAlive
-	if len(alive) > 0 {
-		check = alive[0]
-	}
+func (h *Hub) CancelPackagesDrafts(machine string, check TokenAlive) ([]PackagesRequest, error) {
 	now := h.now().UTC()
 	var out []PackagesRequest
 	err := h.updatePackages(func(agents []AgentRecord, m *pkgMirror) (bool, []pkgEvent, error) {
