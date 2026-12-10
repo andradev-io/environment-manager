@@ -94,7 +94,18 @@ const (
 	packagesCodeNotFound = "not_found"
 	// packagesRequestNotFound answers an unknown request of a known machine.
 	packagesRequestNotFound = "package request not found"
+	// packagesCodeHubUnavailable: the hub cannot check the request now (its
+	// state or token list could not be read); 503, section 6.
+	packagesCodeHubUnavailable = "hub_unavailable"
+	// packagesHubUnavailableText answers packagesCodeHubUnavailable and is
+	// its audit text: fixed, never the error's own (it may name a file).
+	packagesHubUnavailableText = "the parent cannot check this request right now; try again later"
 )
+
+// packagesHubUnavailable is the 503 of a hub that cannot check a request.
+func packagesHubUnavailable() packagesFailure {
+	return packagesFailure{status: http.StatusServiceUnavailable, code: packagesCodeHubUnavailable, msg: packagesHubUnavailableText}
+}
 
 // packagesNotDeliveredText answers ErrNotDelivered: the hub withdrew the job
 // before any poll took it (a request's record was deleted).
@@ -186,7 +197,8 @@ func packagesRefusal(res remote.Result) packagesFailure {
 // (ErrNotDelivered, the invalid answer, an unknown request, the hub's own
 // package refusals, ErrAgentNoPackages, the role, a timeout); unknown,
 // offline and busy machines go through hdlRelayErr. Anything else (a state
-// file the hub cannot read) is a 500 whose detail stays out of the log: its
+// file the hub cannot read) is a 503 hub_unavailable (section 6: the hub
+// cannot check) whose detail stays out of the log and the answer: its
 // text may name a file of the hub's state.
 func (h *apiHandlers) packagesRelayErr(machine string, job remote.Job, err error) packagesFailure {
 	audit := relayAuditMessage(err)
@@ -213,17 +225,13 @@ func (h *apiHandlers) packagesRelayErr(machine string, job remote.Job, err error
 		out := h.hdlRelayErr(machine, job, err)
 		return packagesFailure{status: out.Status, code: out.Code, msg: out.Message, audit: out.Audit}
 	}
-	h.log.Printf("packages: machine=%q op=%s: the hub could not handle the request", machine, job.Op)
-	return packagesFailure{status: http.StatusInternalServerError, code: "internal_error", msg: "internal error", audit: "internal error"}
+	h.log.Printf("packages: machine=%q op=%s: the hub could not check the request", machine, job.Op)
+	return packagesHubUnavailable()
 }
 
 // writePackagesFailure answers f: {"error", "code"}, plus "name" for an
 // unknown_package the hub named.
 func writePackagesFailure(w http.ResponseWriter, f packagesFailure) {
-	if f.status == http.StatusInternalServerError {
-		writeJSONError(w, f.status, f.msg)
-		return
-	}
 	if f.name == "" {
 		writeJSONErrorCode(w, f.status, f.msg, f.code)
 		return
@@ -522,12 +530,13 @@ func (h *apiHandlers) packagesSend(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A draft of a token that is gone must never be sent: a token list that
-	// cannot be read refuses the send.
+	// cannot be read refuses the send (503: the hub cannot check it).
 	alive, err := h.packagesTokenAlive()
 	if err != nil {
 		h.log.Printf("packages: machine=%q op=send request=%s: the token list could not be read", machine, id[:8])
-		h.packagesAudit(r, machine, auditOpPackagesSend, packagesAuditTarget(id, pkgrequest.Spec{}), false, "internal error")
-		writeJSONError(w, http.StatusInternalServerError, "internal error")
+		f := packagesHubUnavailable()
+		h.packagesAudit(r, machine, auditOpPackagesSend, packagesAuditTarget(id, pkgrequest.Spec{}), false, f.auditText())
+		writePackagesFailure(w, f)
 		return
 	}
 	// The draft's names for the audit target; an unknown machine or request

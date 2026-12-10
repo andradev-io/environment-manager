@@ -488,8 +488,10 @@ func (a *auditLogger) trimLocked() error {
 // (remote.PackagesErrorCode: request_open, drafts_full, invalid_answer and
 // the others) are audited with their fixed texts.
 func relayAuditMessage(err error) string {
-	if remote.PackagesErrorCode(err) != "" {
-		return err.Error()
+	if code := remote.PackagesErrorCode(err); code != "" {
+		// The code's fixed text, never err.Error(): a wrapping error may
+		// add words of its own.
+		return packagesCodeFailure(code).msg
 	}
 	switch {
 	case errors.Is(err, remote.ErrAgentOffline):
