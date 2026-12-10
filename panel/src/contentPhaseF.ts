@@ -52,6 +52,17 @@ const codes: Record<PackagesErrorCode, string> = {
   not_implemented: 'This parent does not serve package requests yet; update envmgr on the parent.',
 }
 
+// PackagesCall is the kind of package call that failed: the hub's timeout
+// text depends on it (packagesTimeoutText in internal/web/api_packages.go).
+export type PackagesCall = 'request' | 'cancel' | 'options'
+
+// timeouts: the timeout text of each call; request is codes.timeout.
+const timeouts: Record<PackagesCall, string> = {
+  request: codes.timeout,
+  cancel: 'The machine did not answer in time; the request may have been cancelled there, and its state shows here when it reports.',
+  options: 'The machine did not answer in time.',
+}
+
 // reasons: why a request ended.
 const reasons: Record<PackagesReason, string> = {
   needs_person: 'Some packages need someone at the machine; `envmgr packages install` there shows why.',
@@ -267,6 +278,7 @@ export const contentPhaseF = {
     packagesNote: 'Removing the packages grant cancels the held requests and the open request of this machine; an install already running there goes on.',
   },
   codes,
+  timeouts,
   reasons,
   states,
   stateLabels,
@@ -348,19 +360,23 @@ export function codeText(code: string): string | undefined {
 //   - a failed TOTP re-check (401 "invalid TOTP code", 429 while locked out)
 //     gets the panel's TOTP wording, as everywhere else;
 //   - a known code gets its text from this file, whatever the message says
-//     (unknown_package names the package when the hub named one);
+//     (unknown_package names the package when the hub named one, and
+//     timeout says what call may have reached the machine);
 //   - an unknown code gets a generic line naming the code (when it looks
 //     like one), never the message: it might carry a machine's own text;
 //   - no answer at all gets the panel's own line;
 //   - any other answer without a code is the hub's own refusal of the
 //     request (validation, session, CSRF, size), so its message is shown.
-export function failureText(f: PackagesFailure): string {
+export function failureText(f: PackagesFailure, call: PackagesCall = 'request'): string {
   if (f.message === TOTP_FAILURE_MESSAGE && (f.status === 401 || f.status === 429)) {
     return f.status === 429 ? content.totp.lockedOut : content.totp.invalid
   }
   if (f.code !== null) {
     if (f.code === 'unknown_package' && f.name !== null) {
       return contentPhaseF.unknownPackageNamed(f.name)
+    }
+    if (f.code === 'timeout') {
+      return timeouts[call]
     }
     const known = codeText(f.code)
     if (known !== undefined) {

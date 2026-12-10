@@ -686,6 +686,20 @@ describe('PackagesTab request details', () => {
 		expect(cancel).toBeEnabled()
 	})
 
+	it('says a timed-out cancel may have cancelled the request there', async () => {
+		routes({
+			[LIST]: () => jsonResponse(listAnswer(request())),
+			[getOne(REQ_A)]: () => jsonResponse(request()),
+			[cancelOf(REQ_A)]: () => jsonResponse(errorBody('timeout'), 504),
+		})
+		renderTab()
+		const detail = await openDetails(REQ_A)
+		fireEvent.click(within(detail).getByRole('button', { name: 'Cancel request' }))
+
+		expect(await within(detail).findByText('The machine did not answer in time; the request may have been cancelled there, and its state shows here when it reports.')).toBeInTheDocument()
+		expect(within(detail).queryByText(/the request may have reached it/)).not.toBeInTheDocument()
+	})
+
 	it('offers no cancel for a running install', async () => {
 		routes({
 			[LIST]: () => jsonResponse(listAnswer(request({ state: 'running', approved: true }))),
@@ -892,6 +906,14 @@ describe('PackagesTab errors', () => {
 		code = 'timeout'
 		submitWith(dialog)
 		expect(await within(dialog).findByText('The machine did not answer in time; the request may have reached it, and its state shows here when it reports.')).toBeInTheDocument()
+		expect(screen.queryByText(new RegExp(HUB_TEXT))).not.toBeInTheDocument()
+	})
+
+	it('says a timed-out options load made no request', async () => {
+		routes({ [OPTIONS]: () => jsonResponse(errorBody('timeout'), 504) })
+		renderTab()
+		const dialog = await openRefusedForm('The machine did not answer in time.')
+		expect(within(dialog).queryByText(/the request may have/)).not.toBeInTheDocument()
 		expect(screen.queryByText(new RegExp(HUB_TEXT))).not.toBeInTheDocument()
 	})
 

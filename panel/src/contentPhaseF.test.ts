@@ -107,6 +107,13 @@ describe('contentPhaseF failureText', () => {
 		expect(failureText(failure({ status: 504, code: 'timeout' }))).toBe('The machine did not answer in time; the request may have reached it, and its state shows here when it reports.')
 	})
 
+	it('says what a timeout may have done, per call, as the hub does', () => {
+		const timeout = failure({ status: 504, code: 'timeout' })
+		expect(failureText(timeout, 'request')).toBe('The machine did not answer in time; the request may have reached it, and its state shows here when it reports.')
+		expect(failureText(timeout, 'cancel')).toBe('The machine did not answer in time; the request may have been cancelled there, and its state shows here when it reports.')
+		expect(failureText(timeout, 'options')).toBe('The machine did not answer in time.')
+	})
+
 	it('explains the 503 the hub answers when it cannot check a request, never its message', () => {
 		expect(PACKAGES_ERROR_CODES).toContain('hub_unavailable')
 		const text = failureText(failure({ status: 503, code: 'hub_unavailable' }))
