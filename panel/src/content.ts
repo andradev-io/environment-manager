@@ -53,8 +53,19 @@ export const content = {
     notConfigured: 'Not configured',
     noProfiles: 'No profiles on this machine',
     noRemovableGrants: 'No removable grants on this machine',
-    hostsBlock: 'Managed Hosts Block',
     appliedProfile: (name: string) => `Applied: ${name}`,
+    // The managed hosts block. Its entries are reported only by a machine
+    // that granted hosts editing (and runs an envmgr that sends them).
+    hostsNoEntries: (count: number) =>
+      `${count} ${count === 1 ? 'group' : 'groups'}; this machine does not report the entries`,
+    hostsEmptyBlock: '(empty)',
+    hostsGroupLabel: (name: string) => `Hosts group ${name}`,
+    hostsGroupEnabled: 'Enabled',
+    hostsGroupDisabled: 'Disabled',
+    hostsGroupNoEntries: 'No entries in this group',
+    hostsIpColumn: 'IP address',
+    hostsHostnamesColumn: 'Hostnames',
+    hostsTruncated: 'The list is cut short: the machine sends at most 64 groups, 256 entries per group, 1024 entries in all and 16 hostnames per entry.',
   },
   profiles: {
     title: 'PROFILES',

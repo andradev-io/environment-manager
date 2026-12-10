@@ -30,7 +30,7 @@ import {
   hostsSetGroupEnabled,
   hostsUnapply,
 } from '../api/client'
-import type { HostsResult, InventoryProfile, InventoryResult, MachineSystem } from '../api/types'
+import type { HostsResult, InventoryHostsGroup, InventoryProfile, InventoryResult, MachineSystem } from '../api/types'
 import { statusColors } from '../theme'
 
 function SystemTab({ system }: { system: MachineSystem }) {
@@ -228,24 +228,80 @@ function HostsTab({ machine, role, caps, onChanged }: { machine: string; role: s
   )
 }
 
-// HostsSummary shows the hosts part of the inventory, when there is one.
+const mono = { fontFamily: '"JetBrains Mono", monospace', fontSize: '0.8rem' }
+
+// HostsGroupTable shows one group of the managed hosts block: its name, an
+// Enabled/Disabled chip and its entries. Every value is React text (the hub
+// checked them with the hosts rules; nothing is rendered as HTML).
+function HostsGroupTable({ group }: { group: InventoryHostsGroup }) {
+  const entries = group.entries ?? []
+  const label = content.machineDetail.hostsGroupLabel(group.name)
+  return (
+    <Paper variant="outlined" sx={{ p: 2, bgcolor: 'background.default' }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mb: 1 }}>
+        <Typography variant="subtitle2" component="h3" sx={mono}>{group.name}</Typography>
+        <Chip
+          size="small"
+          label={group.enabled ? content.machineDetail.hostsGroupEnabled : content.machineDetail.hostsGroupDisabled}
+          color={group.enabled ? 'success' : 'default'}
+          variant={group.enabled ? 'filled' : 'outlined'}
+        />
+      </Box>
+      {entries.length === 0 ? (
+        <Typography variant="body2" color="text.secondary">{content.machineDetail.hostsGroupNoEntries}</Typography>
+      ) : (
+        <Table size="small" aria-label={label}>
+          <TableHead>
+            <TableRow>
+              <TableCell>{content.machineDetail.hostsIpColumn}</TableCell>
+              <TableCell>{content.machineDetail.hostsHostnamesColumn}</TableCell>
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {entries.map((e, i) => (
+              // The same address may appear on two lines of a group: the
+              // position keeps the keys apart.
+              <TableRow key={`${i}-${e.ip}`}>
+                <TableCell sx={mono}>{e.ip}</TableCell>
+                <TableCell sx={mono}>{(e.hostnames ?? []).join(' ')}</TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      )}
+    </Paper>
+  )
+}
+
+// HostsSummary shows the hosts part of the inventory, when there is one: the
+// applied profile, then the managed block's groups and entries when the
+// machine reports them (only with the hosts grant), or their count.
 function HostsSummary({ inventory }: { inventory: InventoryResult | null }) {
   if (!inventory) {
     return <Alert severity="info" sx={{ mb: 2 }}>{content.machineDetail.noInventory}</Alert>
   }
-  if (!inventory.hosts) {
+  const hosts = inventory.hosts
+  if (!hosts) {
     return <EmptyState message={content.machineDetail.notConfigured} />
   }
+  const groups = hosts.groups ?? []
   return (
-    <Box>
-      {inventory.hosts.appliedProfile && (
-        <Chip label={content.machineDetail.appliedProfile(inventory.hosts.appliedProfile)} size="small" color="primary" sx={{ mb: 1 }} />
+    <Box sx={{ mb: 2 }}>
+      {hosts.appliedProfile && (
+        <Chip label={content.machineDetail.appliedProfile(hosts.appliedProfile)} size="small" color="primary" sx={{ mb: 1 }} />
       )}
-      <Paper variant="outlined" sx={{ p: 2, bgcolor: 'background.default', mb: 2 }}>
-        <Typography component="pre" sx={{ fontFamily: '"JetBrains Mono", monospace', fontSize: '0.8rem', whiteSpace: 'pre-wrap', m: 0 }}>
-          {inventory.hosts.hasManagedBlock ? content.machineDetail.hostsBlock : '(empty)'}
-        </Typography>
-      </Paper>
+      {groups.length > 0 ? (
+        <Box sx={{ display: 'grid', gap: 2 }}>
+          {hosts.truncated && <Alert severity="warning">{content.machineDetail.hostsTruncated}</Alert>}
+          {groups.map((g) => <HostsGroupTable key={g.name} group={g} />)}
+        </Box>
+      ) : (
+        <Paper variant="outlined" sx={{ p: 2, bgcolor: 'background.default' }}>
+          <Typography variant="body2" sx={mono}>
+            {hosts.hasManagedBlock ? content.machineDetail.hostsNoEntries(hosts.groupCount) : content.machineDetail.hostsEmptyBlock}
+          </Typography>
+        </Paper>
+      )}
     </Box>
   )
 }

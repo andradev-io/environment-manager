@@ -46,10 +46,30 @@ export interface InventoryProfile {
   hasReferences: boolean
 }
 
+// One line of a managed hosts block group: an address and its names. Lists
+// come from the child as uploaded (the hub checked them), so a null list is
+// read as empty.
+export interface InventoryHostsEntry {
+  ip: string
+  hostnames: string[] | null
+}
+
+export interface InventoryHostsGroup {
+  name: string
+  enabled: boolean
+  entries: InventoryHostsEntry[] | null
+}
+
+// The hosts part of an inventory. groups (the entries of the managed block)
+// is sent only by a machine that granted this parent hosts editing, and is
+// left out by an older envmgr; truncated says the machine cut the list at its
+// bounds (64 groups, 256 entries per group, 1024 in all, 16 names per entry).
 export interface InventoryHosts {
   hasManagedBlock: boolean
   groupCount: number
   appliedProfile?: string
+  groups?: InventoryHostsGroup[] | null
+  truncated?: boolean
 }
 
 export interface InventoryDotfiles {
