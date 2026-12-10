@@ -31,4 +31,7 @@ export const HUB_AUDIT_OPS: readonly string[] = [
 	'dotfiles.pull',
 	'dotfiles.link',
 	'dotfiles.unlink',
+	'packages.request',
+	'packages.send',
+	'packages.cancel',
 ]
