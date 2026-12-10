@@ -504,42 +504,32 @@ func writeVersionBits(m [][]bool, size, version int) {
 	}
 }
 
+// penaltyScore evaluates a finished symbol with the four rules of ISO/IEC
+// 18004 section 7.8.3.1 (Table 11). The mask choice only affects how easy
+// the symbol is to read, never whether it decodes.
 func penaltyScore(m [][]bool, size int) int {
 	score := 0
-	// Rule 1: runs of same color >= 5.
-	for y := 0; y < size; y++ {
-		run := 1
-		for x := 1; x < size; x++ {
-			if m[y][x] == m[y][x-1] {
-				run++
-			} else {
-				if run >= 5 {
-					score += run - 2
-				}
-				run = 1
+	line := make([]bool, size)
+	for i := 0; i < size; i++ {
+		for j := 0; j < size; j++ {
+			line[j] = m[i][j]
+		}
+		score += linePenalty(line)
+		for j := 0; j < size; j++ {
+			line[j] = m[j][i]
+		}
+		score += linePenalty(line)
+	}
+	// Rule 2: each 2x2 block of one colour scores 3.
+	for y := 0; y+1 < size; y++ {
+		for x := 0; x+1 < size; x++ {
+			c := m[y][x]
+			if m[y][x+1] == c && m[y+1][x] == c && m[y+1][x+1] == c {
+				score += 3
 			}
 		}
-		if run >= 5 {
-			score += run - 2
-		}
 	}
-	for x := 0; x < size; x++ {
-		run := 1
-		for y := 1; y < size; y++ {
-			if m[y][x] == m[y-1][x] {
-				run++
-			} else {
-				if run >= 5 {
-					score += run - 2
-				}
-				run = 1
-			}
-		}
-		if run >= 5 {
-			score += run - 2
-		}
-	}
-	// Rule 3: proportion of dark modules.
+	// Rule 4: 10 points for each full 5% the dark proportion is away from 50%.
 	dark := 0
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
@@ -548,12 +538,59 @@ func penaltyScore(m [][]bool, size int) int {
 			}
 		}
 	}
-	pct := dark * 100 / (size * size)
-	dev := pct - 50
+	total := size * size
+	dev := dark*20 - total*10
 	if dev < 0 {
 		dev = -dev
 	}
-	score += dev / 5 * 10
+	score += dev / total * 10
+	return score
+}
+
+// linePenalty scores one row or column with rules 1 and 3: a run of five or
+// more modules of one colour scores 3 plus 1 per module over five, and each
+// dark-light-dark-dark-dark-light-dark (1:1:3:1:1) pattern with four light
+// modules before or after it scores 40. Modules outside the symbol count as
+// light, as the quiet zone is.
+func linePenalty(line []bool) int {
+	score := 0
+	run := 1
+	for i := 1; i <= len(line); i++ {
+		if i < len(line) && line[i] == line[i-1] {
+			run++
+			continue
+		}
+		if run >= 5 {
+			score += 3 + run - 5
+		}
+		run = 1
+	}
+	at := func(i int) bool { return i >= 0 && i < len(line) && line[i] }
+	finder := []bool{true, false, true, true, true, false, true}
+	for i := 0; i+len(finder) <= len(line); i++ {
+		match := true
+		for k, want := range finder {
+			if line[i+k] != want {
+				match = false
+				break
+			}
+		}
+		if !match {
+			continue
+		}
+		lightBefore, lightAfter := true, true
+		for k := 1; k <= 4; k++ {
+			if at(i - k) {
+				lightBefore = false
+			}
+			if at(i + len(finder) - 1 + k) {
+				lightAfter = false
+			}
+		}
+		if lightBefore || lightAfter {
+			score += 40
+		}
+	}
 	return score
 }
 
