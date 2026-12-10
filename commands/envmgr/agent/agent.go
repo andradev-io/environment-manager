@@ -298,7 +298,9 @@ func RunLoop(cmd *cobra.Command, b *remote.Binding) error {
 // agent's BindingDir is dir: every dotfiles job reads parent.json there
 // again and needs this binding's credential plus the local allowance, and
 // the reconcile narrows the allowances there. Privileged is detected here,
-// at agent start: a privileged agent refuses every dotfiles job.
+// at agent start: a privileged agent refuses every dotfiles job and every
+// package request. The start-up lines say what each allowed local grant
+// (dotfiles, packages) means for this agent.
 //
 // Everything goes to stderr. The parent's texts (its label and the address
 // in the connect line; whatever the agent logs or reports, which can hold an
@@ -334,6 +336,16 @@ func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding) error {
 			fmt.Fprintln(stderr, "this parent may check, pull, link and unlink the registered dotfiles repository (`envmgr agent deny dotfiles` to undo)")
 		default: // read-only: every dotfiles job but the status is refused
 			fmt.Fprintln(stderr, "this parent may only check the registered dotfiles repository, as the binding is read-only (`envmgr agent deny dotfiles` to undo)")
+		}
+	}
+	if b.Allows(remote.CapPackages) {
+		switch {
+		case a.Privileged:
+			fmt.Fprintln(stderr, "package requests are allowed here, but this agent runs as root, elevated or as a service, so it refuses every package request")
+		case b.Role == remote.RoleReadWrite:
+			fmt.Fprintln(stderr, "this parent may ask this machine for packages; nothing is installed until you approve a request here with `envmgr packages pending approve` (`envmgr agent deny packages` to undo)")
+		default: // read-only: options are answered, every request is refused
+			fmt.Fprintln(stderr, "this parent may only see the package groups and catalog names here, as the binding is read-only; it cannot ask for packages (`envmgr agent deny packages` to undo)")
 		}
 	}
 	if err := runAgent(sigCtx, a); err != nil {
