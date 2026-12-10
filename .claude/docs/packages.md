@@ -305,7 +305,7 @@ All with fakes, in `go test -buildvcs=false ./...`: `internal/proc` (runner cont
 
 ## Remote package requests (admin panel phase F)
 
-Built on branch `phase-f` (merged there at `917866d`; not merged into `main`, not released). A parent may **ask** a child for packages; nothing is installed until a person at the child reads the full review in a terminal and answers yes. Design: `../plans/admin-panel-phase-F.md`; the hub and the panel: `remote.md` ("Remote package requests") and `admin-panel.md` ("Package requests (phase F)"); step by step: `../instructions/remote-package-requests.md`.
+Built on branch `phase-f` (merged there at `917866d`, gate review fixes at `2e7149a`; not merged into `main`, not released). A parent may **ask** a child for packages; nothing is installed until a person at the child reads the full review in a terminal and answers yes. Design: `../plans/admin-panel-phase-F.md`; the hub and the panel: `remote.md` ("Remote package requests") and `admin-panel.md` ("Package requests (phase F)"); step by step: `../instructions/remote-package-requests.md`.
 
 What crosses the network toward the child: group names of the child's own package file, or names of the built-in catalog (`pkgid.ValidName`, 1 to 16 groups or 1 to 32 names, no repeats), a request id made by the hub and who asked (`admin` or `token:<name>`). Never a command, manager, package file, catalog, repository file, path or URL. What leaves the child: names, statuses, manager keys, package ids, buckets, the sudo and elevated flags, step counts and the plan id. Never command lines, paths, environments, reasons, notes, the package file's path or hash, or any text the child wrote.
 
@@ -329,7 +329,7 @@ The planner (`internal/packages/remoteplan`, wired into the agent by `commands/e
 
 - No package file: `file.found` is false.
 - A file that parses but does not plan as a whole (for example two groups that define one package differently) offers each group that plans alone. The file shows `invalid` with no groups only when it does not parse, has an invalid group name, or no group plans alone.
-- More than 100 groups or 500 catalog names is refused `plan_too_large`, never cut.
+- More than 100 groups, a group of more than 1000 items (`pkgrequest.MaxOptionItems`, the same as `pkgfile.MaxItems`, so every group of a valid file fits) or more than 500 catalog names is refused `plan_too_large`, never cut. The hub checks the same limits.
 
 A request is checked in this order (first match answers):
 
@@ -392,7 +392,7 @@ envmgr packages pending reject <id>
 
 Answers and exit codes: `y` installs; `n` rejects (exit 0); `q` or end of input leave the request waiting (exit 1); Ctrl-C at the question leaves it waiting (130); Ctrl-C during the run ends `failed` `interrupted` (130). After a run the exit code is the report's: 0 finished, 1 an install failed, 3 finished but something needs you, 130 interrupted. Refusals before anything runs exit 2 and leave the request as it was (except what the sweep closed meanwhile). `approve` never records a package-file approval and never remembers groups, so a remote request never widens a later run. Its only flag is `--pause`.
 
-`--pause` (for the console the tray opens) prints the outcome or the error, then `Press Enter to close this window.` and waits, after any outcome, a mistyped line included (an unknown flag, a missing id, an extra argument); main does not print the error again and the exit code is kept. On a line that does not parse, `--pause` counts wherever it stands (before or after the bad flag, or as `--pause=true`), but not after `--`; the last `--pause` on the line wins (an integrator fix on branch `f/fin`; at `917866d` the first `--pause` or `--pause=true` counts). `--help` and `-h` print help on stdout and never wait. A missing or extra argument exits 2 (`accepts 1 arg(s), received N (see envmgr packages pending approve --help)`), like an unknown flag. Flag completion is off for `pending approve` (its line is parsed by envmgr itself).
+`--pause` (for the console the tray opens) prints the outcome or the error, then `Press Enter to close this window.` and waits, after any outcome, a mistyped line included (an unknown flag, a missing id, an extra argument); main does not print the error again and the exit code is kept. On a line that does not parse, `--pause` counts wherever it stands (before or after the bad flag, or as `--pause=true`), but not after `--`; the last `--pause` on the line wins. `--help` and `-h` print help on stdout and never wait. A missing or extra argument exits 2 (`accepts 1 arg(s), received N (see envmgr packages pending approve --help)`), like an unknown flag. Flag completion is off for `pending approve` (its line is parsed by envmgr itself).
 
 ### The request store (`internal/pkgrequest`)
 
@@ -407,7 +407,7 @@ Answers and exit codes: `y` installs; `n` rejects (exit 0); `q` or end of input 
 ### Taking it back
 
 - `envmgr agent deny packages` removes the allowance first, then cancels every `planning` or `awaiting_approval` request (`grant_removed`) and prints `Cancelled N waiting package request(s) (grant_removed).` or `No package request was waiting on this machine.`. A running install is not stopped: a note says Ctrl-C in its terminal stops it. If the requests cannot be cancelled, the error comes after the removal stands (`the packages allowance was removed, but the waiting package requests could not be cancelled (...)`); none can be approved without the allowance. Against a parent that revoked this machine (401) the error names both the revocation and that text.
-- The panel's grant removal, the agent's narrowing reconcile and a revocation cancel the same way; `agent leave` cancels them (`left`) after it removed `parent.json` (a busy binding lock removes and cancels nothing).
+- The panel's grant removal, the agent's narrowing reconcile and a revocation cancel the same way. On the parent the panel's grant removal also ends the held drafts: it first closes the ones the lazy rules close anyway (a gone token's draft `token_revoked`, a draft held 24 hours `expired`, records of an earlier enrollment dropped), which it neither counts nor audits, then cancels the rest `grant_removed` (`admin-panel.md`, "Package requests (phase F)"). `agent leave` cancels the waiting requests (`left`) after it removed `parent.json` (a busy binding lock removes and cancels nothing).
 - An `allow` against a phase E parent (400 on the caps route) says `the parent runs an older envmgr; update it first` and records nothing.
 
 ### Dependency rules (tests)
