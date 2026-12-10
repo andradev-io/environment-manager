@@ -57,7 +57,17 @@ func renderHalfBlock(w io.Writer, m [][]bool) {
 // encodeQR produces a minimal QR code matrix for the given data. This is a
 // simplified encoder supporting version 1-10, error correction level M, byte
 // mode only. It is sufficient for otpauth:// URIs which are short ASCII strings.
+// The matrix is m[row][column], true for a dark module, without quiet zone.
 func encodeQR(data string) ([][]bool, error) {
+	return encodeQRWithMask(data, -1)
+}
+
+// encodeQRWithMask is encodeQR with a fixed data mask (0-7), or the mask with
+// the lowest ISO/IEC 18004 penalty when mask is negative.
+func encodeQRWithMask(data string, mask int) ([][]bool, error) {
+	if mask > 7 {
+		return nil, fmt.Errorf("mask %d out of range", mask)
+	}
 	if len(data) == 0 {
 		return nil, fmt.Errorf("empty data")
 	}
@@ -85,11 +95,16 @@ func encodeQR(data string) ([][]bool, error) {
 
 	encoded := encodeData(data, version)
 	placeData(matrix, reserved, encoded, size)
-	applyBestMask(matrix, reserved, size)
-	writeFormatBits(matrix, size, bestMaskIndex(matrix, reserved, size))
 	if version >= 7 {
 		writeVersionBits(matrix, size, version)
 	}
+	// Choose the mask once, then apply it and write the format information
+	// that names that same mask.
+	if mask < 0 {
+		mask = bestMaskIndex(matrix, reserved, size)
+	}
+	applyMask(matrix, reserved, size, mask)
+	writeFormatBits(matrix, size, mask)
 	return matrix, nil
 }
 
@@ -381,17 +396,17 @@ func placeData(m, r [][]bool, data []bool, size int) {
 	}
 }
 
-func applyBestMask(m, r [][]bool, size int) {
-	best := bestMaskIndex(m, r, size)
-	applyMask(m, r, size, best)
-}
-
+// bestMaskIndex returns the mask with the lowest penalty for the unmasked
+// matrix m. Each candidate is scored as the finished symbol would be, with
+// its own format information (and the version information, already in m)
+// in place, as ISO/IEC 18004 section 7.8.3 requires.
 func bestMaskIndex(m, r [][]bool, size int) int {
 	bestScore := -1
 	bestIdx := 0
 	for maskIdx := 0; maskIdx < 8; maskIdx++ {
 		test := copyMatrix(m, size)
 		applyMask(test, r, size, maskIdx)
+		writeFormatBits(test, size, maskIdx)
 		score := penaltyScore(test, size)
 		if bestScore < 0 || score < bestScore {
 			bestScore = score
@@ -442,28 +457,37 @@ func applyMask(m, r [][]bool, size, mask int) {
 	}
 }
 
+// writeFormatBits writes both copies of the 15-bit format information (EC
+// level M, the given mask) at the positions of ISO/IEC 18004 section 7.9.1
+// (Figure 25), bit 14 being the most significant. m is m[row][column].
+//
+// First copy, around the top-left finder: bits 0-5 down column 8 in rows
+// 0-5, bits 6 and 7 in rows 7 and 8 (row 6 is the timing pattern), bit 8 at
+// row 8 column 7, bits 9-14 along row 8 in columns 5 to 0 (column 6 is the
+// timing pattern), so bit 14 sits at row 8 column 0.
+//
+// Second copy: bits 0-7 along row 8 from the right edge (columns size-1 to
+// size-8) and bits 8-14 down column 8 in rows size-7 to size-1, below the
+// dark module at row size-8, which stays dark.
 func writeFormatBits(m [][]bool, size, mask int) {
-	// EC level M = 00, mask pattern index.
 	formatBits := formatInfo(0b00, mask)
-	for i := 0; i < 15; i++ {
-		bit := (formatBits>>uint(i))&1 == 1
-		// Around top-left finder.
-		if i < 6 {
-			m[8][i] = bit
-		} else if i < 8 {
-			m[8][i+1] = bit
-		} else if i < 9 {
-			m[8-i+8][8] = bit
-		} else {
-			m[14-i][8] = bit
-		}
-		// Around other finders.
-		if i < 8 {
-			m[size-1-i][8] = bit
-		} else {
-			m[8][size-15+i] = bit
-		}
+	bit := func(i int) bool { return (formatBits>>uint(i))&1 == 1 }
+	for i := 0; i <= 5; i++ {
+		m[i][8] = bit(i)
 	}
+	m[7][8] = bit(6)
+	m[8][8] = bit(7)
+	m[8][7] = bit(8)
+	for i := 9; i < 15; i++ {
+		m[8][14-i] = bit(i)
+	}
+	for i := 0; i < 8; i++ {
+		m[8][size-1-i] = bit(i)
+	}
+	for i := 8; i < 15; i++ {
+		m[size-15+i][8] = bit(i)
+	}
+	m[size-8][8] = true
 }
 
 func writeVersionBits(m [][]bool, size, version int) {
