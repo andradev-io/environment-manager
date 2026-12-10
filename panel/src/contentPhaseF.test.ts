@@ -107,6 +107,13 @@ describe('contentPhaseF failureText', () => {
 		expect(failureText(failure({ status: 504, code: 'timeout' }))).toBe('The machine did not answer in time; the request may have reached it, and its state shows here when it reports.')
 	})
 
+	it('explains the 503 the hub answers when it cannot check a request, never its message', () => {
+		expect(PACKAGES_ERROR_CODES).toContain('hub_unavailable')
+		const text = failureText(failure({ status: 503, code: 'hub_unavailable' }))
+		expect(text).toBe('The parent cannot check this request right now; try again later.')
+		expect(text).not.toContain(MACHINE_TEXT)
+	})
+
 	it('names the package the catalog lacks when the hub named one', () => {
 		expect(failureText(failure({ code: 'unknown_package', name: 'ripgrep' }))).toBe("The machine's built-in catalog has no package named ripgrep.")
 		expect(failureText(failure({ code: 'unknown_package' }))).toBe(contentPhaseF.codes.unknown_package)

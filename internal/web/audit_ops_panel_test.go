@@ -57,41 +57,10 @@ func TestPanelAuditOpsMatchTheHub(t *testing.T) {
 			t.Errorf("%s: %v", list.what, err)
 			continue
 		}
-		if diff := auditOpsDiff(withoutPendingOps(t, list.what, hub, ops), ops); diff != "" {
+		if diff := auditOpsDiff(hub, ops); diff != "" {
 			t.Errorf("%s does not match the audit ops the handlers write:\n%s", list.what, diff)
 		}
 	}
-}
-
-// pendingAuditOps are ops the handlers write before the panel's list and the
-// docs catch up: phase F's package request ops (work package F-5), which the
-// panel's fixtures (panel/src/test-utils/hubAuditOps.ts) and the docs' Ops
-// list gain in the integration step. Each may be missing from a list; once a
-// list names it the test holds the list to it like any other op. Drop an op
-// from here as soon as both lists have it.
-var pendingAuditOps = map[string]bool{
-	"packages.request": true,
-	"packages.send":    true,
-	"packages.cancel":  true,
-}
-
-// withoutPendingOps returns hub without the pending ops that listed does not
-// name yet.
-func withoutPendingOps(t *testing.T, what string, hub auditOpSites, listed []string) auditOpSites {
-	t.Helper()
-	named := map[string]bool{}
-	for _, op := range listed {
-		named[op] = true
-	}
-	out := auditOpSites{}
-	for op, at := range hub {
-		if pendingAuditOps[op] && !named[op] {
-			t.Logf("%s does not name %q yet (pending)", what, op)
-			continue
-		}
-		out[op] = at
-	}
-	return out
 }
 
 // TestAuditOpsCheckerCatchesDrift proves the checker: it follows ops through

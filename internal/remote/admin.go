@@ -134,6 +134,9 @@ func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error)
 	if err := writeJSONFile(filepath.Join(dir, adminFile), info); err != nil {
 		pubLn.Close()
 		admLn.Close()
+		// The web listener already serves: close it too, so a hub that
+		// failed to start leaves nothing listening.
+		rh.stopWebListener()
 		return nil, err
 	}
 	// No relay survives a restart: a package request the hub was relaying is
@@ -147,6 +150,18 @@ func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error)
 	go func() { rh.publicErr <- rh.public.ServeTLS(pubLn, "", "") }()
 	go func() { rh.adminClosed <- rh.admin.ServeTLS(admLn, "", "") }()
 	return rh, nil
+}
+
+// stopWebListener closes the web listener of a hub that did not start, at
+// once (its connections too) and with the resources its Stop releases. It
+// does nothing when the web listener is not enabled.
+func (rh *RunningHub) stopWebListener() {
+	if rh.webHandle != nil && rh.webHandle.Stop != nil {
+		rh.webHandle.Stop()
+	}
+	if rh.web != nil {
+		_ = rh.web.Close()
+	}
 }
 
 // Done returns a channel that receives the public listener's terminal error.

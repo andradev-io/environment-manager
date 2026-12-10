@@ -9,12 +9,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"runtime"
 	"slices"
 	"sort"
-	"sync"
 	"time"
-	"weak"
 
 	"github.com/andradev-io/environment-manager/internal/pkgid"
 	"github.com/andradev-io/environment-manager/internal/pkgrequest"
@@ -799,6 +796,52 @@ func (h *Hub) PackagesRequests(machine string, alive TokenAlive) ([]PackagesRequ
 	return out, nil
 }
 
+// OpenPackagesRequest returns machine's open request in the hub's mirror,
+// read from every record the hub keeps for it, not from the capped list of
+// PackagesRequests: the record that takes the machine's open slot
+// (requested, unconfirmed included, planning, awaiting_approval or running,
+// not overdue) when one does. When none does, it is the newest overdue
+// record in one of those states, one that is not running before a running
+// one (an overdue running record may still be installing on the machine);
+// the view's Overdue tells the two apart. The bool is false when the
+// machine has no record in those states. Held drafts are not open. An
+// unknown machine is ErrAgentNotFound.
+func (h *Hub) OpenPackagesRequest(machine string) (PackagesRequest, bool, error) {
+	rec, m, now, err := h.readPackages(machine, nil)
+	if err != nil {
+		return PackagesRequest{}, false, err
+	}
+	pm := m.Machines[machine]
+	if pm == nil {
+		return PackagesRequest{}, false, nil
+	}
+	enrollment := enrollmentOf(rec)
+	var overdue, overdueRunning *pkgRecord
+	for _, r := range pm.Records {
+		switch {
+		case r == nil || r.Enrollment != enrollment || !hubOpenState(r.State):
+			continue
+		case r.openOnHub(now):
+			return r.view(machine, now), true, nil
+		case r.State == pkgrequest.StateRunning:
+			if overdueRunning == nil || r.CreatedAt.After(overdueRunning.CreatedAt) {
+				overdueRunning = r
+			}
+		default:
+			if overdue == nil || r.CreatedAt.After(overdue.CreatedAt) {
+				overdue = r
+			}
+		}
+	}
+	if overdue == nil {
+		overdue = overdueRunning
+	}
+	if overdue == nil {
+		return PackagesRequest{}, false, nil
+	}
+	return overdue.view(machine, now), true, nil
+}
+
 // PackagesRequest returns request id of machine from the hub's mirror, after
 // the lazy closings of held drafts (alive): ErrAgentNotFound for an unknown
 // machine, ErrPackagesRequestNotFound for an unknown request.
@@ -1194,53 +1237,30 @@ const (
 	packagesReportEvery = 3 * time.Second
 )
 
-// reportBudgets is one hub's package report budget per machine name, a token
-// bucket like the inventory upload budget (uploadBudget): packagesReportBurst
-// at first, one more every packagesReportEvery up to the burst. Each budget
-// belongs to one enrollment of the name (enrollmentOf): a machine enrolled
-// anew under the name (after a revoke or an agent leave) starts with a full
-// budget, as it starts without the upload budget forgetMachine and
-// machineLeft drop, and the map keeps one entry per name.
-type reportBudgets struct {
-	mu sync.Mutex
-	m  map[string]*reportBudget
-}
-
+// reportBudget is one machine name's package report budget (Hub.reports), a
+// token bucket like the inventory upload budget (uploadBudget):
+// packagesReportBurst at first, one more every packagesReportEvery up to the
+// burst. It belongs to one enrollment of the name (enrollmentOf), and
+// forgetMachine (revoke) and machineLeft (agent leave) drop it with the
+// upload budget, so a machine enrolled anew under the name starts with a
+// full budget and the map keeps no entry for a name that is gone.
 type reportBudget struct {
 	enrollment string
 	uploadBudget
-}
-
-// packagesReportBudgets maps each hub (weakly: a hub that is gone takes its
-// budgets with it) to its reportBudgets. It lives here rather than in a Hub
-// field so the hub side of package requests keeps to its own file.
-var packagesReportBudgets sync.Map // weak.Pointer[Hub] -> *reportBudgets
-
-func (h *Hub) packagesReportBudgets() *reportBudgets {
-	k := weak.Make(h)
-	if v, ok := packagesReportBudgets.Load(k); ok {
-		return v.(*reportBudgets)
-	}
-	v, loaded := packagesReportBudgets.LoadOrStore(k, &reportBudgets{m: map[string]*reportBudget{}})
-	if !loaded {
-		runtime.AddCleanup(h, func(k weak.Pointer[Hub]) { packagesReportBudgets.Delete(k) }, k)
-	}
-	return v.(*reportBudgets)
 }
 
 // takePackagesReport spends one report of the budget of a's enrollment. It
 // returns 0 when the report may go ahead, otherwise how long until the next
 // one may.
 func (h *Hub) takePackagesReport(a AgentRecord) time.Duration {
-	rb := h.packagesReportBudgets()
-	rb.mu.Lock()
-	defer rb.mu.Unlock()
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	now := h.now()
 	enrollment := enrollmentOf(a)
-	b := rb.m[a.Name]
+	b := h.reports[a.Name]
 	if b == nil || b.enrollment != enrollment {
 		b = &reportBudget{enrollment: enrollment, uploadBudget: uploadBudget{tokens: packagesReportBurst, at: now}}
-		rb.m[a.Name] = b
+		h.reports[a.Name] = b
 	} else if elapsed := now.Sub(b.at); elapsed > 0 {
 		b.tokens = min(packagesReportBurst, b.tokens+float64(elapsed)/float64(packagesReportEvery))
 	}
