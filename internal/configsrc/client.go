@@ -51,6 +51,10 @@ type Client struct {
 	HTTP *http.Client
 }
 
+// RequestTimeout is the whole-request timeout: $ENVMGR_CONFIG_TIMEOUT, else
+// DefaultTimeout (`config check` bounds its key lookup with it too).
+func RequestTimeout() time.Duration { return timeout() }
+
 func timeout() time.Duration {
 	if v := os.Getenv(EnvTimeout); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
