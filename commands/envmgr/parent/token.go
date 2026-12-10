@@ -1,6 +1,7 @@
 package parent
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -29,6 +30,9 @@ func createTokenCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 
 // tokenScopes lists the scopes in the order of the design note, for messages.
 const tokenScopes = "read, profiles:write, hosts:write, dotfiles:write, packages:request, webhooks:admin"
+
+// tokenNoAdminText is token create's refusal while no admin exists.
+const tokenNoAdminText = "no admin exists yet; create the admin first (envmgr parent admin init, or the panel's setup page)"
 
 // expiryForms says which --expires values are accepted (decision D9).
 const expiryForms = "1d to 366d, for example 90d, or a date YYYY-MM-DD valid through that whole day in UTC, at most 366 days ahead"
@@ -65,6 +69,15 @@ func createTokenCreateCommand(parent *cobra.Command) {
 			dir, err := tokenParentDir()
 			if err != nil {
 				return err
+			}
+			// A token is bound to the current admin (phase G): with no admin
+			// there is nothing to bind it to, and a pre-G creds file gets its
+			// admin id (and the one-time binding of earlier tokens) first.
+			if _, err := admin.EnsureAdminID(dir); err != nil {
+				if errors.Is(err, admin.ErrCredsNotExist) {
+					return errors.New(tokenNoAdminText)
+				}
+				return fmt.Errorf("could not prepare admin-creds.json (%v); try again", err)
 			}
 			plain, rec, err := admin.CreateToken(dir, name, scopes, expAt)
 			if err != nil {

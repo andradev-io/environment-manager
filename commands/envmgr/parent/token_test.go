@@ -1,6 +1,7 @@
 package parent
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -11,6 +12,17 @@ import (
 
 func TestTokenCreateListRevoke(t *testing.T) {
 	t.Setenv("ENVMGR_HOME", t.TempDir())
+	// A token is bound to the admin (phase G): create needs one.
+	dir, err := tokenParentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := admin.InitCreds(dir, admin.DefaultUsername, "token-test-password"); err != nil {
+		t.Fatal(err)
+	}
 
 	// Required flags are enforced by the CLI.
 	if _, _, err := run(t, "parent", "token", "create", "--scope", "read", "--expires", "30d"); err == nil || !strings.Contains(err.Error(), "--name") {
