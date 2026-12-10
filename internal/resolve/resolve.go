@@ -36,6 +36,19 @@ type Resolver struct {
 	// captured one). Resolve and Remote still stop waiting when their ctx
 	// ends: the lookup then runs on in a goroutine that is abandoned.
 	Key func(server, app, env string) (key, from string, err error)
+	// KeyScopedContext looks up the API key of a source the person set and
+	// reports which lookup answered (configsrc.ScopeEnv, ScopeApp,
+	// ScopeServer); it wins over KeyContext and Key. Never consulted for a
+	// source a parent set.
+	//
+	// C0 contract: not consulted yet (wp-cfglocal).
+	KeyScopedContext func(ctx context.Context, server, app, env string) (key, from, scope string, err error)
+	// AppKeyContext replaces configsrc.FindAppKeyContext (tests): the only
+	// lookup of a source a parent set, which reads the key stored for exactly
+	// its server, app and env.
+	//
+	// C0 contract: not consulted yet (wp-cfglocal).
+	AppKeyContext func(ctx context.Context, server, app, env string) (key, from string, err error)
 	// Warn receives non-fatal notices (stale cache, skipped keys); may be nil.
 	Warn io.Writer
 	Now  func() time.Time
@@ -58,6 +71,11 @@ type Resolver struct {
 	// long a killed gopass's pipes are still read. 0 keeps its default.
 	WaitDelay time.Duration
 }
+
+// ErrNotAccepted: a profile with a config-server source a parent set is
+// still marked as written by the parent (RemoteWritten), so it fetches
+// nothing until the person runs `envmgr config accept <profile>`.
+var ErrNotAccepted = errors.New("the config-server source and values set by your parent were not accepted")
 
 // SecretsError is a failure to read a profile's secret references. Err never
 // holds a secret value. Hint, when set, is the caller's next step (see

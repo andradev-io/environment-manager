@@ -25,3 +25,25 @@ func SaveAPIKey(server, app, env, key string) error {
 	}
 	return nil
 }
+
+// SaveAPIKeyIn is SaveAPIKey for the envmgr home home: after the key is
+// stored it writes the login record of exactly that account
+// (RecordSavedKey), which opens the exact-account gate of a source a parent
+// set.
+//
+// C0 contract: the record and the saveKey seam are wp-cfglocal's; the stub
+// stores the key as SaveAPIKey does and records nothing.
+func SaveAPIKeyIn(home, server, app, env, key string) error {
+	_ = home
+	return SaveAPIKey(server, app, env, key)
+}
+
+// RecordSavedKey writes the login record of (server, app, env) in home
+// (configsrc.RecordLogin, waiting up to 2 s), failing loudly: the gate of a
+// parent-set source depends on it.
+//
+// C0 contract: the body is wp-cfglocal's; the stub records nothing.
+func RecordSavedKey(home, server, app, env string) error {
+	_, _, _, _ = home, server, app, env
+	return nil
+}

@@ -25,6 +25,23 @@ type ReferenceOptions struct {
 	Check Precondition
 }
 
+// ParentSourceError: SaveReference with AcceptParentValues refused a profile
+// marked as written by the parent that has a config-server source a parent
+// set; `envmgr config accept` is the only way to accept such a profile.
+// errors.Is ErrParentValues.
+//
+// C0 contract: the type and its text; SaveReference returns it from
+// wp-cfglocal.
+type ParentSourceError struct {
+	Profile string
+}
+
+func (e *ParentSourceError) Error() string {
+	return fmt.Sprintf("%s has a config-server source set by your parent; review and accept its values with `envmgr config accept %s` first, then add the reference", e.Profile, e.Profile)
+}
+
+func (e *ParentSourceError) Is(target error) bool { return target == ErrParentValues }
+
 // ReferenceResult is what SaveReference saw under the lock.
 type ReferenceResult struct {
 	// Was is what the reference replaced (ReplacedByReference).

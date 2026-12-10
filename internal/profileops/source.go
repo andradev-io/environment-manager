@@ -26,6 +26,24 @@ func (e *SourceExistsError) Error() string {
 
 func (e *SourceExistsError) Is(target error) bool { return target == ErrSourceExists }
 
+// ErrParentValues: the profile holds values a parent chose and the person
+// has not accepted them (see ParentValuesError and ParentSourceError).
+var ErrParentValues = errors.New("the profile holds values your parent chose that were not accepted")
+
+// ParentValuesError: SetSource would adopt or replace a config-server source
+// a parent set while the profile is still marked as written by the parent.
+//
+// C0 contract: the type and its text; SetSource returns it from wp-cfglocal.
+type ParentValuesError struct {
+	Profile string
+}
+
+func (e *ParentValuesError) Error() string {
+	return fmt.Sprintf("%s holds values your parent chose; review them with `envmgr profile show %s --reveal` and accept them with `envmgr config accept %s` first", e.Profile, e.Profile, e.Profile)
+}
+
+func (e *ParentValuesError) Is(target error) bool { return target == ErrParentValues }
+
 // SourceOptions tune SetSource.
 type SourceOptions struct {
 	// Force replaces an existing source (`profile add --force`).
