@@ -291,7 +291,7 @@ func TestCheckItemImpliesValidateReport(t *testing.T) {
 					continue
 				}
 				accepted++
-				pl := pkgrequest.Plan{PlanID: someID, Items: []pkgrequest.PlanItem{it}, Steps: pkgrequest.PlanSteps{Install: 1}}
+				pl := pkgrequest.Plan{PlanID: someID, Items: []pkgrequest.PlanItem{it}, Steps: fxStepsOf(it)}
 				r := pkgrequest.Report{RequestID: fpRequestID, Rev: 2, State: pkgrequest.StateAwaitingApproval, Plan: &pl}
 				if err := pkgrequest.ValidateReport(r, nil); err != nil {
 					t.Errorf("checkItem accepts %+v, the hub refuses it: %v", it, err)
@@ -308,7 +308,7 @@ func TestCheckItemImpliesValidateReport(t *testing.T) {
 		for _, s := range srcs {
 			for _, flags := range [][2]bool{{false, false}, {true, true}, {true, false}, {false, true}} {
 				it := pkgrequest.PlanItem{Name: "pkg", Status: status, Manager: s.manager, ID: s.id, Bucket: s.bucket, Elevated: flags[0], Sudo: flags[1]}
-				pl := pkgrequest.Plan{PlanID: someID, Items: []pkgrequest.PlanItem{it}, Steps: pkgrequest.PlanSteps{Install: 1}}
+				pl := pkgrequest.Plan{PlanID: someID, Items: []pkgrequest.PlanItem{it}, Steps: fxStepsOf(it)}
 				r := pkgrequest.Report{RequestID: fpRequestID, Rev: 2, State: pkgrequest.StateAwaitingApproval, Plan: &pl}
 				hub := pkgrequest.ValidateReport(r, nil) == nil
 				if mine := checkItem(it) == nil; mine != hub {
@@ -335,4 +335,14 @@ func TestDecidedItemSources(t *testing.T) {
 	if !reflect.DeepEqual(pl.Items, want) {
 		t.Fatalf("items %+v, want %+v", pl.Items, want)
 	}
+}
+
+// fxStepsOf is the step count the hub expects for a one-item plan: one
+// install step (and the sudo validate and drop steps when the item uses
+// sudo) for an item to install, none for any other item.
+func fxStepsOf(it pkgrequest.PlanItem) pkgrequest.PlanSteps {
+	if it.Status != pkgrequest.StatusInstall {
+		return pkgrequest.PlanSteps{}
+	}
+	return pkgrequest.PlanSteps{Install: 1, SudoValidate: it.Sudo, SudoDrop: it.Sudo}
 }
