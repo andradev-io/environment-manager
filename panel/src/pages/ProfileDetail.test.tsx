@@ -36,7 +36,13 @@ function laptopRead(varNames: string[], hostsEntryCount: number) {
 }
 
 function renderDetail(routes: Record<string, RouteHandler>) {
-	routeFetch({ 'GET /api/v1/profiles/dev': () => jsonResponse(profileBody), ...routes })
+	// The machine list decides what the config-server source cards offer
+	// (phase G); these machines hold no config allowance.
+	routeFetch({
+		'GET /api/v1/profiles/dev': () => jsonResponse(profileBody),
+		'GET /api/v1/machines': () => jsonResponse({ machines: [] }),
+		...routes,
+	})
 	return render(
 		<MemoryRouter initialEntries={['/profiles/dev']}>
 			<Routes>
