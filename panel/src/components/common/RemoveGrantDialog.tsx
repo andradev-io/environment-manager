@@ -10,6 +10,7 @@ import {
 } from '@mui/material'
 import { content } from '../../content'
 import { removeGrant } from '../../api/client'
+import type { RemoveGrantResponse } from '../../api/types'
 import { errorText } from './errorText'
 
 interface RemoveGrantDialogProps {
@@ -21,15 +22,17 @@ interface RemoveGrantDialogProps {
   role: string
   caps: readonly string[]
   onClose: () => void
-  onRemoved?: () => void
+  // onRemoved hears the hub's answer (for packages: what it cancelled).
+  onRemoved?: (answer: RemoveGrantResponse) => void
 }
 
 // RemoveGrantDialog removes one capability grant from a machine (phase C7).
 // Remove-only: there is no add-grant API, so a lost invite grant comes back
 // only by revoking the machine, inviting it again and joining again, and the
-// dotfiles allowance only by `envmgr agent allow dotfiles` on the machine
-// (the warning gives the commands). A 6-digit TOTP re-check is required,
-// like reveal.
+// dotfiles and packages allowances only by `envmgr agent allow
+// dotfiles|packages` on the machine (the warning gives the commands). A
+// 6-digit TOTP re-check is required, like reveal. The hub's answer goes to
+// onRemoved: for packages it says what was cancelled.
 export function RemoveGrantDialog({ open, machine, cap, role, caps, onClose, onRemoved }: RemoveGrantDialogProps) {
   const [totpCode, setTotpCode] = useState('')
   const [loading, setLoading] = useState(false)
@@ -44,9 +47,9 @@ export function RemoveGrantDialog({ open, machine, cap, role, caps, onClose, onR
     setLoading(true)
     setError(null)
     try {
-      await removeGrant(machine, cap, code)
+      const answer = await removeGrant(machine, cap, code)
       setLoading(false)
-      onRemoved?.()
+      onRemoved?.(answer)
       onClose()
     } catch (err) {
       setLoading(false)

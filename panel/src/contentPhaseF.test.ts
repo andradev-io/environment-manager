@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest'
 import {
 	contentPhaseF,
 	failureText,
+	packagesRemovalText,
 	needsPersonText,
 	outcomeText,
 	planStatusText,
@@ -86,6 +87,39 @@ describe('contentPhaseF texts', () => {
 		expect(selectionText({ kind: 'groups', names: ['base', 'dev'] })).toBe('Groups: base, dev')
 		expect(selectionText({ kind: 'names', names: ['git'] })).toBe('Packages: git')
 		expect(selectionText(null)).toBe('—')
+	})
+})
+
+describe('contentPhaseF packagesRemovalText', () => {
+	it('explains every openRequest answer with a fixed text, and warns while a request may live on', () => {
+		const cases: [string, string, boolean][] = [
+			['none', 'No request was open on the machine.', false],
+			['cancelled', 'The open request was cancelled on the machine.', false],
+			['running', 'An install is running on the machine and goes on; only the person there can stop it.', true],
+			['not_reached', 'The machine was not reached: it cancels the open request when it next connects, and until then the request can still be approved there.', true],
+			['unknown', "The parent could not read this machine's requests: its Packages tab shows whether one is still open.", true],
+		]
+		for (const [openRequest, text, warn] of cases) {
+			const view = packagesRemovalText({ cancelledDrafts: 1, openRequest })
+			expect(view.lines, openRequest).toEqual(['The packages grant was removed.', '1 held request was cancelled.', text])
+			expect(view.warn, openRequest).toBe(warn)
+		}
+	})
+
+	it('reads an openRequest it does not know as unknown, never as text', () => {
+		for (const openRequest of [MACHINE_TEXT, 'constructor', 7]) {
+			const view = packagesRemovalText({ openRequest })
+			expect(view.lines.at(-1)).toBe(contentPhaseF.grants.openRequest.unknown)
+			expect(view.lines.join(' ')).not.toContain(MACHINE_TEXT)
+			expect(view.warn).toBe(true)
+		}
+	})
+
+	it('counts the cancelled drafts only when the count is a whole number', () => {
+		expect(packagesRemovalText({ cancelledDrafts: 0, openRequest: 'none' }).lines).toContain('No held request was waiting.')
+		expect(packagesRemovalText({ cancelledDrafts: 3 }).lines).toEqual(['The packages grant was removed.', '3 held requests were cancelled.'])
+		expect(packagesRemovalText({ cancelledDrafts: -1 }).lines).toEqual(['The packages grant was removed.'])
+		expect(packagesRemovalText({ cancelledDrafts: '2' }).lines).toEqual(['The packages grant was removed.'])
 	})
 })
 

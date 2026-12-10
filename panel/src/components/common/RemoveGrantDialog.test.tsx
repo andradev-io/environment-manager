@@ -88,8 +88,8 @@ describe('RemoveGrantDialog', () => {
 		expect(field).toHaveValue('123456')
 	})
 
-	it('calls removeGrant with the machine, cap and code, then notifies', async () => {
-		vi.mocked(client.removeGrant).mockResolvedValueOnce({ ok: true })
+	it('calls removeGrant with the machine, cap and code, then notifies with the answer', async () => {
+		vi.mocked(client.removeGrant).mockResolvedValueOnce({ ok: true, cancelledDrafts: 1, openRequest: 'not_reached' })
 
 		render(<RemoveGrantDialog {...defaultProps} />)
 		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
@@ -102,6 +102,7 @@ describe('RemoveGrantDialog', () => {
 			expect(defaultProps.onRemoved).toHaveBeenCalledTimes(1)
 			expect(defaultProps.onClose).toHaveBeenCalled()
 		})
+		expect(defaultProps.onRemoved).toHaveBeenCalledWith({ ok: true, cancelledDrafts: 1, openRequest: 'not_reached' })
 	})
 
 	it('shows the server error on failure and does not notify', async () => {

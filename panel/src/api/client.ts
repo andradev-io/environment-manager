@@ -7,6 +7,7 @@ import type {
   ProfilesResponse,
   ProfileDetailResponse,
   RemoveGrantRequest,
+  RemoveGrantResponse,
   RevealBody,
   RevealRequest,
   RevealResponse,
@@ -172,9 +173,9 @@ export async function removeGrant(
   cap: string,
   totpCode: string,
   signal?: AbortSignal,
-): Promise<WriteResponse> {
+): Promise<RemoveGrantResponse> {
   const body: RemoveGrantRequest = { totpCode }
-  return request<WriteResponse>(
+  return request<RemoveGrantResponse>(
     `/api/v1/machines/${encodeURIComponent(machine)}/grants/${encodeURIComponent(cap)}`,
     { method: 'DELETE', body, signal },
   )

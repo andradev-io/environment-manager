@@ -280,7 +280,19 @@ export const contentPhaseF = {
     other: 'Needs someone at the machine; `envmgr packages install` there shows why.',
   },
   grants: {
-    packagesNote: 'Removing the packages grant cancels the held requests and the open request of this machine; an install already running there goes on.',
+    packagesNote: 'Removing the packages grant cancels the held requests and tries to cancel the open request of this machine; an install already running there goes on. The answer says what happened.',
+    removed: 'The packages grant was removed.',
+    drafts: (n: number) =>
+      n === 0 ? 'No held request was waiting.' : `${plural(n, 'held request was', 'held requests were')} cancelled.`,
+    // What the hub did with the machine's open request (openRequest).
+    openRequest: {
+      none: 'No request was open on the machine.',
+      cancelled: 'The open request was cancelled on the machine.',
+      running: 'An install is running on the machine and goes on; only the person there can stop it.',
+      not_reached: 'The machine was not reached: it cancels the open request when it next connects, and until then the request can still be approved there.',
+      unknown: "The parent could not read this machine's requests: its Packages tab shows whether one is still open.",
+    } as Record<string, string>,
+    dismiss: 'Dismiss',
   },
   codes,
   timeouts,
@@ -353,6 +365,37 @@ export function selectionText(selection: PackagesSelection | null): string {
     return contentPhaseF.spec.none
   }
   return selection.kind === 'groups' ? contentPhaseF.spec.groups(selection.names) : contentPhaseF.spec.names(selection.names)
+}
+
+// GrantRemoval is how the panel shows a packages grant removal: its lines
+// and whether the open request may still be live at the machine.
+export interface GrantRemoval {
+  lines: string[]
+  warn: boolean
+}
+
+// OPEN_REQUEST_SETTLED: the answers after which no request can still be
+// approved at the machine for this parent.
+const OPEN_REQUEST_SETTLED: ReadonlySet<string> = new Set(['none', 'cancelled'])
+
+// packagesRemovalText explains the hub's answer to a packages grant
+// removal with fixed texts: the count of held drafts it cancelled (only a
+// whole number is shown) and what happened to the open request. An
+// openRequest the panel does not know reads as unknown, never as text.
+export function packagesRemovalText(answer: { cancelledDrafts?: unknown; openRequest?: unknown }): GrantRemoval {
+  const g = contentPhaseF.grants
+  const lines: string[] = [g.removed]
+  const n = answer.cancelledDrafts
+  if (typeof n === 'number' && Number.isInteger(n) && n >= 0) {
+    lines.push(g.drafts(n))
+  }
+  const open = answer.openRequest
+  if (open === undefined || open === null || open === '') {
+    return { lines, warn: false }
+  }
+  const known = typeof open === 'string' ? lookup(g.openRequest, open) : undefined
+  lines.push(known ?? g.openRequest.unknown)
+  return { lines, warn: known === undefined || !OPEN_REQUEST_SETTLED.has(open as string) }
 }
 
 // codeText explains an error code, or undefined when it is not one the
