@@ -36,6 +36,17 @@ type Profile struct {
 	// at activation time; Vars then holds local overrides only. The API key is
 	// never stored here (see internal/configsrc).
 	Source *Source `json:"source,omitempty"`
+	// SourceFromParent marks a Source a parent set (config.attach). Such a source
+	// uses only a key the person saved for exactly its server, app and env (the
+	// login record of configsrc), only in a profile the person accepted (not
+	// RemoteWritten; internal/resolve; never $ENVMGR_CONFIG_API_KEY, never a
+	// server-wide key), and a parent may replace
+	// it in one step; a source the person set (profile add --from-config, the
+	// wizard) a parent cannot replace in one step (an accident guard). A local
+	// SetSource that writes clears it; SetSource refuses to write over it while
+	// the profile is RemoteWritten (ParentValuesError). Omitted when false.
+	// The mark rule lives in source_mark.go.
+	SourceFromParent bool `json:"sourceFromParent,omitempty"`
 	// Secrets maps variable names to references resolved at activation time.
 	// A name is in Vars or in Secrets, never both.
 	Secrets map[string]SecretRef `json:"secrets,omitempty"`
@@ -108,6 +119,9 @@ func (p Profile) Validate() error {
 		if err := p.Source.Validate(); err != nil {
 			return fmt.Errorf("profile %q: %w", p.Name, err)
 		}
+	}
+	if p.SourceFromParent && p.Source == nil {
+		return fmt.Errorf("profile %q: marked as set by a parent but has no config-server source", p.Name)
 	}
 	return nil
 }
