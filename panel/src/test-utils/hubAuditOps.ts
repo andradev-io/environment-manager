@@ -34,4 +34,5 @@ export const HUB_AUDIT_OPS: readonly string[] = [
 	'packages.request',
 	'packages.send',
 	'packages.cancel',
+	'admin.create',
 ]
