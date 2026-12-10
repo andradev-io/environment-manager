@@ -108,9 +108,16 @@ func packagesHubUnavailable() packagesFailure {
 	return packagesFailure{status: http.StatusServiceUnavailable, code: packagesCodeHubUnavailable, msg: packagesHubUnavailableText}
 }
 
-// packagesNotDeliveredText answers ErrNotDelivered: the hub withdrew the job
-// before any poll took it (a request's record was deleted).
-const packagesNotDeliveredText = "the machine did not take the request in time; nothing was stored there"
+// packagesNotDeliveredText answers ErrNotDelivered, per op: the hub withdrew
+// the job before any poll took it. For a request or a send the request's
+// record was deleted; for a cancel only the cancel was withdrawn, so the
+// request is unchanged and can still be approved at the machine.
+func packagesNotDeliveredText(op string) string {
+	if op == remote.OpPackagesCancel {
+		return "the machine did not take the cancel in time; the request is unchanged there and can still be approved"
+	}
+	return "the machine did not take the request in time; nothing was stored there"
+}
 
 // packagesTimeoutText is the fixed text of a delivered packages job that got
 // no answer in time, per op.
@@ -205,7 +212,7 @@ func (h *apiHandlers) packagesRelayErr(machine string, job remote.Job, err error
 	audit := relayAuditMessage(err)
 	switch {
 	case errors.Is(err, remote.ErrNotDelivered):
-		return packagesFailure{status: http.StatusGatewayTimeout, code: packagesCodeNotDelivered, msg: packagesNotDeliveredText, audit: audit}
+		return packagesFailure{status: http.StatusGatewayTimeout, code: packagesCodeNotDelivered, msg: packagesNotDeliveredText(job.Op), audit: audit}
 	case errors.Is(err, remote.ErrPackagesRequestNotFound):
 		return packagesFailure{status: http.StatusNotFound, code: packagesCodeNotFound, msg: packagesRequestNotFound, audit: audit}
 	case remote.PackagesErrorCode(err) != "":
