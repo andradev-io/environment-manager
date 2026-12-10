@@ -65,18 +65,62 @@ func TestJobArgsArgNamesCoverEveryField(t *testing.T) {
 	}
 }
 
-// No path from the network (E5, group 1): JobArgs has no field that could
-// name a path, a URL, a repository, a source or a branch.
+// jobArgsField is one field of JobArgs or of a struct nested in it, with its
+// dotted path of JSON names ("config.server").
+type jobArgsField struct {
+	path  string
+	field reflect.StructField
+}
+
+// jobArgsFields walks JobArgs and every struct it nests, through pointers,
+// slices and arrays, so a field cannot pass a guard test by being nested.
+func jobArgsFields() []jobArgsField {
+	var out []jobArgsField
+	var walk func(typ reflect.Type, prefix string)
+	walk = func(typ reflect.Type, prefix string) {
+		for i := 0; i < typ.NumField(); i++ {
+			f := typ.Field(i)
+			path := prefix + jsonName(f)
+			out = append(out, jobArgsField{path: path, field: f})
+			inner := f.Type
+			for inner.Kind() == reflect.Pointer || inner.Kind() == reflect.Slice || inner.Kind() == reflect.Array {
+				inner = inner.Elem()
+			}
+			if inner.Kind() == reflect.Struct {
+				walk(inner, path+".")
+			}
+		}
+	}
+	walk(reflect.TypeOf(JobArgs{}), "")
+	return out
+}
+
+// No path from the network (E5, group 1): JobArgs has no field, nested ones
+// included, that could name a path, a URL, a server, a repository, a source
+// or a branch. Exactly one path is allowed: config.server, the target of
+// config.attach, which is the master plan's one URL exception (admin panel
+// phase G, section 4.7: inert until the person acts, the strict grammar of
+// configsrc.ValidAttachServer, refused by every other op).
 func TestJobArgsHasNoPathField(t *testing.T) {
-	typ := reflect.TypeOf(JobArgs{})
-	for i := 0; i < typ.NumField(); i++ {
-		f := typ.Field(i)
+	allowed := map[string]bool{"config.server": true}
+	seen := map[string]bool{}
+	for _, jf := range jobArgsFields() {
+		seen[jf.path] = true
+		if allowed[jf.path] {
+			continue
+		}
+		f := jf.field
 		for _, name := range []string{strings.ToLower(f.Name), strings.ToLower(jsonName(f))} {
-			for _, bad := range []string{"path", "dir", "url", "repo", "source", "branch"} {
+			for _, bad := range []string{"path", "dir", "url", "repo", "source", "branch", "server"} {
 				if strings.Contains(name, bad) {
-					t.Fatalf("JobArgs field %s (%s) contains %q", f.Name, jsonName(f), bad)
+					t.Fatalf("JobArgs field %s (%s) contains %q", f.Name, jf.path, bad)
 				}
 			}
+		}
+	}
+	for p := range allowed {
+		if !seen[p] {
+			t.Fatalf("allow-listed path %s is not a JobArgs field any more; drop it from the list", p)
 		}
 	}
 }

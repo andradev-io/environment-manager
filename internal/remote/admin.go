@@ -40,6 +40,11 @@ type WebConfig struct {
 	Addr     string // e.g. "127.0.0.1:7780"
 	CertFile string // optional; when empty, reuse hub identity cert
 	KeyFile  string // required when CertFile is set
+	// Setup offers the first-run admin setup page while no admin exists
+	// (phase G, G4); false with `parent serve --no-setup`.
+	//
+	// C0 contract: the web starter does not read it yet (wp-setup).
+	Setup bool
 }
 
 // ReadAdminInfo reads admin.json from dir.
@@ -215,6 +220,9 @@ type WebServerHandle struct {
 	// Stop, when set, releases resources tied to the listener that outlive
 	// Shutdown (e.g. the admin session cleanup goroutine).
 	Stop func()
+	// Setup is the web listener's first-run setup state (phase G, G4); nil
+	// when the starter made none.
+	Setup SetupHandle
 }
 
 // Addr returns the resolved listen address.

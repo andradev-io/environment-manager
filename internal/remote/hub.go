@@ -47,6 +47,9 @@ var (
 	// allow packages` (or it was removed since). packages.cancel never needs
 	// it.
 	ErrAgentNoPackages = errors.New("package requests were not allowed on this agent (run `envmgr agent allow packages` on it)")
+	// ErrAgentNoConfig: a config.* job for an agent whose hub mirror lacks the
+	// child-local CapConfig allowance. Its text is the API's 403 body.
+	ErrAgentNoConfig = errors.New("config-server sources were not allowed on this agent (run `envmgr agent allow config` on it)")
 	// ErrAgentBusy means the agent cannot take the job now: its queue is
 	// full, or a dotfiles job runs there (ErrDotfilesBusy, which errors.Is
 	// matches as ErrAgentBusy too).
@@ -259,6 +262,9 @@ func grantRefusal(rec AgentRecord, job Job) error {
 	}
 	if job.IsPackages() && job.Op != OpPackagesCancel && !HasCap(rec.Caps, CapPackages) {
 		return ErrAgentNoPackages
+	}
+	if job.IsConfig() && !HasCap(rec.Caps, CapConfig) {
+		return ErrAgentNoConfig
 	}
 	return nil
 }
@@ -642,8 +648,12 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		res, invalid = checkDotfilesAnswer(job, res)
 	case job.IsPackages():
 		res, invalid = checkHubPackagesAnswer(job, res)
+		res.Config = nil
+	case job.IsConfig():
+		res, invalid = checkConfigAnswer(job, res)
 	default:
 		res.Dotfiles = nil
+		res.Config = nil
 	}
 	if !job.IsPackages() {
 		res.Packages = nil
@@ -670,9 +680,14 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 	h.logResult(a.Name, pj.job, res)
 	if invalid != nil {
 		// The error names fields and positions only, never the child's text.
-		kind := "dotfiles"
-		if pj.job.IsPackages() {
+		var kind string
+		switch {
+		case pj.job.IsPackages():
 			kind = "packages"
+		case pj.job.IsConfig():
+			kind = "config"
+		default:
+			kind = "dotfiles"
 		}
 		h.log.Printf("agent=%s op=%s answered with an invalid %s answer; refused: %v", a.Name, pj.job.Op, kind, invalid)
 	}
@@ -684,6 +699,8 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		h.dropLocalCapMirror(a, CapDotfiles, deliveredSeq)
 	case pj.job.IsPackages() && res.Code == CodeNotGranted:
 		h.dropLocalCapMirror(a, CapPackages, deliveredSeq)
+	case pj.job.IsConfig() && res.Code == CodeNotGranted:
+		h.dropLocalCapMirror(a, CapConfig, deliveredSeq)
 	}
 	if pj.job.IsPackages() {
 		h.applyPackagesAnswer(a, pj.job, res, invalid != nil)
@@ -924,7 +941,7 @@ func (h *Hub) agentCaps(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		return
 	}
 	if !IsLocalCap(req.Cap) {
-		writeError(w, http.StatusBadRequest, "only a capability the child allows itself (dotfiles or packages) can be set here")
+		writeError(w, http.StatusBadRequest, "only a capability the child allows itself (dotfiles, packages or config) can be set here")
 		return
 	}
 	allowed := *req.Allowed
@@ -1399,6 +1416,12 @@ func (h *Hub) AdminHandler(adminToken string) http.Handler {
 			// re-check on send; the loopback relay takes no packages op at all
 			// (options and cancel included), refused before anything is queued.
 			writeError(w, http.StatusBadRequest, "package requests are only available from the panel")
+			return
+		}
+		if req.Job.IsConfig() {
+			// Phase G decision G3-8: attach is TOTP-gated in the panel; the
+			// loopback relay takes no config op at all.
+			writeError(w, http.StatusBadRequest, "config-server sources are only available from the panel")
 			return
 		}
 		res, err := h.Relay(r.Context(), req.Agent, req.Job)

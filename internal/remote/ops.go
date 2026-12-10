@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
@@ -79,6 +80,13 @@ const (
 	OpPackagesOptions = "packages.options" // the package file's groups and the built-in catalog's names
 	OpPackagesRequest = "packages.request" // store a request; the agent plans it in the background
 	OpPackagesCancel  = "packages.cancel"  // cancel a request that is not running (no grant needed)
+
+	// Config-server source operations (admin panel phase G, G3) need the
+	// child-local CapConfig allowance. config.attach carries the one URL any
+	// operation carries (JobArgs.Config, the master plan's URL exception);
+	// nothing is fetched when it arrives. The answer is Result.Config.
+	OpConfigAttach = "config.attach" // envmgr profile add <profile> --from-config <app>/<env> --server <url> --force --no-verify, marked as set by the parent
+	OpConfigDetach = "config.detach" // envmgr config detach <profile>
 )
 
 // PathPackagesReport is the route a child posts its package request reports
@@ -108,9 +116,17 @@ const CapDotfiles = "dotfiles"
 // install still needs a person at the child to approve it in a terminal.
 const CapPackages = "packages"
 
+// CapConfig lets a parent set and remove the config-server sources of the
+// child's profiles (the config.* operations): a child-local allowance like
+// CapDotfiles, given only by `envmgr agent allow config` on the child and
+// never in ValidCaps. A source a parent sets fetches only with a key the
+// person stored for exactly its server, app and env, in a profile the person
+// accepted.
+const CapConfig = "config"
+
 // LocalCaps are the capabilities only the child itself can allow (`envmgr
 // agent allow <cap>`); a hub, a panel or a token can never add them.
-var LocalCaps = []string{CapDotfiles, CapPackages}
+var LocalCaps = []string{CapDotfiles, CapPackages, CapConfig}
 
 // IsLocalCap reports whether c is one of LocalCaps.
 func IsLocalCap(c string) bool { return HasCap(LocalCaps, c) }
@@ -169,6 +185,14 @@ const (
 	CodeRequestFinal        = pkgrequest.CodeRequestFinal
 	CodeRunning             = pkgrequest.CodeRunning
 	CodePackagesUnavailable = pkgrequest.CodePackagesUnavailable
+
+	// Config-server source result codes (phase G), answered by a child to a
+	// config.* job only; the hub replaces the child's error text with
+	// ConfigErrorText of the code. A config job also answers CodeNotGranted,
+	// CodeReadOnly, CodeSecretProfile and CodeUnknownOperation.
+	CodeSourceLocal    = "source_local"    // config.attach: the person set a different source on the machine
+	CodeInvalidRequest = "invalid_request" // the child's Validate refused the config job
+	CodeConfigFailed   = "config_failed"   // the profile store could not be read or written
 )
 
 // ValidCaps reports whether every capability is known.
@@ -240,6 +264,22 @@ type JobArgs struct {
 	PackageGroups []string `json:"packageGroups,omitempty"`
 	PackageNames  []string `json:"packageNames,omitempty"`
 	RequestedBy   string   `json:"requestedBy,omitempty"`
+
+	// Config is the target of config.attach: a config-server URL in normalized form
+	// (configsrc.NormalizeServer), an app and an env. It is the only place a URL
+	// travels to a child; every other op refuses it, and nothing is fetched when it
+	// arrives (the child contacts that server only on an activation of the profile
+	// and only with a key the person stored for exactly that server, app and env:
+	// the exact-account gate). It is the master plan's one URL exception.
+	Config *ConfigTarget `json:"config,omitempty"`
+}
+
+// ConfigTarget is the config-server source config.attach sets. It has exactly
+// these three fields: no key, token, header or credential ever travels.
+type ConfigTarget struct {
+	Server string `json:"server"`
+	App    string `json:"app"`
+	Env    string `json:"env"`
 }
 
 // argNames lists the JSON names of the fields of a that carry a value, in
@@ -268,6 +308,7 @@ func (a JobArgs) argNames() []string {
 	add(a.PackageGroups != nil, "packageGroups")
 	add(a.PackageNames != nil, "packageNames")
 	add(a.RequestedBy != "", "requestedBy")
+	add(a.Config != nil, "config")
 	return n
 }
 
@@ -308,7 +349,31 @@ type Result struct {
 	// refusal, the first requested name the catalog lacks. The hub drops it
 	// from the answer to any other job.
 	Packages *pkgrequest.Answer `json:"packages,omitempty"`
+	// Config is the answer to a config.* operation (phase G). The hub checks
+	// it (checkConfigAnswer) and drops it from the answer to any other job.
+	Config *ConfigResult `json:"config,omitempty"`
 }
+
+// ConfigResult is a child's answer to config.attach or config.detach.
+type ConfigResult struct {
+	// Changed: the profile was written.
+	Changed bool `json:"changed"`
+	// SetBy is "local" or "parent" on an attach answer ("local" only for an
+	// equal source the person set, left as it was), empty on detach.
+	SetBy string `json:"setBy,omitempty"`
+	// KeyState is "stored" or "missing" on an attach answer (from the login
+	// record, never the credential store), empty on detach.
+	KeyState string `json:"keyState,omitempty"`
+	// NeedsAccept: the profile is RemoteWritten after the attach, so its
+	// parent-set source fetches nothing until `envmgr config accept`.
+	NeedsAccept bool `json:"needsAccept,omitempty"`
+}
+
+// Config answer values of ConfigResult.SetBy.
+const (
+	ConfigSetByLocal  = "local"
+	ConfigSetByParent = "parent"
+)
 
 // HostsResult is the answer to a hosts.* operation.
 type HostsResult struct {
@@ -332,6 +397,9 @@ func (j Job) IsDotfiles() bool { return strings.HasPrefix(j.Op, "dotfiles.") }
 // IsPackages reports whether the op is a packages.* operation.
 func (j Job) IsPackages() bool { return strings.HasPrefix(j.Op, "packages.") }
 
+// IsConfig reports whether the op is a config.* operation.
+func (j Job) IsConfig() bool { return strings.HasPrefix(j.Op, "config.") }
+
 // Mutates reports whether the op needs the read-write role: it changes the
 // child's store, hosts file or dotfiles, or is the first step of such a
 // change. It is the role check only (hub ErrAgentReadOnly, child
@@ -344,7 +412,8 @@ func (j Job) Mutates() bool {
 	switch j.Op {
 	case OpPut, OpDelete, OpSet, OpUnset, OpHostsAdd, OpHostsRemove, OpHostsGroup, OpHostsApplyProfile, OpHostsUnapply,
 		OpDotfilesPlan, OpDotfilesPull, OpDotfilesLink, OpDotfilesUnlink,
-		OpPackagesRequest:
+		OpPackagesRequest,
+		OpConfigAttach, OpConfigDetach:
 		return true
 	}
 	return false
@@ -406,6 +475,9 @@ func (j Job) Validate() error {
 			return errors.New("invalid request id")
 		}
 		return nil
+	}
+	if a.Config != nil && takesNoConfig(j.Op) {
+		return fmt.Errorf("%s takes no config", j.Op)
 	}
 	switch j.Op {
 	case OpList:
@@ -545,8 +617,51 @@ func (j Job) Validate() error {
 			return err
 		}
 		return needRequestID()
+	// Config-server source operations (phase G, section 4.7): attach takes a
+	// profile and the target, detach a profile only.
+	case OpConfigAttach:
+		if err := a.onlyArgs(j.Op, "profile", "config"); err != nil {
+			return err
+		}
+		if err := needProfile(); err != nil {
+			return err
+		}
+		return validateConfigTarget(a.Config)
+	case OpConfigDetach:
+		if err := a.onlyArgs(j.Op, "profile"); err != nil {
+			return err
+		}
+		return needProfile()
 	}
 	return fmt.Errorf("unknown operation %q", j.Op)
+}
+
+// takesNoConfig reports whether op is one of the ops that do not refuse
+// JobArgs.Config through onlyArgs: they refuse it by this check.
+func takesNoConfig(op string) bool {
+	switch op {
+	case OpList, OpGet, OpPut, OpDelete, OpSet, OpUnset, OpReveal, OpInventory,
+		OpHostsList, OpHostsAdd, OpHostsRemove, OpHostsGroup, OpHostsApplyProfile, OpHostsUnapply:
+		return true
+	}
+	return false
+}
+
+// validateConfigTarget is the attach rule for the target of config.attach:
+// the strict URL grammar (configsrc.ValidAttachServer), app and env by the
+// segment rule, and a valid profile.Source. These limits are the attach
+// input's only; a source the person sets keeps the CLI's rules.
+func validateConfigTarget(c *ConfigTarget) error {
+	if c == nil {
+		return errors.New("config.attach needs a config")
+	}
+	if err := configsrc.ValidAttachServer(c.Server); err != nil {
+		return err
+	}
+	if !configsrc.ValidSegment(c.App) || !configsrc.ValidSegment(c.Env) {
+		return errors.New("invalid config app or env")
+	}
+	return profile.Source{Type: profile.SourceConfigServer, Server: c.Server, App: c.App, Env: c.Env}.Validate()
 }
 
 // Target is what a child executes jobs against.
@@ -611,7 +726,13 @@ func ExecuteJobContext(ctx context.Context, t Target, j Job) Result {
 		ctx = context.Background()
 	}
 	if err := j.Validate(); err != nil {
+		if j.IsConfig() {
+			return Result{Code: CodeInvalidRequest, Error: ConfigErrorText(CodeInvalidRequest)}
+		}
 		return Result{Error: err.Error()}
+	}
+	if j.IsConfig() {
+		return executeConfig(ctx, t, j)
 	}
 	if j.IsDotfiles() {
 		return executeDotfiles(ctx, t, j)
@@ -736,6 +857,7 @@ func executeGet(store *profile.Store, name string) Result {
 	// (pull marks its own copy), and a hub older than it would refuse the
 	// unknown field.
 	p.RemoteWritten = false
+	p.SourceFromParent = false
 	return Result{OK: true, Profile: &p}
 }
 
@@ -766,13 +888,14 @@ func executeProfileMutation(l profile.Locked, j Job) Result {
 
 // putProfile replaces a profile's variables with the job's. The profile is
 // built here from the allowed fields, so a job cannot choose RemoteWritten
-// (always set) or a config-server source (the parent can never set one): an
+// (always set) or a config-server source (only config.attach sets one): an
 // existing profile keeps its own source, and keeps its hosts entries when the
 // job carries none (the panel and template push send variables only; the
 // protocol cannot tell an empty list from none). A job with hosts entries
 // replaces them, and a new profile is built from the job alone, as before.
 // It runs under the store lock after the secret guard, so the profile read
-// here has no secret references.
+// here has no secret references. The source keeps its SourceFromParent mark
+// (only config.attach and config.detach change a source from a parent).
 func putProfile(l profile.Locked, a JobArgs) error {
 	p := profile.Profile{Name: a.Profile, Vars: copyVars(a.Vars), Hosts: a.Hosts, RemoteWritten: true}
 	old, err := l.Get(a.Profile)
@@ -782,6 +905,7 @@ func putProfile(l profile.Locked, a JobArgs) error {
 		return err
 	default:
 		p.Source = old.Source
+		p.SourceFromParent = old.SourceFromParent
 		if len(a.Hosts) == 0 {
 			p.Hosts = old.Hosts
 		}

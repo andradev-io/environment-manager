@@ -70,7 +70,45 @@ type InventoryProfile struct {
 	HostsEntryCount int      `json:"hostsEntryCount"`
 	RemoteWritten   bool     `json:"remoteWritten"`
 	HasReferences   bool     `json:"hasReferences"`
+	// Config is the profile's config-server source summary (phase G), only
+	// for a profile with a source. Names, codes and times; never a value or a
+	// key.
+	Config *InventoryConfig `json:"config,omitempty"`
+	// ConfigInvalid is set by the hub only: the child's block failed the
+	// hub's checks and was dropped (Config is then nil).
+	ConfigInvalid bool `json:"configInvalid,omitempty"`
 }
+
+// InventoryConfig is the config-server source of one profile as the child
+// reads it from files only (the profile, the status file, the cache): no
+// network, no credential store (phase G, section 4.3).
+type InventoryConfig struct {
+	Type           string     `json:"type"`                   // "config-server"
+	Server         string     `json:"server"`                 // normalized URL, as stored; "" with ServerHidden
+	ServerHidden   bool       `json:"serverHidden,omitempty"` // a person-set server too long or not ASCII to show (child-side bound)
+	App            string     `json:"app"`
+	Env            string     `json:"env"`
+	SetBy          string     `json:"setBy"`                 // "local" | "parent"
+	NeedsAccept    bool       `json:"needsAccept,omitempty"` // setBy parent only: the profile is RemoteWritten, so it does not fetch until `envmgr config accept`
+	KeyState       string     `json:"keyState"`              // stored | env | missing | unknown
+	KeyScope       string     `json:"keyScope,omitempty"`    // app | server (with stored)
+	LastOkAt       *time.Time `json:"lastOkAt,omitempty"`
+	CachedAt       *time.Time `json:"cachedAt,omitempty"`  // the cache entry's fetchedAt
+	LastError      string     `json:"lastError,omitempty"` // configsrc.ErrorCodes
+	LastErrorAt    *time.Time `json:"lastErrorAt,omitempty"`
+	RemoteCount    int        `json:"remoteCount"`              // names in the cache entry
+	RemoteNames    []string   `json:"remoteNames"`              // sorted, at most MaxRemoteNames
+	RemoteNamesCut bool       `json:"remoteNamesCut,omitempty"` // more than fit
+	NoCache        bool       `json:"noCache,omitempty"`        // no cache entry for this server/app/env
+}
+
+// Config block bounds: MaxRemoteNames names per profile and
+// MaxRemoteNamesTotal in one inventory (the profiles in name order take
+// names until the total is reached; the rest keep their count only).
+const (
+	MaxRemoteNames      = 500
+	MaxRemoteNamesTotal = 2000
+)
 
 // InventoryHosts summarises the hosts file state. Groups (the entries of the
 // managed block) are sent only to a parent the child granted CapHosts, the
@@ -541,7 +579,7 @@ func computeInventoryHash(inv InventoryResult) string {
 	}
 	h := hashInput{
 		System:   inv.System,
-		Profiles: inv.Profiles,
+		Profiles: hourlyConfigTimes(inv.Profiles),
 		Hosts:    inv.Hosts,
 		Dotfiles: inv.Dotfiles,
 		Packages: inv.Packages,
@@ -552,6 +590,36 @@ func computeInventoryHash(inv InventoryResult) string {
 	}
 	sum := sha256.Sum256(b)
 	return fmt.Sprintf("%x", sum)
+}
+
+// hourlyConfigTimes returns a copy of profiles whose config block times
+// (LastOkAt, CachedAt, LastErrorAt) are cut to the hour, for the hash only: a
+// profile activated every minute uploads at most once an hour for its times,
+// while a changed key state, error code, names or count uploads at once. The
+// stored inventory keeps the full times. profiles is not changed.
+func hourlyConfigTimes(profiles []InventoryProfile) []InventoryProfile {
+	out := make([]InventoryProfile, len(profiles))
+	copy(out, profiles)
+	for i := range out {
+		if out[i].Config == nil {
+			continue
+		}
+		c := *out[i].Config
+		c.LastOkAt = truncHour(c.LastOkAt)
+		c.CachedAt = truncHour(c.CachedAt)
+		c.LastErrorAt = truncHour(c.LastErrorAt)
+		out[i].Config = &c
+	}
+	return out
+}
+
+// truncHour returns t cut to the hour in UTC, nil for nil.
+func truncHour(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	h := t.UTC().Truncate(time.Hour)
+	return &h
 }
 
 // executeInventory handles the inventory operation on the child side. The

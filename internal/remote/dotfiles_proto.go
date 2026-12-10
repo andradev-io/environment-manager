@@ -273,6 +273,11 @@ func (r *DotfilesResult) Changed() bool {
 // The hub's events (emitResultLocked) and the child's dirty flag
 // (markDirtyAfter) use it.
 func resultChangedChild(job Job, res Result) bool {
+	if job.IsConfig() {
+		// An equal source or a detach of a profile without one answers OK
+		// with changed false: no upload credit, no dirty flag.
+		return res.OK && res.Config != nil && res.Config.Changed
+	}
 	if !job.IsDotfiles() {
 		return res.OK && job.changesChild()
 	}

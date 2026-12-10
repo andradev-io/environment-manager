@@ -38,7 +38,8 @@ func pkgJob(op string) Job {
 }
 
 func TestPackagesCapIsLocalOnly(t *testing.T) {
-	if CapPackages != "packages" || !slices.Equal(LocalCaps, []string{CapDotfiles, CapPackages}) {
+	// Phase G appends CapConfig (section 4.4).
+	if CapPackages != "packages" || !slices.Equal(LocalCaps, []string{CapDotfiles, CapPackages, CapConfig}) {
 		t.Fatalf("CapPackages %q, LocalCaps %v", CapPackages, LocalCaps)
 	}
 	if !IsLocalCap(CapPackages) || ValidCaps([]string{CapPackages}) || ValidCaps([]string{CapInventory, CapPackages}) {
@@ -162,15 +163,29 @@ func TestPackagesValidateArgumentAllowList(t *testing.T) {
 // a catalog, a repository, a path or a URL: a parent asks for names only.
 func TestJobArgsHasNoPackagesCommandField(t *testing.T) {
 	forbidden := []string{"command", "commands", "cmd", "argv", "args", "exec", "shell", "script", "sudo", "env", "manager", "managers", "file", "files", "catalog", "repository", "repo", "bucket", "url", "path", "source", "origin", "version"}
-	typ := reflect.TypeOf(JobArgs{})
-	for i := 0; i < typ.NumField(); i++ {
-		f := typ.Field(i)
+	// The walk covers nested fields too. config.env is the env (a segment
+	// name such as "dev") of the config-server target of config.attach
+	// (admin panel phase G), not an environment for a command.
+	allowed := map[string]bool{"config.env": true}
+	seen := map[string]bool{}
+	for _, jf := range jobArgsFields() {
+		seen[jf.path] = true
+		if allowed[jf.path] {
+			continue
+		}
+		f := jf.field
 		for _, w := range slices.Concat(camelWords(f.Name), camelWords(jsonName(f))) {
 			if slices.Contains(forbidden, w) {
-				t.Fatalf("JobArgs field %s (%s) has the word %q", f.Name, jsonName(f), w)
+				t.Fatalf("JobArgs field %s (%s) has the word %q", f.Name, jf.path, w)
 			}
 		}
 	}
+	for p := range allowed {
+		if !seen[p] {
+			t.Fatalf("allow-listed path %s is not a JobArgs field any more; drop it from the list", p)
+		}
+	}
+	typ := reflect.TypeOf(JobArgs{})
 	// the four package fields are what C0 adds
 	for _, name := range []string{"requestId", "packageGroups", "packageNames", "requestedBy"} {
 		found := false

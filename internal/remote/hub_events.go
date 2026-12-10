@@ -149,6 +149,18 @@ func (h *Hub) emitResultLocked(machine string, job Job, res Result) {
 		}
 		return
 	}
+	if job.IsConfig() {
+		// res.Error is always a hub text here: checkConfigAnswer replaced the
+		// child's with ConfigErrorText (or "profile not found").
+		if !res.OK {
+			h.emitFailedLocked(machine, job, cleanText(res.Error, maxEventErrorBytes))
+		} else if res.Config != nil && res.Config.Changed {
+			fields := jobFields(machine, job)
+			fields["op"] = job.Op
+			h.emit("profile.changed", fields)
+		}
+		return
+	}
 	if !res.OK {
 		h.emitFailedLocked(machine, job, cleanText(res.Error, maxEventErrorBytes))
 		return
