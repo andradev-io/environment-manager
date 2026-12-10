@@ -2,6 +2,10 @@ package web
 
 import (
 	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -55,5 +59,35 @@ func TestF5FailedSendAuditKeepsTheRequestID(t *testing.T) {
 			wantAudit(t, "refused send", e.auditSince(t, before), auditOpPackagesSend, "error", "admin", "request="+d.ID+" groups=base")
 			e.noChildText(t, rec)
 		})
+	}
+}
+
+// The machine takes a draft's send but the mirror cannot be read back: the
+// 202 still carries the request object built from what is known (machine,
+// the machine's state, its message, the spec and who requested it), never
+// an object with only its id.
+func TestF5SendAnswersTheRequestWhenTheReadbackFails(t *testing.T) {
+	e := newPkgEnv(t, remote.RoleReadWrite, true)
+	tok := hdlNewToken(t, e.dir, "ci", "packages:request")
+	d := f5Request(t, "draft", e.draft(t, "kid", tok, map[string]any{"packageGroups": []string{"base"}}), http.StatusAccepted)
+
+	release := e.child.hold()
+	defer release()
+	done := make(chan *httptest.ResponseRecorder, 1)
+	r := dfRequest(t, http.MethodPost, pkgPath("kid", "requests", d.ID, "send"), e.newSession(t), "", map[string]any{"totpCode": e.code(t)}, nil)
+	go func() { done <- e.serve(r) }()
+	waitFor(t, "the child to take the send", func() bool { return e.child.count(remote.OpPackagesRequest) == 1 })
+	// The send was committed under the lock; now the mirror turns unreadable
+	// before the machine answers.
+	mirror := filepath.Join(e.dir, "package-requests.json")
+	if err := os.WriteFile(mirror, []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	release()
+	rec := <-done
+	got := f5Request(t, "send with an unreadable mirror", rec, http.StatusAccepted)
+	if got.ID != d.ID || got.Machine != "kid" || got.State != pkgrequest.StatePlanning || got.Message == "" ||
+		got.RequestedBy != "token:ci" || !reflect.DeepEqual(got.Spec.Groups, []string{"base"}) {
+		t.Fatalf("send answered %s", rec.Body.String())
 	}
 }

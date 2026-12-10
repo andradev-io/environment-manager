@@ -594,9 +594,6 @@ func (h *apiHandlers) packagesSend(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Printf("packages: machine=%q op=send request=%s", machine, id[:8])
 	view, res, err := h.hub.SendPackagesDraft(context.Background(), machine, id, alive)
-	if view.ID == "" && err == nil && res.OK {
-		view.ID = id
-	}
 	h.packagesSent(w, r, machine, auditOpPackagesSend, id, job, spec, view, res, err)
 }
 
