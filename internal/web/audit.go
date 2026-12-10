@@ -20,13 +20,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/remote"
 )
 
 // Audit log (phase C4, D12): one JSON object per line in
 // <parentDir>/audit.jsonl, append-only, 0600, never a variable VALUE —
 // entries carry names (machine, op, profile, variable, tags, group, target),
-// who made the change ("admin" or "token:<name>") and the result.
+// who made the change (the admin username or "token:<name>") and the result.
 // Rotation: before an append that would push the file past maxBytes, the
 // file is renamed audit-<unixnano>.jsonl and only the newest rotations are
 // kept alongside the current file. A failed rotation never costs the entry:
@@ -120,15 +121,17 @@ func (h *apiHandlers) record(e auditEntry) {
 		e.Ts = time.Now().UTC().Format(time.RFC3339)
 	}
 	if e.Who == "" {
-		e.Who = "admin"
+		// Every handler path names its caller (hdlAudit); this only keeps an
+		// entry written without one readable, as before phase G.
+		e.Who = admin.DefaultUsername
 	}
 	if err := auditFor(h.parentDir).Append(hdlBoundEntry(e)); err != nil {
 		h.log.Printf("audit: %v", err)
 	}
 }
 
-// hdlAudit records e as made by the request's caller: "admin" for the
-// session, "token:<name>" for an API token (requestActor).
+// hdlAudit records e as made by the request's caller: the session's
+// username, or "token:<name>" for an API token (requestActor).
 func (h *apiHandlers) hdlAudit(r *http.Request, e auditEntry) {
 	e.Who = requestActor(r)
 	h.record(e)
