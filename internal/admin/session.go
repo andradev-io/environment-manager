@@ -45,12 +45,18 @@ type Session struct {
 // SessionManager manages in-memory sessions with automatic cleanup. It also
 // keeps the last TOTP step accepted for the one admin account, which login
 // and every TOTP re-check share: a code is accepted once, whatever session
-// sends it.
+// sends it. The step is kept per admin id (phase G): when a different admin
+// id claims a step (a new admin made by the setup page or admin init beside
+// a running hub), the earlier admin's step is forgotten, so the new admin's
+// first code is never refused for the earlier one's. Sessions of the earlier
+// admin are refused by the admin-id check before they can claim anything.
 type SessionManager struct {
 	mu           sync.RWMutex
 	sessions     map[string]*Session
 	lastTOTPStep int64
-	stopCh       chan struct{}
+	// lastTOTPAdmin is the admin id lastTOTPStep belongs to.
+	lastTOTPAdmin string
+	stopCh        chan struct{}
 }
 
 // NewSessionManager creates a new SessionManager.
@@ -113,14 +119,26 @@ func (sm *SessionManager) create(user, adminID string, step int64) (*Session, er
 	}
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	if step != 0 {
-		if step <= sm.lastTOTPStep {
-			return nil, ErrTOTPStepUsed
-		}
-		sm.lastTOTPStep = step
+	if step != 0 && !sm.claimLocked(adminID, step) {
+		return nil, ErrTOTPStepUsed
 	}
 	sm.sessions[id] = s
 	return s, nil
+}
+
+// claimLocked claims step for the one admin account under adminID: it
+// reports false when step is not newer than the last step accepted for that
+// admin id. A step of another admin id is forgotten first. sm.mu is held.
+func (sm *SessionManager) claimLocked(adminID string, step int64) bool {
+	if adminID != sm.lastTOTPAdmin {
+		sm.lastTOTPAdmin = adminID
+		sm.lastTOTPStep = 0
+	}
+	if step <= sm.lastTOTPStep {
+		return false
+	}
+	sm.lastTOTPStep = step
+	return true
 }
 
 // ClaimTOTPStep atomically checks and sets the last TOTP step accepted for
@@ -136,10 +154,9 @@ func (sm *SessionManager) ClaimTOTPStep(id string, step int64) bool {
 	if !ok {
 		return false
 	}
-	if step <= sm.lastTOTPStep {
+	if !sm.claimLocked(s.AdminID, step) {
 		return false
 	}
-	sm.lastTOTPStep = step
 	s.LastTOTPStep = step
 	return true
 }

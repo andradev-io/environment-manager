@@ -126,16 +126,16 @@ func TestConsumeRecoveryCode(t *testing.T) {
 	}
 }
 
-func TestCredsExist(t *testing.T) {
+func TestCredsPresentAfterInit(t *testing.T) {
 	dir := t.TempDir()
-	if CredsExist(dir) {
-		t.Fatal("CredsExist true on empty dir")
+	if CredsPresent(dir) {
+		t.Fatal("CredsPresent true on empty dir")
 	}
 	if _, _, err := InitCreds(dir, DefaultUsername, "testpassword123"); err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
-	if !CredsExist(dir) {
-		t.Fatal("CredsExist false after init")
+	if !CredsPresent(dir) {
+		t.Fatal("CredsPresent false after init")
 	}
 }
 
