@@ -1,6 +1,6 @@
 # Ask a child for packages from the parent (admin panel phase F)
 
-How to let a parent ask a child machine for packages, how to send a request from the panel or the API, how to approve it on the child, what each state and refusal means, and how to take the grant back. The parent can only ask: nothing is installed until a person at the child reads the full review in a terminal and answers yes. This is built on branch `phase-f` (`917866d`; reviews, CI and the merge pending; not released). What exists and why: `.claude/docs/packages.md` ("Remote package requests"), `.claude/docs/remote.md` ("Remote package requests") and `.claude/docs/admin-panel.md` ("Package requests (phase F)").
+How to let a parent ask a child machine for packages, how to send a request from the panel or the API, how to approve it on the child, what each state and refusal means, and how to take the grant back. The parent can only ask: nothing is installed until a person at the child reads the full review in a terminal and answers yes. This is built on branch `phase-f` (`2e7149a`, after its gate review; CI and the merge pending; not released). What exists and why: `.claude/docs/packages.md` ("Remote package requests"), `.claude/docs/remote.md` ("Remote package requests") and `.claude/docs/admin-panel.md` ("Package requests (phase F)").
 
 ## Before you start
 
@@ -97,18 +97,18 @@ envmgr packages pending reject <id>
 | `planner_busy` | an earlier plan is still stopping; try again in a moment |
 | `no_package_file`, `file_invalid`, `unknown_group`, `needs_review` | fix the package file on the machine (`envmgr packages plan` there shows why), or review it there |
 | `unknown_package` | the name is not in the machine's built-in catalog (`envmgr packages search` there) |
-| `plan_too_large` | ask for fewer groups or names |
+| `plan_too_large` | ask for fewer groups or names; on options, the machine's package file has more than 100 groups, a group of more than 1000 items or more than 500 catalog names |
 | `unknown_operation` | update envmgr on the machine |
 | `offline` | start the machine's agent; nothing was sent |
-| `not_delivered` | the machine did not take the request within 30 s; nothing was stored; try again |
-| `timeout` | the machine may have the request; its state shows when it reports |
+| `not_delivered` | the machine did not take the request within 30 s; nothing was stored; try again. For a cancel: the cancel did not reach it, the request is unchanged there and can still be approved; cancel again |
+| `timeout` | the machine may have the request (for a cancel: may have cancelled it); its state shows when it reports |
 | `invalid_answer` | the machine sent an answer the parent refused; update envmgr there and read its agent log |
 | `hub_unavailable` (503) | the parent could not read its state or token list; try again; read the parent's log if it stays |
 
 ## 6. Take it back
 
 - On the child: `envmgr agent deny packages`. It removes the allowance and cancels the waiting requests (`grant_removed`). A running install is not stopped (Ctrl-C in its terminal stops it).
-- In the panel: Grants tab, **Remove grant packages** with a TOTP code. It also cancels the held drafts and the open request; the answer says what happened to the open request (`cancelled`, `running`, `not_reached`: the machine cancels it at its next check, `unknown`). Allow it again only on the machine.
+- In the panel: Grants tab, **Remove grant packages** with a TOTP code. It also cancels the held drafts and tries to cancel the open request. The Grants tab then shows how many held drafts it cancelled and what happened to the open request (`none`, `cancelled`, `running`, `not_reached`: the machine cancels it when it next connects and until then it can still be approved there, `unknown`); drafts that had already expired or whose token is gone are not counted. Allow it again only on the machine, with `envmgr agent allow packages`.
 - `envmgr agent leave`, a revocation on the parent and `envmgr join --force` also end the waiting requests.
 
 ## Troubleshooting

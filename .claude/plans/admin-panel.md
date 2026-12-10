@@ -1,6 +1,6 @@
 # Plan: admin panel (web UI, API, webhooks) on the parent hub
 
-Status (2026-12-09): phases A to C merged on `main` (formal review C10 open); phase D: first version on `main` (`aab6add`), fix round on branch `phase-d`, not merged; phase E complete on branch `phase-e` (`bec72c4`, not merged; `admin-panel-phase-E.md`); phase F built on branch `phase-f` (`917866d`, holds `phase-e`; formal reviews, CI, the owner's go and the merge open; `admin-panel-phase-F.md`, with its "As landed" section). The agent prompt treats the recommendations below as accepted. Progress per step: `admin-panel-progress.md`; agent prompt: `admin-panel-agent-prompt.md`. Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it.
+Status (2026-12-09): phases A to C merged on `main` (formal review C10 open); phase D: first version on `main` (`aab6add`), fix round on branch `phase-d`, not merged; phase E complete on branch `phase-e` (`bec72c4`, not merged; `admin-panel-phase-E.md`); phase F built on branch `phase-f` (holds `phase-e`; built at `917866d`, its W4 gate review (F9) done and its 11 findings fixed at `2e7149a`; CI, the owner's go and the merge open; `admin-panel-phase-F.md`, with its "As landed" and "W4 gate as landed" sections). The agent prompt treats the recommendations below as accepted. Progress per step: `admin-panel-progress.md`; agent prompt: `admin-panel-agent-prompt.md`. Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it.
 
 ## Owner answers (2026-12-05)
 
@@ -83,7 +83,7 @@ This changes the rule "never install from a parent", so it is built as a **reque
 
 Decision needed (below): the owner may want unattended installs; the recommendation is no.
 
-As built on branch `phase-f` (`917866d`): the `packages` grant is a child-local allowance (`envmgr agent allow packages`, like `dotfiles`), approvals run only through `envmgr packages pending approve` in a terminal (the TUI and the tray hand off to it), API tokens can only draft, and nothing runs unattended. Details: `admin-panel-phase-F.md` and `../docs/packages.md`.
+As built on branch `phase-f` (`917866d`, gate fixes at `2e7149a`): the `packages` grant is a child-local allowance (`envmgr agent allow packages`, like `dotfiles`), approvals run only through `envmgr packages pending approve` in a terminal (the TUI and the tray hand off to it), API tokens can only draft, and nothing runs unattended. Details: `admin-panel-phase-F.md` and `../docs/packages.md`.
 
 ### 5. Audit log
 
