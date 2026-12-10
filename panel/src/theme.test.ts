@@ -87,6 +87,29 @@ describe('theme drift against site/src/theme.ts', () => {
 	})
 })
 
+// contrast is the WCAG contrast ratio of two #rrggbb colours.
+function contrast(a: string, b: string): number {
+	const luminance = (hex: string) => {
+		const [r, g, bl] = [1, 3, 5].map((i) => {
+			const c = parseInt(hex.slice(i, i + 2), 16) / 255
+			return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+		})
+		return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+	}
+	const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+	return (hi + 0.05) / (lo + 0.05)
+}
+
+describe('header colour contrast (design note 3.7)', () => {
+	it('keeps the pill and wordmark texts well above 7:1', () => {
+		const { palette } = theme
+		// Active pill text on its fill, inactive pill text and the accent on the page.
+		expect(contrast(palette.primary.contrastText, palette.primary.main)).toBeGreaterThan(7)
+		expect(contrast(palette.text.secondary, palette.background.default)).toBeGreaterThan(7)
+		expect(contrast(palette.primary.main, palette.background.default)).toBeGreaterThan(7)
+	})
+})
+
 describe('panel/index.html', () => {
 	it('requests nothing from another host (no web font)', () => {
 		const html = readRelative('../index.html')

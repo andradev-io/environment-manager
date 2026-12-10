@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
 import { act, fireEvent, render, screen } from '@testing-library/react'
-import { MemoryRouter, useLocation } from 'react-router-dom'
+import { Link, MemoryRouter, useLocation } from 'react-router-dom'
 import { App } from '../App'
 import { AuthProvider, useAuth } from './useAuth'
 import { ApiError } from '../api/http'
@@ -122,6 +122,45 @@ describe('AuthProvider session probe', () => {
 		renderPanel('/machines')
 
 		expect(await screen.findByText('signed in as vini')).toBeInTheDocument()
+	})
+
+	it('adoptSession after a setup_required probe clears setupRequired and opens the machines without a probe', async () => {
+		function Grab() {
+			const auth = useAuth()
+			return (
+				<>
+					<div data-testid="auth">{`${auth.status} setupRequired=${auth.setupRequired} user=${auth.username ?? '-'}`}</div>
+					<button onClick={() => auth.adoptSession('vini')}>adopt</button>
+					<Link to="/machines">go to machines</Link>
+				</>
+			)
+		}
+		routeFetch({
+			[SESSION]: () => jsonResponse({ error: 'admin setup required', code: 'setup_required' }, 503),
+			'GET /api/v1/setup': () => jsonResponse({ state: 'open', stage: 'code', loopback: true }),
+			...machinesRoutes,
+		})
+		render(
+			<MemoryRouter initialEntries={['/machines']}>
+				<AuthProvider>
+					<App />
+					<Grab />
+					<LocationProbe />
+				</AuthProvider>
+			</MemoryRouter>,
+		)
+
+		await screen.findByLabelText(/Setup code/)
+		expect(screen.getByTestId('auth')).toHaveTextContent('unauthenticated setupRequired=true user=-')
+		expect(screen.getByTestId('location')).toHaveTextContent(/^\/setup$/)
+
+		fireEvent.click(screen.getByRole('button', { name: 'adopt' }))
+		expect(screen.getByTestId('auth')).toHaveTextContent('authenticated setupRequired=false user=vini')
+
+		fireEvent.click(screen.getByRole('link', { name: 'go to machines' }))
+		expect(await screen.findByText('laptop')).toBeInTheDocument()
+		expect(screen.getByTestId('location')).toHaveTextContent(/^\/machines$/)
+		expect(callsTo(SESSION)).toHaveLength(1)
 	})
 
 	it('rethrows the login failure unchanged, so the page can read its status', async () => {
