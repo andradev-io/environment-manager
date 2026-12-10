@@ -133,7 +133,8 @@ func TestFXValidateApprovalNeedsTheAcknowledgedPlan(t *testing.T) {
 		}
 	}
 	// after the plan waited, the no-run outcomes of planning are not moves
-	// a child makes
+	// a child makes (409); after the run began they are not approved, which
+	// the approved flag already refuses (400)
 	for name, r := range map[string]Report{
 		"nothing_to_install":     fxAt(StateFinished, ReasonNothingToInstall, 3),
 		"needs_person, no run":   fxAt(StateFinished, ReasonNeedsPerson, 3),
@@ -150,9 +151,13 @@ func TestFXValidateApprovalNeedsTheAcknowledgedPlan(t *testing.T) {
 			prev = running
 		}
 		err := ValidateReport(r, &prev)
-		if err == nil {
-			t.Errorf("%s after %s: accepted", name, prev.State)
+		if prev.Approved {
+			// after an approval, a report that is not approved breaks the
+			// older rule first: approved never goes back (400)
+			wantInvalid(t, name+" after "+prev.State, err)
+			continue
 		}
+		wantConflict(t, name+" after "+prev.State, err)
 	}
 }
 
@@ -193,6 +198,10 @@ func TestFXValidateThePlanNeverChanges(t *testing.T) {
 		"an item added":     func(p *Plan) { p.Items = append(p.Items, PlanItem{Name: "zsh", Status: StatusSkipped}) },
 		"items reordered":   func(p *Plan) { p.Items[2], p.Items[4] = p.Items[4], p.Items[2] },
 		"another item name": func(p *Plan) { p.Items[4].Name = "yq" },
+		// the same items, only a step flag the sudo apt install allows either way
+		"sudo -v flipped": func(p *Plan) { p.Steps.SudoValidate = !p.Steps.SudoValidate },
+		"sudo -k flipped": func(p *Plan) { p.Steps.SudoDrop = !p.Steps.SudoDrop },
+		"refresh flipped": func(p *Plan) { p.Steps.Refresh = !p.Steps.Refresh },
 	}
 	for _, next := range []Report{fxAt(StateRunning, "", 3), fxRun(StateFinished, "", 3), fxAt(StateAwaitingApproval, "", 3), fxAt(StateRejected, "", 3)} {
 		for name, change := range changes {
