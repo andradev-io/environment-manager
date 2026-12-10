@@ -32,7 +32,7 @@ export interface AuthState {
   adoptSession: (username: string) => void
   // leaveSetup is for the setup page when an admin exists after all (a 404,
   // a lost race, or a finish that asks for a sign-in): setup is no longer
-  // required and the panel is signed out, so /login can show.
+  // required, so /login can show (a signed-in panel stays signed in).
   leaveSetup: () => void
 }
 
@@ -110,12 +110,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus('authenticated')
   }, [])
 
+  // While setup is required the panel is already signed out; a panel that
+  // holds a valid session (someone opened /setup by hand) keeps it.
   const leaveSetup = useCallback(() => {
     decided.current = true
     setUnreachable(false)
     setSetupRequired(false)
-    setUsername(undefined)
-    setStatus('unauthenticated')
+    setStatus((prev) => (prev === 'unknown' ? 'unauthenticated' : prev))
   }, [])
 
   const value = useMemo(
