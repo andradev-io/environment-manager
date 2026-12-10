@@ -78,7 +78,6 @@ type Status struct {
 	LastErrorAt *time.Time `json:"lastErrorAt,omitempty"`
 }
 
-
 // statusWait is how long RecordKey and RecordFetch wait for the entry lock.
 const statusWait = 200 * time.Millisecond
 
