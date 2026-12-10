@@ -3,6 +3,7 @@ package remote
 import (
 	"context"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -275,5 +276,118 @@ func TestInventoryHostsAgentUpload(t *testing.T) {
 		if c.wantGroups > 0 && (got.Hosts.Groups[1].Name != "lab" || got.Hosts.Groups[1].Enabled || got.Hosts.Groups[1].Entries[0].IP != "fd00::7") {
 			t.Fatalf("%s: stored groups %+v", c.name, got.Hosts.Groups)
 		}
+	}
+}
+
+// The live inventory operation relayed through the hub (what `envmgr parent
+// inventory` shows) follows the same rules as an upload: the child's answer
+// is untrusted, so groups that break the hosts rules or the bounds are
+// dropped (the rest of the answer is kept; refusing it would leave the relay
+// waiting), and the groups are shown only while the hub's record holds the
+// hosts grant. A grant removal changes only the hub's record: the child may
+// still send the groups, and the relay must drop them.
+func TestInventoryHostsRelayKeepsToHostsGrant(t *testing.T) {
+	h := newTestHub(t, &captureNotifier{}, &fakeTimers{}, nil)
+	logs := &syncBuf{}
+	h.log = log.New(logs, "", 0)
+	_, cred := enrollAgent(t, h.state, "kid", RoleReadWrite, CapInventory, CapHosts)
+	c := h.pollBegins("kid")
+	h.pollEnds("kid", c)
+
+	// relay runs the inventory operation; the fake child takes the job off
+	// its queue, calls between (if any) and posts answer as the job's result.
+	relay := func(answer InventoryResult, between func()) Result {
+		t.Helper()
+		type outcome struct {
+			res Result
+			err error
+		}
+		out := make(chan outcome, 1)
+		go func() {
+			res, err := h.Relay(context.Background(), "kid", Job{Op: OpInventory})
+			out <- outcome{res, err}
+		}()
+		var pj *pendingJob
+		select {
+		case pj = <-c.queue:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the job never reached the queue")
+		}
+		if between != nil {
+			between()
+		}
+		w := agentRequest(t, h, http.MethodPost, "/v1/agent/result/"+pj.job.ID, cred, Result{OK: true, Inventory: &answer})
+		if w.Code != http.StatusNoContent {
+			t.Fatalf("posting the answer: %d %s", w.Code, w.Body)
+		}
+		select {
+		case o := <-out:
+			if o.err != nil || !o.res.OK || o.res.Inventory == nil || o.res.Inventory.Hosts == nil {
+				t.Fatalf("relay: %+v %v", o.res, o.err)
+			}
+			if o.res.Inventory.System.Hostname != "kid-host" || o.res.Inventory.Hosts.GroupCount != 2 {
+				t.Fatalf("the rest of the answer was not kept: %+v", o.res.Inventory)
+			}
+			return o.res
+		case <-time.After(5 * time.Second):
+			t.Fatal("the relay never ended")
+		}
+		return Result{}
+	}
+
+	// With the grant, valid groups come back, in canonical form.
+	valid := validHostsInventory()
+	valid.Hosts.Groups[0].Entries[0].Hostnames = []string{"API.Local"}
+	valid.Hosts.Truncated = true
+	res := relay(valid, nil)
+	if want := validHostsInventory().Hosts.Groups; fmt.Sprint(res.Inventory.Hosts.Groups) != fmt.Sprint(want) || !res.Inventory.Hosts.Truncated {
+		t.Fatalf("relayed groups %+v, want the canonical %+v", res.Inventory.Hosts, want)
+	}
+
+	// Hostile groups are dropped, never shown or logged.
+	hostile := []struct {
+		what   string
+		groups []InventoryHostsGroup
+		marker string
+	}{
+		{"invalid IP", []InventoryHostsGroup{{Name: "ok", Enabled: true, Entries: []InventoryHostsEntry{{IP: "10.0.0.300", Hostnames: []string{"marker-ip.local"}}}}}, "marker-ip"},
+		{"control character", []InventoryHostsGroup{{Name: "ok", Enabled: true, Entries: []InventoryHostsEntry{{IP: "10.0.0.1", Hostnames: []string{"marker\x1b[31m.local"}}}}}, "marker"},
+		{"bad group name", []InventoryHostsGroup{{Name: "marker group\n", Enabled: true}}, "marker group"},
+		{"too many groups", func() []InventoryHostsGroup {
+			out := make([]InventoryHostsGroup, maxInventoryHostsGroups+1)
+			for i := range out {
+				out[i] = InventoryHostsGroup{Name: fmt.Sprintf("marker%d", i), Enabled: true}
+			}
+			return out
+		}(), "marker0"},
+	}
+	for _, tc := range hostile {
+		inv := validHostsInventory()
+		inv.Hosts.Groups = tc.groups
+		inv.Hosts.Truncated = true
+		res := relay(inv, nil)
+		if res.Inventory.Hosts.Groups != nil || res.Inventory.Hosts.Truncated {
+			t.Fatalf("%s: hostile groups relayed: %+v", tc.what, res.Inventory.Hosts)
+		}
+		if strings.Contains(logs.String(), tc.marker) {
+			t.Fatalf("%s: the log repeats the value", tc.what)
+		}
+	}
+	if !strings.Contains(logs.String(), "invalid hosts groups") {
+		t.Fatal("the dropped groups were not logged")
+	}
+
+	// The grant removed while the child runs the job: dropped.
+	res = relay(validHostsInventory(), func() {
+		if err := h.state.RemoveAgentCap("kid", CapHosts); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if res.Inventory.Hosts.Groups != nil {
+		t.Fatalf("groups relayed after the hosts grant was removed: %+v", res.Inventory.Hosts.Groups)
+	}
+	// And any later relay while the record lacks the grant.
+	if res := relay(validHostsInventory(), nil); res.Inventory.Hosts.Groups != nil {
+		t.Fatal("groups relayed for a machine without the hosts grant")
 	}
 }

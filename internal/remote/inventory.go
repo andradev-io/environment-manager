@@ -215,6 +215,22 @@ func checkInventoryHosts(ih *InventoryHosts) error {
 	return nil
 }
 
+// checkResultInventoryHosts checks the hosts groups of a live inventory
+// answer a child posted (the inventory operation), which are as untrusted as
+// an upload's, with checkInventoryHosts. A failing groups field is dropped
+// (the groups and the Truncated flag), not refused: the rest of the answer
+// is good, and a refused answer would leave the relay waiting until it times
+// out. A valid field is put in canonical form in place: res is the answer
+// the hub has just decoded and owns. It reports whether it dropped something.
+func checkResultInventoryHosts(res Result) (Result, bool) {
+	if res.Inventory == nil || checkInventoryHosts(res.Inventory.Hosts) == nil {
+		return res, false
+	}
+	inv, _ := withoutHostsGroups(*res.Inventory)
+	res.Inventory = &inv
+	return res, true
+}
+
 // withoutHostsGroups returns inv without the hosts groups (and their
 // Truncated flag), for a machine whose record lacks CapHosts. It reports
 // whether anything was removed. inv's own Hosts is never modified.
