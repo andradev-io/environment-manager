@@ -756,7 +756,7 @@ describe('MachineDetail packages (phase F)', () => {
 			'GET /api/v1/machines/winbox': () => jsonResponse({ ...windowsMachine, caps: removed ? ['inventory'] : ['inventory', 'packages'] }),
 			'DELETE /api/v1/machines/winbox/grants/packages': () => {
 				removed = true
-				return jsonResponse({ ok: true })
+				return jsonResponse({ ok: true, cancelledDrafts: 0, openRequest: 'none' })
 			},
 		})
 
@@ -765,7 +765,7 @@ describe('MachineDetail packages (phase F)', () => {
 		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
 
 		expect(screen.getByRole('row', { name: /^packages / })).toBeInTheDocument()
-		expect(screen.getByText(/Removing the packages grant cancels the held requests and the open request of this machine/)).toBeInTheDocument()
+		expect(screen.getByText(/Removing the packages grant cancels the held requests and tries to cancel the open request of this machine/)).toBeInTheDocument()
 		fireEvent.click(screen.getByRole('button', { name: 'Remove grant packages' }))
 		const dialog = screen.getByRole('dialog')
 		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
@@ -778,5 +778,37 @@ describe('MachineDetail packages (phase F)', () => {
 		expect(screen.getByRole('row', { name: /^inventory /, hidden: true })).toBeInTheDocument()
 		expect(callsTo('DELETE /api/v1/machines/winbox/grants/packages')).toEqual([{ totpCode: '123456' }])
 		expect(screen.queryByText(/Removing the packages grant/)).not.toBeInTheDocument()
+		expect(screen.getByText('The packages grant was removed.')).toBeInTheDocument()
+		expect(screen.getByText('No request was open on the machine.')).toBeInTheDocument()
+	})
+
+	it('says when the packages grant removal did not reach the open request', async () => {
+		let removed = false
+		routeFetch({
+			'GET /api/v1/machines/winbox': () => jsonResponse({ ...windowsMachine, caps: removed ? ['inventory'] : ['inventory', 'packages'] }),
+			'DELETE /api/v1/machines/winbox/grants/packages': () => {
+				removed = true
+				return jsonResponse({ ok: true, cancelledDrafts: 2, openRequest: 'not_reached' })
+			},
+		})
+
+		renderDetail('winbox')
+		await screen.findByText('windows')
+		fireEvent.click(screen.getByRole('tab', { name: 'Grants' }))
+		fireEvent.click(screen.getByRole('button', { name: 'Remove grant packages' }))
+		const dialog = screen.getByRole('dialog')
+		fireEvent.change(within(dialog).getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(within(dialog).getByRole('button', { name: 'Remove grant' }))
+
+		const report = await screen.findByText('The packages grant was removed.')
+		const alert = report.closest('[role="alert"]') as HTMLElement
+		expect(alert).toHaveTextContent('2 held requests were cancelled.')
+		expect(alert).toHaveTextContent('The machine was not reached: it cancels the open request when it next connects, and until then the request can still be approved there.')
+		expect(alert).not.toHaveTextContent('The open request was cancelled')
+		await waitFor(() => {
+			expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+		})
+		fireEvent.click(within(alert).getByRole('button', { name: 'Dismiss' }))
+		expect(screen.queryByText('The packages grant was removed.')).not.toBeInTheDocument()
 	})
 })

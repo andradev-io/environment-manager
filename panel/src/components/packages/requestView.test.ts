@@ -3,7 +3,7 @@ import { requestStepper, shortId, timeText } from './requestView'
 import type { PackageRequest } from '../../api/phaseF'
 import { PLAN_ID, linuxPlan } from './packagesFixtures'
 
-type Stage = Pick<PackageRequest, 'state' | 'approved' | 'plan'>
+type Stage = Pick<PackageRequest, 'state' | 'approved' | 'plan' | 'draftedBy' | 'lastHeardAt'>
 
 function stage(state: string, over: Partial<Stage> = {}): Stage {
 	return { state: state as PackageRequest['state'], approved: false, plan: null, ...over } as Stage
@@ -84,6 +84,21 @@ describe('requestStepper', () => {
 		expect(completed(stage('failed', { approved: true }))).toEqual([true, true, true, true, true])
 		// Planning that failed, or a request cancelled before its plan.
 		expect(completed(stage('failed'))).toEqual([true, false, false, false, true])
+	})
+
+	it('shows a draft that ended on the hub as held, never as requested', () => {
+		const draft = { draftedBy: 'token:ci' }
+		for (const ended of [stage('cancelled', draft), stage('expired', draft)]) {
+			const view = requestStepper(ended)
+			expect(view.steps[0].label, ended.state).toBe('Held')
+			expect(completed(ended), ended.state).toEqual([false, false, false, false, true])
+		}
+		// A draft that was sent: the hub set lastHeardAt at the send.
+		const sent = stage('cancelled', { ...draft, lastHeardAt: '2026-12-09T09:00:00Z' })
+		expect(requestStepper(sent).steps[0].label).toBe('Requested')
+		expect(completed(sent)).toEqual([true, false, false, false, true])
+		// A request the admin made was sent when it was made.
+		expect(completed(stage('cancelled', { lastHeardAt: '2026-12-09T09:00:00Z' }))).toEqual([true, false, false, false, true])
 	})
 
 	it('puts a state it does not know on the first step, inherited object keys included', () => {

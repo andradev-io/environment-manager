@@ -142,7 +142,7 @@ export function RequestForm({ open, machine, allowed, options, create, onSubmit,
             severity="error"
             action={<Button size="small" color="inherit" onClick={onReload}>{f.reload}</Button>}
           >
-            {failureText(options.failure)}
+            {failureText(options.failure, 'options')}
           </Alert>
         )}
         {answer && (

@@ -40,24 +40,41 @@ function hasInstallSteps(plan: PackageRequest['plan']): boolean {
   return typeof install === 'number' && Number.isFinite(install) && install > 0
 }
 
+type SentFacts = Pick<PackageRequest, 'state' | 'draftedBy' | 'lastHeardAt'>
+
+// neverSent says a request stayed a held draft on the hub: it is held, or it
+// is a token's draft that ended without a send (cancelled from the panel,
+// its token revoked, the grant removed, or expired after 24 hours). The hub
+// sets lastHeardAt when it sends a request and never before, so a draft
+// that ended without one never reached the machine.
+export function neverSent(r: SentFacts): boolean {
+  if (r.state === 'held') {
+    return true
+  }
+  const heard = typeof r.lastHeardAt === 'string' && r.lastHeardAt !== ''
+  return isFinalState(r.state) && typeof r.draftedBy === 'string' && r.draftedBy !== '' && !heard
+}
+
 // requestStepper lays a request on its five steps: requested (or held),
 // planning, waiting for approval at the machine, running, and the end. A
 // request that has ended shows only the steps it is known to have passed: it
-// ran when a person approved it (approved), it waited for approval when it
-// ran or its plan had install steps (a plan without one ends at once:
-// nothing to install, needs a person, or a failed check), and it was planned
-// when it has a plan or waited for approval.
-export function requestStepper(r: Pick<PackageRequest, 'state' | 'approved' | 'plan'>): StepperView {
+// was requested unless it ended as a held draft (neverSent), it ran when a
+// person approved it (approved), it waited for approval when it ran or its
+// plan had install steps (a plan without one ends at once: nothing to
+// install, needs a person, or a failed check), and it was planned when it
+// has a plan or waited for approval.
+export function requestStepper(r: Pick<PackageRequest, 'state' | 'approved' | 'plan' | 'draftedBy' | 'lastHeardAt'>): StepperView {
   const s = contentPhaseF.stepper
   const final = isFinalState(r.state)
   const active = final ? FINAL_STEP : stageOf(r.state)
+  const held = neverSent(r)
   const ran = r.approved === true
   const waited = ran || hasInstallSteps(r.plan)
   const planned = waited || (r.plan !== null && r.plan !== undefined)
-  const passedWhenFinal = [true, planned, waited, ran]
+  const passedWhenFinal = [!held, planned, waited, ran]
   const passed = (step: number) => (final ? passedWhenFinal[step] : step < active)
   const labels = [
-    r.state === 'held' ? s.held : s.requested,
+    held ? s.held : s.requested,
     s.planning,
     s.awaitingApproval,
     s.running,

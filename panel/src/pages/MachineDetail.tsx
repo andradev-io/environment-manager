@@ -25,7 +25,8 @@ import { EmptyState } from '../components/common/EmptyState'
 import { RemoveGrantDialog } from '../components/common/RemoveGrantDialog'
 import { DotfilesTab } from '../components/dotfiles/DotfilesTab'
 import { PackagesTab } from '../components/packages/PackagesTab'
-import { contentPhaseF } from '../contentPhaseF'
+import { contentPhaseF, packagesRemovalText } from '../contentPhaseF'
+import type { GrantRemoval } from '../contentPhaseF'
 import {
   applyProfileHosts,
   hostsAdd,
@@ -262,9 +263,23 @@ const REMOVABLE_CAPS: readonly string[] = ['hosts', 'inventory', 'dotfiles', 'pa
 // GrantsTab: a Remove grant action per granted cap (phase C7, remove-only).
 function GrantsTab({ machine, role, caps, onChanged }: { machine: string; role: string; caps: readonly string[]; onChanged: () => void }) {
   const [dialogCap, setDialogCap] = useState<string | null>(null)
+  // The hub's answer to the last packages grant removal: whether the open
+  // request was cancelled, is running, or was not reached.
+  const [packagesRemoval, setPackagesRemoval] = useState<GrantRemoval | null>(null)
   const removable = caps.filter((c) => REMOVABLE_CAPS.includes(c))
   return (
     <Box sx={{ py: 2 }}>
+      {packagesRemoval && (
+        <Alert
+          severity={packagesRemoval.warn ? 'warning' : 'success'}
+          sx={{ mb: 2 }}
+          action={<Button color="inherit" size="small" onClick={() => setPackagesRemoval(null)}>{contentPhaseF.grants.dismiss}</Button>}
+        >
+          {packagesRemoval.lines.map((line) => (
+            <Typography key={line} variant="body2">{line}</Typography>
+          ))}
+        </Alert>
+      )}
       {removable.length === 0 ? (
         <EmptyState message={content.machineDetail.noRemovableGrants} />
       ) : (
@@ -307,7 +322,12 @@ function GrantsTab({ machine, role, caps, onChanged }: { machine: string; role: 
         role={role}
         caps={caps}
         onClose={() => setDialogCap(null)}
-        onRemoved={onChanged}
+        onRemoved={(answer) => {
+          if (dialogCap === 'packages') {
+            setPackagesRemoval(packagesRemovalText(answer))
+          }
+          onChanged()
+        }}
       />
     </Box>
   )

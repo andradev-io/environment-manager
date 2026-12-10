@@ -202,3 +202,13 @@ export interface HostsWriteResponse {
 export interface RemoveGrantRequest {
   totpCode: string
 }
+
+// RemoveGrantResponse is the answer of a grant removal. For the packages
+// grant the hub adds how many held drafts it cancelled and what happened to
+// the machine's open request (none, cancelled, running, not_reached,
+// unknown); the panel explains them with its own texts.
+export interface RemoveGrantResponse {
+  ok: boolean
+  cancelledDrafts?: number
+  openRequest?: string
+}

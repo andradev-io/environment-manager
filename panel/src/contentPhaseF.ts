@@ -46,10 +46,23 @@ const codes: Record<PackagesErrorCode, string> = {
   not_delivered: 'The machine did not take the request in time; nothing was stored there.',
   timeout: 'The machine did not answer in time; the request may have reached it, and its state shows here when it reports.',
   offline: 'The machine is offline.',
-  busy: 'A dotfiles job is running on that machine; try again when it ends.',
+  // The hub answers busy both for a dotfiles job in hand and for a full job
+  // queue: the text names both.
+  busy: 'The machine is busy with a dotfiles change or other jobs; try again in a moment.',
   not_found: 'This parent does not know that machine or request (the machine may have been revoked).',
   hub_unavailable: 'The parent cannot check this request right now; try again later.',
   not_implemented: 'This parent does not serve package requests yet; update envmgr on the parent.',
+}
+
+// PackagesCall is the kind of package call that failed: the hub's timeout
+// text depends on it (packagesTimeoutText in internal/web/api_packages.go).
+export type PackagesCall = 'request' | 'cancel' | 'options'
+
+// timeouts: the timeout text of each call; request is codes.timeout.
+const timeouts: Record<PackagesCall, string> = {
+  request: codes.timeout,
+  cancel: 'The machine did not answer in time; the request may have been cancelled there, and its state shows here when it reports.',
+  options: 'The machine did not answer in time.',
 }
 
 // reasons: why a request ended.
@@ -129,6 +142,9 @@ export const contentPhaseF = {
     present: 'present',
     notFound: 'not found',
     unknown: 'unknown (no inventory yet)',
+    // The machine's inventory has no packages part: no package file there,
+    // or its check failed.
+    notReported: 'not reported (no package file there, or its check failed)',
   },
   banners: {
     offline: 'This machine is offline. New requests and sending are off until it connects again.',
@@ -264,9 +280,22 @@ export const contentPhaseF = {
     other: 'Needs someone at the machine; `envmgr packages install` there shows why.',
   },
   grants: {
-    packagesNote: 'Removing the packages grant cancels the held requests and the open request of this machine; an install already running there goes on.',
+    packagesNote: 'Removing the packages grant cancels the held requests and tries to cancel the open request of this machine; an install already running there goes on. The answer says what happened.',
+    removed: 'The packages grant was removed.',
+    drafts: (n: number) =>
+      n === 0 ? 'No held request was waiting.' : `${plural(n, 'held request was', 'held requests were')} cancelled.`,
+    // What the hub did with the machine's open request (openRequest).
+    openRequest: {
+      none: 'No request was open on the machine.',
+      cancelled: 'The open request was cancelled on the machine.',
+      running: 'An install is running on the machine and goes on; only the person there can stop it.',
+      not_reached: 'The machine was not reached: it cancels the open request when it next connects, and until then the request can still be approved there.',
+      unknown: "The parent could not read this machine's requests: its Packages tab shows whether one is still open.",
+    } as Record<string, string>,
+    dismiss: 'Dismiss',
   },
   codes,
+  timeouts,
   reasons,
   states,
   stateLabels,
@@ -338,6 +367,37 @@ export function selectionText(selection: PackagesSelection | null): string {
   return selection.kind === 'groups' ? contentPhaseF.spec.groups(selection.names) : contentPhaseF.spec.names(selection.names)
 }
 
+// GrantRemoval is how the panel shows a packages grant removal: its lines
+// and whether the open request may still be live at the machine.
+export interface GrantRemoval {
+  lines: string[]
+  warn: boolean
+}
+
+// OPEN_REQUEST_SETTLED: the answers after which no request can still be
+// approved at the machine for this parent.
+const OPEN_REQUEST_SETTLED: ReadonlySet<string> = new Set(['none', 'cancelled'])
+
+// packagesRemovalText explains the hub's answer to a packages grant
+// removal with fixed texts: the count of held drafts it cancelled (only a
+// whole number is shown) and what happened to the open request. An
+// openRequest the panel does not know reads as unknown, never as text.
+export function packagesRemovalText(answer: { cancelledDrafts?: unknown; openRequest?: unknown }): GrantRemoval {
+  const g = contentPhaseF.grants
+  const lines: string[] = [g.removed]
+  const n = answer.cancelledDrafts
+  if (typeof n === 'number' && Number.isInteger(n) && n >= 0) {
+    lines.push(g.drafts(n))
+  }
+  const open = answer.openRequest
+  if (open === undefined || open === null || open === '') {
+    return { lines, warn: false }
+  }
+  const known = typeof open === 'string' ? lookup(g.openRequest, open) : undefined
+  lines.push(known ?? g.openRequest.unknown)
+  return { lines, warn: known === undefined || !OPEN_REQUEST_SETTLED.has(open as string) }
+}
+
 // codeText explains an error code, or undefined when it is not one the
 // package routes answer.
 export function codeText(code: string): string | undefined {
@@ -348,19 +408,23 @@ export function codeText(code: string): string | undefined {
 //   - a failed TOTP re-check (401 "invalid TOTP code", 429 while locked out)
 //     gets the panel's TOTP wording, as everywhere else;
 //   - a known code gets its text from this file, whatever the message says
-//     (unknown_package names the package when the hub named one);
+//     (unknown_package names the package when the hub named one, and
+//     timeout says what call may have reached the machine);
 //   - an unknown code gets a generic line naming the code (when it looks
 //     like one), never the message: it might carry a machine's own text;
 //   - no answer at all gets the panel's own line;
 //   - any other answer without a code is the hub's own refusal of the
 //     request (validation, session, CSRF, size), so its message is shown.
-export function failureText(f: PackagesFailure): string {
+export function failureText(f: PackagesFailure, call: PackagesCall = 'request'): string {
   if (f.message === TOTP_FAILURE_MESSAGE && (f.status === 401 || f.status === 429)) {
     return f.status === 429 ? content.totp.lockedOut : content.totp.invalid
   }
   if (f.code !== null) {
     if (f.code === 'unknown_package' && f.name !== null) {
       return contentPhaseF.unknownPackageNamed(f.name)
+    }
+    if (f.code === 'timeout') {
+      return timeouts[call]
     }
     const known = codeText(f.code)
     if (known !== undefined) {
