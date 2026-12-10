@@ -431,7 +431,7 @@ export function MachineDetail() {
         />
       )}
 
-      {tab === 5 && <GrantsTab machine={machine.name} role={machine.role} caps={caps} onChanged={refresh} />}
+      {tab === 5 && <GrantsTab key={machine.name} machine={machine.name} role={machine.role} caps={caps} onChanged={refresh} />}
     </Box>
   )
 }

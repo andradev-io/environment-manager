@@ -148,6 +148,12 @@ describe('contentPhaseF failureText', () => {
 		expect(failureText(timeout, 'options')).toBe('The machine did not answer in time.')
 	})
 
+	it('says a cancel that was not delivered left the request unchanged, as the hub does', () => {
+		const notDelivered = failure({ status: 504, code: 'not_delivered' })
+		expect(failureText(notDelivered, 'cancel')).toBe('The machine did not take the cancel in time; the request is unchanged there and can still be approved.')
+		expect(failureText(notDelivered, 'request')).toBe('The machine did not take the request in time; nothing was stored there.')
+	})
+
 	it('names both causes of busy: a dotfiles job or a full job queue', () => {
 		expect(failureText(failure({ status: 409, code: 'busy' }))).toBe('The machine is busy with a dotfiles change or other jobs; try again in a moment.')
 	})

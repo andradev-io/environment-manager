@@ -65,6 +65,11 @@ const timeouts: Record<PackagesCall, string> = {
   options: 'The machine did not answer in time.',
 }
 
+// notDeliveredCancel: a cancel the machine did not take in time withdrew
+// only the cancel job; the request is unchanged there (packagesNotDelivered
+// in internal/web/api_packages.go answers the same per op).
+const notDeliveredCancel = 'The machine did not take the cancel in time; the request is unchanged there and can still be approved.'
+
 // reasons: why a request ended.
 const reasons: Record<PackagesReason, string> = {
   needs_person: 'Some packages need someone at the machine; `envmgr packages install` there shows why.',
@@ -409,7 +414,8 @@ export function codeText(code: string): string | undefined {
 //     gets the panel's TOTP wording, as everywhere else;
 //   - a known code gets its text from this file, whatever the message says
 //     (unknown_package names the package when the hub named one, and
-//     timeout says what call may have reached the machine);
+//     timeout says what call may have reached the machine, and a cancel
+//     that was not delivered says the request is unchanged there);
 //   - an unknown code gets a generic line naming the code (when it looks
 //     like one), never the message: it might carry a machine's own text;
 //   - no answer at all gets the panel's own line;
@@ -425,6 +431,9 @@ export function failureText(f: PackagesFailure, call: PackagesCall = 'request'):
     }
     if (f.code === 'timeout') {
       return timeouts[call]
+    }
+    if (f.code === 'not_delivered' && call === 'cancel') {
+      return notDeliveredCancel
     }
     const known = codeText(f.code)
     if (known !== undefined) {
