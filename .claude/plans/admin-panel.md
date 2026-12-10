@@ -1,6 +1,6 @@
 # Plan: admin panel (web UI, API, webhooks) on the parent hub
 
-Status (2026-12-09): phases A to C merged on `main` (formal review C10 open); phase D: first version on `main` (`aab6add`), fix round on branch `phase-d`, not merged; phases E and F planned (`admin-panel-phase-E.md`, `admin-panel-phase-F.md`), phase E being built on branch `phase-e`. The agent prompt treats the recommendations below as accepted. Progress per step: `admin-panel-progress.md`; agent prompt: `admin-panel-agent-prompt.md`. Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it.
+Status (2026-12-09): phases A to C merged on `main` (formal review C10 open); phase D: first version on `main` (`aab6add`), fix round on branch `phase-d`, not merged; phases E and F planned (`admin-panel-phase-E.md`, `admin-panel-phase-F.md`), phase E being built on branch `phase-e`; phase G (admin username, panel layout, config-server profiles with attach and detach; owner decisions of 2026-12-09) designed in `admin-panel-phase-G.md`, not built. The agent prompt treats the recommendations below as accepted. Progress per step: `admin-panel-progress.md`; agent prompt: `admin-panel-agent-prompt.md`. Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it.
 
 ## Owner answers (2026-12-05)
 
@@ -15,7 +15,7 @@ These are earlier owner decisions; the panel does not change them unless the own
 
 - The child dials the hub; children open no port. Pairing stays the single-use join code with a pinned fingerprint.
 - **Secret references never reach the parent** (`secrets.md`). The panel shows such a profile by name with a lock, never its variables, and cannot edit it.
-- No remote command execution, no shell, no arbitrary paths or URLs in any operation. Each new operation maps 1:1 to an existing envmgr function.
+- No remote command execution, no shell, no arbitrary paths or URLs in any operation. Each new operation maps 1:1 to an existing envmgr function. Phase G's `config.attach` is the one exception for URLs: the URL is stored as profile content and contacted only by an activation the person starts, with a key the person stored for exactly that URL (`admin-panel-phase-G.md`, section 5).
 - The child enforces every rule again on its side; the hub is not trusted by the child.
 
 ## Architecture
@@ -92,6 +92,14 @@ Every change through the panel or API: when, who (admin or token name), machine,
 - **Outgoing:** subscriptions per event type: `machine.online`, `machine.offline`, `machine.inventory_changed`, `profile.changed`, `hosts.changed`, `dotfiles.changed`, `packages.requested|approved|finished|failed`, `operation.failed`, `admin.login_failed`. JSON payload with ids and names, never values. Signed: `X-Envmgr-Signature: t=<unix>,v1=<HMAC-SHA256>` with a per-subscription secret shown once. HTTPS only (plain HTTP only to loopback), no redirects, 5 s timeout, retries with backoff for 24 h, delivery log with a "send again" button.
 - **Incoming:** the API with scoped tokens (above). Plus an `Idempotency-Key` header on writes so a retried automation does not apply twice.
 
+### 7. Phase G: admin username, panel layout, config-server profiles
+
+Owner decisions of 2026-12-09, after using the panel in a browser (design note `admin-panel-phase-G.md`):
+
+- **G1 Admin username.** Login is username + password + TOTP code (or a recovery code). `envmgr parent admin init` asks for a username (`--username`; `admin` without a terminal); an `admin-creds.json` without one gets `admin`. Every wrong part answers the same "invalid credentials" and counts once against the IP and the one account; the audit log and `admin.login_failed` name the username (a wrong username is reported as `(unknown)`, never as typed). Still one admin account.
+- **G2 Panel layout** like arcade.nvim and `site/`: the wordmark `envmgr` + `.admin` in the accent, top navigation as outlined pills with the current page filled, the login card in the same style; the site's dark tokens copied (a test catches drift), no third-party font request.
+- **G3 Config-server profiles, with attach and detach.** The panel shows a profile's source (config-server, app/env, server, set by the machine or the parent), its local overrides (editable, revealable) apart from the names that come from the server (names only, from the child's offline cache; values never leave the child, reveal refuses them). The inventory reports per source: key state (never the key), last fetch, cached copy, last error code, remote names; read from files only, no network and no credential store. New relayed ops `config.attach` (session + TOTP) and `config.detach` (`profiles:write`) behind a new child-local allowance `config` (`envmgr agent allow config`); a parent never replaces a source the person set; a source a parent set never uses `$ENVMGR_CONFIG_API_KEY`, so a parent-chosen URL receives no key the person did not store for exactly that URL.
+
 ## Storage
 
 The state is JSON files today. Audit log, webhook deliveries, inventory history and sessions want a small database. Options: keep JSON/JSONL files (no dependency) or add pure-Go SQLite (`modernc.org/sqlite`, a new dependency, needs owner approval like yaml.v3). Recommendation: JSONL files first; move to SQLite only if the UI needs queries the files cannot serve.
@@ -106,6 +114,7 @@ The state is JSON files today. Audit log, webhook deliveries, inventory history 
 | D | API tokens with scopes, idempotency, outgoing webhooks with signatures and delivery log | C |
 | E | `dotfiles` grant, `agent allow`, remote dotfiles operations with plan ids | C |
 | F | `packages` grant, package requests with local approval (CLI, TUI, tray) | C, phase 5 engine |
+| G | Admin username; panel layout like `site/`; config-server profiles in the panel with the `config` grant, attach and detach | F (G1 and G2 only need D) |
 
 Every phase: Go tests with a real hub on `127.0.0.1:0` like `internal/remote`; UI behaviour tests; a security test list (CSRF, session fixation, lockout, token scopes, grant cannot be widened from the panel, no values in logs, webhooks, audit or inventory).
 
@@ -119,3 +128,9 @@ Every phase: Go tests with a real hub on `127.0.0.1:0` like `internal/remote`; U
 6. Exposure: will the panel be reached from outside the LAN (needs a real certificate and the hub's child port open), or LAN/VPN only? [LAN/VPN first]
 7. Offline machines in a fan-out: skip, or queue until they come back? [skip first, queue later]
 8. One admin, or several users with roles? [one admin first]
+
+## Owner decisions of 2026-12-09 (phase G)
+
+- The admin account gets a username; still one account (G1).
+- The panel takes the look of arcade.nvim and `site/` (G2).
+- Config-server profiles appear in the panel, and a parent can attach and detach a source (G3). Open questions of that design: `admin-panel-phase-G.md`, section 12.

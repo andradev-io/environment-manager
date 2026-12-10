@@ -30,6 +30,7 @@ Each phase is releasable on its own; status per step is tracked in `../plans/adm
 - **D — API tokens with scopes, idempotency, signed outgoing webhooks** (first version on `main`; fix round done 2026-12-09 on branch `phase-d`; formal review and merge pending): API tokens, the `Idempotency-Key` layer and webhooks, all described below. The fix round's decisions D1-D21 are recorded in `../plans/admin-panel-phase-D.md` for the owner to confirm.
 - **E — remote dotfiles behind the child-local `dotfiles` allowance, plan ids** (built on branch `phase-e`, reviewed (E7) with its findings and leftovers fixed; the E7 gate's re-report is pending; not merged; design note `../plans/admin-panel-phase-E.md`, whose "As landed" list records where the code differs): `envmgr agent allow|deny dotfiles` on the child, five routes (status, plan, pull, link with a plan id and a TOTP re-check, unlink), the inventory's dotfiles detail and the `dotfiles.changed` event; see "Dotfiles (phase E)", `remote.md` and `dotfiles.md`.
 - **F — package requests with local approval behind the `packages` grant** (planned; design note `../plans/admin-panel-phase-F.md` drafted).
+- **G — admin username, panel layout like `site/`, config-server profiles with attach and detach behind the child-local `config` allowance** (designed, not built; owner decisions of 2026-12-09; design note `../plans/admin-panel-phase-G.md`). Nothing in this document describes phase G yet.
 
 ## API
 
