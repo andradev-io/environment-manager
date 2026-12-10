@@ -52,11 +52,15 @@ func InstallConfig(role Role, roleDir string, mode Mode) (Config, error) {
 	return NewConfig(role, binPath, home, roleDir, mode)
 }
 
-// runArgs are the arguments that run role in the foreground.
+// runArgs are the arguments that run role in the foreground. A service hub
+// runs with --no-setup (phase G, decision G4-19): a Windows scheduled task
+// keeps no stderr and a launchd log file is world-readable by default, so a
+// setup code printed there would be lost or exposed; its admin is made with
+// `envmgr parent admin init`.
 func runArgs(role Role) ([]string, error) {
 	switch role {
 	case RoleParent:
-		return []string{"parent", "serve"}, nil
+		return []string{"parent", "serve", "--no-setup"}, nil
 	case RoleAgent:
 		return []string{"agent", "run"}, nil
 	}
