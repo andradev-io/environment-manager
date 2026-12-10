@@ -101,7 +101,7 @@ Editing hosts remotely lets a parent redirect any name on the child, which amoun
   - parent: `parent agents` and `parent invites` show a `CAPS` column (`hosts` or `-`);
   - child: `join` says the grant was given, `agent run` prints which hosts file the parent may edit, and `agent status` shows `caps:`.
 - To change it: revoke and re-invite, as for the role. Revocation works as before.
-- What the parent sees: with the grant (and the `inventory` grant), the child's inventory also carries the managed block's groups and entries (checked again, bounded, `truncated` when cut), shown by `envmgr parent inventory <agent> --json` and the admin panel's Hosts tab. Without the grant it carries only the summary (block present, group count, applied profile), and the hub drops any groups it receives for a machine whose record lacks the grant, also after a grant removal. Details: `remote.md`, "Hosts block entries".
+- What the parent sees: with the grant (and the `inventory` grant), the child's inventory also carries the managed block's groups and entries (checked again, bounded, `truncated` when cut), shown by `envmgr parent inventory <agent> --json` and the admin panel's Hosts tab. Without the grant it carries only the summary (block present, group count, applied profile), and the hub checks any groups it receives first (invalid groups in an upload get 400 whatever the grant), then drops valid groups for a machine whose record lacks the grant, also after a grant removal. Details: `remote.md`, "Hosts block entries".
 - Operations (allow-listed in `ops.go`):
   - `hosts.list`;
   - `hosts.add` (`ip`, `hostnames`, `group`, `dryRun`);

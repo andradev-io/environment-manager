@@ -64,7 +64,7 @@ One table in `internal/web/handler.go` (`apiRouteRules`) gives every route the s
 | `POST /api/v1/tokens` | never for tokens | marker |
 | `GET /api/v1/session`, `GET /api/v1/tokens` | never for tokens | not used (reads) |
 
-The never-for-tokens rows are the owner's rule (no login, no values, no grant changes, no token management; the session probe reports on the browser session) plus D11: every TOTP-gated action (hosts apply and unapply) and the hub-side tag and template writes, because tags decide where a fan-out lands. Fan-out and template push stay under `profiles:write`. A token on a never route gets 403 `not available to API tokens`, and every one of these handlers except login and logout refuses a token again itself (grant removal at its TOTP re-check). `dotfiles:write` and `packages:request` can be granted, but no route uses them yet (phases E and F).
+The never-for-tokens rows are the owner's rule (no login, no values, no grant changes, no token management; the session probe reports on the browser session) plus D11: every TOTP-gated action (hosts apply and unapply) and the hub-side tag and template writes, because tags decide where a fan-out lands. Fan-out and template push stay under `profiles:write`. A token on a never route gets 403 `not available to API tokens`, and every one of these handlers except login, logout and the session probe refuses a token again itself (grant removal at its TOTP re-check). The session probe (`sessionProbe`, `internal/web/api_session.go`) has no check of its own: it relies on withAuth's never rule alone. `dotfiles:write` and `packages:request` can be granted, but no route uses them yet (phases E and F).
 
 ### Login, logout and the TOTP re-check
 
