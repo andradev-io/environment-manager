@@ -243,14 +243,18 @@ func placeVersionInfo(r [][]bool, version, size int) {
 }
 
 func encodeData(data string, version int) []bool {
-	// Total codewords and EC codewords for EC level M, versions 1-10.
+	// Total codewords, EC codewords (all blocks) and block count for EC level
+	// M, versions 1-10 (ISO/IEC 18004 Table 9). Every block has the same
+	// number of EC codewords; when the data does not split evenly, the last
+	// blocks take one data codeword more (version 8: 2x38 + 2x39, version 9:
+	// 3x36 + 2x37, version 10: 4x43 + 1x44).
 	type ecInfo struct {
 		totalCodewords, ecCodewords, blocks int
 	}
 	table := map[int]ecInfo{
 		1: {26, 10, 1}, 2: {44, 16, 1}, 3: {70, 26, 1}, 4: {100, 36, 2},
 		5: {134, 48, 2}, 6: {172, 64, 4}, 7: {196, 72, 4}, 8: {242, 88, 4},
-		9: {292, 110, 5}, 10: {346, 132, 5},
+		9: {292, 110, 5}, 10: {346, 130, 5},
 	}
 	info := table[version]
 	dataCapBytes := info.totalCodewords - info.ecCodewords
