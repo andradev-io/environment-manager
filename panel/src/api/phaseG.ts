@@ -6,7 +6,9 @@
 // machine uses an attached source only after someone there accepts the
 // profile and stores a key for exactly that server, app and env.
 
-import type { ConfigKeyState, ConfigSetBy } from './types'
+import { ApiError, request } from './http'
+import { compareVersions, isTotpCode } from './phaseE'
+import type { AttachSourceResponse, ConfigKeyState, ConfigSetBy } from './types'
 
 // MIN_CONFIG_VERSION is the first envmgr release that contains phase G: a
 // machine reporting an older envmgrVersion cannot run `envmgr agent allow
@@ -54,4 +56,80 @@ export interface AttachSourceRequest {
 // /api/v1/machines/{machine}/profiles/{profile}/source.
 export interface DetachSourceResponse {
   changed: boolean
+}
+
+// ---------------------------------------------------------------------------
+// Versions
+
+// ConfigVersionSupport says whether a machine's envmgr can hold config-server
+// sources from a parent: 'too_old' is below MIN_CONFIG_VERSION (it has no
+// `envmgr agent allow config`), 'unknown' is a version the panel cannot read
+// or a machine without one.
+export type ConfigVersionSupport = 'supported' | 'too_old' | 'unknown'
+
+// configVersionSupport applies the version rule to an envmgrVersion, as
+// phase E's dotfilesVersionSupport does: a development build ("dev", or ""
+// when nothing was stamped) counts as supported.
+export function configVersionSupport(version: string | null | undefined): ConfigVersionSupport {
+  if (version === undefined || version === null) {
+    return 'unknown'
+  }
+  if (version === '' || version === 'dev') {
+    return 'supported'
+  }
+  const c = compareVersions(version, MIN_CONFIG_VERSION)
+  if (c === null) {
+    return 'unknown'
+  }
+  return c >= 0 ? 'supported' : 'too_old'
+}
+
+// ---------------------------------------------------------------------------
+// Failures
+
+// ConfigFailure is what a failed attach or detach left: the HTTP status (0
+// when there was no answer), the hub's code when the answer had one, and the
+// hub's message (contentConfig's configFailureText decides what is shown).
+export interface ConfigFailure {
+  status: number
+  code: string | null
+  message: string
+}
+
+export function configFailureOf(err: unknown): ConfigFailure {
+  if (err instanceof ApiError) {
+    return { status: err.status, code: err.code ?? null, message: err.message }
+  }
+  return { status: 0, code: null, message: err instanceof Error ? err.message : String(err) }
+}
+
+// ---------------------------------------------------------------------------
+// Calls. The body has exactly the keys of AttachSourceRequest (the hub
+// refuses any other key); no field can carry an API key, a header or a value.
+
+function sourcePath(machine: string, profile: string): string {
+  return `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}/source`
+}
+
+// attachSource points a profile on one machine at a config-server source
+// (session only, after a TOTP re-check; API tokens cannot). The hub trims
+// and normalizes server and checks every rule again; nothing is fetched.
+// A code that is not 6 digits is refused here, before any request.
+export async function attachSource(
+  machine: string,
+  profile: string,
+  req: AttachSourceRequest,
+  signal?: AbortSignal,
+): Promise<AttachSourceResponse> {
+  if (!isTotpCode(req.totpCode)) {
+    throw new Error('a 6-digit TOTP code is required')
+  }
+  const body: AttachSourceRequest = { server: req.server, app: req.app, env: req.env, totpCode: req.totpCode }
+  return request<AttachSourceResponse>(sourcePath(machine, profile), { method: 'PUT', body, signal })
+}
+
+// detachSource removes a profile's config-server source on one machine; its
+// local variables stay. It sends no body (the hub reads none as {}).
+export async function detachSource(machine: string, profile: string, signal?: AbortSignal): Promise<DetachSourceResponse> {
+  return request<DetachSourceResponse>(sourcePath(machine, profile), { method: 'DELETE', signal })
 }
