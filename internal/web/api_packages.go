@@ -476,7 +476,7 @@ func (h *apiHandlers) packagesCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	h.log.Printf("packages: machine=%q op=%s groups=%d names=%d", machine, job.Op, len(spec.Groups), len(spec.Names))
 	view, res, err := h.hub.SendPackagesRequest(context.Background(), machine, spec, alive)
-	h.packagesSent(w, r, machine, auditOpPackagesRequest, job, spec, view, res, err)
+	h.packagesSent(w, r, machine, auditOpPackagesRequest, "", job, spec, view, res, err)
 }
 
 // packagesDraft is a token's create: a held draft on the hub, drafted by
@@ -504,9 +504,15 @@ func (h *apiHandlers) packagesDraft(w http.ResponseWriter, r *http.Request, mach
 
 // packagesSent answers and audits (as op) the outcome of a send (a session's
 // create, or a draft's send): 202 with the request when the machine took
-// it, else the hub's or the machine's refusal with its fixed text.
-func (h *apiHandlers) packagesSent(w http.ResponseWriter, r *http.Request, machine, op string, job remote.Job, spec pkgrequest.Spec, view remote.PackagesRequest, res remote.Result, err error) {
+// it, else the hub's or the machine's refusal with its fixed text. knownID
+// is the request's id when the caller has it (a draft's send: its path id),
+// "" for a session's create; a failed send returns no view and a refusal no
+// id, so the audit target takes it from knownID.
+func (h *apiHandlers) packagesSent(w http.ResponseWriter, r *http.Request, machine, op, knownID string, job remote.Job, spec pkgrequest.Spec, view remote.PackagesRequest, res remote.Result, err error) {
 	id := view.ID
+	if id == "" {
+		id = knownID
+	}
 	if id == "" && res.Packages != nil {
 		id = res.Packages.RequestID
 	}
@@ -591,7 +597,7 @@ func (h *apiHandlers) packagesSend(w http.ResponseWriter, r *http.Request) {
 	if view.ID == "" && err == nil && res.OK {
 		view.ID = id
 	}
-	h.packagesSent(w, r, machine, auditOpPackagesSend, job, spec, view, res, err)
+	h.packagesSent(w, r, machine, auditOpPackagesSend, id, job, spec, view, res, err)
 }
 
 // packagesCancel handles POST
