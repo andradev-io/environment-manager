@@ -729,12 +729,12 @@ func TestTOTPStepKeptPerAdminID(t *testing.T) {
 
 func TestTOTPLabelCleansTheHost(t *testing.T) {
 	cases := map[string]string{
-		"hub-1":                    "envmgr:vini@hub-1",
-		"":                         "envmgr:vini@envmgr",
-		"my host/x:y":              "envmgr:vini@my-host-x-y",
-		"hé":                  "envmgr:vini@h--",
-		"A.b-C9":                   "envmgr:vini@A.b-C9",
-		strings.Repeat("x", 40):    "envmgr:vini@" + strings.Repeat("x", 32),
+		"hub-1":                     "envmgr:vini@hub-1",
+		"":                          "envmgr:vini@envmgr",
+		"my host/x:y":               "envmgr:vini@my-host-x-y",
+		"hé":                        "envmgr:vini@h--",
+		"A.b-C9":                    "envmgr:vini@A.b-C9",
+		strings.Repeat("x", 40):     "envmgr:vini@" + strings.Repeat("x", 32),
 		"a?b#c&secret=AAAA%20" + "": "envmgr:vini@a-b-c-secret-AAAA-20",
 	}
 	for host, want := range cases {
