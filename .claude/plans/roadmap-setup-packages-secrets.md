@@ -237,6 +237,6 @@ Found while planning, confirmed by reading the code, not reproduced. They are in
 5. Pin versions? [no at first: whatever the manager has]
 6. Elevation: run `sudo` visibly per command, or only print the commands? [open]
 7. Wizard UI: full-screen TUI or plain prompts? [plain prompts first: SSH, containers, readable installer output]
-8. May the wizard install a package manager (brew, nix)? [no: show official instructions and wait]
+8. May the wizard install a package manager (brew, nix)? [no: show official instructions and wait] **Changed 2026-12-11 by the owner:** nix may be installed first, from the distro's own apt (nix-bin), shown and asked like any step; brew never (downloaded installer, refuses root).
 9. Setups repo separate from the catalog, and its name? [separate, `environment-manager-setups`]
 10. Auto-merge changes to one's own setups folder? [yes, only after the ownership check is tested]

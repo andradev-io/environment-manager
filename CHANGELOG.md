@@ -4,6 +4,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+- **New:** when a package needs nix and nix is missing, `envmgr packages plan|install` and the setup wizard now plan `nix-bin` and `nix-setup-systemd` through apt first (Debian and Ubuntu family), shown and asked like any other step. Before, such packages were blocked with a link. brew is still never installed by envmgr.
 - **Fixed:** `envmgr parent admin init` on a new machine failed with `no such file or directory` because the hub folder did not exist yet. It now creates it.
 - **Fixed:** run as root, `envmgr packages` offered Homebrew, which refuses to run as root, so the install failed. As root, Homebrew now shows as not usable (except inside a Docker or Podman container, where it does run).
 

@@ -53,6 +53,9 @@ type Entry struct {
 const (
 	SourceCatalog = "catalog"
 	SourceFile    = "file"
+	// SourceBootstrap marks the step that installs a package manager the
+	// other entries need (bootstrap.go).
+	SourceBootstrap = "bootstrap"
 )
 
 // ActionKind is the kind of an Action. Version 1 has one kind; phase 8 adds
@@ -126,6 +129,10 @@ type Input struct {
 	Mode     manager.Mode
 	// Drivers is passed to the manager drivers (SystemRoot for scoop).
 	Drivers manager.Config
+	// Bootstrap lets the plan install nix first, with apt, when packages
+	// need it and it is missing (bootstrap.go). Off, such a package is
+	// blocked with the official instructions.
+	Bootstrap bool
 
 	// Copied into the Plan as they are.
 	Simulated          bool

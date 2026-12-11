@@ -248,7 +248,7 @@ func (c *command) run(cmd *cobra.Command, args []string, v flags) error {
 	sig := startSignals(c.d.signals, cancel, stderr, c.d.exit, c.d.handled)
 	defer sig.stop()
 
-	req := ipkg.Request{Groups: v.groups, Names: args, CatalogPath: v.catalog, Via: pkgid.Manager(v.via)}
+	req := ipkg.Request{Groups: v.groups, Names: args, CatalogPath: v.catalog, Via: pkgid.Manager(v.via), Bootstrap: true}
 	if v.file != "" {
 		abs, err := filepath.Abs(v.file)
 		if err != nil {

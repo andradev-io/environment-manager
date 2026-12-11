@@ -156,6 +156,8 @@ func describeManagers(list []platform.ManagerInfo) string {
 		switch {
 		case usable(i):
 			switch {
+			case i.Pending:
+				name += " (installed first)"
 			case i.Manager == pkgid.Flatpak && i.FlatpakScope != "":
 				name += " (" + safe(i.FlatpakScope) + ", flathub)"
 			case i.Manager == pkgid.Scoop && len(i.Buckets) > 0:

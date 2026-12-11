@@ -56,6 +56,24 @@ var allowedCatalogBuckets = map[string]bool{"main": true, "extras": true}
 // Build plans every item of in (section 3.4). It is pure; see the package
 // documentation. Entries follow the order of in.Items.
 func Build(in Input) (Plan, error) {
+	if boot, ok := bootstrapInput(in); ok {
+		p, err := build(boot)
+		if err != nil {
+			return Plan{}, err
+		}
+		if p.usesPending() {
+			first, err := bootstrapEntries(in)
+			if err != nil {
+				return Plan{}, err
+			}
+			p.Entries = append(first, p.Entries...)
+			return p, nil
+		}
+	}
+	return build(in)
+}
+
+func build(in Input) (Plan, error) {
 	b := &builder{in: in}
 	if err := b.check(); err != nil {
 		return Plan{}, err
