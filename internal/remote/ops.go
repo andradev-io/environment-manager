@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"sort"
 	"strings"
 
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
 // Role is what the parent may do on a child.
@@ -114,6 +116,8 @@ type JobArgs struct {
 	Vars    map[string]string `json:"vars,omitempty"`
 	// Hosts are the hosts entries of a put (a profile edit: no hosts grant
 	// needed). Children older than this field ignore it and keep no hosts.
+	// A put without entries keeps those of the existing profile (children
+	// from phase D on; older ones drop them), see putProfile.
 	Hosts []profile.HostEntry `json:"hosts,omitempty"`
 
 	IP        string   `json:"ip,omitempty"`        // hosts.add
@@ -165,6 +169,39 @@ func (j Job) Mutates() bool {
 	return false
 }
 
+// CheckVarWrite refuses a variable that a parent may not write on a child,
+// beyond the name rules (profile.ValidVar): a name in envmgr's own ENVMGR_
+// namespace (shell.Reserved, which every local write path refuses too), and a
+// value with a NUL byte, which no shell can carry. Either would be stored and
+// then make `envmgr use` and `run` refuse the whole profile on that machine.
+// The child applies it in Validate; the hub's web handlers call it first to
+// answer 400. The text names the variable, never the value.
+func CheckVarWrite(name, value string) error {
+	if shell.Reserved(name) {
+		return fmt.Errorf("variable %q uses the reserved ENVMGR_ prefix", name)
+	}
+	if strings.IndexByte(value, 0) >= 0 {
+		return fmt.Errorf("value of %q contains a NUL byte", name)
+	}
+	return nil
+}
+
+// checkVarWrites applies CheckVarWrite to every variable of a put, in name
+// order so the refusal names the same variable every time.
+func checkVarWrites(vars map[string]string) error {
+	names := make([]string, 0, len(vars))
+	for k := range vars {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	for _, k := range names {
+		if err := CheckVarWrite(k, vars[k]); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Validate checks the op against the allow-list and every name.
 func (j Job) Validate() error {
 	a := j.Args
@@ -189,7 +226,10 @@ func (j Job) Validate() error {
 		if err := needProfile(); err != nil {
 			return err
 		}
-		return profile.Profile{Name: a.Profile, Vars: a.Vars, Hosts: a.Hosts}.Validate()
+		if err := (profile.Profile{Name: a.Profile, Vars: a.Vars, Hosts: a.Hosts}).Validate(); err != nil {
+			return err
+		}
+		return checkVarWrites(a.Vars)
 	case OpSet:
 		if err := needProfile(); err != nil {
 			return err
@@ -197,7 +237,10 @@ func (j Job) Validate() error {
 		if a.Value == nil {
 			return errors.New("missing value")
 		}
-		return needVar()
+		if err := needVar(); err != nil {
+			return err
+		}
+		return CheckVarWrite(a.Var, *a.Value)
 	case OpUnset:
 		if err := needProfile(); err != nil {
 			return err
@@ -228,6 +271,14 @@ func (j Job) Validate() error {
 	case OpHostsGroup:
 		if !hosts.ValidGroup(a.Group) {
 			return fmt.Errorf("invalid group name %q", a.Group)
+		}
+		// A profile group ("profile:<name>") is written only by hosts apply
+		// and unapply, which a parent reaches through apply-profile and
+		// unapply alone (session-only behind a TOTP re-check in the panel):
+		// switching it off or on here would bypass them. The refusal is the
+		// one every other edit of such a group gets (hosts.CheckGroup).
+		if _, err := hosts.CheckGroup(a.Group); err != nil {
+			return err
 		}
 		if a.Enable == nil {
 			return errors.New("missing enable/disable")
@@ -412,8 +463,7 @@ func executeProfileMutation(l profile.Locked, j Job) Result {
 	var err error
 	switch j.Op {
 	case OpPut:
-		// Built here from the allowed fields: a job cannot choose RemoteWritten.
-		err = l.Save(profile.Profile{Name: a.Profile, Vars: copyVars(a.Vars), Hosts: a.Hosts, RemoteWritten: true})
+		err = putProfile(l, a)
 	case OpDelete:
 		err = l.Delete(a.Profile)
 	case OpSet:
@@ -427,6 +477,31 @@ func executeProfileMutation(l profile.Locked, j Job) Result {
 		return profileFail(err)
 	}
 	return Result{OK: true}
+}
+
+// putProfile replaces a profile's variables with the job's. The profile is
+// built here from the allowed fields, so a job cannot choose RemoteWritten
+// (always set) or a config-server source (the parent can never set one): an
+// existing profile keeps its own source, and keeps its hosts entries when the
+// job carries none (the panel and template push send variables only; the
+// protocol cannot tell an empty list from none). A job with hosts entries
+// replaces them, and a new profile is built from the job alone, as before.
+// It runs under the store lock after the secret guard, so the profile read
+// here has no secret references.
+func putProfile(l profile.Locked, a JobArgs) error {
+	p := profile.Profile{Name: a.Profile, Vars: copyVars(a.Vars), Hosts: a.Hosts, RemoteWritten: true}
+	old, err := l.Get(a.Profile)
+	switch {
+	case errors.Is(err, profile.ErrNotFound):
+	case err != nil:
+		return err
+	default:
+		p.Source = old.Source
+		if len(a.Hosts) == 0 {
+			p.Hosts = old.Hosts
+		}
+	}
+	return l.Save(p)
 }
 
 // executeReveal returns the plain value of one variable in a non-reference

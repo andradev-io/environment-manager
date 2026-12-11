@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { RemoveGrantDialog } from './RemoveGrantDialog'
 import * as client from '../../api/client'
+import { ApiError } from '../../api/http'
 
 vi.mock('../../api/client', () => ({
 	removeGrant: vi.fn(),
@@ -12,6 +13,8 @@ describe('RemoveGrantDialog', () => {
 		open: true,
 		machine: 'laptop',
 		cap: 'hosts',
+		role: 'rw',
+		caps: ['inventory', 'hosts'],
 		onClose: vi.fn(),
 		onRemoved: vi.fn(),
 	}
@@ -24,6 +27,20 @@ describe('RemoveGrantDialog', () => {
 		render(<RemoveGrantDialog {...defaultProps} />)
 		expect(screen.getByLabelText('TOTP Code')).toBeInTheDocument()
 		expect(screen.getByText(/reduces what the parent may do/)).toBeInTheDocument()
+	})
+
+	it('gives the real steps to add the grant back: revoke, invite under the same name with the machine\'s grants, join --force', () => {
+		const { rerender } = render(<RemoveGrantDialog {...defaultProps} />)
+		const warning = screen.getByText(/reduces what the parent may do/)
+		expect(warning).toHaveTextContent('`envmgr parent revoke laptop`')
+		expect(warning).toHaveTextContent('`envmgr parent invite --name laptop --allow-hosts`;')
+		expect(warning).toHaveTextContent('`envmgr join <code> --force`')
+		expect(warning).toHaveTextContent("The revoke also drops the machine's tags.")
+		expect(warning).not.toHaveTextContent(/granted again at the machine/)
+
+		// Inventory is granted unless --no-inventory; the role is kept.
+		rerender(<RemoveGrantDialog {...defaultProps} cap="inventory" role="ro" caps={['inventory']} />)
+		expect(screen.getByText(/reduces what the parent may do/)).toHaveTextContent('`envmgr parent invite --name laptop --read-only`;')
 	})
 
 	it('disables the remove button until a 6-digit TOTP code is entered', () => {
@@ -76,5 +93,51 @@ describe('RemoveGrantDialog', () => {
 		render(<RemoveGrantDialog {...defaultProps} />)
 		fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
 		expect(defaultProps.onClose).toHaveBeenCalled()
+	})
+
+	it('clears the spent code after a wrong one and explains it', async () => {
+		vi.mocked(client.removeGrant).mockRejectedValueOnce(new ApiError(401, 'invalid TOTP code'))
+
+		render(<RemoveGrantDialog {...defaultProps} />)
+		const field = screen.getByLabelText('TOTP Code')
+		fireEvent.change(field, { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: /remove grant/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText(/Wrong or already used code/)).toBeInTheDocument()
+		})
+		expect(field).toHaveValue('')
+		expect(screen.getByRole('button', { name: /remove grant/i })).toBeDisabled()
+	})
+
+	it('says the session may have ended when the hub locks TOTP checks (429)', async () => {
+		vi.mocked(client.removeGrant).mockRejectedValueOnce(new ApiError(429, 'invalid TOTP code'))
+
+		render(<RemoveGrantDialog {...defaultProps} />)
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: /remove grant/i }))
+
+		await waitFor(() => {
+			expect(screen.getByText(/Too many wrong codes/)).toBeInTheDocument()
+		})
+		expect(screen.getByText(/Too many wrong codes/)).toHaveTextContent(/Five wrong codes in a row end your session: sign in again when the panel asks\./)
+	})
+
+	it('opens empty again after a successful removal: a spent code is never offered twice', async () => {
+		vi.mocked(client.removeGrant).mockResolvedValueOnce({ ok: true })
+
+		// GrantsTab keeps the dialog mounted between uses.
+		const { rerender } = render(<RemoveGrantDialog {...defaultProps} />)
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: /remove grant/i }))
+		await waitFor(() => {
+			expect(defaultProps.onRemoved).toHaveBeenCalledTimes(1)
+		})
+
+		rerender(<RemoveGrantDialog {...defaultProps} open={false} />)
+		rerender(<RemoveGrantDialog {...defaultProps} cap="inventory" />)
+
+		expect(screen.getByLabelText('TOTP Code')).toHaveValue('')
+		expect(screen.getByRole('button', { name: /remove grant/i })).toBeDisabled()
 	})
 })

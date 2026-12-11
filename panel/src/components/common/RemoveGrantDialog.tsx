@@ -10,34 +10,45 @@ import {
 } from '@mui/material'
 import { content } from '../../content'
 import { removeGrant } from '../../api/client'
+import { errorText } from './errorText'
 
 interface RemoveGrantDialogProps {
   open: boolean
   machine: string
   cap: string
+  // role and caps are the machine's now: the warning gives the steps that
+  // grant them all again.
+  role: string
+  caps: readonly string[]
   onClose: () => void
   onRemoved?: () => void
 }
 
 // RemoveGrantDialog removes one capability grant from a machine (phase C7).
-// Remove-only: there is no add-grant API, so a lost grant needs the person
-// at the machine. A 6-digit TOTP re-check is required, like reveal.
-export function RemoveGrantDialog({ open, machine, cap, onClose, onRemoved }: RemoveGrantDialogProps) {
+// Remove-only: there is no add-grant API, so a lost grant comes back only
+// by revoking the machine, inviting it again and joining again (the warning
+// gives the commands). A 6-digit TOTP re-check is required, like reveal.
+export function RemoveGrantDialog({ open, machine, cap, role, caps, onClose, onRemoved }: RemoveGrantDialogProps) {
   const [totpCode, setTotpCode] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const handleSubmit = async () => {
+    // A code is good for one attempt: the hub claims its time step before
+    // any work. The dialog stays mounted between uses, so the field is
+    // cleared now, or a reopened dialog would offer the spent code again.
+    const code = totpCode
+    setTotpCode('')
     setLoading(true)
     setError(null)
     try {
-      await removeGrant(machine, cap, totpCode)
+      await removeGrant(machine, cap, code)
       setLoading(false)
       onRemoved?.()
       onClose()
     } catch (err) {
       setLoading(false)
-      setError(err instanceof Error ? err.message : String(err))
+      setError(errorText(err))
     }
   }
 
@@ -53,7 +64,7 @@ export function RemoveGrantDialog({ open, machine, cap, onClose, onRemoved }: Re
       <DialogTitle>{content.grants.removeDialogTitle(machine, cap)}</DialogTitle>
       <DialogContent>
         <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
-          {content.grants.removeWarning}
+          {content.grants.removeWarning(machine, role, caps)}
         </Typography>
         <TextField
           autoFocus

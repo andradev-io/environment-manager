@@ -1,78 +1,33 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchAudit, fetchTags, fetchTemplates } from '../api/phasec'
 import type { AuditEntry, TagsResponse, TemplatesResponse } from '../api/phasec'
+import { useApiResource } from './useApiResource'
 
-// Shared list-fetch hook pattern for the phase C screens: mirrors
-// useMachines/useProfiles with a refresh trigger and abort handling.
-function usePhaseCList<T>(fetcher: (signal: AbortSignal) => Promise<T>, deps: unknown[] = []): {
-  data: T | null
-  loading: boolean
-  error: string | null
-  refresh: () => void
-} {
-  const [data, setData] = useState<T | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [error, setError] = useState<string | null>(null)
-  const [trigger, setTrigger] = useState(0)
-  const mountedRef = useRef(true)
-
-  const refresh = useCallback(() => {
-    setTrigger((t) => t + 1)
-  }, [])
-
-  useEffect(() => {
-    mountedRef.current = true
-    return () => {
-      mountedRef.current = false
-    }
-  }, [])
-
-  useEffect(() => {
-    const controller = new AbortController()
-
-    void (async () => {
-      try {
-        const res = await fetcher(controller.signal)
-        if (!controller.signal.aborted && mountedRef.current) {
-          setData(res)
-          setError(null)
-          setLoading(false)
-        }
-      } catch (err) {
-        if (!controller.signal.aborted && mountedRef.current) {
-          setError(err instanceof Error ? err.message : String(err))
-          setLoading(false)
-        }
-      }
-    })()
-
-    return () => {
-      controller.abort()
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [trigger, ...deps])
-
-  return { data, loading, error, refresh }
-}
-
-export function useAudit(limit: number): {
+export function useAudit(limit: number, before?: string): {
   entries: AuditEntry[]
+  // next is the cursor of the page of older entries; missing on the last page.
+  next?: string
   loading: boolean
+  fetching: boolean
   error: string | null
   refresh: () => void
 } {
-  const { data, loading, error, refresh } = usePhaseCList<AuditEntry[]>((signal) => fetchAudit(limit, signal), [limit])
-  return { entries: data ?? [], loading, error, refresh }
+  const { data, loading, fetching, error, refresh } = useApiResource(
+    (signal) => fetchAudit({ limit, before }, signal),
+    [limit, before ?? null],
+  )
+  return { entries: data?.entries ?? [], next: data?.next, loading, fetching, error, refresh }
 }
 
 export function useTags(): {
-  tags: Record<string, string[]>
+  tags: TagsResponse['tags']
   loading: boolean
+  // fetching: a refresh is on its way, so `tags` may be about to change.
+  fetching: boolean
   error: string | null
   refresh: () => void
 } {
-  const { data, loading, error, refresh } = usePhaseCList<TagsResponse>((signal) => fetchTags(signal))
-  return { tags: data?.tags ?? {}, loading, error, refresh }
+  const { data, loading, fetching, error, refresh } = useApiResource((signal) => fetchTags(signal))
+  return { tags: data?.tags ?? {}, loading, fetching, error, refresh }
 }
 
 export function useTemplates(): {
@@ -81,6 +36,6 @@ export function useTemplates(): {
   error: string | null
   refresh: () => void
 } {
-  const { data, loading, error, refresh } = usePhaseCList<TemplatesResponse>((signal) => fetchTemplates(signal))
+  const { data, loading, error, refresh } = useApiResource((signal) => fetchTemplates(signal))
   return { templates: data?.templates ?? [], loading, error, refresh }
 }

@@ -22,10 +22,13 @@ type revealState struct {
 	lockedUntil time.Time
 }
 
-// revealLimiter rate-limits TOTP verification on the reveal endpoint. It
-// mirrors the semantics of admin.LoginLimiter's IP tracking: exponential
-// backoff starting at revealBaseBackoff, doubling per failure past
-// revealMaxFailures, capped at revealMaxBackoff.
+// revealLimiter rate-limits TOTP verification on reveal and on every other
+// TOTP-gated action (hdlTOTPGate: hosts apply/unapply, grant removal, token
+// create). Only admin sessions ever reach it; an API-token request is
+// refused before it is consulted. It mirrors the semantics of
+// admin.LoginLimiter's IP tracking: exponential backoff starting at
+// revealBaseBackoff, doubling per failure past revealMaxFailures, capped at
+// revealMaxBackoff.
 type revealLimiter struct {
 	mu   sync.Mutex
 	keys map[string]*revealState

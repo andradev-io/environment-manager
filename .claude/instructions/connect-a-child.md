@@ -52,7 +52,7 @@ envmgr parent agents                         # NAME ROLE CAPS ENROLLED LAST SEEN
 envmgr parent profiles laptop
 envmgr parent show laptop dev                # values masked
 envmgr parent show laptop dev --reveal
-envmgr parent push laptop dev                # local "dev" -> laptop (overwrites)
+envmgr parent push laptop dev                # local "dev" -> laptop (replaces its variables; keeps laptop's hosts entries if "dev" has none, and its config-server source)
 envmgr parent pull laptop dev [--force]      # laptop "dev" -> local store
 envmgr parent set laptop dev MY_API_URL https://api.dev.example
 envmgr parent unset laptop dev MY_API_URL
@@ -61,6 +61,9 @@ envmgr parent delete laptop dev
 
 - Commands for a child that is not connected fail right away with "agent is offline".
 - Commands for a read-only child fail on every mutation.
+- A write the child took but did not answer within about 15 s fails with `agent did not answer in time; the child was handed the job, so the change may have been applied`. Check with `envmgr parent show` before you run it again.
+- Variables named `ENVMGR_...` and values that contain a NUL byte cannot be set or pushed to a child (`variable "<NAME>" uses the reserved ENVMGR_ prefix`); `unset` still removes one stored earlier.
+- `envmgr parent inventory laptop` prints the inventory the hub stored, or the child's live answer with a line on stderr that ends in `this is the child's live answer`. For a child invited with `--allow-hosts`, `--json` (and the admin panel's Hosts tab) also lists the entries of its managed hosts block; update the parent before such a child, because a parent built before this field refuses its inventory (400).
 - `push`, `set` and `unset` mark the child's profile as written from another machine; `pull` marks the local copy. Adding a gopass reference to a marked profile (`envmgr secrets ref`) is refused until its values are reviewed and `--accept-parent-values` is passed; after that the parent has no access to it (it has references). See `.claude/docs/secrets.md`.
 - `pull` never replaces a local profile that has references or cannot be read, even with `--force`, and does not copy a child's config-server source.
 

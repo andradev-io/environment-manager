@@ -1,6 +1,6 @@
 # Plan: admin panel (web UI, API, webhooks) on the parent hub
 
-Status: nothing built; the agent prompt treats the recommendations below as accepted. Progress per step: `admin-panel-progress.md`; agent prompt: `admin-panel-agent-prompt.md`. Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it.
+Status (2026-12-09): phases A to C merged on `main` (formal review C10 open); phase D: first version on `main` (`aab6add`), fix round on branch `phase-d`, not merged; phases E and F planned (`admin-panel-phase-E.md`, `admin-panel-phase-F.md`), phase E being built on branch `phase-e`. The agent prompt treats the recommendations below as accepted. Progress per step: `admin-panel-progress.md`; agent prompt: `admin-panel-agent-prompt.md`. Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it.
 
 ## Owner answers (2026-12-05)
 

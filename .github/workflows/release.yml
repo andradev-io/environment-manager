@@ -13,8 +13,33 @@ permissions:
   contents: read
 
 jobs:
+  panel:
+    # The admin panel UI, built once (node and npm cache as in ci.yml, npm ci
+    # and npm run build as in `make panel`): every build job embeds these
+    # same files.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: panel/package-lock.json
+      - name: build admin panel UI
+        working-directory: panel
+        run: |
+          npm ci
+          npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          # Not envmgr_*: the release job takes only those as release assets.
+          name: panel-dist
+          path: panel/dist/
+          if-no-files-found: error
+
   build:
     name: build ${{ matrix.os }}/${{ matrix.arch }}
+    needs: panel
     runs-on: ubuntu-latest
     strategy:
       fail-fast: true
@@ -26,7 +51,22 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
+      - uses: actions/download-artifact@v4
+        with:
+          name: panel-dist
+          path: ${{ runner.temp }}/panel-dist
+      - name: embed panel dist into internal/web
+        shell: bash
+        run: |
+          rm -rf internal/web/dist
+          mkdir -p internal/web/dist
+          cp -r "$RUNNER_TEMP/panel-dist/." internal/web/dist/
       - name: package
+        # ENVMGR_REQUIRE_PANEL=1: package.sh refuses to build unless
+        # internal/web/dist holds a panel build, and checks that the binary
+        # embeds it, so a release never ships the placeholder page.
+        env:
+          ENVMGR_REQUIRE_PANEL: "1"
         run: scripts/package.sh "${GITHUB_REF_NAME#v}" "${{ matrix.os }}" "${{ matrix.arch }}" dist
       - uses: actions/upload-artifact@v4
         with:
@@ -42,7 +82,9 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
+          # The archives only: every file in dist/ becomes a release asset.
           path: dist
+          pattern: envmgr_*
           merge-multiple: true
       - name: checksums
         working-directory: dist

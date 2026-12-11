@@ -58,13 +58,16 @@ func secretHostsLeak(res Result) bool {
 	return strings.Contains(text, "10.0.0.5") || strings.Contains(text, "api.sec.local")
 }
 
+// protectedGroupJobs are the parent jobs that would replace or remove the
+// applied profile's group. A group toggle on a profile group is refused for
+// every profile before the guard runs (C10 #11; TestParentCannotTouch...
+// checks that refusal for the secret profile).
 func protectedGroupJobs() []Job {
 	var jobs []Job
 	for _, dry := range []bool{true, false} {
 		jobs = append(jobs,
 			Job{Op: OpHostsApplyProfile, Args: JobArgs{Profile: "plain", DryRun: dry}},
 			Job{Op: OpHostsUnapply, Args: JobArgs{DryRun: dry}},
-			Job{Op: OpHostsGroup, Args: JobArgs{Group: "profile:sec", Enable: boolp(false), DryRun: dry}},
 		)
 	}
 	return jobs
@@ -94,6 +97,18 @@ func assertProtected(t *testing.T, target Target, hf string, jobs []Job, wantMsg
 func TestParentCannotTouchAppliedSecretProfileHosts(t *testing.T) {
 	target, _, hf := appliedSecretChild(t)
 	assertProtected(t, target, hf, protectedGroupJobs(), "secret references")
+	// The group toggle never reaches the guard: a parent may not switch any
+	// profile group (C10 #11). The refusal does not show the group's entries.
+	before := readFile(t, hf)
+	for _, dry := range []bool{true, false} {
+		res := ExecuteJob(target, Job{Op: OpHostsGroup, Args: JobArgs{Group: "profile:sec", Enable: boolp(false), DryRun: dry}})
+		if res.OK || res.Hosts != nil || !strings.Contains(res.Error, "managed by `envmgr hosts apply`") || secretHostsLeak(res) {
+			t.Fatalf("group toggle on profile:sec (dry run %v): %+v", dry, res)
+		}
+	}
+	if readFile(t, hf) != before {
+		t.Fatalf("hosts file changed:\n%s", readFile(t, hf))
+	}
 }
 
 // The group name alone protects it, whatever hosts-applied.json says.
@@ -136,7 +151,6 @@ func TestUnreadableAppliedProfileFailsClosed(t *testing.T) {
 	jobs := []Job{
 		{Op: OpHostsApplyProfile, Args: JobArgs{Profile: "plain", DryRun: true}},
 		{Op: OpHostsUnapply},
-		{Op: OpHostsGroup, Args: JobArgs{Group: "profile:bad", Enable: boolp(false)}},
 	}
 	assertProtected(t, target, hf, jobs, "cannot be read")
 }
@@ -187,15 +201,17 @@ func TestHostsEditsWithoutSecretsUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := Target{Store: st, Role: RoleReadWrite, Caps: []string{CapHosts}, HostsFile: hf}
+	// The group toggle uses the user group: a parent may not switch a profile
+	// group (C10 #11).
 	local := map[string]func(*hosts.Doc) (bool, error){
 		OpHostsAdd:    func(d *hosts.Doc) (bool, error) { return d.Add("10.9.9.9", []string{"new.lan"}, "", false) },
 		OpHostsRemove: func(d *hosts.Doc) (bool, error) { return d.Remove("nas.lan", "") },
-		OpHostsGroup:  func(d *hosts.Doc) (bool, error) { return d.SetGroupEnabled("profile:a", false) },
+		OpHostsGroup:  func(d *hosts.Doc) (bool, error) { return d.SetGroupEnabled("lan", false) },
 	}
 	remote := map[string]Job{
 		OpHostsAdd:    {Op: OpHostsAdd, Args: JobArgs{IP: "10.9.9.9", Hostnames: []string{"new.lan"}, DryRun: true}},
 		OpHostsRemove: {Op: OpHostsRemove, Args: JobArgs{Hostnames: []string{"nas.lan"}, DryRun: true}},
-		OpHostsGroup:  {Op: OpHostsGroup, Args: JobArgs{Group: "profile:a", Enable: boolp(false), DryRun: true}},
+		OpHostsGroup:  {Op: OpHostsGroup, Args: JobArgs{Group: "lan", Enable: boolp(false), DryRun: true}},
 	}
 	for op, j := range remote {
 		want, err := hosts.NewFile(hf).Update(true, local[op])
@@ -253,7 +269,13 @@ func TestHostsGuardConcurrentWithLocalWrites(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 40; i++ {
-			_ = ExecuteJob(target, Job{Op: OpHostsGroup, Args: JobArgs{Group: "profile:dev", Enable: boolp(i%2 == 0)}})
+			// unapply and apply-profile rewrite dev's group under the guard
+			// (a parent can no longer switch it with hosts.group, C10 #11).
+			if i%2 == 0 {
+				_ = ExecuteJob(target, Job{Op: OpHostsUnapply})
+			} else {
+				_ = ExecuteJob(target, Job{Op: OpHostsApplyProfile, Args: JobArgs{Profile: "dev"}})
+			}
 			_ = ExecuteJob(target, Job{Op: OpHostsAdd, Args: JobArgs{IP: "10.9.9.9", Hostnames: []string{"new.lan"}}})
 		}
 	}()
@@ -264,7 +286,7 @@ func TestHostsGuardConcurrentWithLocalWrites(t *testing.T) {
 		t.Fatal("deadlock: jobs and local writes did not finish")
 	}
 	before := readFile(t, hf)
-	for _, j := range []Job{{Op: OpHostsUnapply}, {Op: OpHostsGroup, Args: JobArgs{Group: "profile:dev", Enable: boolp(true)}}, {Op: OpHostsGroup, Args: JobArgs{Group: "profile:dev", Enable: boolp(false)}}} {
+	for _, j := range []Job{{Op: OpHostsUnapply}, {Op: OpHostsApplyProfile, Args: JobArgs{Profile: "dev"}}, {Op: OpHostsApplyProfile, Args: JobArgs{Profile: "dev", DryRun: true}}} {
 		if res := ExecuteJob(target, j); res.OK && res.Hosts != nil && res.Hosts.Changed {
 			t.Fatalf("%s after the local reference: %+v", j.Op, res)
 		}

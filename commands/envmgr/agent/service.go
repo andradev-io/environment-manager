@@ -2,8 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
 	"runtime"
 
 	"github.com/andradev-io/environment-manager/internal/buildinfo"
@@ -13,11 +11,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-func createServiceCommand(ctx *context.EnvContext, parent *cobra.Command) *cobra.Command {
-	cmd := &cobra.Command{
-		Use:   "service",
-		Short: "Install, uninstall or query the background service for envmgr agent run",
-	}
+// createServiceCommand builds `envmgr agent service` (install, uninstall,
+// status) and attaches it to parent.
+func createServiceCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
+	cmd := newGroup(parent, "service", "Install, uninstall or query the background service for envmgr agent run")
 	cmd.AddCommand(
 		newAgentServiceInstallCmd(),
 		newAgentServiceUninstallCmd(),
@@ -25,6 +22,11 @@ func createServiceCommand(ctx *context.EnvContext, parent *cobra.Command) *cobra
 	)
 	return cmd
 }
+
+// newServiceManager returns the manager the service commands use. It is a
+// variable only so a test can stand in a service.FakeManager; production
+// always uses the real manager of this OS.
+var newServiceManager = func() service.Manager { return service.NewManager("") }
 
 func newAgentServiceInstallCmd() *cobra.Command {
 	var mode string
@@ -36,34 +38,21 @@ func newAgentServiceInstallCmd() *cobra.Command {
 			if !service.Supported(runtime.GOOS) {
 				return fmt.Errorf("service install is not supported on %s", runtime.GOOS)
 			}
-			binPath, err := os.Executable()
-			if err != nil {
-				return fmt.Errorf("resolve binary path: %w", err)
-			}
-			binPath, err = filepath.EvalSymlinks(binPath)
-			if err != nil {
-				return fmt.Errorf("resolve symlinks: %w", err)
-			}
-			name := service.ServiceName(service.RoleAgent)
+			// The log goes to the agent folder, never the parent folder.
 			dir, err := remote.AgentDir()
 			if err != nil {
 				return err
 			}
-			logFile := filepath.Join(dir, "service.log")
-			cfg := service.Config{
-				Name:       name,
-				Role:       service.RoleAgent,
-				BinaryPath: binPath,
-				Args:       []string{"agent", "run"},
-				LogFile:    logFile,
-				Env:        map[string]string{"ENVMGR_HOME": os.Getenv("ENVMGR_HOME")},
-				Mode:       service.Mode(mode),
+			// A set ENVMGR_HOME goes to the service as --home.
+			cfg, err := service.InstallConfig(service.RoleAgent, dir, service.Mode(mode))
+			if err != nil {
+				return err
 			}
-			mgr := service.NewManager("")
+			mgr := newServiceManager()
 			if err := mgr.Install(cfg); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.ErrOrStderr(), "installed %s (%s)\n", name, runtime.GOOS)
+			fmt.Fprintf(cmd.ErrOrStderr(), "installed %s (%s)\n", cfg.Name, runtime.GOOS)
 			if runtime.GOOS == "linux" {
 				fmt.Fprintln(cmd.ErrOrStderr(), "note: run 'loginctl enable-linger $USER' to keep the service running after logout")
 			}
@@ -89,7 +78,7 @@ func newAgentServiceUninstallCmd() *cobra.Command {
 				return fmt.Errorf("service uninstall is not supported on %s", runtime.GOOS)
 			}
 			name := service.ServiceName(service.RoleAgent)
-			mgr := service.NewManager("")
+			mgr := newServiceManager()
 			if err := mgr.Uninstall(name); err != nil {
 				return err
 			}
@@ -109,7 +98,7 @@ func newAgentServiceStatusCmd() *cobra.Command {
 				return fmt.Errorf("service status is not supported on %s", runtime.GOOS)
 			}
 			name := service.ServiceName(service.RoleAgent)
-			mgr := service.NewManager("")
+			mgr := newServiceManager()
 			s, err := mgr.Status(name)
 			if err != nil {
 				return err

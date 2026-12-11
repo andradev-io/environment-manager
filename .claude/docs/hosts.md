@@ -66,7 +66,7 @@ All take `--file <path>`. The path is chosen in this order: `--file`, `ENVMGR_HO
 
 A profile can hold hosts entries (`profiles.md`, "Hosts entries"). Applying them:
 
-- **Group naming (collision safe)**: the entries go into one group named `profile:<profile>` (for example `# group: profile:dev`). `:` is not allowed in user group names (profile-name rules), so a profile group can never collide with a group made by `hosts add --group`. The parser accepts both kinds (`hosts.ValidGroup`); `hosts.CheckGroup`, used for every user edit (local and remote `hosts.add`, `remove --group`), refuses `profile:*`. `hosts remove <name>` without `--group` skips profile groups. `hosts group enable|disable profile:<p>` works (a temporary switch; applying again re-enables).
+- **Group naming (collision safe)**: the entries go into one group named `profile:<profile>` (for example `# group: profile:dev`). `:` is not allowed in user group names (profile-name rules), so a profile group can never collide with a group made by `hosts add --group`. The parser accepts both kinds (`hosts.ValidGroup`); `hosts.CheckGroup`, used for every user edit (local and remote `hosts.add`, `remove --group`), refuses `profile:*`. `hosts remove <name>` without `--group` skips profile groups. A local `hosts group enable|disable profile:<p>` works (a temporary switch; applying again re-enables). A parent cannot do it (C10): a remote `hosts.group` naming a profile group is refused with the `CheckGroup` text, so a parent changes a profile group only through `hosts.apply-profile` and `hosts.unapply`, which the admin panel guards with a TOTP re-check.
 - **One at a time**: `Doc.ApplyProfile` replaces every `profile:*` group by the new one in one edit, at the place of the old group (or at the end). Applying B while A is applied therefore replaces A; re-applying the same profile is a no-op (no write, no backup). A profile without hosts entries only removes the previous group. User groups and every byte outside the block are kept (tested with LF and CRLF).
 - **Validation at apply time**: the entries are re-validated by `internal/hosts` and critical names are always refused (no `--force`).
 - **State**: `<ENVMGR_HOME>/hosts-applied.json` = `{"profile", "file", "appliedAt"}`, written atomically (0600) after a successful write, cleared by `unapply`. It is machine-wide (per envmgr home); the hosts file itself stays the truth (`hosts applied` warns on a mismatch).
@@ -101,16 +101,17 @@ Editing hosts remotely lets a parent redirect any name on the child, which amoun
   - parent: `parent agents` and `parent invites` show a `CAPS` column (`hosts` or `-`);
   - child: `join` says the grant was given, `agent run` prints which hosts file the parent may edit, and `agent status` shows `caps:`.
 - To change it: revoke and re-invite, as for the role. Revocation works as before.
+- What the parent sees: with the grant (and the `inventory` grant), the child's inventory also carries the managed block's groups and entries (checked again, bounded, `truncated` when cut), shown by `envmgr parent inventory <agent> --json` and the admin panel's Hosts tab. Without the grant it carries only the summary (block present, group count, applied profile), and the hub checks any groups it receives first (invalid groups in an upload get 400 whatever the grant), then drops valid groups for a machine whose record lacks the grant, also after a grant removal. Details: `remote.md`, "Hosts block entries".
 - Operations (allow-listed in `ops.go`):
   - `hosts.list`;
   - `hosts.add` (`ip`, `hostnames`, `group`, `dryRun`);
   - `hosts.remove` (exactly one hostname, optional `group`);
-  - `hosts.group` (`group`, `enable`);
+  - `hosts.group` (`group`, `enable`): user groups only; a profile group (`profile:<name>`) is refused with the `hosts.CheckGroup` text by `envmgr parent hosts`, the hub and the child, dry runs too (C10);
   - `hosts.apply-profile` (`profile`, `dryRun`): applies the hosts entries of the **child's own** profile of that name (`hostsapply.Apply` on the child's store, hosts file and home). Only the name travels: a job carrying `ip`, `hostnames`, `group`, `hosts`, `vars`, ... is refused at the hub and at the child; unknown JSON fields are ignored by the child. Unknown profile: `notFound`.
   - `hosts.unapply` (`dryRun`): removes the applied profile group on the child.
   - Both are mutations: they need the grant **and** a `rw` child. Editing a child's profile hosts entries (`put` with `hosts`) is a profile edit and needs no grant.
 - Enforcement, checked twice:
-  - **Hub**: it validates the job, refuses `hosts.*` for an agent without the grant (403, "re-invite with --allow-hosts"), and refuses mutations for `ro` agents.
+  - **Hub**: it validates the job, refuses `hosts.*` for an agent without the grant (403, "re-invite with --allow-hosts"), and refuses mutations for `ro` agents. A job already waiting in the queue when the grant is removed is refused when a poll takes it, and never reaches the child (C10). The admin panel's hosts routes also refuse, before relaying, a critical name in an add and a profile group in a remove or a group toggle (400; `admin-panel.md`).
   - **Child**: it validates again, refuses without the grant in its own binding (`code: not_granted`), and refuses mutations when `ro`. Reads (`hosts.list`) are allowed for `ro` children that have the grant. A dry run counts as a mutation.
 - **No path over the network**:
   - The protocol has no path field.
@@ -160,6 +161,7 @@ Editing hosts remotely lets a parent redirect any name on the child, which amoun
   - a path from the network is ignored or rejected;
   - revoke;
   - the structured permission error.
+- `internal/remote/c10_ch_hosts_group_test.go`: a parent's toggle of a profile group refused by the hub and the child; `internal/remote/c10_ch_grant_queue_test.go`: a queued hosts job refused after its grant was removed; `internal/web/c10_cs_profile_group_test.go` and `c10_cs_hub_refusals_test.go`: the panel routes' profile-group and critical-name refusals.
 - `commands/envmgr/parent/hosts_test.go`: `parent invite --allow-hosts`, the `CAPS` columns and `parent hosts` end to end, including push of a profile with hosts, `parent show` with both sections, `apply-profile` (dry run, refused without the grant, unknown profile) and `unapply`.
 - Profile hosts: `internal/hosts/profilegroup_test.go` (parse, `CheckGroup` refusal, remove skips profile groups, replace in place, validation), `internal/hostsapply/hostsapply_test.go`, `commands/envmgr/hosts/hosts_test.go` (`apply`, `unapply`, `applied`, mismatch warning, `--home`, `--pause`), `internal/remote/profile_hosts_remote_test.go` (hosts survive put/get, `apply-profile` refused without the grant / for `ro` / unknown profile / with network hosts data, critical names, audit line, unapply).
 - Every test package that could resolve the default path sets `ENVMGR_HOSTS_FILE` to a missing temp file in `TestMain`, so no test can reach the real hosts file.

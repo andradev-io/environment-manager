@@ -1,15 +1,38 @@
 package parent
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"text/tabwriter"
 
+	"github.com/andradev-io/environment-manager/internal/profile"
 	agent "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
+
+// inventoryClient is what `parent inventory` asks the running hub: the copy
+// it stored and a live relay to the child. *agent.AdminClient is one; tests
+// use a fake.
+type inventoryClient interface {
+	Inventory(agent string) (agent.InventoryResult, error)
+	Relay(agent string, job agent.Job) (agent.Result, error)
+}
+
+// newInventoryClient connects to the running hub's admin API. Tests replace
+// it.
+var newInventoryClient = func() (inventoryClient, error) {
+	c, err := adminClient()
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
+}
+
+// errOlderChild means the child answered the live request with
+// unknown_operation: its envmgr predates the inventory operation.
+var errOlderChild = errors.New("the child does not know the inventory operation")
 
 // parent inventory <agent> [--json]
 func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
@@ -17,50 +40,22 @@ func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra
 	command := newLeaf(parent, "inventory <agent>", "Show the configuration inventory of a child machine", 1,
 		func(cmd *cobra.Command, args []string) error {
 			child := args[0]
-
-			// Try the running hub's admin API first for stored inventory.
-			var inv agent.InventoryResult
-			var haveStored bool
-			if c, err := adminClient(); err == nil {
-				if stored, err := c.Inventory(child); err == nil {
-					inv = stored
-					haveStored = true
-				}
+			inv, note, err := fetchInventory(child)
+			if errors.Is(err, errOlderChild) {
+				// Informational, not a failure: nothing is wrong on either side.
+				fmt.Fprintf(cmd.ErrOrStderr(), "agent %q runs an older envmgr version; run 'envmgr update' on that machine to enable inventory\n", child)
+				return nil
 			}
-
-			// If no stored inventory, attempt a live relay.
-			if !haveStored {
-				res, err := relay(child, agent.Job{Op: agent.OpInventory})
-				if err != nil {
-					if errors.Is(err, agent.ErrHubNotRunning) {
-						return fmt.Errorf("the parent hub is not running; start it with `envmgr parent serve`")
-					}
-					return err
-				}
-				// After a successful relay the hub stores the inventory;
-				// re-fetch from the admin API.
-				if c, cerr := adminClient(); cerr == nil {
-					if stored, serr := c.Inventory(child); serr == nil {
-						inv = stored
-						haveStored = true
-					}
-				}
-				if !haveStored {
-					if res.Code == agent.CodeUnknownOperation {
-						fmt.Fprintf(cmd.ErrOrStderr(), "agent %q runs an older envmgr version; run 'envmgr update' on that machine to enable inventory\n", child)
-						return nil
-					}
-					if !res.OK {
-						return fmt.Errorf("%s: %s", child, res.Error)
-					}
-					return fmt.Errorf("%s: inventory collected but not yet available from the hub", child)
-				}
+			if err != nil {
+				return err
 			}
-
+			if note != "" {
+				// On stderr in both modes, so --json keeps stdout pure JSON
+				// and still tells a live answer from a stored copy.
+				fmt.Fprintln(cmd.ErrOrStderr(), note)
+			}
 			if jsonOut {
-				enc := json.NewEncoder(cmd.OutOrStdout())
-				enc.SetIndent("", "  ")
-				return enc.Encode(inv)
+				return writeJSON(cmd.OutOrStdout(), inv)
 			}
 			writeInventoryTable(cmd, child, inv)
 			return nil
@@ -69,6 +64,81 @@ func createInventoryCommand(_ *context.EnvContext, parent *cobra.Command) *cobra
 	return command
 }
 
+// fetchInventory returns the inventory the running hub stored for child or,
+// when it has none or could not read it, the child's live answer: the hub
+// relays that answer but does not store it (it keeps only the child's own
+// uploads), so asking it again would find nothing. note is empty for the
+// stored copy; with a live answer it is the line that says why the stored
+// copy was not shown (liveAnswerNote).
+//
+// child must pass the agent name rule (profile.ValidName, as invites and
+// enrollment apply it): it is checked before the hub is asked, so a name
+// such as "evil?x=1" never reaches the admin API.
+func fetchInventory(child string) (inv agent.InventoryResult, note string, err error) {
+	if !profile.ValidName(child) {
+		return inv, "", fmt.Errorf("invalid agent name %q", child)
+	}
+	c, err := newInventoryClient()
+	if err != nil {
+		return inv, "", hubDown(err)
+	}
+	stored, readErr := c.Inventory(child)
+	if readErr == nil {
+		return stored, "", nil
+	}
+	res, err := c.Relay(child, agent.Job{Op: agent.OpInventory})
+	if err != nil {
+		if errors.Is(err, agent.ErrHubNotRunning) {
+			return inv, "", hubDown(err)
+		}
+		return inv, "", fmt.Errorf("%s: %w", child, err)
+	}
+	if inv, err = liveInventory(child, res); err != nil {
+		return inv, "", err
+	}
+	return inv, liveAnswerNote(child, readErr), nil
+}
+
+// liveAnswerNote is the line shown with a live answer; readErr is the error
+// the stored copy was asked with. The hub answers 404 when it keeps no copy
+// for the child (AdminClient.Inventory turns that into an error of its own,
+// without a status). Any other error status (remote.StatusOf) means the hub
+// could not tell, such as its 500 when the file it keeps cannot be read: a
+// copy may exist then, so the line says only that it could not be read.
+func liveAnswerNote(child string, readErr error) string {
+	if status := agent.StatusOf(readErr); status != 0 && status != http.StatusNotFound {
+		return fmt.Sprintf("the hub's stored inventory for %q could not be read; this is the child's live answer", child)
+	}
+	return fmt.Sprintf("the hub has no stored inventory for %q yet (it stores only what the child uploads); this is the child's live answer", child)
+}
+
+// liveInventory takes the inventory out of a child's answer to the inventory
+// operation. The child is untrusted: its error text goes through safeLine,
+// and the inventory itself is only ever printed through safeText or
+// writeJSON.
+func liveInventory(child string, res agent.Result) (agent.InventoryResult, error) {
+	switch {
+	case !res.OK && res.Code == agent.CodeUnknownOperation:
+		return agent.InventoryResult{}, errOlderChild
+	case !res.OK:
+		return agent.InventoryResult{}, fmt.Errorf("%s: %s", child, safeLine(res.Error))
+	case res.Inventory == nil:
+		return agent.InventoryResult{}, fmt.Errorf("%s: the child answered without an inventory", child)
+	}
+	return *res.Inventory, nil
+}
+
+// hubDown says how to start the hub when err is ErrHubNotRunning; any other
+// error is returned as it is.
+func hubDown(err error) error {
+	if errors.Is(err, agent.ErrHubNotRunning) {
+		return errors.New("the parent hub is not running; start it with `envmgr parent serve`")
+	}
+	return err
+}
+
+// writeInventoryTable prints a child's inventory. The child wrote every
+// string in it and is untrusted, so each one goes through safeText.
 func writeInventoryTable(cmd *cobra.Command, child string, inv agent.InventoryResult) {
 	stderr := cmd.ErrOrStderr()
 	out := cmd.OutOrStdout()
@@ -79,22 +149,22 @@ func writeInventoryTable(cmd *cobra.Command, child string, inv agent.InventoryRe
 	s := inv.System
 	fmt.Fprintln(out, "SYSTEM")
 	tw := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
-	fmt.Fprintf(tw, "  OS\t%s\n", s.OS)
-	fmt.Fprintf(tw, "  Arch\t%s\n", s.Arch)
+	fmt.Fprintf(tw, "  OS\t%s\n", safeText(s.OS))
+	fmt.Fprintf(tw, "  Arch\t%s\n", safeText(s.Arch))
 	if s.DistroID != "" {
 		distro := s.DistroID
 		if s.DistroVer != "" {
 			distro += " " + s.DistroVer
 		}
-		fmt.Fprintf(tw, "  Distro\t%s\n", distro)
+		fmt.Fprintf(tw, "  Distro\t%s\n", safeText(distro))
 	}
 	if s.WSL {
 		fmt.Fprintln(tw, "  WSL\tyes")
 	}
-	fmt.Fprintf(tw, "  Hostname\t%s\n", s.Hostname)
-	fmt.Fprintf(tw, "  envmgr\t%s\n", s.EnvmgrVer)
+	fmt.Fprintf(tw, "  Hostname\t%s\n", safeText(s.Hostname))
+	fmt.Fprintf(tw, "  envmgr\t%s\n", safeText(s.EnvmgrVer))
 	if s.SelectedProfile != "" {
-		fmt.Fprintf(tw, "  Selected profile\t%s\n", s.SelectedProfile)
+		fmt.Fprintf(tw, "  Selected profile\t%s\n", safeText(s.SelectedProfile))
 	}
 	tw.Flush()
 
@@ -107,7 +177,7 @@ func writeInventoryTable(cmd *cobra.Command, child string, inv agent.InventoryRe
 			if sh.HookInstalled {
 				hook = "installed"
 			}
-			fmt.Fprintf(tw, "  %s\t%s\thook: %s\n", sh.Kind, sh.Path, hook)
+			fmt.Fprintf(tw, "  %s\t%s\thook: %s\n", safeText(sh.Kind), safeText(sh.Path), hook)
 		}
 		tw.Flush()
 	}
@@ -128,7 +198,7 @@ func writeInventoryTable(cmd *cobra.Command, child string, inv agent.InventoryRe
 			if p.HasReferences {
 				secrets = "yes"
 			}
-			fmt.Fprintf(tw, "  %s\t%d\t%d\t%s\t%s\n", p.Name, len(p.VarNames), p.HostsEntryCount, remote, secrets)
+			fmt.Fprintf(tw, "  %s\t%d\t%d\t%s\t%s\n", safeText(p.Name), len(p.VarNames), p.HostsEntryCount, remote, secrets)
 		}
 		tw.Flush()
 	}
@@ -137,7 +207,7 @@ func writeInventoryTable(cmd *cobra.Command, child string, inv agent.InventoryRe
 	if inv.Hosts != nil {
 		fmt.Fprintln(out, "\nHOSTS")
 		if inv.Hosts.AppliedProfile != "" {
-			fmt.Fprintf(out, "  Applied profile: %s\n", inv.Hosts.AppliedProfile)
+			fmt.Fprintf(out, "  Applied profile: %s\n", safeText(inv.Hosts.AppliedProfile))
 		} else {
 			fmt.Fprintln(out, "  Applied profile: (none)")
 		}
@@ -170,5 +240,5 @@ func writeInventoryTable(cmd *cobra.Command, child string, inv agent.InventoryRe
 		}
 	}
 
-	fmt.Fprintf(stderr, "\nhash: %s\n", inv.Hash)
+	fmt.Fprintf(stderr, "\nhash: %s\n", safeText(inv.Hash))
 }

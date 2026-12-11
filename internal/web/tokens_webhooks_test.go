@@ -2,6 +2,7 @@ package web
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -83,87 +84,85 @@ func TestTokenScopeEnforcement(t *testing.T) {
 	}
 }
 
-// Group 1: route-coverage — the scope table covers every registered route,
-// with the expected scopes, no duplicates, and its own matcher resolves each
-// entry's concrete form. A new endpoint without an entry fails here.
+// Group 1: route coverage over what is actually registered. The routes come
+// from the recorder that NewHandler registers through; a scan of the package
+// source must find exactly those patterns, so a route registered on the mux
+// directly (bypassing the recorder) fails. Each route must be live on the
+// API mux under exactly that pattern and have a rule (a write also an
+// idempotency policy), and every rule must belong to a registered route. A
+// new endpoint without a rule, or a stale rule, fails here.
 func TestRouteScopeCoverage(t *testing.T) {
-	expected := []routeScope{
-		{"POST", "/api/v1/login", scopeNever},
-		{"POST", "/api/v1/logout", scopeNever},
-		{"GET", "/api/v1/machines", "read"},
-		{"GET", "/api/v1/machines/{name}", "read"},
-		{"GET", "/api/v1/machines/{name}/inventory", "read"},
-		{"GET", "/api/v1/profiles", "read"},
-		{"GET", "/api/v1/profiles/{name}", "read"},
-		{"POST", "/api/v1/profiles/{name}/reveal", scopeNever},
-		{"PUT", "/api/v1/machines/{machine}/profiles/{profile}", "profiles:write"},
-		{"POST", "/api/v1/machines/{machine}/profiles/{profile}/set", "profiles:write"},
-		{"POST", "/api/v1/machines/{machine}/profiles/{profile}/unset", "profiles:write"},
-		{"DELETE", "/api/v1/machines/{machine}/profiles/{profile}", "profiles:write"},
-		{"POST", "/api/v1/machines/{machine}/profiles/{profile}/apply", "hosts:write"},
-		{"POST", "/api/v1/machines/{machine}/hosts/apply", "hosts:write"},
-		{"POST", "/api/v1/machines/{machine}/hosts", "hosts:write"},
-		{"DELETE", "/api/v1/machines/{machine}/hosts/{hostname}", "hosts:write"},
-		{"POST", "/api/v1/machines/{machine}/hosts/{group}/enabled", "hosts:write"},
-		{"DELETE", "/api/v1/machines/{machine}/grants/{cap}", scopeNever},
-		{"GET", "/api/v1/audit", "read"},
-		{"POST", "/api/v1/tags", "profiles:write"},
-		{"GET", "/api/v1/tags", "read"},
-		{"POST", "/api/v1/fanout/use", "profiles:write"},
-		{"POST", "/api/v1/fanout/unset", "profiles:write"},
-		{"POST", "/api/v1/fanout/delete", "profiles:write"},
-		{"POST", "/api/v1/fanout/push-template", "profiles:write"},
-		{"GET", "/api/v1/templates", "read"},
-		{"PUT", "/api/v1/templates/{name}", "profiles:write"},
-		{"DELETE", "/api/v1/templates/{name}", "profiles:write"},
-		{"POST", "/api/v1/tokens", scopeNever},
-		{"GET", "/api/v1/tokens", scopeNever},
-		{"DELETE", "/api/v1/tokens/{name}", scopeNever},
-		{"GET", "/api/v1/webhooks/subscriptions", "webhooks:admin"},
-		{"POST", "/api/v1/webhooks/subscriptions", "webhooks:admin"},
-		{"DELETE", "/api/v1/webhooks/subscriptions/{id}", "webhooks:admin"},
-		{"GET", "/api/v1/webhooks/subscriptions/{id}/deliveries", "webhooks:admin"},
-		{"POST", "/api/v1/webhooks/deliveries/{id}/resend", "webhooks:admin"},
+	stack := newWebStack(nil, admin.NewSessionManager(), nil, t.TempDir(), nil)
+	source := coreSourceRoutes(t)
+	inSource := map[string]bool{}
+	for _, p := range source {
+		inSource[p] = true
 	}
-	if len(routeScopes) != len(expected) {
-		t.Fatalf("routeScopes has %d entries, expected list has %d", len(routeScopes), len(expected))
+	registered := map[string]bool{}
+	for _, p := range stack.routes.patterns {
+		if !inSource[p] {
+			t.Fatalf("recorded route %q not found in the source scan; the scan misses routes", p)
+		}
+		registered[p] = true
 	}
-	seen := map[string]bool{}
-	for _, exp := range expected {
-		found := false
-		for _, rs := range routeScopes {
-			if rs.method == exp.method && rs.pattern == exp.pattern {
-				if rs.scope != exp.scope {
-					t.Fatalf("%s %s: scope %q, expected %q", exp.method, exp.pattern, rs.scope, exp.scope)
-				}
-				found = true
-				break
-			}
+	if len(registered) == 0 {
+		t.Fatal("the recorder holds no route")
+	}
+	for _, p := range source {
+		if !registered[p] {
+			t.Fatalf("route %q is registered on the mux directly; register it through the routeRegistrar newWebStack passes", p)
 		}
-		if !found {
-			t.Fatalf("route %s %s missing from routeScopes", exp.method, exp.pattern)
+	}
+	for p := range registered {
+		if _, got := stack.api.Handler(coreRequestFor(p)); got != p {
+			t.Fatalf("route %q: the API mux serves its sample request with %q", p, got)
 		}
-		key := exp.method + " " + exp.pattern
-		if seen[key] {
-			t.Fatalf("duplicate scope entry for %s", key)
+		rule, ok := apiRouteRules[p]
+		if !ok {
+			t.Fatalf("route %q has no entry in apiRouteRules", p)
 		}
-		seen[key] = true
-		concrete := concretePath(exp.pattern)
-		if scope, ok := routeScopeFor(exp.method, concrete); !ok || scope != exp.scope {
-			t.Fatalf("routeScopeFor(%s %s) = %q,%v", exp.method, concrete, scope, ok)
+		if rule.scope != scopeNever && !admin.ValidScopes[rule.scope] {
+			t.Fatalf("route %q: unknown scope %q", p, rule.scope)
+		}
+		method, _, _ := strings.Cut(p, " ")
+		switch {
+		case isStateChanging(method) && rule.idem != idemNone && rule.idem != idemMarker && rule.idem != idemCache:
+			t.Fatalf("write route %q has no idempotency policy", p)
+		case !isStateChanging(method) && rule.idem != "":
+			t.Fatalf("read route %q has idempotency policy %q", p, rule.idem)
+		}
+	}
+	for p := range apiRouteRules {
+		if !registered[p] {
+			t.Fatalf("apiRouteRules entry %q has no registered route", p)
 		}
 	}
 }
 
-// concretePath replaces every {var} segment with a sample value.
-func concretePath(pattern string) string {
-	segs := strings.Split(strings.Trim(pattern, "/"), "/")
-	for i, s := range segs {
-		if strings.HasPrefix(s, "{") {
-			segs[i] = "sample"
+// The owner decisions the table must keep (D5, D11): which routes are closed
+// to tokens, which keep only a marker and which ignore the key.
+func TestRouteRulesDecisions(t *testing.T) {
+	want := map[string]routeRule{
+		"POST /api/v1/login":                                       {scopeNever, idemNone},
+		"POST /api/v1/logout":                                      {scopeNever, idemNone},
+		"POST /api/v1/profiles/{name}/reveal":                      {scopeNever, idemNone},
+		"POST /api/v1/machines/{machine}/profiles/{profile}/apply": {scopeNever, idemCache},
+		"POST /api/v1/machines/{machine}/hosts/apply":              {scopeNever, idemCache},
+		"POST /api/v1/tags":                                        {scopeNever, idemCache},
+		"PUT /api/v1/templates/{name}":                             {scopeNever, idemCache},
+		"DELETE /api/v1/templates/{name}":                          {scopeNever, idemCache},
+		"POST /api/v1/tokens":                                      {scopeNever, idemMarker},
+		"POST /api/v1/webhooks/subscriptions":                      {"webhooks:admin", idemMarker},
+		"POST /api/v1/fanout/use":                                  {"profiles:write", idemCache},
+		"POST /api/v1/fanout/push-template":                        {"profiles:write", idemCache},
+		"GET /api/v1/templates":                                    {"read", ""},
+		"GET /api/v1/tags":                                         {"read", ""},
+	}
+	for p, w := range want {
+		if got := apiRouteRules[p]; got != w {
+			t.Fatalf("%s: rule %+v, want %+v", p, got, w)
 		}
 	}
-	return "/" + strings.Join(segs, "/")
 }
 
 // Group 2: Bearer accepted on GET with read scope; token requests need no
@@ -211,11 +210,12 @@ func TestTokenExpiryRules(t *testing.T) {
 }
 
 // Group 4: tokens.json holds only bcrypt hashes; the plaintext never appears
-// on disk or in the listing; duplicate active name is 409.
+// on disk or in the listing; duplicate active name is 409. Creating a token
+// re-asks TOTP (D10), so this runs in the hosts env, which has admin creds.
 func TestTokenHashingNoLeak(t *testing.T) {
-	e := newWriteEnv(t, remote.RoleReadWrite)
-	rec := e.writeReq(t, http.MethodPost, "/api/v1/tokens", authFull,
-		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d"})
+	e := newHostsEnv(t)
+	rec := hdlDo(t, e.handler, http.MethodPost, "/api/v1/tokens", e.sess, "",
+		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d", "totp": e.code(t)})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create: got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -236,7 +236,7 @@ func TestTokenHashingNoLeak(t *testing.T) {
 	if !strings.Contains(string(b), "$2") {
 		t.Fatal("tokens.json holds no bcrypt hash")
 	}
-	rec = e.writeReq(t, http.MethodGet, "/api/v1/tokens", authFull, nil)
+	rec = hdlDo(t, e.handler, http.MethodGet, "/api/v1/tokens", e.sess, "", nil)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list: got %d", rec.Code)
 	}
@@ -247,15 +247,19 @@ func TestTokenHashingNoLeak(t *testing.T) {
 	if !strings.Contains(body, `"prefix"`) {
 		t.Fatal("listing lacks prefix")
 	}
-	rec = e.writeReq(t, http.MethodPost, "/api/v1/tokens", authFull,
-		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d"})
+	// The create above used its TOTP step for the admin account: the
+	// duplicate needs the code of a later step (e.code), in any session.
+	e.freshSession(t)
+	rec = hdlDo(t, e.handler, http.MethodPost, "/api/v1/tokens", e.sess, "",
+		map[string]any{"name": "leak", "scopes": []string{"read"}, "expires": "90d", "totp": e.code(t)})
 	if rec.Code != http.StatusConflict {
-		t.Fatalf("duplicate name: got %d, want 409", rec.Code)
+		t.Fatalf("duplicate name: got %d, want 409: %s", rec.Code, rec.Body.String())
 	}
 }
 
 // Group 5: tokens never reach reveal, grant removal, login/logout or the
-// token endpoints, whatever scopes they hold.
+// token endpoints, whatever scopes they hold; since D11 neither the TOTP-gated
+// hosts apply/unapply nor the hub-side tag and template writes.
 func TestTokenRestrictedEndpoints(t *testing.T) {
 	e := newWriteEnv(t, remote.RoleReadWrite)
 	tok := newToken(t, e.state.Dir(), "all", []string{"read", "profiles:write", "hosts:write", "dotfiles:write", "packages:request", "webhooks:admin"})
@@ -270,10 +274,16 @@ func TestTokenRestrictedEndpoints(t *testing.T) {
 		{http.MethodPost, "/api/v1/tokens", map[string]any{"name": "x", "scopes": []string{"read"}, "expires": "30d"}},
 		{http.MethodGet, "/api/v1/tokens", nil},
 		{http.MethodDelete, "/api/v1/tokens/all", nil},
+		{http.MethodPost, "/api/v1/machines/kid/profiles/dev/apply", map[string]any{"totpCode": "000000"}},
+		{http.MethodPost, "/api/v1/machines/kid/hosts/apply", map[string]any{"totpCode": "000000"}},
+		{http.MethodPost, "/api/v1/tags", map[string]any{"machine": "kid", "tags": []string{"x"}}},
+		{http.MethodPut, "/api/v1/templates/t1", map[string]any{"vars": map[string]string{"A": "1"}}},
+		{http.MethodDelete, "/api/v1/templates/t1", nil},
 	}
 	for _, p := range paths {
-		if rec := e.bearerReq(t, p.method, p.path, tok, nil, p.body); rec.Code != http.StatusForbidden {
-			t.Fatalf("%s %s with token: got %d, want 403", p.method, p.path, rec.Code)
+		rec := e.bearerReq(t, p.method, p.path, tok, nil, p.body)
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), notForTokensMessage) {
+			t.Fatalf("%s %s with token: got %d %s, want 403 %q", p.method, p.path, rec.Code, rec.Body.String(), notForTokensMessage)
 		}
 	}
 }
@@ -328,32 +338,55 @@ func TestIdempotencyTokenPath(t *testing.T) {
 	}
 }
 
-// Idempotency cache unit tests: TTL eviction, replay/conflict, per-requester cap.
+// Idempotency cache eviction with a fake clock (D6): an entry past the 24 h
+// TTL is gone and its key reusable; a requester keeps at most 1000 entries
+// and the cache 10000, the oldest evicted first.
 func TestIdempotencyCacheEviction(t *testing.T) {
-	now := time.Unix(1_700_000_000, 0)
-	c := &idempotencyCache{entries: map[string][]idemEntry{}, now: func() time.Time { return now }}
-	c.store("r", "k", "hash-a", 200, []byte("old"))
-	c.mu.Lock()
-	c.entries["r"][0].createdAt = now.Add(-25 * time.Hour)
-	c.mu.Unlock()
-	if _, res := c.lookup("r", "k", "hash-a"); res != lookupMiss {
+	hs := coreNewHarness(idemCache, coreCreatedJSON)
+	hs.coreSend(http.MethodPost, "/w", `{}`, "k", "r")
+	hs.clock.advance(25 * time.Hour)
+	if rec := hs.coreSend(http.MethodPost, "/w", `{}`, "k", "r"); rec.Header().Get(idempotencyReplayedHeader) != "" {
 		t.Fatal("expired entry replayed")
 	}
-	c.store("r", "k2", "hash-a", 201, []byte("x"))
-	if _, res := c.lookup("r", "k2", "hash-a"); res != lookupReplay {
-		t.Fatal("same key+hash not a replay")
+	if rec := hs.coreSend(http.MethodPost, "/w", `{}`, "k", "r"); rec.Header().Get(idempotencyReplayedHeader) != "true" {
+		t.Fatal("same key+request not a replay")
 	}
-	if _, res := c.lookup("r", "k2", "hash-b"); res != lookupConflict {
-		t.Fatal("same key different hash not a conflict")
+	if rec := hs.coreSend(http.MethodPost, "/w", `{"x":1}`, "k", "r"); rec.Code != http.StatusConflict {
+		t.Fatalf("same key different body: %d, want 409", rec.Code)
 	}
-	for i := 0; i < idempotencyCap+5; i++ {
-		c.store("c", "key", "h", 200, []byte("x"))
+
+	// Per requester: the 1001st key evicts that requester's oldest only.
+	hs = coreNewHarness(idemCache, coreCreatedJSON)
+	hs.coreSend(http.MethodPost, "/w", `{}`, "other-0", "other")
+	for i := 0; i <= idempotencyPerRequester; i++ {
+		hs.coreSend(http.MethodPost, "/w", `{}`, fmt.Sprintf("k%d", i), "busy")
+		hs.clock.advance(time.Millisecond)
 	}
-	c.mu.Lock()
-	l := len(c.entries["c"])
-	c.mu.Unlock()
-	if l != idempotencyCap {
-		t.Fatalf("cache holds %d entries, want cap %d", l, idempotencyCap)
+	hs.cache.mu.Lock()
+	busy := hs.cache.byRequester["busy"].Len()
+	_, oldest := hs.cache.entries[idemKey{"busy", "k0"}]
+	_, newest := hs.cache.entries[idemKey{"busy", fmt.Sprintf("k%d", idempotencyPerRequester)}]
+	_, other := hs.cache.entries[idemKey{"other", "other-0"}]
+	hs.cache.mu.Unlock()
+	if busy != idempotencyPerRequester || oldest || !newest || !other {
+		t.Fatalf("per-requester cap: busy holds %d (oldest kept %v, newest %v), other kept %v", busy, oldest, newest, other)
+	}
+
+	// In all: past 10000 the oldest entries of any requester go.
+	hs = coreNewHarness(idemCache, coreCreatedJSON)
+	requesters := idempotencyTotalEntries/idempotencyPerRequester + 1
+	for r := 0; r < requesters; r++ {
+		for i := 0; i < idempotencyPerRequester; i++ {
+			hs.coreSend(http.MethodPost, "/w", `{}`, fmt.Sprintf("k%d", i), fmt.Sprintf("r%d", r))
+		}
+		hs.clock.advance(time.Second)
+	}
+	hs.cache.mu.Lock()
+	total, first, last := hs.cache.all.Len(), hs.cache.byRequester["r0"], hs.cache.byRequester[fmt.Sprintf("r%d", requesters-1)]
+	keys := len(hs.cache.entries)
+	hs.cache.mu.Unlock()
+	if total != idempotencyTotalEntries || keys != idempotencyTotalEntries || first != nil || last == nil || last.Len() != idempotencyPerRequester {
+		t.Fatalf("total cap: %d done, %d keys, first requester kept %v", total, keys, first != nil)
 	}
 }
 

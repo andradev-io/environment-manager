@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { Box, Chip, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material'
-import { useNavigate } from 'react-router-dom'
+import { Box, Chip, Link, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from '@mui/material'
+import { Link as RouterLink } from 'react-router-dom'
 import { content } from '../content'
 import { useProfiles } from '../hooks/useProfiles'
 import { LoadingState } from '../components/common/LoadingState'
@@ -10,7 +10,6 @@ import { statusColors } from '../theme'
 
 export function Profiles() {
   const { profiles, loading, error, refresh } = useProfiles()
-  const navigate = useNavigate()
   const [search, setSearch] = useState('')
 
   if (loading) return <LoadingState />
@@ -55,17 +54,17 @@ export function Profiles() {
           <TableBody>
             {Array.from(grouped.entries()).map(([name, instances]) => {
               const locked = instances.some((i) => i.locked)
-              const totalVars = instances.reduce((sum, i) => sum + i.varNames.length, 0)
+              // varNames comes from a child's inventory as uploaded: null reads as none.
+              const totalVars = instances.reduce((sum, i) => sum + (i.varNames ?? []).length, 0)
               const machineNames = instances.map((i) => i.machine).join(', ')
 
               return (
-                <TableRow
-                  key={name}
-                  hover
-                  sx={{ cursor: 'pointer' }}
-                  onClick={() => navigate(`/profiles/${encodeURIComponent(name)}`)}
-                >
-                  <TableCell>{name}</TableCell>
+                <TableRow key={name}>
+                  {/* A link, not a clickable row: the keyboard and screen
+                      readers reach it, and it opens in a new tab too. */}
+                  <TableCell>
+                    <Link component={RouterLink} to={`/profiles/${encodeURIComponent(name)}`}>{name}</Link>
+                  </TableCell>
                   <TableCell>{machineNames}</TableCell>
                   <TableCell>{totalVars}</TableCell>
                   <TableCell>

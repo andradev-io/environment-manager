@@ -1,11 +1,15 @@
+import { request } from './http'
+import { SESSION_PATH } from './session'
+import type { SessionProbeResult, SessionResponse } from './session'
 import type {
-  ApiError,
   LoginRequest,
   LoginResponse,
   MachinesResponse,
   MachineDetail,
   ProfilesResponse,
   ProfileDetailResponse,
+  RemoveGrantRequest,
+  RevealBody,
   RevealRequest,
   RevealResponse,
   SetVariableRequest,
@@ -14,93 +18,76 @@ import type {
   HostsWriteResponse,
 } from './types'
 
-function getCsrfToken(): string {
-  const match = document.cookie.match(/(?:^|;\s*)envmgr_csrf=([^;]*)/)
-  return match ? decodeURIComponent(match[1]) : ''
-}
-
-async function handleResponse<T>(response: Response, path: string): Promise<T> {
-  // A 401 on the login endpoint is just wrong credentials: let login() surface
-  // the error instead of reloading the page and discarding the typed input.
-  if (response.status === 401 && path !== '/api/v1/login') {
-    window.location.href = '/login'
-    throw new Error('Unauthorized')
-  }
-
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({ error: response.statusText })) as ApiError
-    throw new Error(body.error || response.statusText)
-  }
-
-  return response.json() as Promise<T>
-}
-
-function buildHeaders(method: string): HeadersInit {
-  const headers: HeadersInit = {
-    'Content-Type': 'application/json',
-  }
-
-  if (method !== 'GET' && method !== 'HEAD') {
-    const token = getCsrfToken()
-    if (token) {
-      headers['X-CSRF-Token'] = token
-    }
-  }
-
-  return headers
-}
-
-async function request<T>(
-  path: string,
-  method: string,
-  signal: AbortSignal | undefined,
-  body?: unknown,
-): Promise<T> {
-  const response = await fetch(path, {
-    method,
-    headers: buildHeaders(method),
-    signal,
-    body: body !== undefined ? JSON.stringify(body) : undefined,
-    credentials: 'same-origin',
-  })
-
-  return handleResponse<T>(response, path)
-}
-
 export async function login(
   data: LoginRequest,
   signal?: AbortSignal,
 ): Promise<LoginResponse> {
-  return request<LoginResponse>('/api/v1/login', 'POST', signal, data)
+  return request<LoginResponse>('/api/v1/login', { method: 'POST', body: data, signal })
 }
 
+// logout answers 204 without a body.
 export async function logout(): Promise<void> {
-  await request<void>('/api/v1/logout', 'POST', undefined)
+  await request<void>('/api/v1/logout', { method: 'POST' })
+}
+
+// getSession asks the hub whether this browser still holds a valid session.
+// It calls fetch itself instead of request(): a 401 here is an answer (no
+// session), not a lost session, so it must not send the page to /login,
+// which probes again on load and would loop. It never throws: a network
+// error, a 5xx or any other unexpected answer is 'unreachable'.
+export async function getSession(signal?: AbortSignal): Promise<SessionProbeResult> {
+  let response: Response
+  try {
+    response = await fetch(SESSION_PATH, {
+      method: 'GET',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      signal,
+    })
+  } catch {
+    return 'unreachable'
+  }
+  if (response.status === 401) {
+    return 'unauthenticated'
+  }
+  if (!response.ok) {
+    return 'unreachable'
+  }
+  const body: unknown = await response.json().catch(() => null)
+  const authenticated = body !== null && typeof body === 'object' && (body as Partial<SessionResponse>).authenticated === true
+  return authenticated ? 'authenticated' : 'unreachable'
 }
 
 export async function fetchMachines(signal?: AbortSignal): Promise<MachinesResponse> {
-  return request<MachinesResponse>('/api/v1/machines', 'GET', signal)
+  return request<MachinesResponse>('/api/v1/machines', { signal })
 }
 
 export async function fetchMachine(name: string, signal?: AbortSignal): Promise<MachineDetail> {
-  return request<MachineDetail>(`/api/v1/machines/${encodeURIComponent(name)}`, 'GET', signal)
+  return request<MachineDetail>(`/api/v1/machines/${encodeURIComponent(name)}`, { signal })
 }
 
 export async function fetchProfiles(signal?: AbortSignal): Promise<ProfilesResponse> {
-  return request<ProfilesResponse>('/api/v1/profiles', 'GET', signal)
+  return request<ProfilesResponse>('/api/v1/profiles', { signal })
 }
 
 export async function fetchProfile(name: string, signal?: AbortSignal): Promise<ProfileDetailResponse> {
-  return request<ProfileDetailResponse>(`/api/v1/profiles/${encodeURIComponent(name)}`, 'GET', signal)
+  return request<ProfileDetailResponse>(`/api/v1/profiles/${encodeURIComponent(name)}`, { signal })
 }
 
+// revealValue posts the three fields the hub's reveal struct accepts and
+// nothing else: its decoder refuses unknown fields, and the profile is
+// already in the path. The body is built field by field so a field added to
+// RevealRequest later cannot leak into it.
 export async function revealValue(data: RevealRequest, signal?: AbortSignal): Promise<RevealResponse> {
+  const body: RevealBody = { machine: data.machine, variable: data.variable, totpCode: data.totpCode }
   return request<RevealResponse>(
     `/api/v1/profiles/${encodeURIComponent(data.profile)}/reveal`,
-    'POST',
-    signal,
-    data,
+    { method: 'POST', body, signal },
   )
+}
+
+function profilePath(machine: string, profile: string): string {
+  return `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}`
 }
 
 // Profile writes (phase C2): relayed by the hub to the named machine.
@@ -111,13 +98,8 @@ export async function setProfileVariable(
   value: string,
   signal?: AbortSignal,
 ): Promise<WriteResponse> {
-  const data: SetVariableRequest = { variable, value }
-  return request<WriteResponse>(
-    `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}/set`,
-    'POST',
-    signal,
-    data,
-  )
+  const body: SetVariableRequest = { variable, value }
+  return request<WriteResponse>(`${profilePath(machine, profile)}/set`, { method: 'POST', body, signal })
 }
 
 export async function unsetProfileVariable(
@@ -126,13 +108,8 @@ export async function unsetProfileVariable(
   variable: string,
   signal?: AbortSignal,
 ): Promise<WriteResponse> {
-  const data: UnsetVariableRequest = { variable }
-  return request<WriteResponse>(
-    `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}/unset`,
-    'POST',
-    signal,
-    data,
-  )
+  const body: UnsetVariableRequest = { variable }
+  return request<WriteResponse>(`${profilePath(machine, profile)}/unset`, { method: 'POST', body, signal })
 }
 
 export async function deleteProfile(
@@ -140,11 +117,7 @@ export async function deleteProfile(
   machine: string,
   signal?: AbortSignal,
 ): Promise<WriteResponse> {
-  return request<WriteResponse>(
-    `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}`,
-    'DELETE',
-    signal,
-  )
+  return request<WriteResponse>(profilePath(machine, profile), { method: 'DELETE', signal })
 }
 
 // Hosts writes (phase C3): relayed by the hub behind the machine's hosts
@@ -157,12 +130,11 @@ export async function applyProfileHosts(
   dryRun: boolean,
   signal?: AbortSignal,
 ): Promise<HostsWriteResponse> {
-  return request<HostsWriteResponse>(
-    `/api/v1/machines/${encodeURIComponent(machine)}/profiles/${encodeURIComponent(profile)}/apply`,
-    'POST',
+  return request<HostsWriteResponse>(`${profilePath(machine, profile)}/apply`, {
+    method: 'POST',
+    body: { totpCode, dryRun },
     signal,
-    { totpCode, dryRun },
-  )
+  })
 }
 
 export async function hostsUnapply(
@@ -171,12 +143,11 @@ export async function hostsUnapply(
   dryRun: boolean,
   signal?: AbortSignal,
 ): Promise<HostsWriteResponse> {
-  return request<HostsWriteResponse>(
-    `/api/v1/machines/${encodeURIComponent(machine)}/hosts/apply`,
-    'POST',
+  return request<HostsWriteResponse>(`/api/v1/machines/${encodeURIComponent(machine)}/hosts/apply`, {
+    method: 'POST',
+    body: { totpCode, dryRun },
     signal,
-    { totpCode, dryRun },
-  )
+  })
 }
 
 export interface HostsAddEntry {
@@ -191,12 +162,11 @@ export async function hostsAdd(
   data: HostsAddEntry,
   signal?: AbortSignal,
 ): Promise<HostsWriteResponse> {
-  return request<HostsWriteResponse>(
-    `/api/v1/machines/${encodeURIComponent(machine)}/hosts`,
-    'POST',
+  return request<HostsWriteResponse>(`/api/v1/machines/${encodeURIComponent(machine)}/hosts`, {
+    method: 'POST',
+    body: data,
     signal,
-    data,
-  )
+  })
 }
 
 export async function hostsRemove(
@@ -208,9 +178,7 @@ export async function hostsRemove(
 ): Promise<HostsWriteResponse> {
   return request<HostsWriteResponse>(
     `/api/v1/machines/${encodeURIComponent(machine)}/hosts/${encodeURIComponent(hostname)}`,
-    'DELETE',
-    signal,
-    { group, dryRun },
+    { method: 'DELETE', body: { group, dryRun }, signal },
   )
 }
 
@@ -223,9 +191,7 @@ export async function hostsSetGroupEnabled(
 ): Promise<HostsWriteResponse> {
   return request<HostsWriteResponse>(
     `/api/v1/machines/${encodeURIComponent(machine)}/hosts/${encodeURIComponent(group)}/enabled`,
-    'POST',
-    signal,
-    { enable, dryRun },
+    { method: 'POST', body: { enable, dryRun }, signal },
   )
 }
 
@@ -237,10 +203,9 @@ export async function removeGrant(
   totpCode: string,
   signal?: AbortSignal,
 ): Promise<WriteResponse> {
+  const body: RemoveGrantRequest = { totpCode }
   return request<WriteResponse>(
     `/api/v1/machines/${encodeURIComponent(machine)}/grants/${encodeURIComponent(cap)}`,
-    'DELETE',
-    signal,
-    { totpCode },
+    { method: 'DELETE', body, signal },
   )
 }

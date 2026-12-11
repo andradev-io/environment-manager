@@ -77,7 +77,11 @@ func newRevealEnv(t *testing.T) *revealEnv {
 		t.Fatal(err)
 	}
 	value := "s3cret-value-do-not-log"
-	go runFakeAgent(context.Background(), hub.PublicHandler(), cred, value)
+	// Stopped at test end: an agent left polling would hammer the hub (401 on
+	// every poll once the state folder is removed) for the rest of the run.
+	startAgent(t, func(ctx context.Context) {
+		runFakeAgent(ctx, hub.PublicHandler(), cred, value)
+	})
 
 	// Inventory the parent's reveal handler checks before relaying.
 	if err := state.SaveInventory("kid", remote.InventoryResult{
@@ -114,9 +118,11 @@ func runFakeAgent(ctx context.Context, pub http.Handler, cred, value string) {
 		if err != nil {
 			return
 		}
-		if resp.StatusCode == http.StatusNoContent {
+		// Only 200 carries a job: 204 is an empty long-poll, anything else a
+		// refusal (401, 429, 503) that must not become a busy loop.
+		if resp.StatusCode != http.StatusOK {
 			resp.Body.Close()
-			time.Sleep(20 * time.Millisecond)
+			agentIdle(ctx)
 			continue
 		}
 		var job remote.Job

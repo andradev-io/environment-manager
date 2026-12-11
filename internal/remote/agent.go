@@ -203,7 +203,8 @@ type Agent struct {
 	// InventoryDirtyCh signals that local state changed and the next
 	// inventory upload should be forced. Buffered(1) so callers never
 	// block; multiple mutations within one loop iteration collapse into
-	// one upload. External callers (TUI, tray, local commands) use
+	// one upload. The agent signals it after every parent job that changed
+	// this machine; other callers (TUI, tray, local commands) may use
 	// MarkInventoryDirty to signal without coupling to agent internals.
 	InventoryDirtyCh chan struct{}
 }
@@ -259,11 +260,38 @@ func (a *Agent) Leave(ctx context.Context) error {
 	return err
 }
 
+// revokeConfirmDelay is how long the child waits before it asks again after
+// the parent refused its credential (confirmRevoked).
+const revokeConfirmDelay = 500 * time.Millisecond
+
+// confirmRevoked checks a refusal (401) again before the child gives up for
+// good: a revocation is permanent, so a ping after a short pause is refused
+// too (ErrRevoked). A ping that passes means the parent refused this machine
+// by mistake for a moment (an older parent did, when a read of its state met
+// a rewrite of it on Windows): the loop goes on (nil). Any other outcome is
+// an ordinary error; the loop reconnects and checks again.
+func (a *Agent) confirmRevoked(ctx context.Context) error {
+	t := time.NewTimer(revokeConfirmDelay)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+	}
+	_, err := a.Ping(ctx)
+	if err == nil {
+		a.log.Printf("the parent refused this machine's credential once, then accepted it again; going on")
+	}
+	return err
+}
+
 // Run polls until ctx is cancelled (returns nil) or the parent revokes this
-// child (returns ErrRevoked). Network errors reconnect with capped
+// child (returns ErrRevoked): the parent refused the credential twice, half
+// a second apart (confirmRevoked). Network errors reconnect with capped
 // exponential backoff. When CapInventory is granted, the agent uploads a
-// full inventory on connect and then every InventoryInterval (default 10
-// minutes), sending only the hash when nothing changed.
+// full inventory on connect, after every parent job that changed this
+// machine (markDirtyAfter), and every InventoryInterval (default 10
+// minutes) when it changed since the last upload.
 func (a *Agent) Run(ctx context.Context) error {
 	if a.store == nil {
 		return errors.New("remote: agent has no store")
@@ -297,7 +325,10 @@ func (a *Agent) Run(ctx context.Context) error {
 		if !connected {
 			// Confirm the credential before the first long-poll so the user
 			// sees "connected" (or "revoked") right away.
-			if _, err = a.Ping(ctx); err == nil {
+			if _, err = a.Ping(ctx); errors.Is(err, ErrRevoked) {
+				err = a.confirmRevoked(ctx)
+			}
+			if err == nil {
 				connected = true
 				backoff = time.Second
 				state("connected")
@@ -367,7 +398,7 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 	if a.store == nil {
 		return false
 	}
-	inv, err := CollectInventory(ctx, a.store, a.HostsFile, a.HomeDir)
+	inv, err := CollectInventoryFor(ctx, a.store, a.HostsFile, a.HomeDir, a.b.Caps)
 	if err != nil {
 		a.log.Printf("inventory collect failed: %v", err)
 		return false
@@ -376,6 +407,11 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 		return true // unchanged; not a failure
 	}
 	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	if StatusOf(err) == http.StatusTooManyRequests {
+		// The parent limits uploads; the periodic one sends the state later.
+		a.log.Printf("inventory upload deferred: the parent limits how often it takes one")
+		return false
+	}
 	if err != nil {
 		a.log.Printf("inventory upload failed: %v", err)
 		return false
@@ -384,12 +420,16 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 	return true
 }
 
-// once performs one poll and, if a job arrived, executes it and posts the result.
+// once performs one poll and, if a job arrived, executes it and posts the
+// result. A refusal of the credential is checked again before it counts as
+// a revocation (confirmRevoked). A result whose post was refused while the
+// check passes is posted once more: the job ran here, and the parent would
+// otherwise report it (a write this machine applied) as unanswered.
 func (a *Agent) once(ctx context.Context) error {
 	var job Job
 	status, err := doJSON(ctx, a.http, http.MethodGet, a.url("/v1/agent/poll"), a.b.Credential, nil, &job)
 	if StatusOf(err) == http.StatusUnauthorized {
-		return ErrRevoked
+		return a.confirmRevoked(ctx)
 	}
 	if err != nil {
 		return err
@@ -404,17 +444,47 @@ func (a *Agent) once(ctx context.Context) error {
 	} else {
 		a.log.Printf("parent op=%s profile=%q ok=%v", job.Op, job.Args.Profile, res.OK)
 	}
+	a.markDirtyAfter(job, res)
 	if !validJobID(job.ID) {
 		return nil
 	}
-	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+job.ID), a.b.Credential, res, nil)
+	err = a.postResult(ctx, job.ID, res)
 	if StatusOf(err) == http.StatusUnauthorized {
-		return ErrRevoked
+		// The parent refused the post before it looked at the answer.
+		if err := a.confirmRevoked(ctx); err != nil {
+			return err
+		}
+		// The refusal was a mistake of a moment: post the answer once more.
+		if err = a.postResult(ctx, job.ID, res); StatusOf(err) == http.StatusUnauthorized {
+			if err := a.confirmRevoked(ctx); err != nil {
+				return err
+			}
+			a.log.Printf("parent op=%s: the parent refused its answer twice; dropped", job.Op)
+			return nil
+		}
 	}
 	if StatusOf(err) == http.StatusNotFound {
 		return nil // parent stopped waiting
 	}
 	return err
+}
+
+// postResult posts res as the answer to job id.
+func (a *Agent) postResult(ctx context.Context, id string, res Result) error {
+	_, err := doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
+	return err
+}
+
+// markDirtyAfter marks the inventory dirty after a job that changed this
+// machine (a successful put, set, unset, delete or hosts edit; not a dry run),
+// so the hub's copy, which the panel shows, follows soon. The upload itself
+// goes through the usual dirty signal: the loop sends it before its next
+// poll, and signals of several jobs collapse into one upload. Nothing is
+// marked without the inventory grant (no upload would be sent).
+func (a *Agent) markDirtyAfter(job Job, res Result) {
+	if res.OK && job.changesChild() && HasCap(a.b.Caps, CapInventory) {
+		a.MarkInventoryDirty()
+	}
 }
 
 func errSuffix(res Result) string {

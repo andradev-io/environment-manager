@@ -19,8 +19,10 @@ func createProfilesCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.
 			if err != nil {
 				return err
 			}
+			// The child is untrusted: a name it answers must not reach the
+			// terminal as an escape sequence or a forged line.
 			for _, n := range res.Profiles {
-				fmt.Fprintln(cmd.OutOrStdout(), n)
+				fmt.Fprintln(cmd.OutOrStdout(), safeText(n))
 			}
 			return nil
 		})
@@ -81,7 +83,10 @@ func errPushSecrets(name string) error {
 
 // parent push <agent> <profile>
 func createPushCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
-	return newLeaf(parent, "push <agent> <profile>", "Copy a local profile to the child, overwriting it there", 2,
+	// Since the fix round (D21) the child keeps its own hosts entries when the
+	// pushed profile carries none, and always keeps a config-server source;
+	// an older child still replaces the whole profile.
+	return newLeaf(parent, "push <agent> <profile>", "Copy a local profile to the child (variables replaced; the child keeps its hosts entries when the profile has none)", 2,
 		func(cmd *cobra.Command, args []string) error {
 			store, err := profile.NewStore()
 			if err != nil {

@@ -4,6 +4,7 @@ import {
   Box,
   Button,
   Chip,
+  LinearProgress,
   MenuItem,
   Table,
   TableBody,
@@ -15,7 +16,8 @@ import {
 } from '@mui/material'
 import { contentPhaseC } from '../contentPhaseC'
 import { useAudit } from '../hooks/usePhaseC'
-import { fetchAuditRaw } from '../api/phasec'
+import { exportAuditJsonl } from '../api/phasec'
+import type { AuditEntry } from '../api/phasec'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
@@ -23,27 +25,80 @@ import { statusColors } from '../theme'
 
 const LIMITS = [50, 100, 200, 500]
 
+// downloadText saves text as a file through a temporary object URL.
+function downloadText(text: string, fileName: string, type: string) {
+  const blob = new Blob([text], { type })
+  const url = URL.createObjectURL(blob)
+  const anchor = document.createElement('a')
+  anchor.href = url
+  anchor.download = fileName
+  document.body.appendChild(anchor)
+  anchor.click()
+  document.body.removeChild(anchor)
+  URL.revokeObjectURL(url)
+}
+
+// AuditDetails shows what an entry acted on besides its machine, profile and
+// variable, one labelled line each: the target (a grant, token, template,
+// webhook subscription or delivery, or a hosts entry's hostnames), the hosts
+// group and the tags. The hub writes names there, never a value.
+function AuditDetails({ entry }: { entry: AuditEntry }) {
+  const lines: [string, string][] = []
+  if (entry.target) {
+    lines.push([contentPhaseC.audit.detailTarget, entry.target])
+  }
+  if (entry.group) {
+    lines.push([contentPhaseC.audit.detailGroup, entry.group])
+  }
+  if (entry.tags && entry.tags.length > 0) {
+    lines.push([contentPhaseC.audit.detailTags, entry.tags.join(', ')])
+  }
+  return lines.map(([label, text]) => (
+    <Typography key={label} variant="body2" sx={{ display: 'block', wordBreak: 'break-all' }}>
+      <Box component="span" sx={{ color: 'text.secondary' }}>{label}: </Box>
+      <Box component="span" sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{text}</Box>
+    </Typography>
+  ))
+}
+
 export function Audit() {
   const [limit, setLimit] = useState(200)
-  const { entries, loading, error, refresh } = useAudit(limit)
+  // cursors is the trail of `before` cursors that led to the shown page; an
+  // empty trail is the newest page. Going back pops one.
+  const [cursors, setCursors] = useState<string[]>([])
+  const before = cursors.length > 0 ? cursors[cursors.length - 1] : undefined
+  const { entries, next, loading, fetching, error, refresh } = useAudit(limit, before)
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
+  // shownPage numbers the page whose rows are on screen. While another page
+  // loads, the previous page's rows stay (under a busy table), so the label
+  // follows the requested page only once its answer has arrived: page 1's
+  // entries are never labelled as page 2.
+  const requestedPage = cursors.length + 1
+  const [shownPage, setShownPage] = useState(requestedPage)
+  if (!fetching && shownPage !== requestedPage) {
+    setShownPage(requestedPage)
+  }
+
+  const changeLimit = (value: number) => {
+    setLimit(value)
+    setCursors([])
+  }
+
+  const showOlder = () => {
+    if (next) {
+      setCursors((trail) => [...trail, next])
+    }
+  }
 
   const handleExport = async () => {
     setExporting(true)
     setExportError(null)
     try {
-      const json = await fetchAuditRaw(limit)
-      // Client-side blob download of the raw audit JSON as-is.
-      const blob = new Blob([json], { type: 'application/json' })
-      const url = URL.createObjectURL(blob)
-      const anchor = document.createElement('a')
-      anchor.href = url
-      anchor.download = 'envmgr-audit.json'
-      document.body.appendChild(anchor)
-      anchor.click()
-      document.body.removeChild(anchor)
-      URL.revokeObjectURL(url)
+      // Every page of the log (rotated files included), oldest first, one
+      // entry per line.
+      const jsonl = await exportAuditJsonl()
+      downloadText(jsonl, 'envmgr-audit.jsonl', 'application/x-ndjson')
     } catch (err) {
       setExportError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -52,11 +107,12 @@ export function Audit() {
   }
 
   if (loading) return <LoadingState />
-  if (error) return <ErrorState message={error} onRetry={refresh} />
+
+  const firstPage = cursors.length === 0
 
   return (
     <Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 3 }}>
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 1 }}>
         <Typography variant="h4">{contentPhaseC.audit.title}</Typography>
         <Box sx={{ flex: 1 }} />
         <TextField
@@ -64,7 +120,7 @@ export function Audit() {
           size="small"
           label={contentPhaseC.audit.limitLabel}
           value={limit}
-          onChange={(e) => setLimit(Number(e.target.value))}
+          onChange={(e) => changeLimit(Number(e.target.value))}
           sx={{ width: 120 }}
         >
           {LIMITS.map((l) => (
@@ -72,20 +128,33 @@ export function Audit() {
           ))}
         </TextField>
         <Button variant="outlined" onClick={() => void handleExport()} disabled={exporting}>
-          {contentPhaseC.audit.exportButton}
+          {exporting ? contentPhaseC.audit.exportingButton : contentPhaseC.audit.exportButton}
         </Button>
       </Box>
+      <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mb: 1 }}>
+        {contentPhaseC.audit.exportHint}
+      </Typography>
 
       {exportError && (
-        <Alert onClose={() => setExportError(null)} severity="error" sx={{ mb: 2 }}>
+        <Alert onClose={() => setExportError(null)} severity="error" sx={{ mt: 1, mb: 1 }}>
           {contentPhaseC.audit.exportError}: {exportError}
         </Alert>
       )}
 
-      {entries.length === 0 ? (
-        <EmptyState message={contentPhaseC.audit.empty} />
+      {/* A page on its way shows a bar here; the box keeps its height, so
+          the rows below do not jump when it comes and goes. */}
+      <Box sx={{ height: 4, mb: 1 }}>
+        {fetching && <LinearProgress aria-label={contentPhaseC.audit.pageLoading} />}
+      </Box>
+
+      {/* A failed page keeps the paging controls below, so a bad page can
+          be left for the newest one instead of only retried. */}
+      {error ? (
+        <ErrorState message={error} onRetry={refresh} />
+      ) : entries.length === 0 ? (
+        <EmptyState message={shownPage === 1 ? contentPhaseC.audit.empty : contentPhaseC.audit.emptyPage} />
       ) : (
-        <Table size="small">
+        <Table size="small" aria-busy={fetching}>
           <TableHead>
             <TableRow>
               <TableCell>{contentPhaseC.audit.columnTime}</TableCell>
@@ -94,6 +163,7 @@ export function Audit() {
               <TableCell>{contentPhaseC.audit.columnOp}</TableCell>
               <TableCell>{contentPhaseC.audit.columnProfile}</TableCell>
               <TableCell>{contentPhaseC.audit.columnVariable}</TableCell>
+              <TableCell>{contentPhaseC.audit.columnDetails}</TableCell>
               <TableCell>{contentPhaseC.audit.columnResult}</TableCell>
             </TableRow>
           </TableHead>
@@ -106,6 +176,9 @@ export function Audit() {
                 <TableCell sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{entry.op}</TableCell>
                 <TableCell>{entry.profile ?? ''}</TableCell>
                 <TableCell sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{entry.variable ?? ''}</TableCell>
+                <TableCell>
+                  <AuditDetails entry={entry} />
+                </TableCell>
                 <TableCell>
                   {entry.result === 'ok' ? (
                     <Chip
@@ -134,6 +207,21 @@ export function Audit() {
           </TableBody>
         </Table>
       )}
+
+      <Box sx={{ display: 'flex', alignItems: 'center', gap: 1, mt: 2 }}>
+        <Button size="small" onClick={() => setCursors([])} disabled={fetching || firstPage}>
+          {contentPhaseC.audit.newestButton}
+        </Button>
+        <Button size="small" onClick={() => setCursors((trail) => trail.slice(0, -1))} disabled={fetching || firstPage}>
+          {contentPhaseC.audit.newerButton}
+        </Button>
+        <Typography variant="body2" color="text.secondary">
+          {contentPhaseC.audit.pageLabel(shownPage)}
+        </Typography>
+        <Button size="small" onClick={showOlder} disabled={fetching || !next || error !== null}>
+          {contentPhaseC.audit.olderButton}
+        </Button>
+      </Box>
     </Box>
   )
 }

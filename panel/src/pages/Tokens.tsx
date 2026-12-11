@@ -24,10 +24,13 @@ import { content } from '../content'
 import { useTokens } from '../hooks/usePhaseD'
 import { createToken, revokeToken } from '../api/phaseD'
 import type { TokenInfo } from '../api/phaseD'
+import { isValidResourceName } from '../api/names'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { ConfirmDialog } from '../components/common/ConfirmDialog'
+import { ShowOnceSecret } from '../components/common/ShowOnceSecret'
+import { errorText } from '../components/common/errorText'
 
 // '' = no expiry chosen yet. Expiry is REQUIRED (owner decision: no
 // never-expiring tokens), so save stays disabled until a preset or a
@@ -39,6 +42,20 @@ interface CreateDialogState {
   scopes: string[]
   expiryChoice: ExpiryChoice
   expiryDate: string
+  totp: string
+}
+
+function expiryIsValid(dialog: CreateDialogState): boolean {
+  switch (dialog.expiryChoice) {
+    case '30d':
+    case '90d':
+    case '365d':
+      return true
+    case 'date':
+      return /^\d{4}-\d{2}-\d{2}$/.test(dialog.expiryDate)
+    default:
+      return false
+  }
 }
 
 export function Tokens() {
@@ -51,27 +68,27 @@ export function Tokens() {
   const [revoking, setRevoking] = useState(false)
   const [revokeError, setRevokeError] = useState<string | null>(null)
 
-  const expiryValid =
-    dialog !== null &&
-    (dialog.expiryChoice === '30d' ||
-      dialog.expiryChoice === '90d' ||
-      dialog.expiryChoice === '365d' ||
-      (dialog.expiryChoice === 'date' && /^\d{4}-\d{2}-\d{2}$/.test(dialog.expiryDate)))
-  const canSave = dialog !== null && dialog.name.trim() !== '' && dialog.scopes.length > 0 && expiryValid
+  const nameValid = dialog !== null && isValidResourceName(dialog.name.trim())
+  const expiryValid = dialog !== null && expiryIsValid(dialog)
+  const canSave = dialog !== null && nameValid && dialog.scopes.length > 0 && expiryValid && dialog.totp.length === 6
 
   const openDialog = () => {
     setDialogError(null)
     setCreatedToken(null)
-    setDialog({ name: '', scopes: ['read'], expiryChoice: '', expiryDate: '' })
+    setDialog({ name: '', scopes: ['read'], expiryChoice: '', expiryDate: '', totp: '' })
   }
 
   const handleCreate = async () => {
     if (!dialog || !canSave) return
     const expires = dialog.expiryChoice === 'date' ? dialog.expiryDate : dialog.expiryChoice
+    // A code is good for one attempt (the hub claims its time step), so the
+    // field is cleared whatever the outcome.
+    const totp = dialog.totp
+    setDialog({ ...dialog, totp: '' })
     setSaving(true)
     setDialogError(null)
     try {
-      const res = await createToken({ name: dialog.name.trim(), scopes: dialog.scopes, expires })
+      const res = await createToken({ name: dialog.name.trim(), scopes: dialog.scopes, expires, totp })
       // The plaintext token is returned exactly once and never retained:
       // it lives in state only while this dialog is open and is cleared on
       // close (never stored, never logged).
@@ -80,7 +97,8 @@ export function Tokens() {
       refresh()
     } catch (err) {
       setSaving(false)
-      setDialogError(err instanceof Error ? err.message : String(err))
+      // A wrong TOTP code (401) is shown here; it is not a logout (D20).
+      setDialogError(errorText(err))
     }
   }
 
@@ -88,6 +106,14 @@ export function Tokens() {
     setDialog(null)
     setCreatedToken(null)
     setDialogError(null)
+  }
+
+  // Escape and backdrop clicks never close the dialog while the create
+  // request runs (its answer holds the only copy of the token) or while the
+  // token is on screen: only the explicit button does.
+  const handleDialogClose = () => {
+    if (saving || createdToken !== null) return
+    closeDialog()
   }
 
   const handleRevokeConfirmed = async (name: string) => {
@@ -105,8 +131,62 @@ export function Tokens() {
     }
   }
 
-  if (loading) return <LoadingState />
-  if (error) return <ErrorState message={error} onRetry={refresh} />
+  // The list's own loading and error states replace only the list: the
+  // dialogs below stay mounted, so a failed refresh right after a create
+  // cannot take the one-time token off the screen.
+  const renderList = () => {
+    if (loading) return <LoadingState />
+    if (error) return <ErrorState message={error} onRetry={refresh} />
+    if (tokens.length === 0) return <EmptyState message={contentPhaseD.tokens.empty} />
+    return (
+      <Table size="small">
+        <TableHead>
+          <TableRow>
+            <TableCell>{contentPhaseD.tokens.columnName}</TableCell>
+            <TableCell>{contentPhaseD.tokens.columnPrefix}</TableCell>
+            <TableCell>{contentPhaseD.tokens.columnScopes}</TableCell>
+            <TableCell>{contentPhaseD.tokens.columnCreated}</TableCell>
+            <TableCell>{contentPhaseD.tokens.columnExpires}</TableCell>
+            <TableCell>{contentPhaseD.tokens.columnLastUsed}</TableCell>
+            <TableCell>{contentPhaseD.tokens.columnActions}</TableCell>
+          </TableRow>
+        </TableHead>
+        <TableBody>
+          {tokens.map((token) => (
+            <TableRow key={token.name}>
+              <TableCell>{token.name}</TableCell>
+              <TableCell sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{token.prefix}</TableCell>
+              <TableCell>
+                <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
+                  {(token.scopes ?? []).map((scope) => (
+                    <Chip key={scope} label={scope} size="small" variant="outlined" />
+                  ))}
+                </Box>
+              </TableCell>
+              <TableCell>{new Date(token.createdAt).toLocaleDateString()}</TableCell>
+              <TableCell>{new Date(token.expiresAt).toLocaleDateString()}</TableCell>
+              <TableCell>
+                {token.lastUsedAt
+                  ? new Date(token.lastUsedAt).toLocaleString()
+                  : contentPhaseD.tokens.lastUsedNever}
+              </TableCell>
+              <TableCell>
+                <Button
+                  size="small"
+                  variant="outlined"
+                  color="error"
+                  aria-label={contentPhaseD.tokens.revokeLabel(token.name)}
+                  onClick={() => setRevokeTarget(token)}
+                >
+                  {contentPhaseD.tokens.revokeButton}
+                </Button>
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    )
+  }
 
   return (
     <Box>
@@ -124,53 +204,10 @@ export function Tokens() {
         </Alert>
       )}
 
-      {tokens.length === 0 ? (
-        <EmptyState message={contentPhaseD.tokens.empty} />
-      ) : (
-        <Table size="small">
-          <TableHead>
-            <TableRow>
-              <TableCell>{contentPhaseD.tokens.columnName}</TableCell>
-              <TableCell>{contentPhaseD.tokens.columnPrefix}</TableCell>
-              <TableCell>{contentPhaseD.tokens.columnScopes}</TableCell>
-              <TableCell>{contentPhaseD.tokens.columnCreated}</TableCell>
-              <TableCell>{contentPhaseD.tokens.columnExpires}</TableCell>
-              <TableCell>{contentPhaseD.tokens.columnLastUsed}</TableCell>
-              <TableCell>{contentPhaseD.tokens.columnActions}</TableCell>
-            </TableRow>
-          </TableHead>
-          <TableBody>
-            {tokens.map((token) => (
-              <TableRow key={token.name}>
-                <TableCell>{token.name}</TableCell>
-                <TableCell sx={{ fontFamily: '"JetBrains Mono", monospace' }}>{token.prefix}</TableCell>
-                <TableCell>
-                  <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 0.5 }}>
-                    {token.scopes.map((scope) => (
-                      <Chip key={scope} label={scope} size="small" variant="outlined" />
-                    ))}
-                  </Box>
-                </TableCell>
-                <TableCell>{new Date(token.createdAt).toLocaleDateString()}</TableCell>
-                <TableCell>{new Date(token.expiresAt).toLocaleDateString()}</TableCell>
-                <TableCell>
-                  {token.lastUsedAt
-                    ? new Date(token.lastUsedAt).toLocaleString()
-                    : contentPhaseD.tokens.lastUsedNever}
-                </TableCell>
-                <TableCell>
-                  <Button size="small" variant="outlined" color="error" onClick={() => setRevokeTarget(token)}>
-                    {contentPhaseD.tokens.revokeButton}
-                  </Button>
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      )}
+      {renderList()}
 
       {dialog && (
-        <Dialog open onClose={createdToken ? undefined : closeDialog} maxWidth="xs" fullWidth>
+        <Dialog open onClose={handleDialogClose} maxWidth="xs" fullWidth>
           {createdToken ? (
             <>
               <DialogTitle>{contentPhaseD.tokens.createdTitle}</DialogTitle>
@@ -178,29 +215,11 @@ export function Tokens() {
                 <Alert severity="warning" sx={{ mb: 2 }}>
                   {contentPhaseD.tokens.createdWarning}
                 </Alert>
-                <Box
-                  sx={{
-                    fontFamily: '"JetBrains Mono", monospace',
-                    p: 1.5,
-                    border: '1px solid rgba(255,255,255,0.12)',
-                    borderRadius: 1,
-                    wordBreak: 'break-all',
-                  }}
-                >
-                  {createdToken}
-                </Box>
-                <Button
-                  size="small"
-                  variant="outlined"
-                  sx={{ mt: 1 }}
-                  onClick={() => void navigator.clipboard.writeText(createdToken).catch(() => {})}
-                >
-                  {content.reveal.copyButton}
-                </Button>
+                <ShowOnceSecret secret={createdToken} />
               </DialogContent>
               <DialogActions>
                 <Button onClick={closeDialog} variant="contained">
-                  {content.writes.confirmButton}
+                  {contentPhaseD.tokens.createdCloseButton}
                 </Button>
               </DialogActions>
             </>
@@ -216,6 +235,8 @@ export function Tokens() {
                   value={dialog.name}
                   onChange={(e) => setDialog({ ...dialog, name: e.target.value })}
                   disabled={saving}
+                  error={dialog.name.trim() !== '' && !nameValid}
+                  helperText={contentPhaseD.tokens.nameRule}
                 />
                 <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 2 }}>
                   {contentPhaseD.tokens.scopesLabel}
@@ -264,7 +285,7 @@ export function Tokens() {
                     value={dialog.expiryDate}
                     onChange={(e) => setDialog({ ...dialog, expiryDate: e.target.value })}
                     disabled={saving}
-                    error={dialog.expiryChoice === 'date' && dialog.expiryDate !== '' && !expiryValid}
+                    error={dialog.expiryDate !== '' && !expiryValid}
                   />
                 )}
                 {!expiryValid && (
@@ -272,6 +293,18 @@ export function Tokens() {
                     {contentPhaseD.tokens.expiryRequired}
                   </Typography>
                 )}
+                <TextField
+                  margin="dense"
+                  label={content.reveal.totpLabel}
+                  type="text"
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  fullWidth
+                  value={dialog.totp}
+                  onChange={(e) => setDialog({ ...dialog, totp: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                  disabled={saving}
+                  helperText={contentPhaseD.tokens.totpHelper}
+                />
                 {dialogError && (
                   <Alert severity="error" sx={{ mt: 2 }}>
                     {contentPhaseD.tokens.createdError}: {dialogError}

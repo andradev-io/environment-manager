@@ -409,6 +409,11 @@ site/node_modules/
 site/dist/
 site/public/media/
 
+# admin panel build output (make panel; CI and the release build it). Only the
+# placeholder internal/web/dist/index.html is committed.
+panel/dist/
+internal/web/dist/assets/
+
 # envmgr has Go packages named "packages"; the NuGet rule above must not hide them
 !internal/packages/
 !internal/packages/**
@@ -418,3 +423,6 @@ site/public/media/
 # The NuGet rule above must not hide the package install checks either
 !scripts/ci/packages/
 !scripts/ci/packages/**
+
+# Agent worktrees (local only)
+.claude/worktrees/

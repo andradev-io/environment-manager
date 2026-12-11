@@ -69,7 +69,22 @@ func (c *commandDefinition) defineSubCommands() {
 		createTokenCommand,
 		createWebhookCommand,
 	} {
-		sub(c.context, c.cmd)
+		command := sub(c.context, c.cmd)
+		if command == nil {
+			continue
+		}
+		// Leaves made by newLeaf and groups made by newGroup attach themselves.
+		// A command built by hand and only returned would be unreachable, so
+		// attach whatever still has no parent (a safety net for a future one).
+		if !command.HasParent() {
+			helpers.CobraHelper.AddCommandToParent(command, c.cmd)
+		}
+		// Cobra never checks the arguments of a command that cannot run, so a
+		// hand-built group would answer a typo with its help and exit 0.
+		if command.HasSubCommands() && !command.Runnable() {
+			command.SilenceUsage = true
+			command.RunE = runGroup
+		}
 	}
 }
 
@@ -96,6 +111,31 @@ func newLeaf(parent *cobra.Command, use, short string, nargs int, run func(cmd *
 	}
 	helpers.CobraHelper.AddCommandToParent(command, parent)
 	return command
+}
+
+// newGroup builds a command that only holds subcommands and attaches it to parent.
+func newGroup(parent *cobra.Command, use, short string) *cobra.Command {
+	command := &cobra.Command{
+		Use:          use,
+		Short:        short,
+		SilenceUsage: true,
+		RunE:         runGroup,
+	}
+	helpers.CobraHelper.AddCommandToParent(command, parent)
+	return command
+}
+
+// runGroup is what a command that only holds subcommands runs: its help, or an
+// error for a misspelled subcommand, so a script cannot take
+// `parent token revok ci` for a revocation. A group must be runnable at all for
+// the root command's own check of unknown subcommands to reach it (cobra skips
+// the argument check of a command that cannot run); this one also covers the
+// group when it is built without the root, as in this package's tests.
+func runGroup(cmd *cobra.Command, args []string) error {
+	if len(args) > 0 {
+		return fmt.Errorf("unknown command %q for %q; run '%s --help' for usage", args[0], cmd.CommandPath(), cmd.CommandPath())
+	}
+	return cmd.Help()
 }
 
 func hubState() (*agent.HubState, error) {
@@ -125,7 +165,8 @@ func relay(child string, job agent.Job) (agent.Result, error) {
 		return res, fmt.Errorf("%s: %w", child, err)
 	}
 	if !res.OK {
-		return res, fmt.Errorf("%s: %s", child, res.Error)
+		// The child is untrusted: its error text must not drive the terminal.
+		return res, fmt.Errorf("%s: %s", child, safeLine(res.Error))
 	}
 	return res, nil
 }

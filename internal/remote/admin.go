@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -145,7 +146,10 @@ func (rh *RunningHub) Done() <-chan error { return rh.publicErr }
 
 // Close shuts all listeners down and removes admin.json.
 // Long-polls and in-flight relays are cut immediately (children reconnect).
+// The hub's pending offline checks and trailing inventory events are
+// stopped first, so nothing is emitted after the hub went down.
 func (rh *RunningHub) Close() error {
+	rh.Hub.stopTimers()
 	// Remove admin.json only if it is still ours (another hub may have replaced it).
 	if ai, err := ReadAdminInfo(rh.dir); err == nil && ai.Token == rh.adminToken {
 		_ = os.Remove(filepath.Join(rh.dir, adminFile))
@@ -265,10 +269,12 @@ func (a *AdminClient) Relay(agent string, job Job) (Result, error) {
 }
 
 // Inventory returns the stored inventory result for an agent from the hub's
-// admin API. A 404 means no inventory has been collected yet.
+// admin API. A 404 means no inventory has been collected yet. The name is
+// one escaped path segment (url.PathEscape), so a '?', '#' or '/' in it
+// never makes the hub read another agent's copy.
 func (a *AdminClient) Inventory(agent string) (InventoryResult, error) {
 	var out InventoryResult
-	err := a.do(http.MethodGet, "/admin/v1/inventory/"+agent, nil, &out)
+	err := a.do(http.MethodGet, "/admin/v1/inventory/"+url.PathEscape(agent), nil, &out)
 	if err != nil {
 		var ae *APIError
 		if errors.As(err, &ae) && ae.Status == http.StatusNotFound {

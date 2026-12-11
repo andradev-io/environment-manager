@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchMachine, fetchMachines } from '../api/client'
 import type { HostsResult, Machine, MachineDetail } from '../api/types'
+import { errorText } from '../components/common/errorText'
 
 interface UseMachinesResult {
 	machines: Machine[]
@@ -147,7 +148,9 @@ export function useHostsWrite(): UseHostsWriteResult {
 			}
 		} catch (err) {
 			if (mountedRef.current) {
-				setError(err instanceof Error ? err.message : String(err))
+				// A wrong or replayed code on apply/unapply is a message here,
+				// not a logout.
+				setError(errorText(err))
 			}
 		} finally {
 			if (mountedRef.current) {
