@@ -2,7 +2,7 @@
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-> **Beta.** The current release is `1.0.0-beta.5`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+> **Beta.** The current release is `1.0.0-beta.6`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
 
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
@@ -159,7 +159,7 @@ envmgr parent set laptop dev MY_API_URL https://api.dev.example.com
 
 On the **child**: `envmgr join <code>`. The child dials the parent (it opens no port), pins the parent's certificate, and takes orders only from it. Codes are single-use and expire; `invite --read-only` makes a read-only child, `--allow-hosts` additionally lets the parent edit the child's hosts block; `envmgr parent revoke laptop` cuts it off. See [`.claude/docs/remote.md`](.claude/docs/remote.md) and [`.claude/instructions/connect-a-child.md`](.claude/instructions/connect-a-child.md).
 
-Not in a release yet: `envmgr parent serve --web` adds a web admin panel and HTTP API on the parent (login from `envmgr parent admin init`, API tokens from `envmgr parent token`, signed webhooks from `envmgr parent webhook`), and new invites let the parent collect a read-only inventory of the child (`--no-inventory` opts out). `envmgr parent service install` and `envmgr agent service install` install the hub and the agent as background services (tested with fakes only). See [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), [`.claude/instructions/admin-init.md`](.claude/instructions/admin-init.md) and [`.claude/instructions/admin-tokens-webhooks.md`](.claude/instructions/admin-tokens-webhooks.md).
+Since `1.0.0-beta.6`: `envmgr parent serve --web` adds a web admin panel and HTTP API on the parent (login from `envmgr parent admin init`, API tokens from `envmgr parent token`, signed webhooks from `envmgr parent webhook`), and new invites let the parent collect a read-only inventory of the child (`--no-inventory` opts out). `envmgr parent service install` and `envmgr agent service install` install the hub and the agent as background services (tested with fakes only). See [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), [`.claude/instructions/admin-init.md`](.claude/instructions/admin-init.md) and [`.claude/instructions/admin-tokens-webhooks.md`](.claude/instructions/admin-tokens-webhooks.md).
 
 ### Dotfiles
 
@@ -224,7 +224,7 @@ envmgr update              # download it and replace this binary
 
 - No remote command execution: a parent can only list, read, write and delete profiles (and edit the child's hosts block when the child was invited with `--allow-hosts`).
 - Join codes are single-use and expire; the transport is TLS 1.3 with the parent's certificate pinned by SHA-256 fingerprint.
-- Admin panel (not in a release yet): the web listener is off unless `--web` and refuses a non-loopback address until the admin has a password and TOTP; API tokens are stored hashed, expire within 366 days and can never reveal values, change grants or manage tokens; webhook payloads carry machine, profile and variable names, a child's error text and, for a failed login, the client IP, never values.
+- Admin panel: the web listener is off unless `--web` and refuses a non-loopback address until the admin has a password and TOTP; API tokens are stored hashed, expire within 366 days and can never reveal values, change grants or manage tokens; webhook payloads carry machine, profile and variable names, a child's error text and, for a failed login, the client IP, never values.
 - The hosts file is only changed inside the envmgr block, with a backup; envmgr never elevates itself.
 - Config-server profiles: the API key lives only in the OS credential store (or `ENVMGR_CONFIG_API_KEY`), the server must be `https` (plain `http` only for localhost), redirects are not followed, and a rejected key or a missing env never falls back to the cache.
 - Dotfiles never delete a file envmgr did not create; what is in the way is backed up first.

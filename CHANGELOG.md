@@ -2,9 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.6
 
-Changes merged to `main` since `1.0.0-beta.5`, to become the next release's notes. This section lists only what is already shipped on `main`; work still in progress on branches is not listed.
+First release with the web admin panel: `envmgr parent serve --web` on the parent, with a login (`envmgr parent admin init`), profile and hosts editing, an audit log, tags, templates, API tokens and signed webhooks.
+
+Update the parent machine before its children, then restart `envmgr parent serve` and `envmgr agent run`. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet. Please [report what breaks](https://github.com/andradev-io/environment-manager/issues).
+
+**Tested before release:** automated tests on Windows, Linux and macOS in CI, and the panel end to end in a browser against a local throwaway parent and child. Not tried: two real machines, and the background services (tested with fakes only). Panel limits: [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), "Known limits".
 
 ### Changes
 
