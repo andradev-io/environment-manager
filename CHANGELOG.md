@@ -2,6 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+- **Fixed:** `envmgr parent admin init` on a new machine failed with `no such file or directory` because the hub folder did not exist yet. It now creates it.
+- **Fixed:** run as root, `envmgr packages` offered Homebrew, which refuses to run as root, so the install failed. As root, Homebrew now shows as not usable (except inside a Docker or Podman container, where it does run).
+
 ## 1.0.0-beta.6
 
 First release with the web admin panel: `envmgr parent serve --web` on the parent, with a login (`envmgr parent admin init`), profile and hosts editing, an audit log, tags, templates, API tokens and signed webhooks.
