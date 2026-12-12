@@ -2,7 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.8
+
+A dotfiles link can now be linked only while a tool is installed. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet. Please [report what breaks](https://github.com/andradev-io/environment-manager/issues).
+
+**Tested before release:** automated tests on Windows, Linux and macOS in CI.
+
+### Changes
 
 - **New:** a dotfiles link can say `"requires": ["zellij"]`. It is linked only while that command is installed (found on `PATH`); otherwise it shows as `skipped` and nothing is written.
 
