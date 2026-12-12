@@ -34,7 +34,7 @@ Not run on GitHub yet (2026-12-09): both workflow files were parsed with strict 
 
 ## Versions and release notes
 
-First release: `v1.0.0-beta.1` (2026-11-28), then `v1.0.0-beta.2` (2026-11-30), `v1.0.0-beta.3`, `v1.0.0-beta.4` and `v1.0.0-beta.5` (all three 2026-12-01), then `v1.0.0-beta.6` (2026-12-10, first with the admin panel) and `v1.0.0-beta.7` (nix bootstrap and two fixes) and `v1.0.0-beta.8` (dotfiles `requires`), all prereleases; `1.0.0` is reserved for the first stable release. The text of each release lives in the root `CHANGELOG.md`, one `## <version>` section; after the workflow publishes (with generated notes), replace title and notes with that section (`.claude/instructions/cut-a-release.md`).
+First release: `v1.0.0-beta.1` (2026-11-28), then `v1.0.0-beta.2` (2026-11-30), `v1.0.0-beta.3`, `v1.0.0-beta.4` and `v1.0.0-beta.5` (all three 2026-12-01), then `v1.0.0-beta.6` (2026-12-10, first with the admin panel) and `v1.0.0-beta.7` (nix bootstrap and two fixes) `v1.0.0-beta.8` (dotfiles `requires`) and `v1.0.0-beta.9` (`completion --output`), all prereleases; `1.0.0` is reserved for the first stable release. The text of each release lives in the root `CHANGELOG.md`, one `## <version>` section; after the workflow publishes (with generated notes), replace title and notes with that section (`.claude/instructions/cut-a-release.md`).
 
 ## Limits
 
