@@ -2,6 +2,9 @@ package envmgr
 
 import (
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/andradev-io/environment-manager/commands/envmgr/agent"
@@ -43,28 +46,66 @@ type commandDefinition struct {
 }
 
 func (c *commandDefinition) createCompletitionCommand() *cobra.Command {
+	var output string
 	command := &cobra.Command{
 		Use:                   "completion [bash|zsh|fish|powershell]",
 		Short:                 "Generate completion script",
-		Long:                  "To load completions",
+		Long:                  "Prints the completion script on stdout, or writes it to a file with --output (no redirection needed), for example:\n\n  envmgr completion zsh --output ~/.envmgr-completion\n\nand then source that file from your shell's startup file.",
 		DisableFlagsInUseLine: true,
 		ValidArgs:             []string{"bash", "zsh", "fish", "powershell"},
 		Args:                  cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			out := cmd.OutOrStdout()
-			switch args[0] {
-			case "bash":
-				return cmd.Root().GenBashCompletion(out)
-			case "zsh":
-				return cmd.Root().GenZshCompletion(out)
-			case "fish":
-				return cmd.Root().GenFishCompletion(out, true)
-			default: // powershell: Args allows nothing else
-				return cmd.Root().GenPowerShellCompletionWithDesc(out)
+			if output != "" {
+				return writeCompletionFile(cmd, args[0], output)
 			}
+			return writeCompletion(cmd, args[0], cmd.OutOrStdout())
 		},
 	}
+	command.Flags().StringVarP(&output, "output", "o", "", "write the script to this file (replaced atomically, mode 0644) instead of stdout")
 	return command
+}
+
+func writeCompletion(cmd *cobra.Command, shell string, out io.Writer) error {
+	switch shell {
+	case "bash":
+		return cmd.Root().GenBashCompletion(out)
+	case "zsh":
+		return cmd.Root().GenZshCompletion(out)
+	case "fish":
+		return cmd.Root().GenFishCompletion(out, true)
+	default: // powershell: Args allows nothing else
+		return cmd.Root().GenPowerShellCompletionWithDesc(out)
+	}
+}
+
+// writeCompletionFile writes the script to a temporary file next to path and
+// renames it into place, so a shell that is sourcing the file never reads half
+// of one. An existing file is replaced, a folder is refused.
+func writeCompletionFile(cmd *cobra.Command, shell, path string) error {
+	if info, err := os.Stat(path); err == nil && info.IsDir() {
+		return fmt.Errorf("%s is a folder; give a file name", path)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".envmgr-completion-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name) // after a successful rename it no longer exists
+	if err := writeCompletion(cmd, shell, tmp); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(name, path); err != nil {
+		return err
+	}
+	fmt.Fprintf(cmd.ErrOrStderr(), "wrote the %s completion to %s\n", shell, path)
+	return nil
 }
 
 // unknownCommand refuses arguments to a command that only groups others

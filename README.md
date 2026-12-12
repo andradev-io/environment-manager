@@ -209,6 +209,14 @@ envmgr secrets install                    # install gopass (and git; GnuPG is sh
 
 `envmgr tui` (or just `envmgr` in a terminal) opens an interactive screen to browse, edit and activate profiles, add gopass references (`s`), and check them in the Secrets tab (where `i` installs gopass when it is missing). To activate from it, run it through your shell as shown in [`.claude/docs/tui.md`](.claude/docs/tui.md).
 
+## Shell completion
+
+```bash
+envmgr completion zsh --output ~/.envmgr-completion    # also bash, fish, powershell
+```
+
+Then source the file from your shell's startup file when it exists, after the completion system is loaded (zsh: `[[ -r ~/.envmgr-completion ]] && source ~/.envmgr-completion`). Without `--output` the script is printed on stdout. The script asks `envmgr` for the matches live, so it does not need to be regenerated when envmgr is updated.
+
 ## Updating
 
 > **Windows, `1.0.0-beta.1` to `1.0.0-beta.3`:** `envmgr update` fails with `the downloaded binary does not run` and leaves your install unchanged. Fixed in `1.0.0-beta.4`: from those versions, install it with the Windows script under [Install](#install).
