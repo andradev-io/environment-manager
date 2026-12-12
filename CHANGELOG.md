@@ -2,7 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.7
+
+Fixes for setting up a hub on a fresh machine, and `envmgr packages` can now install nix first on Debian and Ubuntu. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet. Please [report what breaks](https://github.com/andradev-io/environment-manager/issues).
+
+**Tested before release:** automated tests on Windows, Linux and macOS in CI. The nix bootstrap is tested with fakes and a simulated Debian plan; it has not run on a real machine yet.
+
+### Changes
 
 - **New:** when a package needs nix and nix is missing, `envmgr packages plan|install` and the setup wizard now plan `nix-bin` and `nix-setup-systemd` through apt first (Debian and Ubuntu family), shown and asked like any other step. Before, such packages were blocked with a link. brew is still never installed by envmgr.
 - **Fixed:** `envmgr parent admin init` on a new machine failed with `no such file or directory` because the hub folder did not exist yet. It now creates it.
