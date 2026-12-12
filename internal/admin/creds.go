@@ -216,6 +216,10 @@ func writeCredsAtomic(dir string, creds *AdminCreds) error {
 	if err != nil {
 		return err
 	}
+	// On a new machine the hub has never run, so its folder is not there yet.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
 	p := filepath.Join(dir, credsFile)
 	tmp := p + ".tmp"
 	if err := os.WriteFile(tmp, b, 0600); err != nil {
