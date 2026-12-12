@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+- **New:** `envmgr completion <shell> --output <file>` writes the completion script to a file (replaced atomically, mode 0644) instead of stdout, so no redirection is needed: `envmgr completion zsh --output ~/.envmgr-completion`, then source that file from `.zshrc` when it exists.
+
 ## 1.0.0-beta.8
 
 A dotfiles link can now be linked only while a tool is installed. From `1.0.0-beta.4` or later use `envmgr update`.
