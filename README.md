@@ -170,7 +170,8 @@ Keep your dotfiles in a Git repository and describe where each file goes in its 
   "links": [
     { "src": ".zshrc",   "dest": "~/.zshrc" },
     { "src": "nvim",     "dest": "~/.config/nvim" },
-    { "src": "hyprland", "dest": "$HOME/.config/hypr", "os": ["linux"] }
+    { "src": "hyprland", "dest": "$HOME/.config/hypr", "os": ["linux"] },
+    { "src": "zellij",   "dest": "~/.config/zellij", "requires": ["zellij"] }
   ]
 }
 ```

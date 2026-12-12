@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+- **New:** a dotfiles link can say `"requires": ["zellij"]`. It is linked only while that command is installed (found on `PATH`); otherwise it shows as `skipped` and nothing is written.
+
 ## 1.0.0-beta.7
 
 Fixes for setting up a hub on a fresh machine, and `envmgr packages` can now install nix first on Debian and Ubuntu. From `1.0.0-beta.4` or later use `envmgr update`.
