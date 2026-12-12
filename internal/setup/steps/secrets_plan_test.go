@@ -14,6 +14,10 @@ import (
 // its folders when asked anything).
 func TestSecretsPlanLeavesUnconfiguredGopassAlone(t *testing.T) {
 	f := newFixture(t)
+	// Start from a gopass that was never set up.
+	if err := os.RemoveAll(filepath.Join(f.home, ".config", "gopass")); err != nil {
+		t.Fatal(err)
+	}
 	bin := filepath.Join(f.root, "bin")
 	name := "gopass"
 	if runtime.GOOS == "windows" {
