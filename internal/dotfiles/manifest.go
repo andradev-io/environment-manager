@@ -25,6 +25,10 @@ type Link struct {
 	Src  string   `json:"src"`
 	Dest string   `json:"dest"`
 	OS   []string `json:"os,omitempty"` // GOOS values; empty = every OS
+	// Requires lists commands that must be found on PATH for the entry to be
+	// linked ("requires": ["zellij"]); when one is missing the entry shows as
+	// skipped. Names only, never paths; nothing is run to find them.
+	Requires []string `json:"requires,omitempty"`
 }
 
 // Manifest is the part of the repository's config that envmgr reads; every
@@ -149,10 +153,24 @@ func (m Manifest) Validate() error {
 		if err := checkSrc(l.Src); err != nil {
 			return fmt.Errorf("link %d: %w", n, err)
 		}
+		for _, r := range l.Requires {
+			if err := checkRequires(r); err != nil {
+				return fmt.Errorf("link %d: %w", n, err)
+			}
+		}
 		if j, dup := seen[l.Dest]; dup {
 			return fmt.Errorf("link %d: dest %q already used by link %d", n, l.Dest, j)
 		}
 		seen[l.Dest] = n
+	}
+	return nil
+}
+
+// checkRequires accepts a bare command name: no path, no spaces, no leading
+// dash, so a manifest cannot make envmgr look somewhere other than PATH.
+func checkRequires(name string) error {
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, "/\\ \t:*?\"<>|") {
+		return fmt.Errorf("requires %q must be a command name (no path, spaces or leading dash)", name)
 	}
 	return nil
 }

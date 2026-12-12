@@ -13,6 +13,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/andradev-io/environment-manager/internal/execpath"
 )
 
 // State is how one manifest entry looks on this machine.
@@ -25,7 +27,7 @@ const (
 	StateWrongLink   State = "wrong-link"  // dest is a link to something else
 	StateConflict    State = "conflict"    // dest is a real file or directory
 	StateSrcGone     State = "src-missing" // src is not in the repository
-	StateSkipped     State = "skipped"     // the entry is for another OS
+	StateSkipped     State = "skipped"     // the entry is for another OS, or a command it requires is not installed
 	StateRefused     State = "refused"     // dest or src breaks a safety rule; never written
 	StateInterrupted State = "interrupted" // an earlier link stopped half way; link completes it, unlink undoes it
 )
@@ -60,6 +62,13 @@ func BuildPlan(m Manifest, goos string, g Guard, env func(string) string, applie
 			it.State = StateSkipped
 			it.Dest = l.Dest
 			it.Detail = "only for " + fmt.Sprint(l.OS)
+			items = append(items, it)
+			continue
+		}
+		if missing := missingCommand(l.Requires, goos, env); missing != "" {
+			it.State = StateSkipped
+			it.Dest = l.Dest
+			it.Detail = "needs " + missing + ", which is not installed"
 			items = append(items, it)
 			continue
 		}
@@ -822,4 +831,27 @@ func paren(s string) string {
 		return ""
 	}
 	return " (" + s + ")"
+}
+
+// missingCommand returns the first command of names that is not on PATH, or
+// "". It only looks the names up (execpath never runs anything, never takes
+// the current directory or a batch file).
+func missingCommand(names []string, goos string, env func(string) string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	if env == nil {
+		env = os.Getenv
+	}
+	list := []string{"PATH=" + env("PATH")}
+	if goos == "windows" {
+		list = append(list, "PATHEXT="+env("PATHEXT"))
+	}
+	sys := execpath.System{GOOS: goos, Stat: os.Stat}
+	for _, n := range names {
+		if _, ok := sys.Find(list, n); !ok {
+			return n
+		}
+	}
+	return ""
 }
