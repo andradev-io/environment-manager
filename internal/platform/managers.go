@@ -21,6 +21,10 @@ type ManagerInfo struct {
 	Manager pkgid.Manager
 	Path    string // the executable (scoop: scoop.ps1); set only when Usable
 	Usable  bool
+	// Pending: not installed yet. The plan installs it first through another
+	// manager, so Path is where it will be and Usable is true only for that
+	// plan. Detection never sets it.
+	Pending bool     `json:",omitempty"`
 	Why     string   // why not usable
 	HowTo   string   // official instructions URL for installing it; empty when that is not the fix
 	Buckets []string // scoop: the buckets already added, sorted

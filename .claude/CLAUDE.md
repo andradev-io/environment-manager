@@ -21,7 +21,7 @@ Second goal: one machine controlling another. Hub model: a **parent** (`envmgr p
 
 Third goal: dotfiles. The user's dotfiles repo stays the source of truth; `envmgr dotfiles clone|register|status|link|unlink|pull` links its files into place from the `links` manifest in its `.dotfiles.config.json`, backing up anything in the way (`.claude/docs/dotfiles.md`).
 
-Fourth goal: machine setup. A package file (`.envmgr.packages.yaml`) lists packages by group; envmgr installs them with the machine's own package managers, showing every command and asking first, never removing or upgrading, never installing a manager or repository, never from a parent, the tray or the hook (`.claude/docs/packages.md`); the setup wizard ties the goals together (`.claude/docs/setup.md`).
+Fourth goal: machine setup. A package file (`.envmgr.packages.yaml`) lists packages by group; envmgr installs them with the machine's own package managers, showing every command and asking first, never removing or upgrading, never installing a repository, and installing a manager only as the nix-bin step through apt (shown and asked like any step), never from a parent, the tray or the hook (`.claude/docs/packages.md`); the setup wizard ties the goals together (`.claude/docs/setup.md`).
 
 Public face: the README, scripted showcase GIFs (`docs/showcase/`, `.claude/docs/showcase.md`) and a GitHub Pages landing page (`site/`, Vite + React + MUI like nvim-skill-arcade-challenges; `.claude/docs/site.md`).  
 
