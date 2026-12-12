@@ -426,3 +426,6 @@ internal/web/dist/assets/
 
 # Agent worktrees (local only)
 .claude/worktrees/
+
+# test lab settings (may hold a passphrase)
+/.env

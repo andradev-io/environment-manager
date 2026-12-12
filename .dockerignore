@@ -1,0 +1,10 @@
+# Keeps the build context of compose.yaml (lab/Dockerfile) small.
+.git
+.env
+.claude
+.bin
+**/node_modules
+panel/dist
+site
+docs
+lab/tests/results

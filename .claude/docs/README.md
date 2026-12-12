@@ -21,5 +21,6 @@ Check here before starting a task. Add one line per doc: `file — what it cover
 - `tui.md` — `envmgr tui` (and bare `envmgr` in a terminal): screens, keys, stderr UI / stdout activation code, the `Screen` extension point, tests, limits
 - `spike-gopass.md` — phase 0 spike (Linux and Windows, not macOS): how `gopass show` behaves, how to read a secret without prompting, recommended invocation, install commands per OS, GnuPG sandbox pitfall; scripts in `.claude/tools/spikes/gopass/`
 - `spike-package-mapping.md` — phase 0 spike: how well 54 package names map to install ids per package manager (Repology, own indexes, homepage check), Repology terms and licence gap, catalog pipeline advice; scripts and data in `.claude/tools/spikes/package-mapping/`
+- `../../lab/README.md` — compose test lab (server with panel, user machine, config server) and its test suite in `lab/tests/`; on Linux envmgr cannot write a bind-mounted `/etc/hosts`
 
 Related: `.claude/instructions/` for how-to guides, `.claude/plans/` for task plans, `.claude/skills/` for project skills.

@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Checks the server side of the lab: the user machine is online and takes a profile, and the panel is served.
+set -euo pipefail
+
+ok() { echo "ok    $*"; }
+fail() { echo "FAIL  $*" >&2; exit 1; }
+
+envmgr parent agents | awk '$1 == "laptop" && $NF == "yes" { found = 1 } END { exit !found }' \
+  || fail "laptop is not online (envmgr parent agents)"
+ok "laptop is online"
+
+envmgr set lab-check-push LAB_PUSHED yes >/dev/null 2>&1
+trap 'envmgr parent delete laptop lab-check-push >/dev/null 2>&1; envmgr profile delete lab-check-push >/dev/null 2>&1' EXIT
+envmgr parent push laptop lab-check-push >/dev/null 2>&1 || fail "parent push"
+envmgr parent show laptop lab-check-push --reveal 2>/dev/null | grep -q 'LAB_PUSHED.*yes' || fail "parent show"
+ok "push a profile to laptop and read it back"
+
+envmgr parent inventory laptop >/dev/null 2>&1 || fail "parent inventory"
+ok "inventory of laptop"
+
+curl -fsSk https://127.0.0.1:7780/ | grep -q '/assets/' || fail "the panel is not the built UI"
+ok "web panel served"

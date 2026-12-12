@@ -249,6 +249,8 @@ go test ./...                       # symlink tests skip where the OS cannot cre
 
 On Windows without Developer Mode, run the symlink tests in WSL: `wsl go test ./internal/dotfiles`. Cross-compile with `make build_all` or package one release target with `scripts/package.sh <version> <os> <arch> <outdir>`.
 
+To try the whole tool (server with web panel, a user machine and a config server) run `docker compose up --build -d`; see [`lab/README.md`](lab/README.md).
+
 Project knowledge lives under [`.claude/`](.claude/): `docs/` explains what exists and why, `instructions/` has step-by-step how-tos, `plans/` holds task plans. Start from [`.claude/docs/README.md`](.claude/docs/README.md) and [`.claude/instructions/README.md`](.claude/instructions/README.md); every change updates them.
 
 ## License
