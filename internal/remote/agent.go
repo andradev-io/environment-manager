@@ -219,7 +219,12 @@ func NewAgent(b *Binding, store *profile.Store, logger *log.Logger) (*Agent, err
 		return nil, err
 	}
 	hostsFile, _ := hosts.ResolvePath("")
+	homeDir := ""
+	if store != nil {
+		homeDir = store.Dir
+	}
 	return &Agent{
+		HomeDir:          homeDir,
 		b:                b,
 		store:            store,
 		log:              logger,

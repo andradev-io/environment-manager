@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Enrolls this machine with the code the server left in /lab/share/join-code. The running container picks the new
+# binding up and starts the agent.
+set -euo pipefail
+
+code=$(cat /lab/share/join-code)
+exec envmgr join "$code" --no-run --force

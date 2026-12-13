@@ -1,0 +1,9 @@
+{
+	auto_https off
+	admin off
+}
+
+https://config.lab.test:443 {
+	tls /lab/admin/tls/tls.crt /lab/admin/tls/tls.key
+	reverse_proxy config-server-web:8080
+}

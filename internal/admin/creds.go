@@ -96,8 +96,11 @@ func CredsExist(dir string) bool {
 
 // ConsumeRecoveryCode scans the stored bcrypt hashes in constant time, removes
 // the matching entry if found, rewrites the file atomically, and returns true.
-// Returns false when no code matches.
+// Returns false when no code matches. The code is accepted with or without the
+// dashes and spaces of the printed form (FormatRecoveryCode), in any case.
 func ConsumeRecoveryCode(dir, code string) (bool, error) {
+	// The stored hashes are of the bare lowercase code.
+	code = strings.ToLower(strings.NewReplacer("-", "", " ", "").Replace(code))
 	c, err := LoadCreds(dir)
 	if err != nil {
 		return false, err

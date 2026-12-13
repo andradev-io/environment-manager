@@ -94,7 +94,7 @@ func baseEnviron() []string {
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		u := strings.ToUpper(k)
-		if u == "HOME" || u == "USERPROFILE" || u == "ZDOTDIR" || u == "HOMEDRIVE" || u == "HOMEPATH" ||
+		if u == "HOME" || u == "USERPROFILE" || u == "ZDOTDIR" || u == "HOMEDRIVE" || u == "HOMEPATH" || u == "APPDATA" ||
 			strings.HasPrefix(u, "GIT_") || strings.HasPrefix(u, "XDG_") || strings.HasPrefix(u, "ENVMGR_") || strings.HasPrefix(u, "GOPASS") || u == "PASSWORD_STORE_DIR" {
 			continue
 		}
@@ -121,8 +121,16 @@ func newFixture(t *testing.T) *fixture {
 	if err := os.WriteFile(gitcfg, []byte("[init]\n\tdefaultBranch = main\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// A gopass that is set up: --plan does not ask one without a configuration.
+	gopassConfig := filepath.Join(f.home, ".config", "gopass", "config")
+	if err := os.MkdirAll(filepath.Dir(gopassConfig), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(gopassConfig, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	environ := append(baseEnviron(),
-		"HOME="+f.home, "USERPROFILE="+f.home,
+		"HOME="+f.home, "USERPROFILE="+f.home, "APPDATA="+filepath.Join(f.home, "AppData", "Roaming"),
 		"GIT_CONFIG_GLOBAL="+gitcfg, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0")
 	f.gopass = &fakeGopass{err: secrets.ErrNotInstalled}
 	f.env = setup.Env{

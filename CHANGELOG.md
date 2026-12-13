@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+- **Fixed:** the web panel login accepts a recovery code as `envmgr parent admin init` prints it, with the dashes.
+- **Fixed:** `envmgr agent run` includes the applied hosts profile, the selected profile, the dotfiles summary and the package check in the inventory it uploads.
+- **Fixed:** a locked panel login says it is locked, not that the credentials are invalid.
+- **Fixed:** `envmgr setup --plan` no longer runs a gopass that is not set up yet, so it creates no gopass folders.
+
 ## 1.0.0-beta.9
 
 `envmgr completion` can now write the script to a file. From `1.0.0-beta.4` or later use `envmgr update`.

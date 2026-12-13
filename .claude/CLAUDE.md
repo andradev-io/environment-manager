@@ -45,6 +45,8 @@ Not done: release signatures and a passive update notice (latest release: `v1.0.
 - Test against a real gopass (sandboxed, never your own store): `ENVMGR_TEST_GOPASS=1 go test -count=1 ./internal/secrets/realgopass`. Never run gopass or gpg by hand against test data outside that sandbox.
 - Package install tests use fakes only. Tag-only tests: `go test -buildvcs=false -tags envmgr_catalogci ./internal/packages/install` and `-tags envmgr_preflightprobe ./internal/packages/manager ./internal/setup/steps ...`; neither tag may appear in a release build (tests check it). Real installs (`scripts/ci/packages/*.sh`, `ENVMGR_TEST_PACKAGES=1`) only on GitHub runners or containers made by `container.sh`, never on a developer machine; local podman steps in `.claude/instructions/packages.md`.
 
+- Test lab: `docker compose up --build -d` starts a parent with panel, a user machine and a config server from this checkout (`lab/README.md`); `bash lab/tests/run.sh` runs the lab suite (`lab/tests/README.md`).
+
 ## Architecture
 
 - `main.go` calls `envmgr.CreateCommand()` (cobra root, package `commands/envmgr`) and exits through `exitcode.Report`, the one place a returned error is printed (once): an ordinary error prints and exits 1, an `*exitcode.Error` picks its own code. The root sets `SilenceErrors`, which covers every subcommand, so cobra never prints its own `Error: ...`; a bare `envmgr` returns the wizard's and the TUI's errors to main instead of exiting itself.

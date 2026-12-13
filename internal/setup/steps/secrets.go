@@ -61,6 +61,9 @@ func (s *Secrets) Detect(ctx context.Context, env *setup.Env) (setup.Status, err
 		s.problemFindings(env, &st, problems)
 		return st, nil
 	}
+	if env.PlanOnly && gopassUnconfigured(env) {
+		return s.unconfiguredStatus(env)
+	}
 	rep, err := secretcheck.Check(ctx, env.Secrets, env.Store, secretcheck.CheckOptions{})
 	if err != nil {
 		if ctx.Err() != nil {
