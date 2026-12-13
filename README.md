@@ -121,7 +121,7 @@ This keeps secrets off disk; after `use` the value is in your shell's environmen
 
 ### Pick a profile for every open shell (tray and hook)
 
-`envmgr select <profile>` records a machine-wide choice. Shells with the **hook** follow it on their next prompt; a shell that ran `envmgr use` is pinned until `envmgr follow`. The hook also applies the active profile again when you change it (`envmgr set`, `unset`), pinned shells included, so `$VAR` stays current without re-sourcing anything; zsh and fish see it already on the next command.
+`envmgr select <profile>` records a machine-wide choice. Shells with the **hook** follow it on their next prompt; a shell that ran `envmgr use` is pinned until `envmgr follow`.
 
 ```bash
 envmgr hook --install bash        # or zsh, fish, powershell; run once, then open a new shell
@@ -130,6 +130,24 @@ envmgr select --none
 ```
 
 The hook never prompts: for a profile with secrets or a config-server source it gives up after a short budget (5 s, `ENVMGR_HOOK_TIMEOUT`), keeps the shell as it was and tells you to run `envmgr follow`.
+
+#### Changed values reach open shells
+
+With the hook installed, a change to the active profile (`envmgr set`, `envmgr unset`, or an edit of its file) is applied to open shells, pinned ones included. You do not need to source `.zshrc` or `.zshenv` again; plain `$VAR` has the new value. Removed variables are restored, and `envmgr deactivate` still brings back the values from before activation.
+
+```bash
+envmgr set dev MY_API_URL https://new.example.com   # in any shell
+echo $MY_API_URL                                    # in a shell using dev: the new value
+```
+
+| Shell | When the new value shows up |
+| --- | --- |
+| zsh, fish | on the next command line |
+| bash | at the next prompt (press Enter once); on the next command line with [bash-preexec](https://github.com/rcaloras/bash-preexec) |
+| PowerShell | at the next prompt (press Enter once) |
+| cmd | no hook: run `envmgr follow` or `use` again |
+
+A running script or program keeps the values it has, and so do the other commands on the same line. Changes made only on a config server or in gopass are not noticed. A shell that was already open before you updated envmgr runs the old hook: reload its profile file once.
 
 On Windows, `envmgr tray` shows a tray icon with a menu per profile (environment, hosts, both). It runs in the background and starts with Windows if you tick that option. See [`.claude/docs/tray.md`](.claude/docs/tray.md) and [`.claude/instructions/install-shell-hook.md`](.claude/instructions/install-shell-hook.md).
 
