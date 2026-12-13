@@ -17,6 +17,27 @@ On Windows with podman in a WSL distro, if `podman compose` picks Docker's `dock
 wsl -d <distro> -u root --cd /mnt/<drive>/<path to the repo> -- podman-compose up --build -d
 ```
 
+## Demo video
+
+`lab/demo/record.sh` records the site's videos from a stack of its own (`.claude/instructions/edit-site.md`), four of them into `docs/showcase/media`:
+
+| Video | Files (video, poster) |
+|---|---|
+| Walkthrough, English | `demo.mp4`, `demo-poster.jpg` |
+| Walkthrough, Portuguese (Brazil) | `demo.pt.mp4`, `demo-poster.pt.jpg` |
+| Config server integration, English | `demo-config-server.mp4`, `demo-config-server-poster.jpg` |
+| Config server integration, Portuguese (Brazil) | `demo-config-server.pt.mp4`, `demo-config-server-poster.pt.jpg` |
+
+```sh
+lab/demo/record.sh                                  # all four (about 15 minutes)
+lab/demo/record.sh --lang pt --video config-server  # one: --lang en|pt|all, --video main|config-server|all
+lab/demo/compose-video.sh pt main                   # join again the scenes already recorded (needs FONT)
+```
+
+Captions, machine labels and the typed `# comment` lines are in `lab/demo/lang/<lang>.sh`; command output and the app stay English. Each video starts from an empty stack (compose project `envmgr-lab-demo`, ports 7782 and 8092), so runs cannot go in parallel. Scene files, logs and `chapters.txt` (where each scene starts) are in `lab/demo/out/<lang>/<video>/`. `--keep` leaves the last stack running. Watch each video before committing it: the admin account scene must never show the QR code or the recovery codes.
+
+Voice-over: `lab/demo/narrate.sh` reads `docs/showcase/demo-narration.md`, speaks each timestamped paragraph and lays it on the matching video, writing `lab/demo/narrated/` (not committed). The site's videos are these narrated ones: after recording and narrating, copy them over the silent files in `docs/showcase/media/`. It runs in a container and needs network: `edge-tts`, an unofficial client, sends the script text to Microsoft's speech service. A paragraph longer than its slot is spoken up to 15% faster; `OVERRUN` in the output means shorten it. `VOICE=<name>` picks another voice.
+
 ## Check
 
 ```sh
@@ -142,3 +163,9 @@ envmgr is built from the checkout, panel included, not installed from a release.
 `lab-provision`: the dotfiles part ran twice and with a bad source; its gopass part has not been run.
 
 Not run: `docker compose` (same file), arm64, `gopass setup` and secret references, clicking through either web UI, `lab-info --qr` with a phone.
+
+Every video opens with a 6 second title screen made by `compose-video.sh` (its texts are in `lab/demo/lang/`), which is also the poster. `lab/demo/narrate/samples.py` speaks one paragraph with several voices to compare them.
+
+Your own voice: `lab/demo/narrate.sh --page` writes `lab/demo/voice/record.html`. Open it in Edge or Chrome, pick the folder `lab/demo/voice` in it and record one take per paragraph, then run `narrate.sh <video.mp4>`. Takes are not committed; silence is trimmed and loudness evened, a take over its slot is sped up to 15%, and a video with only some paragraphs recorded is skipped. Run `--page` again after editing the script.
+
+Voice cloning (experimental): `lab/demo/voiceclone/` speaks a text in the voice of `lab/demo/voice/reference.<ext>` with Chatterbox Multilingual, on this machine. Build it with `podman build -t envmgr-demo-voice:local lab/demo/voiceclone`, run it with `podman run --rm -v "$PWD:/repo" -v envmgr-demo-voice-models:/models envmgr-demo-voice:local pt`; the output is in `lab/demo/narrated/clone/`. The image is about 7 GB and the first run downloads the model. It is not wired into `narrate.sh` yet.

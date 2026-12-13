@@ -11,6 +11,7 @@ import { REPO } from '../../content'
 
 const LINKS = [
   { label: 'Install', href: '#install' },
+  { label: 'Demo', href: '#demo' },
   { label: 'Features', href: '#features' },
   { label: 'How it works', href: '#how' },
 ]
