@@ -18,6 +18,9 @@ const (
 	// EnvPinned is "1" in a session that chose its profile itself (use, TUI):
 	// such a session ignores the machine-wide selection until `envmgr follow`.
 	EnvPinned = "ENVMGR_PINNED"
+	// EnvRev is the profile.Revision of the profile as this session applied
+	// it: a different one in the store means the values are out of date.
+	EnvRev = "ENVMGR_REV"
 )
 
 // Pinned reports whether the session read through lookup is pinned
@@ -144,7 +147,7 @@ func useOps(lookup LookupFunc, p profile.Profile, pin, fold bool) ([]Op, error) 
 		emitted = append(emitted, name)
 	}
 	sort.Strings(emitted)
-	ops = append(ops, setOp(EnvProfile, p.Name))
+	ops = append(ops, setOp(EnvProfile, p.Name), setOp(EnvRev, p.Revision()))
 	if len(emitted) > 0 {
 		ops = append(ops, setOp(EnvVars, strings.Join(emitted, ",")))
 	} else {
@@ -222,7 +225,7 @@ func DeactivateOps(lookup LookupFunc) []Op {
 		return nil
 	}
 	ops := restoreOps(lookup, st)
-	return append(ops, unsetOp(EnvProfile), unsetOp(EnvVars), unsetOp(EnvPinned))
+	return append(ops, unsetOp(EnvProfile), unsetOp(EnvRev), unsetOp(EnvVars), unsetOp(EnvPinned))
 }
 
 // UnpinOps returns the op that clears ENVMGR_PINNED (none when not pinned).
