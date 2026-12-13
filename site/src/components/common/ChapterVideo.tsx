@@ -2,6 +2,7 @@ import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import { useRef, useState } from 'react'
 import type { Recording } from '../../content'
+import { useLang } from '../../lang'
 
 const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
 
@@ -16,6 +17,7 @@ interface Props {
 /** A recorded walkthrough, with one button per step that jumps to it. Key it by file to reset on a new recording. */
 export function ChapterVideo({ recording, title, lang }: Props) {
   const { video: file, poster, chapters } = recording
+  const { t } = useLang()
   const video = useRef<HTMLVideoElement>(null)
   const [time, setTime] = useState(-1)
   const current = chapters.filter((c) => time >= c.at - 0.3).length - 1
@@ -45,7 +47,7 @@ export function ChapterVideo({ recording, title, lang }: Props) {
       />
       <Box
         component="ol"
-        aria-label={`Steps in the video: ${title}`}
+        aria-label={`${t.steps}: ${title}`}
         sx={{ m: 0, p: 0, listStyle: 'none', display: 'grid', gap: 0.5, gridTemplateColumns: { xs: '1fr', sm: '1fr 1fr' }, gridAutoFlow: { sm: 'column' }, gridTemplateRows: { sm: `repeat(${Math.ceil(chapters.length / 2)}, auto)` } }}
       >
         {chapters.map((c, i) => (
