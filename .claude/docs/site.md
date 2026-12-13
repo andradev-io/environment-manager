@@ -21,7 +21,7 @@ The whole page is in English or Brazilian Portuguese, switched by EN / PT in the
 
 ## Demo videos
 
-The "See it run" section shows the main walkthrough and, below it and smaller, a second video for the config server integration, marked optional. Both are narrated and follow the page language. Data: `DEMOS` in `src/content.ts`, with separate chapter times per video and language.
+The "See it run" section shows the main walkthrough and, below it and smaller, a second video for the config server integration, marked optional. Both are narrated and follow the page language. They start muted, with a button over the video that turns the sound on. Data: `DEMOS` in `src/content.ts`, with separate chapter times per video and language.
 
 | Video | English | Portuguese |
 | --- | --- | --- |
