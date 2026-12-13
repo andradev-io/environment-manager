@@ -34,3 +34,5 @@ Merge to `main`; `pages.yml` deploys when `site/**` or the media changed. Check 
 - Page works on github.io but not at the root, or vice versa: do not change `base: './'`.
 
 The site publishes narrated videos: voice the recorded ones with `lab/demo/narrate.sh` (see "Demo video" in `lab/README.md`) and copy `lab/demo/narrated/*.mp4` into `docs/showcase/media/` before committing.
+
+Any new or changed text on the page needs both languages in `src/content.ts`; no strings in components.

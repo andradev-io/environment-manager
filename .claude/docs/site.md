@@ -15,9 +15,13 @@ Vite 8 · React 19 · TypeScript 6 strict · MUI 9 + Emotion · Vitest. `src/the
 - `scripts/copy-media.mjs` — copies `docs/showcase/media` into `public/media` before dev and build (git-ignored). The README and the site share the same GIFs; there is one source.
 - `vite.config.ts` — `base: './'` so it works at `<user>.github.io/environment-manager/` and on a custom domain.
 
+## Languages
+
+The whole page is in English or Brazilian Portuguese, switched by EN / PT in the top bar. The choice is kept in `localStorage` (`envmgr-lang`); a first visit follows the browser language. All text is in `src/content.ts` (`UI`, `FEATURES`, `EXTRAS`, `DEMOS`), read through `useLang` (`src/lang.ts`). Commands, the GIFs and the static tags in `index.html` stay English.
+
 ## Demo videos
 
-The "See it run" section shows the main walkthrough and, below it and smaller, a second video for the config server integration, marked optional. An English / Português switch (default English) changes the video files, posters and chapter labels of both; the rest of the page stays English. Data: `DEMOS` and `DEMO_LANGS` in `src/content.ts`, with separate chapter times per video and language.
+The "See it run" section shows the main walkthrough and, below it and smaller, a second video for the config server integration, marked optional. Both are narrated and follow the page language. Data: `DEMOS` in `src/content.ts`, with separate chapter times per video and language.
 
 | Video | English | Portuguese |
 | --- | --- | --- |
