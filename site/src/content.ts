@@ -102,7 +102,7 @@ export const EXTRAS: Extra[] = [
     title: 'Tray and prompt hook',
     body:
       'envmgr select dev (or the Windows tray icon) picks a machine-wide profile; open shells with the hook follow ' +
-      'it on their next prompt.',
+      'it on their next prompt, and pick up edits to the profile they have active.',
   },
   {
     title: 'Self-updating',
@@ -111,6 +111,88 @@ export const EXTRAS: Extra[] = [
       'Windows on amd64 and arm64.',
   },
 ]
+
+export type DemoLang = 'en' | 'pt'
+
+export const DEMO_LANGS: { id: DemoLang; label: string; htmlLang: string }[] = [
+  { id: 'en', label: 'English', htmlLang: 'en' },
+  { id: 'pt', label: 'Português', htmlLang: 'pt-BR' },
+]
+
+export interface Chapter {
+  /** Seconds from the start of the video. */
+  at: number
+  label: string
+}
+
+export interface Recording {
+  video: string
+  poster: string
+  chapters: Chapter[]
+}
+
+/**
+ * The recorded walkthroughs, one file set per language (lab/demo/record.sh writes them). Each has its own chapter
+ * times: copy what the recording prints.
+ */
+export const DEMOS: Record<'main' | 'configServer', Record<DemoLang, Recording>> = {
+  main: {
+    en: {
+      video: 'demo.mp4',
+      poster: 'demo-poster.jpg',
+      chapters: [
+        { at: 0, label: 'Introduction' },
+        { at: 6, label: 'Create the admin account' },
+        { at: 23.3, label: 'Start the machines' },
+        { at: 47, label: 'Invite a machine' },
+        { at: 59, label: 'The laptop joins' },
+        { at: 83.7, label: 'See it in the panel' },
+        { at: 93.4, label: 'Use a profile in a shell' },
+        { at: 112.4, label: 'Keep a secret in gopass' },
+        { at: 134.4, label: 'Set a variable from the panel' },
+        { at: 145, label: 'It is on the laptop' },
+      ],
+    },
+    pt: {
+      video: 'demo.pt.mp4',
+      poster: 'demo-poster.pt.jpg',
+      chapters: [
+        { at: 0, label: 'Introdução' },
+        { at: 6, label: 'Criar a conta de administrador' },
+        { at: 24, label: 'Subir as máquinas' },
+        { at: 47.7, label: 'Convidar uma máquina' },
+        { at: 60.6, label: 'O notebook entra' },
+        { at: 85.1, label: 'Ver no painel' },
+        { at: 95, label: 'Usar um perfil no shell' },
+        { at: 113.7, label: 'Guardar um segredo no gopass' },
+        { at: 136.3, label: 'Definir uma variável pelo painel' },
+        { at: 146.9, label: 'Ela está no notebook' },
+      ],
+    },
+  },
+  configServer: {
+    en: {
+      video: 'demo-config-server.mp4',
+      poster: 'demo-config-server-poster.jpg',
+      chapters: [
+        { at: 0, label: 'Introduction' },
+        { at: 6, label: 'Team settings in a config server' },
+        { at: 18.8, label: 'Add a setting' },
+        { at: 28.8, label: 'Use it in a shell' },
+      ],
+    },
+    pt: {
+      video: 'demo-config-server.pt.mp4',
+      poster: 'demo-config-server-poster.pt.jpg',
+      chapters: [
+        { at: 0, label: 'Introdução' },
+        { at: 6, label: 'Configurações do time em um servidor' },
+        { at: 20.4, label: 'Adicionar um item' },
+        { at: 30.5, label: 'Usar no shell' },
+      ],
+    },
+  },
+}
 
 export const HOW_SNIPPET = `# bash, zsh
 eval "$(envmgr use dev)"
