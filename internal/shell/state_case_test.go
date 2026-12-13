@@ -104,7 +104,7 @@ func TestSwitchCaseVariantKeepsManagedSpellingOnWindows(t *testing.T) {
 	want := []Op{
 		unsetOp("API_KEY"), unsetOp(PrevPrefix + "API_KEY"),
 		unsetOp(PrevPrefix + "API_KEY"), setOp("API_KEY", "b-value"),
-		setOp(EnvProfile, "b"), setOp(EnvVars, "API_KEY"), setOp(EnvPinned, "1"),
+		setOp(EnvProfile, "b"), setOp(EnvRev, b.Revision()), setOp(EnvVars, "API_KEY"), setOp(EnvPinned, "1"),
 	}
 	if !reflect.DeepEqual(ops, want) {
 		t.Fatalf("ops\n got %v\nwant %v", ops, want)
@@ -128,7 +128,7 @@ func TestSwitchCaseVariantStaysDistinctOnUnix(t *testing.T) {
 	e2 := exactUse(exactUse(initial, a), b)
 	want := map[string]string{
 		"API_KEY": "original", "Api_Key": "b-value",
-		EnvProfile: "b", EnvVars: "Api_Key", EnvPinned: "1",
+		EnvProfile: "b", EnvRev: b.Revision(), EnvVars: "Api_Key", EnvPinned: "1",
 	}
 	if !reflect.DeepEqual(e2, want) {
 		t.Fatalf("after use b:\n got %v\nwant %v", e2, want)

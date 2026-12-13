@@ -151,7 +151,7 @@ func (r *Resolver) Resolve(ctx context.Context, p profile.Profile) (profile.Prof
 	}
 	base := p
 	base.Vars = mergeRemote(remote, p)
-	return base.Resolved(values), nil
+	return base.Resolved(values).WithRevision(p.Revision()), nil
 }
 
 // remoteWithin is Remote with at most half of ctx's remaining time.

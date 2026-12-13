@@ -4,6 +4,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+- **New:** open shells with the prompt hook pick up changes to their active profile (`envmgr set` / `unset`, an edited profile file), removed variables included, without switching profiles; `deactivate` still restores the values from before activation. This includes pinned shells (`envmgr use`): the pin keeps the profile, not a snapshot of its values. zsh and fish also check before each command, bash at each prompt (before each command only with bash-preexec), PowerShell at each prompt. New shells get the new hook by themselves (the profile file block calls `envmgr hook`); in shells already open, reload the profile file. Changes only on a config server or in gopass are still not noticed.
 - **Fixed:** the web panel login accepts a recovery code as `envmgr parent admin init` prints it, with the dashes.
 - **Fixed:** `envmgr agent run` includes the applied hosts profile, the selected profile, the dotfiles summary and the package check in the inventory it uploads.
 - **Fixed:** a locked panel login says it is locked, not that the credentials are invalid.

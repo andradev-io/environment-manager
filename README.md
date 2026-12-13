@@ -121,7 +121,7 @@ This keeps secrets off disk; after `use` the value is in your shell's environmen
 
 ### Pick a profile for every open shell (tray and hook)
 
-`envmgr select <profile>` records a machine-wide choice. Shells with the **hook** follow it on their next prompt; a shell that ran `envmgr use` is pinned until `envmgr follow`.
+`envmgr select <profile>` records a machine-wide choice. Shells with the **hook** follow it on their next prompt; a shell that ran `envmgr use` is pinned until `envmgr follow`. The hook also applies the active profile again when you change it (`envmgr set`, `unset`), pinned shells included, so `$VAR` stays current without re-sourcing anything; zsh and fish see it already on the next command.
 
 ```bash
 envmgr hook --install bash        # or zsh, fish, powershell; run once, then open a new shell
