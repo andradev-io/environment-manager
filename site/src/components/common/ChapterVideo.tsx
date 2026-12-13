@@ -1,3 +1,4 @@
+import VolumeOffIcon from '@mui/icons-material/VolumeOff'
 import Box from '@mui/material/Box'
 import Button from '@mui/material/Button'
 import { useRef, useState } from 'react'
@@ -20,6 +21,7 @@ export function ChapterVideo({ recording, title, lang }: Props) {
   const { t } = useLang()
   const video = useRef<HTMLVideoElement>(null)
   const [time, setTime] = useState(-1)
+  const [muted, setMuted] = useState(true)
   const current = chapters.filter((c) => time >= c.at - 0.3).length - 1
 
   const play = (at: number) => {
@@ -31,20 +33,43 @@ export function ChapterVideo({ recording, title, lang }: Props) {
     v.play()?.catch(() => {})
   }
 
+  const unmute = () => {
+    const v = video.current
+    if (!v) return
+    v.muted = false
+    setMuted(false)
+    v.play()?.catch(() => {})
+  }
+
   return (
     <>
-      <Box
-        component="video"
-        ref={video}
-        controls
-        playsInline
-        preload="none"
-        poster={`media/${poster}`}
-        src={`media/${file}`}
-        aria-label={title}
-        onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
-        sx={{ display: 'block', width: '100%', height: 'auto', aspectRatio: '16 / 9', border: 1, borderColor: 'divider', borderRadius: '12px', bgcolor: '#1e1e2e' }}
-      />
+      <Box sx={{ position: 'relative' }}>
+        <Box
+          component="video"
+          ref={video}
+          controls
+          muted
+          playsInline
+          preload="none"
+          poster={`media/${poster}`}
+          src={`media/${file}`}
+          aria-label={title}
+          onTimeUpdate={(e) => setTime(e.currentTarget.currentTime)}
+          onVolumeChange={(e) => setMuted(e.currentTarget.muted)}
+          sx={{ display: 'block', width: '100%', height: 'auto', aspectRatio: '16 / 9', border: 1, borderColor: 'divider', borderRadius: '12px', bgcolor: '#1e1e2e' }}
+        />
+        {muted && (
+          <Button
+            size="small"
+            variant="contained"
+            startIcon={<VolumeOffIcon />}
+            onClick={unmute}
+            sx={{ position: 'absolute', top: 8, right: 8 }}
+          >
+            {t.muted}
+          </Button>
+        )}
+      </Box>
       <Box
         component="ol"
         aria-label={`${t.steps}: ${title}`}
