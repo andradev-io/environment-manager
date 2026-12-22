@@ -203,6 +203,16 @@ func writeInventoryTable(cmd *cobra.Command, child string, inv agent.InventoryRe
 		tw.Flush()
 	}
 
+	// Config-server sources (phase G): one line per profile that has one.
+	if lines := configLines(inv.Profiles); len(lines) > 0 {
+		fmt.Fprintln(out, "\nCONFIG-SERVER SOURCES")
+		tw = tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+		for _, l := range lines {
+			fmt.Fprintln(tw, l)
+		}
+		tw.Flush()
+	}
+
 	// Hosts
 	if inv.Hosts != nil {
 		fmt.Fprintln(out, "\nHOSTS")

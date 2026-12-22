@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -17,6 +18,12 @@ type profileSummary struct {
 	RemoteWritten   bool     `json:"remoteWritten"`
 	HasReferences   bool     `json:"hasReferences"`
 	Locked          bool     `json:"locked"`
+	// Config is the profile's config-server source as the hub accepted it
+	// (phase G, 4.8), omitted without a source or when the hub dropped the
+	// block; a locked profile's remote names are emptied (count kept).
+	Config *remote.InventoryConfig `json:"config,omitempty"`
+	// ConfigInvalid: the hub dropped the machine's block (4.8).
+	ConfigInvalid bool `json:"configInvalid,omitempty"`
 }
 
 type profilesResponse struct {
@@ -44,6 +51,8 @@ func (h *apiHandlers) listProfiles(w http.ResponseWriter, r *http.Request) {
 				RemoteWritten:   p.RemoteWritten,
 				HasReferences:   p.HasReferences,
 				Locked:          p.HasReferences,
+				Config:          lockedConfig(p.Config, p.HasReferences),
+				ConfigInvalid:   p.ConfigInvalid,
 			}
 			if !p.HasReferences {
 				ps.VarNames = p.VarNames
@@ -72,6 +81,9 @@ type profileInstance struct {
 	RemoteWritten   bool     `json:"remoteWritten"`
 	HasReferences   bool     `json:"hasReferences"`
 	Locked          bool     `json:"locked"`
+	// Config and ConfigInvalid as in profileSummary.
+	Config        *remote.InventoryConfig `json:"config,omitempty"`
+	ConfigInvalid bool                    `json:"configInvalid,omitempty"`
 }
 
 type profileDetailResponse struct {
@@ -106,6 +118,8 @@ func (h *apiHandlers) getProfile(w http.ResponseWriter, r *http.Request) {
 				RemoteWritten:   p.RemoteWritten,
 				HasReferences:   p.HasReferences,
 				Locked:          p.HasReferences,
+				Config:          lockedConfig(p.Config, p.HasReferences),
+				ConfigInvalid:   p.ConfigInvalid,
 			}
 			if !p.HasReferences {
 				pi.VarNames = p.VarNames
@@ -135,11 +149,23 @@ type revealResponse struct {
 	Value string `json:"value"`
 }
 
+// remoteVariableText refuses a reveal of a name that only the config server
+// gives the profile (phase G, 4.10): its value never leaves the machine.
+const remoteVariableText = "this variable comes from the config server; its value stays on the machine"
+
 // revealProfile handles POST /api/v1/profiles/{name}/reveal {machine,
 // variable, totpCode}. Session-only. Invalid input answers 400 before the
 // TOTP re-check (so a typo never burns the admin's TOTP step); an unknown
 // or revoked machine answers 404; no internal error text ever reaches the
 // caller, and the revealed value is never logged or audited.
+//
+// Order (phase G, 4.10): (1) session, body, required fields and names (400,
+// not audited); (2) one inventory read (a failure: 500, audited, no code
+// spent); (3) a name the stored inventory lists in config.remoteNames and
+// not in varNames: 400 remote_variable, audited, no code spent; (4) the TOTP
+// re-check; (5) machine not found, references and profile not found on the
+// inventory read in (2), audited; (6) the relay. The child is the real
+// guard: it reveals local values only.
 func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	if !hdlSessionOnly(w, r) {
 		return
@@ -160,15 +186,8 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "invalid profile or variable name")
 		return
 	}
-	// Rate-limited per session id and client IP, verified and claimed
-	// (replay prevention) BEFORE any work.
-	if !h.hdlTOTPGate(w, r, req.TOTPCode, "totpCode") {
-		return
-	}
-	// Every refusal from here on comes after a spent TOTP code, so it is
-	// audited like a refusal from the child: a reveal attempt that passed the
-	// re-check always leaves a line, a failed inventory read included.
-	// Check profile is not locked (has references) from inventory cache.
+	// The one inventory read, before the code is spent: a failure is
+	// audited and costs no TOTP step.
 	invMap, err := h.hub.State().LoadInventory()
 	if err != nil {
 		h.log.Printf("reveal: inventory read: %v", err)
@@ -177,6 +196,19 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	machInv, ok := invMap[req.Machine]
+	if ok && remoteOnlyVariable(machInv, profileName, req.Variable) {
+		revealAudit(h, r, req, profileName, false, remoteVariableText)
+		writeJSONErrorCode(w, http.StatusBadRequest, remoteVariableText, "remote_variable")
+		return
+	}
+	// Rate-limited per session id and client IP, verified and claimed
+	// (replay prevention) before the relay.
+	if !h.hdlTOTPGate(w, r, req.TOTPCode, "totpCode") {
+		return
+	}
+	// Every refusal from here on comes after a spent TOTP code, so it is
+	// audited like a refusal from the child: a reveal attempt that passed the
+	// re-check always leaves a line.
 	if !ok {
 		// Unknown, or revoked (revoking deletes the stored inventory).
 		revealAudit(h, r, req, profileName, false, "machine not found")
@@ -228,6 +260,19 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Pragma", "no-cache")
 	revealAudit(h, r, req, profileName, true, "")
 	writeJSON(w, http.StatusOK, revealResponse{Value: res.Value})
+}
+
+// remoteOnlyVariable reports whether inv lists variable for profileName in
+// its config block's remote names and not among its local variable names
+// (a name in both is a local override, revealed as today).
+func remoteOnlyVariable(inv remote.InventoryResult, profileName, variable string) bool {
+	for _, p := range inv.Profiles {
+		if p.Name != profileName || p.Config == nil {
+			continue
+		}
+		return slices.Contains(p.Config.RemoteNames, variable) && !slices.Contains(p.VarNames, variable)
+	}
+	return false
 }
 
 // revealAudit records one profiles.reveal audit line as the request's
