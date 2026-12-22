@@ -245,7 +245,8 @@ func (c *setupClient) finish(saved bool) *httptest.ResponseRecorder {
 	return c.do(http.MethodPost, "/api/v1/setup/finish", map[string]bool{"savedRecoveryCodes": saved})
 }
 
-// credsFiles lists the admin-creds files of dir (the file and any temp).
+// credsFiles lists the admin-creds files of dir (the file and any temp),
+// not the lock file.
 func credsFiles(t *testing.T, dir string) []string {
 	t.Helper()
 	entries, err := os.ReadDir(dir)
@@ -254,6 +255,13 @@ func credsFiles(t *testing.T, dir string) []string {
 	}
 	var out []string
 	for _, en := range entries {
+		// admin-creds.lock is the creds lock every write takes; it stays by
+		// design (internal/filelock never removes a lock file), so it is no
+		// sign of a write. The file itself and any temp file left behind
+		// (admin-creds.json.<hex>.tmp) are.
+		if en.Name() == "admin-creds.lock" {
+			continue
+		}
 		if strings.HasPrefix(en.Name(), "admin-creds") {
 			out = append(out, en.Name())
 		}
