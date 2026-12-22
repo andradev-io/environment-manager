@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Alert, Box, Button, Card, CardContent, TextField, Typography } from '@mui/material'
 import { Navigate, useLocation } from 'react-router-dom'
+import { ApiError } from '../api/http'
 import { sessionContent } from '../api/session'
 import type { LoginRedirectState } from '../components/layout/ProtectedRoute'
 import { SessionLoading } from '../components/layout/ProtectedRoute'
@@ -45,8 +46,7 @@ export function Login() {
     try {
       await login({ password, totpCode })
     } catch (err) {
-      const message = err instanceof Error ? err.message : String(err)
-      if (message.includes('locked') || message.includes('429')) {
+      if (err instanceof ApiError && err.status === 429) {
         setError(content.login.errorLocked)
       } else {
         setError(content.login.errorGeneric)

@@ -1,8 +1,16 @@
+<div align="center">
+
+If you support my work and want to keep me motivated to continue developing useful open source tools, consider leaving a GitHub star. ⭐ And if you really think it is worth it, support me by [buying me a coffee](https://buymeacoffee.com/andradev.io). ☕
+
+<a href="https://buymeacoffee.com/andradev.io"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="48"></a>
+
+</div>
+
 # envmgr
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-> **Beta.** The current release is `1.0.0-beta.5`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+> **Beta.** The current release is `1.0.0-beta.9`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
 
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
@@ -103,9 +111,11 @@ A profile can also pull its variables from your config server (read-only; the AP
 envmgr config login billing-service/dev --server https://config.demo.andradev.io   # hidden prompt
 envmgr profile add dev --from-config billing-service/dev --server https://config.demo.andradev.io
 eval "$(envmgr use dev)"      # exports the server's values (local `envmgr set` overrides win)
+eval "$(envmgr refresh)"      # later: fetch again and update this shell (keeps it pinned or following)
+envmgr config status          # key source, server answer, variable count, cache age (never values)
 ```
 
-The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
+Open shells do not see a change made on the server until you run `envmgr refresh`. The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
 
 A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17.0 or newer, installed and set up by you; `envmgr secrets install` can install it, see Packages below). envmgr stores only the reference and reads the secret when you activate:
 
@@ -130,6 +140,24 @@ envmgr select --none
 ```
 
 The hook never prompts: for a profile with secrets or a config-server source it gives up after a short budget (5 s, `ENVMGR_HOOK_TIMEOUT`), keeps the shell as it was and tells you to run `envmgr follow`.
+
+#### Changed values reach open shells
+
+With the hook installed, a change to the active profile (`envmgr set`, `envmgr unset`, or an edit of its file) is applied to open shells, pinned ones included. You do not need to source `.zshrc` or `.zshenv` again; plain `$VAR` has the new value. Removed variables are restored, and `envmgr deactivate` still brings back the values from before activation.
+
+```bash
+envmgr set dev MY_API_URL https://new.example.com   # in any shell
+echo $MY_API_URL                                    # in a shell using dev: the new value
+```
+
+| Shell | When the new value shows up |
+| --- | --- |
+| zsh, fish | on the next command line |
+| bash | at the next prompt (press Enter once); on the next command line with [bash-preexec](https://github.com/rcaloras/bash-preexec) |
+| PowerShell | at the next prompt (press Enter once) |
+| cmd | no hook: run `envmgr follow` or `use` again |
+
+A running script or program keeps the values it has, and so do the other commands on the same line. Changes made only on a config server or in gopass are not noticed. A shell that was already open before you updated envmgr runs the old hook: reload its profile file once.
 
 On Windows, `envmgr tray` shows a tray icon with a menu per profile (environment, hosts, both). It runs in the background and starts with Windows if you tick that option. See [`.claude/docs/tray.md`](.claude/docs/tray.md) and [`.claude/instructions/install-shell-hook.md`](.claude/instructions/install-shell-hook.md).
 
@@ -159,7 +187,7 @@ envmgr parent set laptop dev MY_API_URL https://api.dev.example.com
 
 On the **child**: `envmgr join <code>`. The child dials the parent (it opens no port), pins the parent's certificate, and takes orders only from it. Codes are single-use and expire; `invite --read-only` makes a read-only child, `--allow-hosts` additionally lets the parent edit the child's hosts block; `envmgr parent revoke laptop` cuts it off. See [`.claude/docs/remote.md`](.claude/docs/remote.md) and [`.claude/instructions/connect-a-child.md`](.claude/instructions/connect-a-child.md).
 
-Not in a release yet: `envmgr parent serve --web` adds a web admin panel and HTTP API on the parent (login from `envmgr parent admin init`, API tokens from `envmgr parent token`, signed webhooks from `envmgr parent webhook`), and new invites let the parent collect a read-only inventory of the child (`--no-inventory` opts out). `envmgr parent service install` and `envmgr agent service install` install the hub and the agent as background services (tested with fakes only). See [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), [`.claude/instructions/admin-init.md`](.claude/instructions/admin-init.md) and [`.claude/instructions/admin-tokens-webhooks.md`](.claude/instructions/admin-tokens-webhooks.md).
+Since `1.0.0-beta.6`: `envmgr parent serve --web` adds a web admin panel and HTTP API on the parent (login from `envmgr parent admin init`, API tokens from `envmgr parent token`, signed webhooks from `envmgr parent webhook`), and new invites let the parent collect a read-only inventory of the child (`--no-inventory` opts out). `envmgr parent service install` and `envmgr agent service install` install the hub and the agent as background services (tested with fakes only). See [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), [`.claude/instructions/admin-init.md`](.claude/instructions/admin-init.md) and [`.claude/instructions/admin-tokens-webhooks.md`](.claude/instructions/admin-tokens-webhooks.md).
 
 ### Dotfiles
 
@@ -170,7 +198,8 @@ Keep your dotfiles in a Git repository and describe where each file goes in its 
   "links": [
     { "src": ".zshrc",   "dest": "~/.zshrc" },
     { "src": "nvim",     "dest": "~/.config/nvim" },
-    { "src": "hyprland", "dest": "$HOME/.config/hypr", "os": ["linux"] }
+    { "src": "hyprland", "dest": "$HOME/.config/hypr", "os": ["linux"] },
+    { "src": "zellij",   "dest": "~/.config/zellij", "requires": ["zellij"] }
   ]
 }
 ```
@@ -208,6 +237,14 @@ envmgr secrets install                    # install gopass (and git; GnuPG is sh
 
 `envmgr tui` (or just `envmgr` in a terminal) opens an interactive screen to browse, edit and activate profiles, add gopass references (`s`), and check them in the Secrets tab (where `i` installs gopass when it is missing). To activate from it, run it through your shell as shown in [`.claude/docs/tui.md`](.claude/docs/tui.md).
 
+## Shell completion
+
+```bash
+envmgr completion zsh --output ~/.envmgr-completion    # also bash, fish, powershell
+```
+
+Then source the file from your shell's startup file when it exists, after the completion system is loaded (zsh: `[[ -r ~/.envmgr-completion ]] && source ~/.envmgr-completion`). Without `--output` the script is printed on stdout. The script asks `envmgr` for the matches live, so it does not need to be regenerated when envmgr is updated.
+
 ## Updating
 
 > **Windows, `1.0.0-beta.1` to `1.0.0-beta.3`:** `envmgr update` fails with `the downloaded binary does not run` and leaves your install unchanged. Fixed in `1.0.0-beta.4`: from those versions, install it with the Windows script under [Install](#install).
@@ -224,9 +261,9 @@ envmgr update              # download it and replace this binary
 
 - No remote command execution: a parent can only list, read, write and delete profiles (and edit the child's hosts block when the child was invited with `--allow-hosts`).
 - Join codes are single-use and expire; the transport is TLS 1.3 with the parent's certificate pinned by SHA-256 fingerprint.
-- Admin panel (not in a release yet): the web listener is off unless `--web` and refuses a non-loopback address until the admin has a password and TOTP; API tokens are stored hashed, expire within 366 days and can never reveal values, change grants or manage tokens; webhook payloads carry machine, profile and variable names, a child's error text and, for a failed login, the client IP, never values.
+- Admin panel: the web listener is off unless `--web` and refuses a non-loopback address until the admin has a password and TOTP; API tokens are stored hashed, expire within 366 days and can never reveal values, change grants or manage tokens; webhook payloads carry machine, profile and variable names, a child's error text and, for a failed login, the client IP, never values.
 - The hosts file is only changed inside the envmgr block, with a backup; envmgr never elevates itself.
-- Config-server profiles: the API key lives only in the OS credential store (or `ENVMGR_CONFIG_API_KEY`), the server must be `https` (plain `http` only for localhost), redirects are not followed, and a rejected key or a missing env never falls back to the cache.
+- Config-server profiles: the API key lives only in the OS credential store (or `ENVMGR_CONFIG_API_KEY`, sent only to `ENVMGR_CONFIG_URL` or a server in `ENVMGR_CONFIG_TRUSTED_SERVERS`), a server cannot set `PATH`, `LD_PRELOAD`, shell start-up or similar variables, the server must be `https` (plain `http` only for localhost), redirects are not followed, and a rejected key or a missing env never falls back to the cache.
 - Dotfiles never delete a file envmgr did not create; what is in the way is backed up first.
 - Secret references store a gopass path, never the value; a parent machine has no access to a profile that has them.
 - Profile files are stored with mode `0600` in `$ENVMGR_HOME` (default: your user config directory, `envmgr/`). Literal values are plain text: use a gopass reference for secrets you would not keep in a file readable by your account.
@@ -239,6 +276,8 @@ go test ./...                       # symlink tests skip where the OS cannot cre
 ```
 
 On Windows without Developer Mode, run the symlink tests in WSL: `wsl go test ./internal/dotfiles`. Cross-compile with `make build_all` or package one release target with `scripts/package.sh <version> <os> <arch> <outdir>`.
+
+To try the whole tool (server with web panel, a user machine and a config server) run `docker compose up --build -d`; see [`lab/README.md`](lab/README.md).
 
 Project knowledge lives under [`.claude/`](.claude/): `docs/` explains what exists and why, `instructions/` has step-by-step how-tos, `plans/` holds task plans. Start from [`.claude/docs/README.md`](.claude/docs/README.md) and [`.claude/instructions/README.md`](.claude/instructions/README.md); every change updates them.
 

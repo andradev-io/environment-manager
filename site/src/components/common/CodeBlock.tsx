@@ -4,6 +4,7 @@ import Box from '@mui/material/Box'
 import IconButton from '@mui/material/IconButton'
 import Tooltip from '@mui/material/Tooltip'
 import { useClipboard } from '../../hooks/useClipboard'
+import { useLang } from '../../lang'
 
 interface Props {
   children: string
@@ -20,6 +21,7 @@ const withoutComments = (s: string) =>
 
 /** Monospace block for commands, with a copy button. */
 export function CodeBlock({ children, copyText }: Props) {
+  const { t } = useLang()
   const { copied, copy } = useClipboard()
   return (
     <Box sx={{ position: 'relative' }}>
@@ -41,10 +43,10 @@ export function CodeBlock({ children, copyText }: Props) {
       >
         {children}
       </Box>
-      <Tooltip title={copied ? 'Copied' : 'Copy'}>
+      <Tooltip title={copied ? t.copied : t.copy}>
         <IconButton
           size="small"
-          aria-label="Copy to clipboard"
+          aria-label={t.copyLabel}
           onClick={() => void copy(copyText ?? withoutComments(children))}
           sx={{ position: 'absolute', top: 8, right: 8 }}
         >

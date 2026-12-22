@@ -7,27 +7,28 @@ import { useState } from 'react'
 import { INSTALL_TABS, detectInstall } from '../../content'
 import type { InstallId } from '../../content'
 import { CodeBlock } from '../common/CodeBlock'
+import { useLang } from '../../lang'
 
 /** Install commands per platform; the tab matching the visitor's OS is preselected. */
 export function Install() {
+  const { t } = useLang()
   const [id, setId] = useState<InstallId>(() => detectInstall(navigator.userAgent))
-  const tab = INSTALL_TABS.find((t) => t.id === id) ?? INSTALL_TABS[0]
+  const tab = INSTALL_TABS.find((p) => p.id === id) ?? INSTALL_TABS[0]
   return (
     <Box component="section" id="install" sx={{ py: 5, scrollMarginTop: 64 }}>
       <Stack sx={{ gap: 2, maxWidth: 780, mx: 'auto' }}>
-        <Typography variant="h3" sx={{ fontSize: 28 }}>Install</Typography>
+        <Typography variant="h3" sx={{ fontSize: 28 }}>{t.installTitle}</Typography>
         <Typography color="text.secondary" sx={{ fontSize: 14.5 }}>
-          The script downloads the archive for your OS and architecture from the latest release and checks its SHA-256
-          against checksums.txt before installing.
+          {t.installBody}
         </Typography>
-        <ToggleButtonGroup exclusive size="small" value={id} onChange={(_, v: InstallId | null) => v && setId(v)} aria-label="Platform">
-          {INSTALL_TABS.map((t) => (
-            <ToggleButton key={t.id} value={t.id}>{t.label}</ToggleButton>
+        <ToggleButtonGroup exclusive size="small" value={id} onChange={(_, v: InstallId | null) => v && setId(v)} aria-label={t.platform}>
+          {INSTALL_TABS.map((p) => (
+            <ToggleButton key={p.id} value={p.id}>{p.id === 'source' ? t.fromSource : p.label}</ToggleButton>
           ))}
         </ToggleButtonGroup>
         <CodeBlock>{tab.command}</CodeBlock>
         <Typography variant="caption" color="text.secondary">
-          Already installed? envmgr update upgrades in place.
+          {t.installed}
         </Typography>
       </Stack>
     </Box>

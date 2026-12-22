@@ -2,17 +2,29 @@
 $global:__envmgr_exe = 'C:\Users\Jos' + [char]0x00E9 + ' O''Neil\bin\envmgr.exe'
 $global:__envmgr_default_sel = 'C:\Users\Jos' + [char]0x00E9 + ' O''Neil\AppData\Roaming\envmgr\selected.json'
 if (-not (Test-Path Variable:global:__envmgr_last)) { $global:__envmgr_last = $null }
-function global:__envmgr_hook {
-    if ($env:ENVMGR_PINNED -and $env:ENVMGR_PINNED -ne '0') { return }
-    $f = $global:__envmgr_default_sel
-    if ($env:ENVMGR_HOME) { $f = [System.IO.Path]::Combine($env:ENVMGR_HOME, 'selected.json') }
-    $key = $f + '|missing'
+if (-not (Test-Path Variable:global:__envmgr_last_profile)) { $global:__envmgr_last_profile = $null }
+function global:__envmgr_key($f) {
     try {
         $i = [System.IO.FileInfo]::new($f)
-        if ($i.Exists) { $key = $f + '|' + $i.LastWriteTimeUtc.Ticks + '|' + $i.Length }
+        if ($i.Exists) { return $f + '|' + $i.LastWriteTimeUtc.Ticks + '|' + $i.Length }
     } catch { }
-    if ($key -ne $global:__envmgr_last) {
-        $global:__envmgr_last = $key
+    return $f + '|missing'
+}
+function global:__envmgr_hook {
+    $sync = $false
+    if (-not $env:ENVMGR_PINNED -or $env:ENVMGR_PINNED -eq '0') {
+        $f = $global:__envmgr_default_sel
+        if ($env:ENVMGR_HOME) { $f = [System.IO.Path]::Combine($env:ENVMGR_HOME, 'selected.json') }
+        $key = __envmgr_key $f
+        if ($key -ne $global:__envmgr_last) { $global:__envmgr_last = $key; $sync = $true }
+    }
+    if ($env:ENVMGR_PROFILE) {
+        $dir = $env:ENVMGR_HOME
+        if (-not $dir) { $dir = [System.IO.Path]::GetDirectoryName($global:__envmgr_default_sel) }
+        $key = __envmgr_key ($dir + [System.IO.Path]::DirectorySeparatorChar + 'profiles' + [System.IO.Path]::DirectorySeparatorChar + $env:ENVMGR_PROFILE + '.json')
+        if ($key -ne $global:__envmgr_last_profile) { $global:__envmgr_last_profile = $key; $sync = $true }
+    }
+    if ($sync) {
         $code = & $global:__envmgr_exe sync --shell powershell
         foreach ($line in @($code)) { if ($line) { Invoke-Expression $line } }
     }

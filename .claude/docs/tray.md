@@ -17,7 +17,7 @@ A shell session is **pinned** when `ENVMGR_PINNED=1` is in its environment, othe
 
 | Action in the shell | Effect |
 | --- | --- |
-| `envmgr use p`, TUI activate | activates p and pins (`ENVMGR_PINNED=1`) |
+| `envmgr use p`, TUI activate | activates p and pins (`ENVMGR_PINNED=1`); later changes to p are still applied by the hook |
 | `envmgr deactivate`, TUI deactivate | restores and clears the pin (the shell follows again from the next selection change) |
 | hook / `envmgr sync` | applies the selection without pinning (emits `unset ENVMGR_PINNED`) |
 | `envmgr follow` | clears the pin and applies the selection now |
@@ -28,10 +28,12 @@ A shell session is **pinned** when `ENVMGR_PINNED=1` is in its environment, othe
 
 | Session / selection | Output |
 | --- | --- |
+| pinned, its profile changed (`ENVMGR_REV`) | the same profile again, pin kept |
 | pinned | nothing |
 | no selection, profile active | deactivate code |
 | no selection, nothing active | nothing |
 | selected profile missing (deleted) | deactivate code if active, plus a stderr note |
+| selection equals `ENVMGR_PROFILE`, profile changed | the same profile again |
 | selection equals `ENVMGR_PROFILE` | nothing |
 | otherwise (switch or first activation) | same code as `use`, but `ENVMGR_PINNED` is unset instead of set |
 
@@ -39,13 +41,34 @@ stdout carries code only (empty when nothing changes); a one-line notice goes to
 
 A selected profile with secret references or a config-server source is resolved by `sync` without ever prompting and within the hook budget (`ENVMGR_HOOK_TIMEOUT`, default 5 s; `ENVMGR_HOOK_RESOLVE=off` skips such profiles; watchdog, progress line, Ctrl-C and the failure message: `secrets.md`, "Prompt hook budget"). If that fails, the shell keeps what it had (maybe the previous profile), stderr says NOT applied and names the `envmgr follow` command, and the hook does not retry until the selection changes. The tray only writes the selection and reads no secret.
 
+### Refresh of the active profile
+
+Activation records `ENVMGR_REV`, `profile.Revision()` of the **stored** profile: a hash of its variables, secret references and config-server source. Hosts entries do not count. `sync` compares it with the store before reading any secret or config server; when it differs (or is missing: a shell activated by an older envmgr) the profile is applied again (`selected.Refresh`), so removed variables are restored too and `ENVMGR_PREV_<VAR>` keeps the value from before the first activation. A value the user changed by hand in the shell is overwritten by a refresh, not before.
+
+- Pinned shells refresh their own profile (decided: the pin chooses the profile, it does not freeze its values). A pinned shell ignores the selection completely; a deleted pinned profile leaves the shell as it is.
+- A refresh that needs resolving follows the same rules as activation (never prompts, `ENVMGR_HOOK_TIMEOUT`, `ENVMGR_HOOK_RESOLVE=off`). On failure the shell keeps its values, stderr says `NOT refreshed` and names `envmgr follow` (pinned: `envmgr use <p>`), and the hook does not retry until the file changes again. With `ENVMGR_HOOK_RESOLVE=off`, literal values of a secret or config-server profile are not refreshed either.
+- Changes only on a config server or in gopass are not detected.
+
 ## Shell hook (`envmgr hook <powershell|bash|zsh|fish>`)
 
-Prints init code; `--install` puts it in the profile file (see `.claude/instructions/install-shell-hook.md`). On every prompt the hook:
+Prints init code; `--install` puts it in the profile file (see `.claude/instructions/install-shell-hook.md`). On every check the hook:
 
-1. returns at once when the shell is pinned;
-2. does a cheap in-shell check of `selected.json` (path from `$ENVMGR_HOME` at prompt time, else the default embedded at generation): PowerShell compares `LastWriteTimeUtc.Ticks` + `Length` (`[System.IO.FileInfo]`, no process); bash/zsh/fish read the file with the `read` builtin and compare the content (no fork);
-3. only when that differs from the value cached in the session, runs `envmgr sync --shell S` (absolute path of the binary that generated the hook) and evaluates its output.
+1. unless the shell is pinned, does a cheap in-shell check of `selected.json` (path from `$ENVMGR_HOME` at that moment, else the default embedded at generation);
+2. when `ENVMGR_PROFILE` is set (pinned or not), does the same check of `<home>/profiles/<name>.json`;
+3. only when one differs from the value cached in the session, runs `envmgr sync --shell S` (absolute path of the binary that generated the hook) and evaluates its output.
+
+PowerShell compares `LastWriteTimeUtc.Ticks` + `Length` (`[System.IO.FileInfo]`, no process); bash/zsh/fish read the file with the `read` builtin and compare the content (no fork). The two files are cached separately, so editing a profile never re-applies the selection after a `deactivate`. After a switch the next check runs one extra `sync` that changes nothing.
+
+When each shell checks:
+
+| Shell | Checks | What it cannot do |
+| --- | --- | --- |
+| zsh | before the prompt (`precmd`) and before each command line runs (`preexec`), so that line already expands the new value | change values between the commands of one line, loop or script, or in a running program |
+| fish | `fish_prompt` and `fish_preexec` | the same |
+| bash | `PROMPT_COMMAND`; also `preexec_functions` when bash-preexec is loaded before the hook | without bash-preexec, a line typed at an already shown prompt sees the old value (press Enter once). No `DEBUG` trap is installed: there is only one and it belongs to the user's tools |
+| PowerShell | the `prompt` function | the same as plain bash: PowerShell has no preexec event, and taking over PSReadLine's Enter key would replace the user's binding |
+
+The profile file block runs `envmgr hook <shell>` at each shell start, so installed hooks get the new script with the new binary, without `hook --install`. A shell still running the previous script refreshes only when `selected.json` changes.
 
 A new shell syncs once on its first prompt. Guarantees (tested): nothing printed when nothing changed; `$?` / `$LASTEXITCODE` preserved; the existing prompt is kept (PowerShell wraps the current `prompt` function, bash prepends to `PROMPT_COMMAND` string or array, zsh uses `add-zsh-hook precmd`, fish a `fish_prompt` event function); sourcing twice is harmless (PowerShell detects its own wrapper, bash checks `PROMPT_COMMAND`). Paths are quoted with the same quoting functions as activation code; the PowerShell script is pure ASCII (`[char]0xNNNN` for other characters). cmd has no prompt hook: `hook cmd` fails with an explanation (use `envmgr follow --shell cmd` by hand).
 
@@ -82,9 +105,10 @@ Manual check done on Windows 11: `tray --foreground` started from a background p
 
 ## Limits
 
-- A shell picks up a change at its next prompt, not while a command runs; shells without the hook (and cmd) only change with `follow`/`use`.
+- A shell picks up a change at its next prompt (zsh and fish: also before the next command), not while a command runs; shells without the hook (and cmd) only change with `follow`/`use`.
 - After `deactivate` the shell is unpinned but only reacts to the next selection change (the hook caches the file state).
-- Editing the selected profile's variables is not detected (the selection file did not change); re-select or `follow`.
+- Changes only on a config server or in gopass are not detected (the local profile file did not change); re-select or `follow`.
+- A following shell whose selected profile failed to apply tries it again when the profile it still has is edited.
 - Child shells inherit `ENVMGR_*` (including the pin) from their parent.
 - "Start with Windows" always uses the default home (the Run entry cannot carry `ENVMGR_HOME`).
 - The tray has no "remove applied hosts" item: use `envmgr hosts unapply` in an elevated shell. The submenu and the UAC launch were not clicked by hand in this change (only built and unit tested). Nor were `Retry in open shells` and the click path through `Perform` (phase 2 manual checklist).

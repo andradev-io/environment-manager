@@ -24,7 +24,7 @@ type envRunner func(t *testing.T, chunks []string) map[string]string
 
 func caseTracked(name string) bool {
 	u := strings.ToUpper(name)
-	return u == "API_KEY" || u == EnvProfile || u == EnvVars || u == EnvPinned || strings.HasPrefix(u, PrevPrefix)
+	return u == "API_KEY" || u == EnvProfile || u == EnvRev || u == EnvVars || u == EnvPinned || strings.HasPrefix(u, PrevPrefix)
 }
 
 func runCaseRoundTrip(t *testing.T, kind Kind, run envRunner) {
@@ -48,7 +48,7 @@ func runCaseRoundTrip(t *testing.T, kind Kind, run envRunner) {
 	a := profile.Profile{Name: "a", Vars: map[string]string{"API_KEY": "a-secret"}}
 	b := profile.Profile{Name: "b", Vars: map[string]string{"Api_Key": "b-value"}}
 	clear := []Op{}
-	for _, n := range []string{"API_KEY", "Api_Key", EnvProfile, EnvVars, EnvPinned, PrevPrefix + "API_KEY", PrevPrefix + "Api_Key"} {
+	for _, n := range []string{"API_KEY", "Api_Key", EnvProfile, EnvRev, EnvVars, EnvPinned, PrevPrefix + "API_KEY", PrevPrefix + "Api_Key"} {
 		clear = append(clear, unsetOp(n))
 	}
 	for _, initial := range []map[string]string{{}, {"API_KEY": "original"}} {

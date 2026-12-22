@@ -1,0 +1,4 @@
+version: 1
+description: envmgr lab packages
+groups:
+  base: [jq, ripgrep]

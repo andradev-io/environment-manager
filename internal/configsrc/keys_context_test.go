@@ -70,6 +70,7 @@ func TestFindKeyContextCancel(t *testing.T) {
 func TestFindKeyContextEnvOverrideIsImmediate(t *testing.T) {
 	started := blockKeyring(t)
 	t.Setenv(EnvAPIKey, " fromenv ")
+	t.Setenv(EnvServer, "https://s")
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	k, from, err := FindKeyContext(ctx, "https://s", "a", "b")

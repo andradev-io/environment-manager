@@ -724,8 +724,12 @@ func (b *builder) entry(i int, e plan.Entry) error {
 		return nil
 	}
 
-	// Presence, step 1: the chosen manager.
-	pres, qerr := p.installed(b.ctx, d, info, src)
+	// Presence, step 1: the chosen manager. A manager the plan installs first
+	// is not there to ask: nothing was installed with it.
+	pres, qerr := manager.NotInstalled, error(nil)
+	if !info.Pending {
+		pres, qerr = p.installed(b.ctx, d, info, src)
+	}
 	if err := b.ctx.Err(); err != nil {
 		return err
 	}
@@ -833,7 +837,7 @@ func (b *builder) otherManager(i int, e plan.Entry) (pkgid.Manager, error) {
 	it := b.item(i, e.Name)
 	pkg := b.pkg(e.Name)
 	for _, info := range p.plan.Managers {
-		if info.Manager == e.Manager || !info.Usable || info.Path == "" || b.broken[info.Manager] {
+		if info.Manager == e.Manager || !info.Usable || info.Pending || info.Path == "" || b.broken[info.Manager] {
 			continue
 		}
 		var srcs []catalog.Source
