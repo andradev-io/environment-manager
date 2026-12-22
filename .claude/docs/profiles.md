@@ -84,3 +84,5 @@ Hosts in profiles: `internal/profile/profile_test.go` (old file loads and re-sav
 ## Config-server source
 
 A profile may carry a `source` (config server app/env); `use`/`run`/sync/TUI then merge the remote variables under the profile's local ones. See `config-server.md`.
+
+A source that a parent attached from the admin panel (phase G, branch `phase-g`) also holds `"sourceFromParent": true` (omitted when false; invalid without a `source`) and marks the profile `"remoteWritten": true`. Such a source fetches only after `envmgr config accept <name>` and with the key saved for exactly its server, app and env; `envmgr config detach <name>` removes any source and keeps the local variables. A local write of the source (`profile add --from-config`, the wizard) clears `sourceFromParent`; while the profile is marked it is refused. An envmgr older than phase G ignores the field and drops it when it saves the profile. Details: `config-server.md`, "Sources set by a parent".
