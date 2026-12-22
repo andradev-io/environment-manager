@@ -150,7 +150,7 @@ func TestFormatRecoveryCode(t *testing.T) {
 
 func TestConsumeRecoveryCodeAsPrinted(t *testing.T) {
 	dir := t.TempDir()
-	codes, err := InitCreds(dir, "testpassword123")
+	codes, _, err := InitCreds(dir, DefaultUsername, "testpassword123")
 	if err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
