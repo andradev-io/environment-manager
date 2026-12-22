@@ -97,14 +97,19 @@ var wantSteps = []string{
 
 func checkSteps(t *testing.T, out string) {
 	t.Helper()
+	checkLines(t, out, wantSteps)
+}
+
+func checkLines(t *testing.T, out string, want []string) {
+	t.Helper()
 	got := []string{}
 	for _, l := range strings.Split(strings.ReplaceAll(out, "\r\n", "\n"), "\n") {
 		if len(l) > 1 && l[0] >= '0' && l[0] <= '9' && l[1] == ':' {
 			got = append(got, l)
 		}
 	}
-	if strings.Join(got, "\n") != strings.Join(wantSteps, "\n") {
-		t.Fatalf("steps:\n got %q\nwant %q\nfull output:\n%s", got, wantSteps, out)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("steps:\n got %q\nwant %q\nfull output:\n%s", got, want, out)
 	}
 }
 
@@ -236,6 +241,143 @@ $global:LASTEXITCODE = 7; $p = prompt; "UNCHANGED=$p|lec=$LASTEXITCODE"
 & ` + E + ` use b --shell powershell 2>$null | Invoke-Expression; & ` + E + ` deactivate --shell powershell 2>$null | Invoke-Expression; & ` + E + ` select b 2>$null; $null = prompt; s 6
 "mine=$global:mine"
 `
+	out := runPowerShell(t, ps, script)
+	checkSteps(t, out)
+	if !strings.Contains(out, "P0=MYPROMPT> \n") || !strings.Contains(out, "UNCHANGED=MYPROMPT> |lec=7\n") {
+		t.Errorf("prompt output or LASTEXITCODE not preserved:\n%s", out)
+	}
+	if !strings.Contains(out, "mine=8\n") {
+		t.Errorf("original prompt not called once per prompt (hook wrapped twice?):\n%s", out)
+	}
+}
+
+// expected lines of the refresh scripts: URL, NEW, profile, pinned.
+var wantRefresh = []string{
+	"1:aa::a:",  // applied
+	"2:a2:n:a:", // edited: the next prompt has the new values
+	"3:aa::a:",  // NEW removed from the profile: gone from the shell
+	"4:orig:::", // deactivate restores the value from before activation
+	"5:cc::c:1", // use c (pinned)
+	"6:c2::c:1", // c edited: the pinned shell refreshes its own profile
+	"7:orig:::", // and still deactivates to the original
+}
+
+// posixRefresh runs in bash and zsh; "run" is what runs the hooks. Each change
+// and the line that reads it are separate lines: zsh checks once per line.
+func posixRefresh(E, home string) string {
+	return `export ENVMGR_HOME=` + home + `
+export URL=orig
+s() { echo "$1:$URL:${NEW-}:${ENVMGR_PROFILE-}:${ENVMGR_PINNED-}"; }
+` + E + ` select a 2>/dev/null
+run
+s 1
+` + E + ` set a URL a2 >/dev/null 2>&1; ` + E + ` set a NEW n >/dev/null 2>&1
+run
+s 2
+` + E + ` set a URL aa >/dev/null 2>&1; ` + E + ` unset a NEW >/dev/null 2>&1
+run
+s 3
+eval "$(` + E + ` deactivate --shell "$SH" 2>/dev/null)"
+run
+s 4
+eval "$(` + E + ` use c --shell "$SH" 2>/dev/null)"
+run
+s 5
+` + E + ` set c URL c2 >/dev/null 2>&1
+run
+s 6
+eval "$(` + E + ` deactivate --shell "$SH" 2>/dev/null)"
+run
+s 7
+`
+}
+
+func runScript(t *testing.T, script string, name string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command(name, args...)
+	cmd.Env = cleanEnv()
+	cmd.Stdin = strings.NewReader(script)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("%s: %v\nstdout:\n%s\nstderr:\n%s", name, err, stdout.String(), stderr.String())
+	}
+	return stdout.String()
+}
+
+func TestRoundTripBashHookRefresh(t *testing.T) {
+	bash := findBash(t)
+	q := func(s string) string { return "'" + strings.ReplaceAll(filepath.ToSlash(s), "'", `'\''`) + "'" }
+	E := q(testBinary(t))
+	script := "set -u\nSH=bash\nbash_preexec_imported=1\npreexec_functions=()\n" +
+		`eval "$(` + E + ` hook bash)"
+eval "$(` + E + ` hook bash)"
+echo "PRE=${preexec_functions[*]}"
+run() { eval "$PROMPT_COMMAND"; }
+` + posixRefresh(E, q(setupHome(t)))
+	out := runScript(t, script, bash, "--norc", "--noprofile", "-s")
+	checkLines(t, out, wantRefresh)
+	if !strings.Contains(out, "PRE=__envmgr_hook\n") {
+		t.Errorf("not registered once with bash-preexec:\n%s", out)
+	}
+}
+
+// zsh interactive, reading commands from a pipe, runs precmd and preexec
+// itself: every line must already see what changed before it.
+func TestRoundTripZshHookPreexec(t *testing.T) {
+	zsh, err := exec.LookPath("zsh")
+	if err != nil {
+		t.Skip("zsh not on PATH")
+	}
+	// Without its own session an interactive zsh waits for the test's terminal.
+	setsid, err := exec.LookPath("setsid")
+	if err != nil {
+		t.Skip("setsid not on PATH")
+	}
+	q := func(s string) string { return "'" + strings.ReplaceAll(filepath.ToSlash(s), "'", `'\''`) + "'" }
+	E := q(testBinary(t))
+	home := setupHome(t)
+	// "run" does nothing: only the shell's own hooks refresh.
+	script := "SH=zsh\nrun() { :; }\n" + `eval "$(` + E + ` hook zsh)"
+` + posixRefresh(E, q(home))
+	checkLines(t, runScript(t, script, setsid, "-w", zsh, "-f", "-i"), wantRefresh)
+
+	// preexec alone: the edit happens inside the line before, then precmd is
+	// removed, so only preexec can bring the new value.
+	script = `eval "$(` + E + ` hook zsh)"
+add-zsh-hook -d precmd __envmgr_hook
+export ENVMGR_HOME=` + q(setupHome(t)) + `
+` + E + ` select a 2>/dev/null
+echo "1:$URL"
+` + E + ` set a URL a2 >/dev/null 2>&1
+echo "2:$URL"
+`
+	checkLines(t, runScript(t, script, setsid, "-w", zsh, "-f", "-i"), []string{"1:aa", "2:a2"})
+}
+
+func TestRoundTripPowerShellHookRefresh(t *testing.T) {
+	ps := findPowerShell(t)
+	exe := testBinary(t)
+	home := setupHome(t)
+	E := psQuote(exe)
+	script := `$env:ENVMGR_HOME = ` + psQuote(home) + `
+$env:URL = 'orig'
+& ` + E + ` hook powershell | Out-String | Invoke-Expression
+function s($n) { "${n}:$($env:URL):$($env:NEW):$($env:ENVMGR_PROFILE):$($env:ENVMGR_PINNED)" }
+& ` + E + ` select a 2>$null; $null = prompt; s 1
+& ` + E + ` set a URL a2 *>$null; & ` + E + ` set a NEW n *>$null; $null = prompt; s 2
+& ` + E + ` set a URL aa *>$null; & ` + E + ` unset a NEW *>$null; $null = prompt; s 3
+& ` + E + ` deactivate --shell powershell 2>$null | Invoke-Expression; $null = prompt; s 4
+& ` + E + ` use c --shell powershell 2>$null | Invoke-Expression; $null = prompt; s 5
+& ` + E + ` set c URL c2 *>$null; $null = prompt; s 6
+& ` + E + ` deactivate --shell powershell 2>$null | Invoke-Expression; $null = prompt; s 7
+`
+	out := runPowerShell(t, ps, script)
+	checkLines(t, out, wantRefresh)
+}
+
+func runPowerShell(t *testing.T, ps, script string) string {
+	t.Helper()
 	u := utf16.Encode([]rune(script))
 	b := make([]byte, 2*len(u))
 	for i, r := range u {
@@ -248,12 +390,5 @@ $global:LASTEXITCODE = 7; $p = prompt; "UNCHANGED=$p|lec=$LASTEXITCODE"
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("powershell: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
 	}
-	out := strings.ReplaceAll(stdout.String(), "\r\n", "\n")
-	checkSteps(t, out)
-	if !strings.Contains(out, "P0=MYPROMPT> \n") || !strings.Contains(out, "UNCHANGED=MYPROMPT> |lec=7\n") {
-		t.Errorf("prompt output or LASTEXITCODE not preserved:\n%s", out)
-	}
-	if !strings.Contains(out, "mine=8\n") {
-		t.Errorf("original prompt not called once per prompt (hook wrapped twice?):\n%s", out)
-	}
+	return strings.ReplaceAll(stdout.String(), "\r\n", "\n")
 }

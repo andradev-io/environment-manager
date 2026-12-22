@@ -1,0 +1,5 @@
+{
+  "links": [
+    { "src": "bash_aliases", "dest": "~/.bash_aliases" }
+  ]
+}

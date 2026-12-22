@@ -79,7 +79,7 @@ func (s *Packages) host() *install.Host {
 // what the wizard selects (groups of the file; no names, catalog, via or
 // target).
 func packageRequest(env *setup.Env) packages.Request {
-	var r packages.Request
+	r := packages.Request{Bootstrap: true}
 	if p := env.Inputs.Packages; p != nil {
 		r.File, r.Policy, r.Origin = p.File, p.Policy, p.Origin
 		r.Groups = append([]string(nil), p.Groups...)

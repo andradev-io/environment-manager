@@ -78,6 +78,8 @@ func report(cmd *cobra.Command, s *selected.Selector, res selected.Result, follo
 	switch res.Decision.Action {
 	case selected.Activate:
 		fmt.Fprintf(errw, "envmgr: activated profile %q (machine-wide selection)\n", res.Decision.Profile)
+	case selected.Refresh:
+		fmt.Fprintf(errw, "envmgr: refreshed profile %q (it changed)\n", res.Decision.Profile)
 	case selected.Deactivate:
 		if res.Decision.Note == "" && cur != "" {
 			fmt.Fprintf(errw, "envmgr: deactivated profile %q (selection cleared)\n", cur)
@@ -102,7 +104,7 @@ func report(cmd *cobra.Command, s *selected.Selector, res selected.Result, follo
 // field, ...), the reference must be fixed first. Other errors are returned
 // unchanged.
 func notApplied(k shell.Kind, d selected.Decision, err error, budget time.Duration) error {
-	if d.Action != selected.Activate {
+	if d.Action != selected.Activate && d.Action != selected.Refresh {
 		// SyncContext fails before deciding when the selected profile
 		// cannot be read; it is still a failed activation when the shell
 		// would have activated it.
@@ -119,11 +121,24 @@ func notApplied(k shell.Kind, d selected.Decision, err error, budget time.Durati
 }
 
 func notAppliedError(k shell.Kind, name, reason, next string) error {
+	if name != "" && shell.ReadState(shell.OSLookup).Profile == name {
+		return notRefreshedError(k, name, reason, next)
+	}
 	subject := fmt.Sprintf("profile %q", name)
 	if name == "" {
 		subject = "the selected profile"
 	}
 	return fmt.Errorf("envmgr: %s NOT applied (%s); %s. %s%s", subject, reason, stillHas(), next, followCommand(k))
+}
+
+// notRefreshedError is notApplied for a profile this shell already has: a
+// pinned shell retries with use, since follow would unpin it.
+func notRefreshedError(k shell.Kind, name, reason, next string) error {
+	command := followCommand(k)
+	if shell.Pinned(shell.OSLookup) {
+		command = shell.EvalCommand(k, "envmgr use "+name+" --shell "+string(k))
+	}
+	return fmt.Errorf("envmgr: profile %q NOT refreshed (%s); this shell keeps the values it had. %s%s", name, reason, next, command)
 }
 
 // unreadableSelection reports whether err is the failure to read the
@@ -234,8 +249,12 @@ profile selection (tray icon / "envmgr select"). The shell hook installed with
 "envmgr hook" runs it when the selection changes; you rarely need it directly.
 
 Prints nothing when nothing must change: the shell is pinned (it ran
-"envmgr use" or activated from the TUI), or it already has the selected
-profile. Otherwise it prints the same code as "use" without pinning, or the
+"envmgr use" or activated from the TUI) or already has the selected profile,
+and that profile has not changed since the shell applied it. A profile that
+did change (envmgr set / unset, an edited file) is applied again, pinned or
+not, and "envmgr deactivate" still restores the values from before the first
+activation. Changes only on a config server or in gopass are not noticed.
+Otherwise it prints the same code as "use" without pinning, or the
 deactivate code when the selection was cleared or the selected profile no
 longer exists. Only code goes to stdout; messages go to stderr.
 

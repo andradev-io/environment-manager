@@ -46,11 +46,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const loginFn = useCallback(async (data: LoginRequest) => {
-    try {
-      await apiLogin(data)
-    } catch {
-      throw new Error('Login failed')
-    }
+    // The hub's ApiError goes to the page as is: it reads the status (429).
+    await apiLogin(data)
     decided.current = true
     setUnreachable(false)
     setStatus('authenticated')

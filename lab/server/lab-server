@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# The envmgr server: creates the panel admin on the first start, serves the hub and the web panel, and leaves a
+# join code for the user machine while that machine is not enrolled.
+set -euo pipefail
+
+mkdir -p /data/parent
+# No hub runs yet in this container: a leftover from the last run would look like one.
+rm -f /data/parent/admin.json /tmp/lab-ready
+
+if [ ! -f /data/parent/admin-creds.json ]; then
+  lab-admin-init
+fi
+
+(
+  for _ in $(seq 1 60); do
+    [ -f /data/parent/admin.json ] && break
+    sleep 1
+  done
+  if ! envmgr parent agents | awk '$1 == "laptop" { found = 1 } END { exit !found }'; then
+    lab-invite
+  fi
+  touch /tmp/lab-ready
+) &
+
+exec envmgr parent serve --addr 0.0.0.0:7777 --web --web-addr 0.0.0.0:7780

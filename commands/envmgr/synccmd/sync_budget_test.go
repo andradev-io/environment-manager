@@ -127,6 +127,7 @@ func TestSyncGivesUpOnAHangingGopass(t *testing.T) {
 // selectRemoteProd gives "prod" a config-server source at server.
 func selectRemoteProd(t *testing.T, server string) {
 	t.Helper()
+	t.Setenv(configsrc.EnvTrustedServers, server) // the test key may go to this server
 	st := &profile.Store{Dir: os.Getenv("ENVMGR_HOME")}
 	p, err := st.Get("prod")
 	if err != nil {
