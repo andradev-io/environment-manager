@@ -1,7 +1,9 @@
 package profileops
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -32,8 +34,6 @@ var ErrParentValues = errors.New("the profile holds values your parent chose tha
 
 // ParentValuesError: SetSource would adopt or replace a config-server source
 // a parent set while the profile is still marked as written by the parent.
-//
-// C0 contract: the type and its text; SetSource returns it from wp-cfglocal.
 type ParentValuesError struct {
 	Profile string
 }
@@ -77,6 +77,13 @@ func SourceUnchanged(expect *profile.Source) Precondition {
 // written meanwhile are kept. An existing source gives a *SourceExistsError
 // unless opts allow it. It returns the profile as saved (or as found, when
 // KeepSame wrote nothing). The API key is never part of a profile.
+//
+// Every write makes the source the person's own (AttachSource(src, false)):
+// over a source a parent set that is adoption, or a replacement. Both are
+// refused with a *ParentValuesError while the profile is still marked as
+// written by the parent (decision G3-20): the person reviews and accepts the
+// parent's values with `envmgr config accept` first. KeepSame over an equal
+// source writes nothing and keeps the mark.
 func SetSource(store *profile.Store, name string, src profile.Source, opts SourceOptions) (profile.Profile, error) {
 	var saved profile.Profile
 	err := store.WithLock(func(l profile.Locked) error {
@@ -101,12 +108,81 @@ func SetSource(store *profile.Store, name string, src profile.Source, opts Sourc
 			return nil
 		case p.Source != nil && !opts.Force:
 			return &SourceExistsError{Profile: name, Current: *p.Source}
+		case p.SourceFromParent && p.RemoteWritten:
+			return &ParentValuesError{Profile: name}
 		}
-		p.Source = &src
+		p.AttachSource(src, false)
 		saved = p
 		return l.Save(p)
 	})
 	return saved, err
+}
+
+// ErrNoParentSource: AcceptParentValues found no config-server source a
+// parent set (see NoParentSourceError).
+var ErrNoParentSource = errors.New("the profile has no config-server source set by a parent")
+
+// NoParentSourceError: `config accept` is only for a profile whose source a
+// parent set; it is never a general way to clear the parent's mark (that
+// stays `secrets ref --accept-parent-values`).
+type NoParentSourceError struct{ Profile string }
+
+func (e *NoParentSourceError) Error() string {
+	return fmt.Sprintf("%s has no config-server source set by your parent; nothing to accept", e.Profile)
+}
+
+func (e *NoParentSourceError) Is(target error) bool { return target == ErrNoParentSource }
+
+// ClearSource removes the profile's config-server source and its mark under
+// the store lock; its local variables, references and hosts stay. changed is
+// false when it had none. A missing profile is profile.ErrNotFound.
+func ClearSource(store *profile.Store, name string) (changed bool, err error) {
+	err = store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get(name)
+		if err != nil {
+			return err
+		}
+		if changed = p.DetachSource(); !changed {
+			return nil
+		}
+		return l.Save(p)
+	})
+	return changed, err
+}
+
+// AcceptParentValues is `envmgr config accept`: under the store lock it
+// clears the parent's mark (RemoteWritten) of a profile with a source a
+// parent set, which lets that source fetch. shown is the profile as the
+// command read and printed it: when the stored profile no longer equals it
+// (compared as JSON) nothing is written and the answer is ErrChanged. A
+// profile without a parent-set source is a *NoParentSourceError. changed is
+// false when it was accepted already.
+func AcceptParentValues(store *profile.Store, name string, shown profile.Profile) (changed bool, err error) {
+	want, err := json.Marshal(shown)
+	if err != nil {
+		return false, err
+	}
+	err = store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get(name)
+		if err != nil {
+			return err
+		}
+		got, err := json.Marshal(p)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(got, want) {
+			return ErrChanged
+		}
+		if p.Source == nil || !p.SourceFromParent {
+			return &NoParentSourceError{Profile: name}
+		}
+		if changed = p.AcceptParentValues(); !changed {
+			return nil
+		}
+		return l.Save(p)
+	})
+	return changed, err
 }
 
 // VerifySource fetches the remote part of p once (secret references are not

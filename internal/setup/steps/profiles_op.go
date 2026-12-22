@@ -278,8 +278,11 @@ func (c *configChange) actions(env *setup.Env) []setup.Action {
 }
 
 // confirmed re-reads the profile and returns it only while its source is
-// exactly the one the person confirmed: a key is saved for, and a fetch
-// goes to, nothing else.
+// exactly the one the person confirmed, and the person's own: a key is
+// saved for, and a fetch goes to, nothing else. A source a parent set
+// meanwhile (an equal one that KeepSame kept, marked) gets no key question,
+// no key-presence check and no verify from the wizard: the hint says what
+// lets it fetch.
 func (c *configChange) confirmed(r *profilesRun) (profile.Profile, error) {
 	p, err := r.env.Store.Get(c.profile)
 	if err != nil {
@@ -293,13 +296,16 @@ func (c *configChange) confirmed(r *profilesRun) (profile.Profile, error) {
 		return p, fmt.Errorf("profile %s: its config-server source changed since the preview (it is now %s, not %s %s); nothing more was done for it: no key was saved and nothing was fetched after that",
 			c.profile, now, redact(c.src.Server), c.target())
 	}
+	if p.Source != nil && p.SourceFromParent {
+		return p, fmt.Errorf("profile %s: %s; nothing more was done for it", c.profile, parentSourceHint(c.profile, *p.Source))
+	}
 	return p, nil
 }
 
 func (c *configChange) apply(ctx context.Context, r *profilesRun) ([]string, []setup.Leftover, error) {
 	var changed []string
 	left := append([]setup.Leftover(nil), c.left...)
-	login := loginCommand(c.src)
+	login := loginCommand(c.profile) // built only after the source is in place
 	key := c.apiKey
 	c.apiKey = ""
 	if c.setSource {
@@ -318,7 +324,7 @@ func (c *configChange) apply(ctx context.Context, r *profilesRun) ([]string, []s
 			// Stored meanwhile (another envmgr, or the person): kept.
 			fmt.Fprintf(r.out, "  An API key for %s was stored meanwhile: kept, the one typed here was not saved.\n", printable(c.target()))
 		default:
-			if err := r.d.saveKey(c.src.Server, c.src.App, c.src.Env, key); err != nil {
+			if err := r.d.saveKey(r.env.Store.Dir, c.src.Server, c.src.App, c.src.Env, key); err != nil {
 				msg := err.Error()
 				if len(key) > 0 {
 					msg = strings.ReplaceAll(msg, key, "[redacted]")

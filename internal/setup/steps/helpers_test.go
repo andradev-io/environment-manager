@@ -22,6 +22,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/hook"
 	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/profileops"
 	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
 	"github.com/andradev-io/environment-manager/internal/secrets"
@@ -181,7 +182,8 @@ func newFixture(t *testing.T) *fixture {
 			return "", "", errors.New("unexpected key lookup")
 		},
 		// The fake credential store: a saved key is found as "k" afterwards.
-		saveKey: func(server, app, env, key string) error {
+		// It writes the login record as the real one does (SaveAPIKeyIn).
+		saveKey: func(home, server, app, env, key string) error {
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			f.saved = append(f.saved, savedKey{server: server, target: app + "/" + env, key: key})
@@ -189,7 +191,7 @@ func newFixture(t *testing.T) *fixture {
 				return f.saveErr
 			}
 			f.keys[app+"/"+env] = nil
-			return nil
+			return profileops.RecordSavedKey(home, server, app, env)
 		},
 		setupCommand: secrets.SetupCommand,
 		// No test starts a gopass by accident: the ones that do replace this.
