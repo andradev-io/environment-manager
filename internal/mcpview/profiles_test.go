@@ -35,11 +35,11 @@ type fakeConfigCache struct {
 	count            int
 }
 
-func (f fakeConfigCache) Stat(server, app, env string) (time.Time, int, bool) {
+func (f fakeConfigCache) Stat(server, app, env string, now time.Time) (bool, time.Time, time.Duration, int) {
 	if server == f.server && app == f.app && env == f.env {
-		return f.at, f.count, true
+		return true, f.at, now.Sub(f.at), f.count
 	}
-	return time.Time{}, 0, false
+	return false, time.Time{}, 0, 0
 }
 
 // seedViewEnv makes a temp store with a literal profile (dev), a profile

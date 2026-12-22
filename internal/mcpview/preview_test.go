@@ -22,7 +22,7 @@ func TestPreviewUse(t *testing.T) {
 	if len(out.Unset) != 0 || out.Unset == nil {
 		t.Errorf("unset = %#v, want empty list", out.Unset)
 	}
-	wantReserved := []string{"ENVMGR_PINNED", "ENVMGR_PREV_DB_HOST", "ENVMGR_PREV_DB_PASS", "ENVMGR_PROFILE", "ENVMGR_VARS"}
+	wantReserved := []string{"ENVMGR_PINNED", "ENVMGR_PREV_DB_HOST", "ENVMGR_PREV_DB_PASS", "ENVMGR_PROFILE", "ENVMGR_REV", "ENVMGR_VARS"}
 	if !reflect.DeepEqual(out.Reserved, wantReserved) {
 		t.Errorf("reserved = %v, want %v", out.Reserved, wantReserved)
 	}

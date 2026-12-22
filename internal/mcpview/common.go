@@ -53,9 +53,10 @@ func (e *ToolError) Error() string { return e.Code + ": " + e.Message }
 func Err(code, msg string) *ToolError { return &ToolError{Code: code, Message: msg} }
 
 // ConfigCache is what config_status needs from the offline cache: when it was
-// fetched and how many variables it holds. It never returns names or values.
+// fetched, its age and how many variables it holds. It never returns names or
+// values. configsrc.Cache satisfies it.
 type ConfigCache interface {
-	Stat(server, app, env string) (fetchedAt time.Time, count int, ok bool)
+	Stat(server, app, env string, now time.Time) (exists bool, fetchedAt time.Time, age time.Duration, varCount int)
 }
 
 // Env is everything a collector may use. Collectors must not read the process

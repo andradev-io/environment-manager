@@ -91,7 +91,7 @@ func configProfileStatus(env Env, p profile.Profile) ConfigProfileStatus {
 	if env.ConfigCache == nil {
 		return st
 	}
-	fetchedAt, count, ok := env.ConfigCache.Stat(src.Server, src.App, src.Env)
+	ok, fetchedAt, age, count := env.ConfigCache.Stat(src.Server, src.App, src.Env, env.Clock())
 	if !ok {
 		return st
 	}
@@ -99,7 +99,7 @@ func configProfileStatus(env Env, p profile.Profile) ConfigProfileStatus {
 	st.Cache.VarCount = count
 	if !fetchedAt.IsZero() {
 		st.Cache.FetchedAt = fetchedAt.UTC().Format(time.RFC3339)
-		if age := env.Clock().Sub(fetchedAt); age > 0 {
+		if age > 0 {
 			st.Cache.AgeSeconds = int64(age / time.Second)
 		}
 	}
