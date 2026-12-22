@@ -111,9 +111,11 @@ A profile can also pull its variables from your config server (read-only; the AP
 envmgr config login billing-service/dev --server https://config.demo.andradev.io   # hidden prompt
 envmgr profile add dev --from-config billing-service/dev --server https://config.demo.andradev.io
 eval "$(envmgr use dev)"      # exports the server's values (local `envmgr set` overrides win)
+eval "$(envmgr refresh)"      # later: fetch again and update this shell (keeps it pinned or following)
+envmgr config status          # key source, server answer, variable count, cache age (never values)
 ```
 
-The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
+Open shells do not see a change made on the server until you run `envmgr refresh`. The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
 
 A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17.0 or newer, installed and set up by you; `envmgr secrets install` can install it, see Packages below). envmgr stores only the reference and reads the secret when you activate:
 

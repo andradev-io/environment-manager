@@ -42,6 +42,85 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   the local part of a profile travels; the child has no key).
 - Variable names from the server that are not `[A-Za-z_][A-Za-z0-9_]*` or use
   the reserved `ENVMGR_` prefix are skipped with a warning.
+- **Open shells never see a change made only on the server.** The prompt hook
+  reapplies a profile when its `ENVMGR_REV` differs from the stored
+  `profile.Revision()`, a hash of the local file (vars, references, source);
+  server values are not part of it. A new shell fetches. In an open shell run
+  `envmgr refresh` (below).
+
+## Refresh: `envmgr refresh [profile]`
+
+Code: `commands/envmgr/refresh`. Fetches the source of the profile active in
+this shell (`ENVMGR_PROFILE`; no argument) through `resolve.Resolve`, so the
+rules are those of `use`: a fresh answer updates the offline cache, an
+unreachable server or a 5xx falls back to the cache with the dated warning,
+401/403/404 fail with nothing on stdout. Secret references are read again
+(gopass may prompt on a terminal). It prints the activation code for
+`--shell` and on stderr `refreshed profile "dev" from app/env (N variables, M
+changed in this shell)` (counts only, never names or values).
+
+- **Pin kept as it was** (`refresh.Code`): `shell.Pinned` true renders
+  `shell.Use` (`ENVMGR_PINNED=1` again), else `shell.FollowUse` (unset), the
+  same choice `selected.SyncContext` makes for a `Refresh` decision. It never
+  pins a following shell and never unpins a pinned one.
+- `ENVMGR_REV` is set to the stored revision (`Resolve` keeps it through
+  `WithRevision`), so after the code is evaluated the hook finds the shell up
+  to date and neither reapplies nor fetches again; the refreshed values stay.
+  A local change made since the shell last applied the profile is applied too.
+  `ENVMGR_PREV_*` keeps the values from before the first activation.
+- No active profile and no argument: error, asks for a name. A profile without
+  `source`: error (`set` changes reach hooked shells by themselves). A named
+  profile that is not active in this shell: only fetched (`resolve.Remote`,
+  cache updated, no secrets read), nothing on stdout, stderr names the `use`
+  command. Only the environment scope; hosts are untouched. The machine-wide
+  selection is not changed, and `follow` and the tray's retry still do not
+  refetch on their own.
+
+## Check: `envmgr config status [profile] [--json]`
+
+Code: `commands/envmgr/config/status.go`. No argument: every profile with a
+`source` (others are left out); a named profile without one is a problem.
+Per profile, never a value and never a key:
+
+- key source: `stored` (credential store, app/env or server-wide), `env`
+  (`$ENVMGR_CONFIG_API_KEY`, server trusted), `env-withheld` (env key set,
+  server not trusted, nothing stored: no request is made), `none`, `error`
+  (store unreadable or no answer within 5 s); `envKeyWithheld` is also true
+  when a stored key is used while the env key is withheld.
+- `serverTrusted`: the server is `$ENVMGR_CONFIG_URL` or in
+  `$ENVMGR_CONFIG_TRUSTED_SERVERS` (same rule as `configsrc.envKeyFor`,
+  repeated in `serverTrusted` because that function is unexported).
+- one request through `configsrc.Client.Fetch` (redaction, no redirects,
+  `$ENVMGR_CONFIG_TIMEOUT`; the server URL was checked when the profile was
+  read) with a transport that records the HTTP status: `reachable`,
+  `httpStatus` (0 without an answer), `keyAccepted` (true on 200, false on
+  401/403/404, null otherwise), `variables` (count after skipping), `skipped`
+  (names only; quoted in the text report, at most 20 shown there).
+- `cache`: `present` with `fetchedAt` and `ageSeconds`, `absent`, or
+  `unknown`. One seam, `statCache` in `status.go`, reads it; today it uses
+  `Cache.Get` and drops the values at once.
+- It writes nothing (the cache is not updated). Exit 0 when every reported
+  profile is OK (key found and HTTP 200; skipped names and a withheld env key
+  with a stored key are not problems), else exit 1 with no extra line (the
+  report says why). No sourced profile: stderr says so, exit 0.
+
+`--json` (stable keys, all always present; unknown values are `null`; `skipped`
+and `problems` are arrays, never null):
+
+```json
+{ "ok": false,
+  "profiles": [ {
+    "profile": "dev", "ok": false,
+    "server": "https://config.example.com", "app": "billing", "env": "dev",
+    "serverTrusted": true, "keySource": "env", "envKeyWithheld": false,
+    "requested": true, "reachable": true, "httpStatus": 401,
+    "keyAccepted": false, "variables": null, "skipped": [],
+    "cache": { "state": "present", "fetchedAt": "2026-12-20T10:00:00Z", "ageSeconds": 7200 },
+    "problems": ["billing/dev: config server rejected the API key (HTTP 401: ...)"] } ] }
+```
+
+`server`, `app`, `env` are empty and `keySource` is `""` for an entry that
+could not be checked (not found, unreadable, no source).
 
 ## Credentials
 
@@ -147,7 +226,7 @@ silently serve stale values. The cache holds plain-text values like profiles do.
 
 `internal/configsrc` (URL rules, `Client.Fetch`, `ParseEnv`, `Cache`, key store),
 `internal/profile.Source`, `internal/resolve`, `commands/envmgr/profile/add`,
-`commands/envmgr/config`.
+`commands/envmgr/config` (`login`, `logout`, `status`), `commands/envmgr/refresh`.
 
 ## Tests
 
@@ -161,7 +240,14 @@ error; end to end: `synccmd` `TestSyncEchoedAPIKeyIsRedacted`); `internal/resolv
 time for the server, cache fallback leaves time for secrets);
 `commands/envmgr/config/config_linux_test.go` (a real pty: echo off while
 the key is read, restored after an answer, Ctrl-C (exit 130), SIGTERM and
-Ctrl-D) and `config_windows_test.go` (a fake mintty pty is refused). Manual
+Ctrl-D) and `config_windows_test.go` (a fake mintty pty is refused).
+`commands/envmgr/config/status_test.go` (OK, 401/403/404, 5xx, unreachable
+with a cache, env key withheld with and without a stored key, no key, skipped
+names, the `--json` shape, the cache seam; no key or value in any output) and
+`commands/envmgr/refresh/refresh_test.go` (a changed value applied in bash and
+PowerShell with the pin kept either way, the hook's sync finding the shell up
+to date afterwards, no source, no active profile, no cache on 4xx, cache on
+5xx, an inactive profile only fetched). Manual
 walkthrough: `.claude/instructions/config-server.md`. A locked Secret Service
 or Keychain was not tried on a real machine.
 
@@ -169,5 +255,8 @@ or Keychain was not tried on a real machine.
 
 - Not verified against the real demo (it needs a per-visitor workspace key);
   verified against a local fake server speaking the same contract.
-- Write-back to the server, JSON/YAML formats, `config status`, parent-side
-  resolution for children, per-profile server defaults beyond the stored URL.
+- Write-back to the server, JSON/YAML formats, parent-side resolution for
+  children, per-profile server defaults beyond the stored URL.
+- Server-side changes reach an open shell only through `envmgr refresh`:
+  `follow`, the tray's retry and the hook do not refetch, and nothing tells the
+  shell that the server changed. `config status` does not verify on `login`.

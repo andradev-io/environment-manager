@@ -26,6 +26,7 @@ type commandDefinition struct {
 	parentCommand *cobra.Command
 	server        string
 	allEnvs       bool
+	statusJSON    bool
 }
 
 func (c *commandDefinition) showHelp(cmd *cobra.Command, args []string) {
@@ -116,12 +117,13 @@ func describe(server, app, env string) string {
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "config",
-		Short: "Manage the API keys used to pull profiles from the config server",
+		Short: "Manage the API keys used to pull profiles from the config server, and check those profiles",
 		Long: `Manage the API keys used by profiles created with
 "envmgr profile add <name> --from-config <app>/<env>". Keys live in the OS
 credential store (Windows Credential Manager, macOS Keychain, Linux Secret
 Service), never in a profile or in the dotfiles repo; $ENVMGR_CONFIG_API_KEY
-overrides the store (CI, containers).`,
+overrides the store (CI, containers). "envmgr config status" checks the
+profiles that use them.`,
 		Args: cobra.NoArgs,
 		Run:  c.showHelp,
 	}
@@ -154,6 +156,32 @@ which would end up in the shell history). A read-only key is enough.`,
 		sub.Flags().BoolVar(&c.allEnvs, "server-wide", false, "one key for every app/env on the server (instead of <app>/<env>)")
 		helpers.CobraHelper.AddCommandToParent(sub, c.cmd)
 	}
+	status := &cobra.Command{
+		Use:   "status [profile]",
+		Short: "Check the config-server profiles: key, server, variables, cache (never values or keys)",
+		Long: `Check a profile with a config-server source, or every such profile when none
+is named. For each one it reports where the API key comes from (the OS
+credential store, $ENVMGR_CONFIG_API_KEY for a trusted server, or the env key
+withheld because the server is not $ENVMGR_CONFIG_URL or listed in
+$ENVMGR_CONFIG_TRUSTED_SERVERS), whether the server answers and with which HTTP
+status, whether the key is accepted, how many variables it sends, the names it
+sends that are skipped (invalid, reserved ENVMGR_ or unsafe such as PATH), and
+the age of the offline cache.
+
+It makes one request per profile (none when there is no key to send), with the
+usual rules: https only (plain http for localhost), no redirects,
+$ENVMGR_CONFIG_TIMEOUT. It changes nothing: the offline cache is not updated.
+Values and keys are never printed.
+
+Exit code 0 when every profile checked is OK, 1 otherwise. --json prints a
+machine-readable report with the same fields.`,
+		Example:       "  envmgr config status\n  envmgr config status dev --json",
+		Args:          cobra.MaximumNArgs(1),
+		SilenceErrors: true,
+		RunE:          c.status,
+	}
+	status.Flags().BoolVar(&c.statusJSON, "json", false, "print the report as JSON")
+	helpers.CobraHelper.AddCommandToParent(status, c.cmd)
 }
 
 func (c *commandDefinition) defineFlags() {}

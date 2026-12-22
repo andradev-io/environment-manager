@@ -20,6 +20,7 @@ import (
 	packagescmd "github.com/andradev-io/environment-manager/commands/envmgr/packages"
 	"github.com/andradev-io/environment-manager/commands/envmgr/parent"
 	"github.com/andradev-io/environment-manager/commands/envmgr/profile"
+	"github.com/andradev-io/environment-manager/commands/envmgr/refresh"
 	"github.com/andradev-io/environment-manager/commands/envmgr/run"
 	"github.com/andradev-io/environment-manager/commands/envmgr/secrets"
 	selectcmd "github.com/andradev-io/environment-manager/commands/envmgr/selectcmd"
@@ -188,6 +189,7 @@ func (c *commandDefinition) defineSubCommands() {
 	selectcmd.CreateCommand(c.context, c.cmd)
 	selected.CreateCommand(c.context, c.cmd)
 	synccmd.CreateCommand(c.context, c.cmd)
+	refresh.CreateCommand(c.context, c.cmd)
 	follow.CreateCommand(c.context, c.cmd)
 	hook.CreateCommand(c.context, c.cmd)
 	tray.CreateCommand(c.context, c.cmd)
