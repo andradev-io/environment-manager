@@ -196,6 +196,12 @@ const EXTRAS_PT: Extra[] = [
       'hook seguem a escolha no próximo prompt e recebem as edições do perfil ativo.',
   },
   {
+    title: 'Agentes de IA (MCP)',
+    body:
+      'envmgr mcp deixa o Claude Code ou outro cliente MCP ler nomes de perfis, prévias e status via stdio. ' +
+      'Somente leitura, e nunca devolve valores nem segredos.',
+  },
+  {
     title: 'Atualização própria',
     body:
       'envmgr update baixa a versão mais nova, confere o SHA-256 e troca o binário. Linux, macOS e Windows em ' +
