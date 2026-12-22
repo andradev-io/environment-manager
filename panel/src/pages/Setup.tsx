@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useEffect, useRef } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import { Box, Button, Card, CardContent, CircularProgress, Typography } from '@mui/material'
 import { content } from '../content'
 import { contentSetup } from '../contentSetup'
@@ -47,10 +48,29 @@ function offersStartOver(kind: SetupFlow['view']['kind']): boolean {
   return kind === 'account' || kind === 'verify' || kind === 'codes'
 }
 
+// Stages that move the focus themselves: the code and account stages to
+// their first field (autoFocus); the loading state is gone in a moment.
+function focusesItself(kind: SetupFlow['view']['kind']): boolean {
+  return kind === 'loading' || kind === 'code' || kind === 'account'
+}
+
+// useStageFocus moves the focus to the card heading when the page shows a
+// stage that does not take it itself, so a stage change never leaves it
+// on <body> (where the pressed button was before it went away).
+function useStageFocus(kind: SetupFlow['view']['kind'], heading: RefObject<HTMLHeadingElement | null>) {
+  useEffect(() => {
+    if (!focusesItself(kind)) {
+      heading.current?.focus()
+    }
+  }, [kind, heading])
+}
+
 // Setup is the first-run admin setup page (phase G, G4), in the login
 // card's style: code, account, TOTP proof, recovery codes.
 export function Setup() {
   const flow = useSetupFlow()
+  const heading = useRef<HTMLHeadingElement>(null)
+  useStageFocus(flow.view.kind, heading)
 
   return (
     <Box
@@ -69,7 +89,7 @@ export function Setup() {
       </Typography>
       <Card sx={{ width: '100%', maxWidth: 400, bgcolor: 'background.paper' }}>
         <CardContent sx={{ p: 4, '&:last-child': { pb: 4 } }}>
-          <Typography component="h2" variant="h6" sx={{ mb: 2 }}>
+          <Typography ref={heading} component="h2" variant="h6" tabIndex={-1} sx={{ mb: 2 }}>
             {contentSetup.title}
           </Typography>
           {stageBody(flow)}
