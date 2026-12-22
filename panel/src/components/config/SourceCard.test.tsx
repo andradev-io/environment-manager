@@ -74,7 +74,7 @@ describe('SourceCard', () => {
     renderCard({ config: { ...localConfig, keyState: 'unknown', keyScope: undefined, lastOkAt: undefined, cachedAt: undefined, noCache: true } })
     expect(screen.getByText('never')).toBeInTheDocument()
     expect(screen.getByText('none')).toBeInTheDocument()
-    expect(screen.getByText('not checked on the machine yet: run `envmgr config check dev` there')).toBeInTheDocument()
+    expect(screen.getByText('not checked on the machine yet: run `envmgr config status dev` there')).toBeInTheDocument()
   })
 
   it('says where to read a hidden server, and offers no prefill of it', () => {
@@ -99,7 +99,7 @@ describe('SourceCard', () => {
 
   it.each([
     ['offline', { ...onlineMachine, online: false }, 'This machine is offline'],
-    ['update', { ...onlineMachine, caps: [], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.7' } }, 'This machine runs an older envmgr'],
+    ['update', { ...onlineMachine, caps: [], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.11' } }, 'This machine runs an older envmgr'],
     ['not allowed', { ...onlineMachine, caps: ['inventory'] }, 'On that machine, run `envmgr agent allow config`'],
     ['read-only', { ...onlineMachine, role: 'ro' }, 'This machine is read-only'],
     ['unknown', null, "The parent could not read this machine's state"],
@@ -110,7 +110,7 @@ describe('SourceCard', () => {
   })
 
   it('never names the allow command for a machine below the minimum', () => {
-    renderCard({ config: localConfig, machineState: { ...onlineMachine, caps: [], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.5' } } })
+    renderCard({ config: localConfig, machineState: { ...onlineMachine, caps: [], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.9' } } })
     expect(screen.queryByText(/agent allow config/)).not.toBeInTheDocument()
   })
 
@@ -212,7 +212,7 @@ describe('RemoteNamesTable', () => {
     const { rerender } = render(<RemoteNamesTable profile="dev" machine="laptop" config={{ ...localConfig, noCache: true, remoteNames: null, remoteCount: 0 }} varNames={[]} />)
     expect(
       screen.getByText(
-        'No names from the config server yet: the machine has not fetched this source. It fetches when the profile is activated there, or with `envmgr config check dev`.',
+        'No names from the config server yet: the machine has not fetched this source. It fetches when the profile is activated there, or with `envmgr config status dev`.',
       ),
     ).toBeInTheDocument()
     rerender(<RemoteNamesTable profile="dev" machine="laptop" config={parentMissingConfig} varNames={[]} />)

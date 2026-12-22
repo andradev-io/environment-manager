@@ -68,18 +68,18 @@ describe('configFailureOf', () => {
 
 describe('configVersionSupport', () => {
   it('is the provisional tag after phase F', () => {
-    expect(MIN_CONFIG_VERSION).toBe('1.0.0-beta.8')
+    expect(MIN_CONFIG_VERSION).toBe('1.0.0-beta.12')
   })
 
   it.each([
-    ['1.0.0-beta.8', 'supported'],
-    ['v1.0.0-beta.8', 'supported'],
-    ['1.0.0-beta.10', 'supported'],
+    ['1.0.0-beta.12', 'supported'],
+    ['v1.0.0-beta.12', 'supported'],
+    ['1.0.0-beta.100', 'supported'], // numeric: 100 > 12
     ['1.0.0', 'supported'],
     ['dev', 'supported'],
     ['', 'supported'],
-    ['1.0.0-beta.7', 'too_old'],
-    ['1.0.0-beta.5', 'too_old'],
+    ['1.0.0-beta.11', 'too_old'],
+    ['1.0.0-beta.9', 'too_old'],
     ['0.9.0', 'too_old'],
     ['banana', 'unknown'],
     ['1'.repeat(100), 'unknown'],

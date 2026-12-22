@@ -57,7 +57,7 @@ export const onlineMachine: Machine = {
   caps: ['inventory', 'config'],
   enrolledAt: '2026-12-01T10:00:00Z',
   online: true,
-  system: { os: 'linux', arch: 'amd64', hostname: 'laptop', envmgrVersion: '1.0.0-beta.8' },
+  system: { os: 'linux', arch: 'amd64', hostname: 'laptop', envmgrVersion: '1.0.0-beta.12' },
 }
 
 export const attachAnswer = {

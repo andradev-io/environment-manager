@@ -3,8 +3,8 @@ import { attachNotice, detachNotice, nextLastCode, sourceView } from './sourceVi
 import type { SourceViewInput } from './sourceView'
 import type { AttachSourceResponse } from '../../api/types'
 
-const current = { envmgrVersion: '1.0.0-beta.8', os: 'linux', arch: 'amd64', hostname: 'laptop' }
-const old = { ...current, envmgrVersion: '1.0.0-beta.7' }
+const current = { envmgrVersion: '1.0.0-beta.12', os: 'linux', arch: 'amd64', hostname: 'laptop' }
+const old = { ...current, envmgrVersion: '1.0.0-beta.11' }
 
 function input(over: Partial<SourceViewInput> & { machine?: SourceViewInput['machine'] } = {}): SourceViewInput {
   return {
@@ -47,8 +47,8 @@ describe('sourceView', () => {
 
   it('reads the version given before the machine list', () => {
     const machine = { online: true, role: 'rw', caps: [], system: current }
-    expect(banner({ machine, version: '1.0.0-beta.6' })).toBe('update')
-    expect(banner({ machine: { ...machine, system: old }, version: '1.0.0-beta.9' })).toBe('notAllowed')
+    expect(banner({ machine, version: '1.0.0-beta.10' })).toBe('update')
+    expect(banner({ machine: { ...machine, system: old }, version: '1.0.0-beta.13' })).toBe('notAllowed')
   })
 
   it('does not lock a machine holding config for an old version in a stale inventory', () => {
