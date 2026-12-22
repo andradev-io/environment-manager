@@ -3,6 +3,7 @@ package config
 import (
 	"bytes"
 	gocontext "context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -277,32 +278,30 @@ func TestLoginNoticeAndLogout(t *testing.T) {
 	}
 }
 
-func TestCheckAndDetach(t *testing.T) {
+// `config status` records the status the panel reads (decision G-M1),
+// through the activation's key lookup; a busy entry is skipped.
+func TestStatusRecordsAndDetach(t *testing.T) {
 	r := newRig(t)
 	srv := newCfgServer(t)
 	r.personSource("dev", srv.URL, "billing", "dev")
-	if err := r.store.SetVar("dev", "REMOTE_A", "local"); err != nil {
-		t.Fatal(err)
-	}
 	if err := r.store.SetVar("dev", "LOCAL", "l"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(configsrc.EnvAPIKey, typed)
-	t.Setenv(configsrc.EnvServer, srv.URL) // trusted for the env key (main's rule)
-	out, errOut, err := r.run("config", "check", "dev")
+	t.Setenv(configsrc.EnvServer, srv.URL)
+	t.Setenv(configsrc.EnvTrustedServers, "")
+	out, errOut, err := r.run("config", "status", "dev")
 	if err != nil {
-		t.Fatalf("%v\n%s", err, errOut)
+		t.Fatalf("%v\n%s%s", err, out, errOut)
 	}
-	for _, want := range []string{"key:       from $ENVMGR_CONFIG_API_KEY", "remote:    2 variable(s)", "merged:    3 variable(s)"} {
-		if !strings.Contains(out, want) {
-			t.Fatalf("lacks %q:\n%s", want, out)
-		}
+	if !strings.Contains(out, "  variables:  2\n") || strings.Contains(out, "set by:") {
+		t.Fatalf("report:\n%s", out)
 	}
 	st, ok := configsrc.ReadStatus(r.store.Dir, srv.URL, "billing", "dev")
-	if !ok || st.KeyState != configsrc.KeyEnv || st.LastOkAt == nil {
+	if !ok || st.KeyState != configsrc.KeyEnv || st.LastOkAt == nil || st.LoginAt != nil {
 		t.Fatalf("status %+v", st)
 	}
-	// The entry lock held past 200 ms: the record is skipped, the check
+	// The entry lock held past 200 ms: the record is skipped, the status
 	// still succeeds.
 	locks, _ := filepath.Glob(filepath.Join(r.store.Dir, "cache", "config", "*.status.lock"))
 	unlock, err := filelock.TryLock(locks[0])
@@ -310,7 +309,7 @@ func TestCheckAndDetach(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, _ := os.ReadFile(strings.TrimSuffix(locks[0], ".lock") + ".json")
-	if _, _, err := r.run("config", "check", "dev"); err != nil {
+	if _, _, err := r.run("config", "status", "dev"); err != nil {
 		t.Fatalf("busy: %v", err)
 	}
 	after, _ := os.ReadFile(strings.TrimSuffix(locks[0], ".lock") + ".json")
@@ -318,17 +317,21 @@ func TestCheckAndDetach(t *testing.T) {
 	if !bytes.Equal(before, after) {
 		t.Fatal("recorded through a held lock")
 	}
-	// Failure: exit 1, nothing on stdout.
+	// A rejected key: exit 1, recorded as unauthorized.
 	t.Setenv(configsrc.EnvAPIKey, "wrong-key-value-123")
-	out, _, err = r.run("config", "check", "dev")
-	if err == nil || out != "" || !strings.Contains(err.Error(), `run "envmgr config login --profile dev"`) {
-		t.Fatalf("failure: %q %v", out, err)
+	if _, _, err := r.run("config", "status", "dev"); err == nil {
+		t.Fatal("a rejected key passed")
 	}
-	if st, _ := configsrc.ReadStatus(r.store.Dir, srv.URL, "billing", "dev"); st.LastError != "unauthorized" {
+	if st, _ := configsrc.ReadStatus(r.store.Dir, srv.URL, "billing", "dev"); st.LastError != "unauthorized" || st.LastOkAt == nil {
 		t.Fatalf("status %+v", st)
 	}
-	if _, _, err := r.run("config", "check", "nope"); err == nil {
-		t.Fatal("missing profile")
+	// The env key withheld (untrusted server) and nothing stored: missing, no_key.
+	t.Setenv(configsrc.EnvServer, "")
+	if _, _, err := r.run("config", "status", "dev"); err == nil {
+		t.Fatal("an untrusted env key passed")
+	}
+	if st, _ := configsrc.ReadStatus(r.store.Dir, srv.URL, "billing", "dev"); st.KeyState != configsrc.KeyMissing || st.LastError != "no_key" {
+		t.Fatalf("status %+v", st)
 	}
 	_, errOut, err = r.run("config", "detach", "dev")
 	if err != nil || errOut != "envmgr: removed the config-server source of dev; its local variables stay\n" {
@@ -341,11 +344,103 @@ func TestCheckAndDetach(t *testing.T) {
 	if err != nil || errOut != "envmgr: dev has no config-server source\n" {
 		t.Fatalf("detach again: %q %v", errOut, err)
 	}
-	if _, _, err := r.run("config", "check", "dev"); err == nil || err.Error() != "dev has no config-server source" {
-		t.Fatalf("check without source: %v", err)
-	}
 	if _, _, err := r.run("config", "detach", "nope"); err == nil || err.Error() != `profile "nope" not found` {
 		t.Fatalf("detach missing: %v", err)
+	}
+	if _, _, err := r.run("config", "check", "dev"); err == nil || !strings.Contains(err.Error(), "unknown command") {
+		t.Fatalf("config check still exists: %v", err)
+	}
+}
+
+// `config status` on a parent-set source applies 4.5 exactly as an
+// activation: not accepted or a closed gate looks nothing up, sends nothing
+// and writes no status file; $ENVMGR_CONFIG_API_KEY (even for a trusted
+// server) and a server-wide key are never used; the exact account's key is.
+func TestStatusParentSetSource(t *testing.T) {
+	r := newRig(t)
+	srv := newCfgServer(t)
+	r.parentSource("dev", srv.URL, "billing", "dev", false)
+	t.Setenv(configsrc.EnvAPIKey, typed)
+	t.Setenv(configsrc.EnvServer, srv.URL) // trusted for the env key: still never used here
+	statusFiles := func() int {
+		m, _ := filepath.Glob(filepath.Join(r.store.Dir, "cache", "config", "*.status.json"))
+		return len(m)
+	}
+	decodeOne := func(out string) profileStatus {
+		t.Helper()
+		var rep statusReport
+		if err := json.Unmarshal([]byte(out), &rep); err != nil || len(rep.Profiles) != 1 {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return rep.Profiles[0]
+	}
+
+	// Not accepted.
+	out, _, err := r.run("config", "status", "dev")
+	if err == nil {
+		t.Fatal("not accepted passed")
+	}
+	for _, want := range []string{"  set by:     your parent (not accepted: run `envmgr config accept dev`)", "  key:        not looked up", "  trusted:    never", "envmgr config accept dev"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("lacks %q:\n%s", want, out)
+		}
+	}
+	noServerInCommands(t, out, srv.URL)
+	out, _, _ = r.run("config", "status", "dev", "--json")
+	p := decodeOne(out)
+	if !p.SetByParent || p.ParentAccepted == nil || *p.ParentAccepted || p.KeySource != KeyNotLookedUp || p.Requested || p.ServerTrusted || !p.EnvKeyWithheld {
+		t.Fatalf("%+v", p)
+	}
+	if srv.hits.Load() != 0 || statusFiles() != 0 {
+		t.Fatalf("hits %d, status files %d", srv.hits.Load(), statusFiles())
+	}
+
+	// Accepted, but no login record (only a server-wide one): the gate is closed.
+	if err := r.store.WithLock(func(l profile.Locked) error {
+		p, err := l.Get("dev")
+		if err != nil {
+			return err
+		}
+		p.AcceptParentValues()
+		return l.Save(p)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := profileops.SaveAPIKey(srv.URL, "", "", typed); err != nil {
+		t.Fatal(err)
+	}
+	filesBefore := statusFiles() // the server-wide login record
+	out, _, err = r.run("config", "status", "dev", "--json")
+	p = decodeOne(out)
+	if err == nil || p.KeySource != KeyNone || p.Requested || !strings.Contains(p.Problems[0], "uses only a key stored for exactly billing/dev") || !strings.Contains(p.Problems[0], `"envmgr config login --profile dev"`) {
+		t.Fatalf("closed gate: %v %+v", err, p)
+	}
+	if srv.hits.Load() != 0 || statusFiles() != filesBefore {
+		t.Fatalf("hits %d, status files %d (was %d)", srv.hits.Load(), statusFiles(), filesBefore)
+	}
+	if _, ok := configsrc.ReadStatus(r.store.Dir, srv.URL, "billing", "dev"); ok {
+		t.Fatal("the closed gate wrote the app/env entry")
+	}
+
+	// The key for exactly the account: fetched and recorded.
+	if _, _, err := r.run("config", "login", "--profile", "dev"); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err = r.run("config", "status", "dev")
+	if err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, want := range []string{"  set by:     your parent (accepted)", "  key:        OS credential store (the key stored for exactly billing/dev)", "  variables:  2", "  status:     OK"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("lacks %q:\n%s", want, out)
+		}
+	}
+	st, ok := configsrc.ReadStatus(r.store.Dir, srv.URL, "billing", "dev")
+	if !ok || st.KeyState != configsrc.KeyStored || st.KeyScope != configsrc.ScopeApp || st.LastOkAt == nil || st.LoginAt == nil {
+		t.Fatalf("status %+v", st)
+	}
+	if srv.hits.Load() != 1 {
+		t.Fatalf("hits %d", srv.hits.Load())
 	}
 }
 

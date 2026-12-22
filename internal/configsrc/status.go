@@ -62,7 +62,7 @@ type Status struct {
 	Version int    `json:"version"` // 1
 	Account string `json:"account"` // Account(server, app, env), byte for byte; the server alone for a server-wide entry
 	// Observed key state: what the last key lookup for this account answered.
-	// Written by RecordKey only (activations, `config check`, and `config
+	// Written by RecordKey only (activations, `config status`, and `config
 	// login`/`logout` for display).
 	KeyState string    `json:"keyState"`           // KeyStored | KeyEnv | KeyMissing (never the key)
 	KeyScope string    `json:"keyScope,omitempty"` // ScopeApp or ScopeServer, only with KeyStored

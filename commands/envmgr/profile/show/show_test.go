@@ -97,7 +97,7 @@ func TestShowPersonSetSourceKeyStates(t *testing.T) {
 	st := home(t)
 	save(t, st, "mine", "https://cfg.example.com", false, false)
 	_, errOut := run(t, "mine")
-	if !strings.Contains(errOut, "key: unknown (run `envmgr config check mine`)") || strings.Contains(errOut, "set by") || strings.Contains(errOut, "not accepted") {
+	if !strings.Contains(errOut, "key: unknown (run `envmgr config status mine`)") || strings.Contains(errOut, "set by") || strings.Contains(errOut, "not accepted") {
 		t.Fatalf("unknown:\n%s", errOut)
 	}
 	now := time.Now()

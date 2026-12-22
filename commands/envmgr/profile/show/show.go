@@ -119,7 +119,7 @@ func keyState(home string, p profile.Profile) string {
 	}
 	switch {
 	case !ok || st.KeyState == "":
-		return fmt.Sprintf("unknown (run `envmgr config check %s`)", p.Name)
+		return fmt.Sprintf("unknown (run `envmgr config status %s`)", p.Name)
 	case st.KeyState == configsrc.KeyEnv:
 		return "from $" + configsrc.EnvAPIKey
 	case st.KeyState == configsrc.KeyStored && st.KeyScope == configsrc.ScopeServer:
