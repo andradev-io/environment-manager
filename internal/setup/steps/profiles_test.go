@@ -49,7 +49,7 @@ func TestProfilesStates(t *testing.T) {
 	f.keys["billing/dev"] = configsrc.ErrNoKey
 	st = f.detect(setup.IDProfiles, y)
 	wantState(t, st, setup.StatePartial)
-	if !strings.Contains(findingText(st), "envmgr config login billing/dev") {
+	if !strings.Contains(findingText(st), "envmgr config login --profile remote") || strings.Contains(findingText(st), "--server") {
 		t.Errorf("no login fix: %s", findingText(st))
 	}
 	if op, err := prepare(t, f.step(setup.IDProfiles), y, st, flagAsker(y)); op != nil || err != nil {

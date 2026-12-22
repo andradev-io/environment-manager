@@ -111,8 +111,10 @@ type Options struct {
 	GopassInstaller GopassInstaller
 	// FindKey looks up a config-server API key; nil: configsrc.FindKeyContext
 	// (the environment override, then the OS credential store). SaveKey
-	// stores one; nil: profileops.SaveAPIKey (the OS credential store).
-	// Tests set both so that no test reaches the real credential store.
+	// stores one; nil: the OS credential store. Either way the login record
+	// of exactly that account is written after the key is stored
+	// (profileops.RecordSavedKey), as `envmgr config login` does. Tests set
+	// both so that no test reaches the real credential store.
 	FindKey func(ctx context.Context, server, app, env string) (key, from string, err error)
 	SaveKey func(server, app, env, key string) error
 }
@@ -123,8 +125,10 @@ type deps struct {
 	sys *system
 	// findKey looks up a config-server API key (configsrc.FindKeyContext).
 	findKey func(ctx context.Context, server, app, env string) (string, string, error)
-	// saveKey stores an API key (profileops.SaveAPIKey).
-	saveKey func(server, app, env, key string) error
+	// saveKey stores an API key and writes its login record under the
+	// envmgr home `home` (profileops.SaveAPIKeyIn; see newDeps for
+	// Options.SaveKey).
+	saveKey func(home, server, app, env, key string) error
 	// verify fetches a config-server profile once (profileops.VerifyWith with
 	// findKey as the key lookup); it also primes the offline cache.
 	verify func(ctx context.Context, env *setup.Env, p profile.Profile, warn io.Writer) (int, error)
@@ -135,13 +139,20 @@ type deps struct {
 }
 
 func newDeps(o Options) *deps {
-	d := &deps{o: o, sys: realSystem(), findKey: o.FindKey, saveKey: o.SaveKey,
+	d := &deps{o: o, sys: realSystem(), findKey: o.FindKey, saveKey: profileops.SaveAPIKeyIn,
 		setupCommand: secrets.SetupCommand, runSetup: (*exec.Cmd).Run}
 	if d.findKey == nil {
 		d.findKey = configsrc.FindKeyContext
 	}
-	if d.saveKey == nil {
-		d.saveKey = profileops.SaveAPIKey
+	if save := o.SaveKey; save != nil {
+		// The test's function replaces the credential-store write only: the
+		// login record is still written.
+		d.saveKey = func(home, server, app, env, key string) error {
+			if err := save(server, app, env, key); err != nil {
+				return err
+			}
+			return profileops.RecordSavedKey(home, server, app, env)
+		}
 	}
 	d.verify = d.verifyWithResolver
 	return d
