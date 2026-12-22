@@ -659,6 +659,9 @@ func (h *Hub) result(w http.ResponseWriter, r *http.Request, a AgentRecord) {
 		res.Packages = nil
 	}
 	res, badGroups := checkResultInventoryHosts(res)
+	// A relayed inventory is neither hashed nor stored; the admin CLI gets
+	// it with its config blocks checked (section 4.8).
+	h.logInvalidConfig(a.Name, sanitizeInventoryConfig(res.Inventory, h.now()))
 	h.mu.Lock()
 	pj := h.takeLocked(id, a.Name)
 	var deliveredSeq uint64
@@ -1054,6 +1057,9 @@ func (h *Hub) uploadInventory(w http.ResponseWriter, r *http.Request, a AgentRec
 	if !HasCap(a.Caps, CapHosts) {
 		inv, _ = withoutHostsGroups(inv)
 	}
+	// A config block that breaks the rules is dropped and its profile
+	// marked configInvalid; the upload itself is still taken (section 4.8).
+	h.logInvalidConfig(a.Name, sanitizeInventoryConfig(&inv, h.now()))
 	inv.Hash = computeInventoryHash(inv)
 	changed, err := h.state.saveUploadedInventory(a, inv)
 	switch {

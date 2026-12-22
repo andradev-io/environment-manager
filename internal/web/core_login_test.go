@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/remote"
 )
 
@@ -30,8 +31,8 @@ func (e *coreEnv) coreWantLoginFailed(t *testing.T, want int, ip, after string) 
 		return
 	}
 	last := events[len(events)-1].fields
-	if len(last) != 2 || last["user"] != adminUser || last["ip"] != ip {
-		t.Fatalf("after %s: event fields %v, want only user=%s ip=%s", after, last, adminUser, ip)
+	if len(last) != 2 || last["user"] != admin.DefaultUsername || last["ip"] != ip {
+		t.Fatalf("after %s: event fields %v, want only user=%s ip=%s", after, last, admin.DefaultUsername, ip)
 	}
 }
 
@@ -46,10 +47,10 @@ func TestCoreLoginFailedEmittedForEveryRefusal(t *testing.T) {
 		name string
 		body map[string]string
 	}{
-		{"wrong password", map[string]string{"password": "wrong-password", "totpCode": coreWrongTOTP(t, secret)}},
-		{"wrong TOTP code", map[string]string{"password": testPassword, "totpCode": coreWrongTOTP(t, secret)}},
-		{"wrong recovery code", map[string]string{"password": testPassword, "recoveryCode": "not-a-recovery-code"}},
-		{"missing second factor", map[string]string{"password": testPassword}},
+		{"wrong password", map[string]string{"username": "admin", "password": "wrong-password", "totpCode": coreWrongTOTP(t, secret)}},
+		{"wrong TOTP code", map[string]string{"username": "admin", "password": testPassword, "totpCode": coreWrongTOTP(t, secret)}},
+		{"wrong recovery code", map[string]string{"username": "admin", "password": testPassword, "recoveryCode": "not-a-recovery-code"}},
+		{"missing second factor", map[string]string{"username": "admin", "password": testPassword}},
 	}
 	for i, s := range steps {
 		ip := fmt.Sprintf("10.0.0.%d", i+1)
@@ -63,7 +64,7 @@ func TestCoreLoginFailedEmittedForEveryRefusal(t *testing.T) {
 	if rec := e.coreServe(coreFrom(coreRequest(http.MethodPost, "/api/v1/login", []byte("{not json"), nil), "10.0.1.1")); rec.Code != http.StatusBadRequest {
 		t.Fatalf("malformed body: %d", rec.Code)
 	}
-	if rec := e.coreLogin(t, "10.0.1.1", map[string]string{"password": testPassword, "totpCode": "123456", "recoveryCode": "x"}); rec.Code != http.StatusBadRequest {
+	if rec := e.coreLogin(t, "10.0.1.1", map[string]string{"username": "admin", "password": testPassword, "totpCode": "123456", "recoveryCode": "x"}); rec.Code != http.StatusBadRequest {
 		t.Fatalf("both codes: %d", rec.Code)
 	}
 	e.coreWantLoginFailed(t, len(steps), "10.0.0.4", "refused bodies")
@@ -71,19 +72,19 @@ func TestCoreLoginFailedEmittedForEveryRefusal(t *testing.T) {
 	// Six more failures from fresh addresses reach the account limit (10).
 	for i := 0; i < 6; i++ {
 		ip := fmt.Sprintf("10.0.2.%d", i+1)
-		if rec := e.coreLogin(t, ip, map[string]string{"password": "wrong-password", "totpCode": "000000"}); rec.Code != http.StatusUnauthorized {
+		if rec := e.coreLogin(t, ip, map[string]string{"username": "admin", "password": "wrong-password", "totpCode": "000000"}); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("failure %d: %d", i+5, rec.Code)
 		}
 	}
 	e.coreWantLoginFailed(t, 10, "10.0.2.6", "ten failures")
 	// The account is locked: the first refused attempt is reported, with
 	// Retry-After; further refusals of the same lock are not.
-	rec := e.coreLogin(t, "10.0.3.1", map[string]string{"password": testPassword, "totpCode": "000000"})
+	rec := e.coreLogin(t, "10.0.3.1", map[string]string{"username": "admin", "password": testPassword, "totpCode": "000000"})
 	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
 		t.Fatalf("locked account: %d Retry-After=%q", rec.Code, rec.Header().Get("Retry-After"))
 	}
 	e.coreWantLoginFailed(t, 11, "10.0.3.1", "the first refusal of the lock")
-	if rec := e.coreLogin(t, "10.0.3.2", map[string]string{"password": testPassword, "totpCode": "000000"}); rec.Code != http.StatusTooManyRequests {
+	if rec := e.coreLogin(t, "10.0.3.2", map[string]string{"username": "admin", "password": testPassword, "totpCode": "000000"}); rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("second refusal: %d", rec.Code)
 	}
 	e.coreWantLoginFailed(t, 11, "10.0.3.1", "a second refusal of the same lock")
@@ -100,10 +101,10 @@ func TestCoreLoginFailedEmittedForEveryRefusal(t *testing.T) {
 func TestCoreSuccessfulLoginEmitsNothing(t *testing.T) {
 	e := coreNewEnv(t)
 	code, _ := totpCode(t, e.coreSecret(t))
-	if rec := e.coreLogin(t, "10.0.0.1", map[string]string{"password": testPassword, "totpCode": code}); rec.Code != http.StatusOK {
+	if rec := e.coreLogin(t, "10.0.0.1", map[string]string{"username": "admin", "password": testPassword, "totpCode": code}); rec.Code != http.StatusOK {
 		t.Fatalf("TOTP login: %d %s", rec.Code, rec.Body.String())
 	}
-	if rec := e.coreLogin(t, "10.0.0.1", map[string]string{"password": testPassword, "recoveryCode": e.recovery[0]}); rec.Code != http.StatusOK {
+	if rec := e.coreLogin(t, "10.0.0.1", map[string]string{"username": "admin", "password": testPassword, "recoveryCode": e.recovery[0]}); rec.Code != http.StatusOK {
 		t.Fatalf("recovery login: %d %s", rec.Code, rec.Body.String())
 	}
 	e.coreWantLoginFailed(t, 0, "", "two successful logins")
@@ -114,14 +115,14 @@ func TestCoreLoginIPLockReportedOnce(t *testing.T) {
 	e := coreNewEnv(t)
 	const ip = "10.9.9.9"
 	for i := 0; i < 5; i++ {
-		if rec := e.coreLogin(t, ip, map[string]string{"password": "wrong-password", "totpCode": "000000"}); rec.Code != http.StatusUnauthorized {
+		if rec := e.coreLogin(t, ip, map[string]string{"username": "admin", "password": "wrong-password", "totpCode": "000000"}); rec.Code != http.StatusUnauthorized {
 			t.Fatalf("failure %d: %d", i+1, rec.Code)
 		}
 	}
 	// The first IP lock lasts one second: both refusals below happen well
 	// within it, as in-process requests without any credential check.
-	first := e.coreLogin(t, ip, map[string]string{"password": "wrong-password", "totpCode": "000000"})
-	second := e.coreLogin(t, ip, map[string]string{"password": "wrong-password", "totpCode": "000000"})
+	first := e.coreLogin(t, ip, map[string]string{"username": "admin", "password": "wrong-password", "totpCode": "000000"})
+	second := e.coreLogin(t, ip, map[string]string{"username": "admin", "password": "wrong-password", "totpCode": "000000"})
 	if first.Code != http.StatusTooManyRequests || second.Code != http.StatusTooManyRequests {
 		t.Fatalf("refusals: %d, %d, want 429 twice", first.Code, second.Code)
 	}
@@ -153,7 +154,7 @@ func TestCoreLoginTOTPCodeRefusedByFirstRecheck(t *testing.T) {
 	}
 	secret := e.coreSecret(t)
 	code, step := totpCode(t, secret)
-	login := e.coreLogin(t, "10.0.0.1", map[string]string{"password": testPassword, "totpCode": code})
+	login := e.coreLogin(t, "10.0.0.1", map[string]string{"username": "admin", "password": testPassword, "totpCode": code})
 	if login.Code != http.StatusOK {
 		t.Fatalf("login: %d %s", login.Code, login.Body.String())
 	}
@@ -193,7 +194,7 @@ func TestCoreLoginTOTPCodeRefusedByFirstRecheck(t *testing.T) {
 // the current code.
 func TestCoreRecoveryLoginLeavesTOTPFree(t *testing.T) {
 	e := coreNewEnv(t)
-	login := e.coreLogin(t, "10.0.0.1", map[string]string{"password": testPassword, "recoveryCode": e.recovery[0]})
+	login := e.coreLogin(t, "10.0.0.1", map[string]string{"username": "admin", "password": testPassword, "recoveryCode": e.recovery[0]})
 	if login.Code != http.StatusOK {
 		t.Fatalf("recovery login: %d %s", login.Code, login.Body.String())
 	}

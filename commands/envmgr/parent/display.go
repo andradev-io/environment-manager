@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/andradev-io/environment-manager/internal/prompt"
+	agent "github.com/andradev-io/environment-manager/internal/remote"
 )
 
 // Text that reaches these commands from a state file, the HTTP API or a child
@@ -103,4 +104,67 @@ func appendJSONEscape(out []byte, r rune) []byte {
 	}
 	r -= 0x10000
 	return fmt.Appendf(out, `\u%04x\u%04x`, 0xd800+(r>>10), 0xdc00+(r&0x3ff))
+}
+
+// configLines returns one table row ("  name\ttarget\tdetails") per profile
+// that has a config-server source or whose summary the hub dropped (phase
+// G). Every string the child sent goes through safeText; the details are
+// fixed words. No value is ever part of an inventory.
+func configLines(profiles []agent.InventoryProfile) []string {
+	var out []string
+	for _, p := range profiles {
+		switch {
+		case p.ConfigInvalid:
+			out = append(out, fmt.Sprintf("  %s\t(invalid)\tthe hub could not accept the machine's summary of this source", safeText(p.Name)))
+		case p.Config != nil:
+			c := p.Config
+			server := safeText(c.Server)
+			if c.ServerHidden {
+				server = "(server not shown)"
+			}
+			target := fmt.Sprintf("%s/%s on %s", safeText(c.App), safeText(c.Env), server)
+			out = append(out, fmt.Sprintf("  %s\t%s\t%s", safeText(p.Name), target, strings.Join(configDetails(c), ", ")))
+		}
+	}
+	return out
+}
+
+// configDetails describes a config block in fixed words: who set it,
+// acceptance, the key state, the remote names and the last error code.
+func configDetails(c *agent.InventoryConfig) []string {
+	var d []string
+	if c.SetBy == agent.ConfigSetByParent {
+		d = append(d, "set by the parent")
+		if c.NeedsAccept {
+			d = append(d, "not accepted")
+		}
+	} else {
+		d = append(d, "set on the machine")
+	}
+	switch c.KeyState {
+	case "stored":
+		if c.KeyScope == "server" {
+			d = append(d, "key stored (server-wide)")
+		} else {
+			d = append(d, "key stored")
+		}
+	case "env":
+		d = append(d, "key from $ENVMGR_CONFIG_API_KEY")
+	case "missing":
+		d = append(d, "no key")
+	default:
+		d = append(d, "key not checked yet")
+	}
+	switch {
+	case c.NoCache:
+		d = append(d, "not fetched yet")
+	case c.RemoteNamesCut:
+		d = append(d, fmt.Sprintf("%d remote names (%d listed)", c.RemoteCount, len(c.RemoteNames)))
+	default:
+		d = append(d, fmt.Sprintf("%d remote names", c.RemoteCount))
+	}
+	if c.LastError != "" {
+		d = append(d, "last error: "+safeText(c.LastError))
+	}
+	return d
 }

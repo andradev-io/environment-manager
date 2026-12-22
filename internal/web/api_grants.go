@@ -13,9 +13,10 @@ import (
 
 // removableCaps are the caps a panel session may remove. Only these: there
 // are no other caps today, and re-adding one needs the person at the child
-// (a new invite for hosts and inventory; `envmgr agent allow dotfiles` or
-// `envmgr agent allow packages` for the child-local allowances). Removing
-// dotfiles or packages drops the hub's mirror, so the hub refuses at once;
+// (a new invite for hosts and inventory; `envmgr agent allow dotfiles`,
+// `envmgr agent allow packages` or `envmgr agent allow config` for the
+// child-local allowances). Removing dotfiles, packages or config drops the
+// hub's mirror, so the hub refuses at once;
 // the child narrows its own allowance at its next reconcile. Removing
 // packages also cancels the machine's held drafts and its open request that
 // is not running (packagesGrantRemoved).
@@ -24,10 +25,11 @@ var removableCaps = map[string]bool{
 	remote.CapInventory: true,
 	remote.CapDotfiles:  true,
 	remote.CapPackages:  true,
+	remote.CapConfig:    true,
 }
 
 // grantNotRemovableText refuses a cap outside removableCaps.
-const grantNotRemovableText = "this grant cannot be removed from the panel (only hosts, inventory, dotfiles and packages)"
+const grantNotRemovableText = "this grant cannot be removed from the panel (only hosts, inventory, dotfiles, packages and config)"
 
 // grantRemoveResponse is the answer of a removal. For the packages grant it
 // also says how many held drafts were cancelled and what became of the

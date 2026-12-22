@@ -138,6 +138,31 @@ describe('Audit', () => {
 		expect(detailsOf('tags.set')).toHaveTextContent(/^Tags: work$/)
 	})
 
+	// Phase G: a config-server source attach carries app and env beside the
+	// server in target; a detach carries none of them.
+	const configEntries: AuditEntry[] = [
+		{ ts: '2026-12-10T10:00:00Z', who: 'vini', machine: 'laptop', op: 'profiles.source-attach', profile: 'dev', target: 'https://config.example.com/tenant-a', app: 'billing', env: 'dev', result: 'ok' },
+		{ ts: '2026-12-10T09:00:00Z', who: 'token:ci', machine: 'laptop', op: 'profiles.source-detach', profile: 'dev', result: 'ok' },
+	]
+
+	it('shows app/env on <server> for a source attach, and nothing for a detach', () => {
+		mockUseAudit({ entries: configEntries })
+		render(<Audit />)
+
+		expect(screen.getByText('profiles.source-attach')).toBeInTheDocument()
+		expect(screen.getByText('profiles.source-detach')).toBeInTheDocument()
+		expect(detailsOf('profiles.source-attach')).toHaveTextContent(/^Source: billing\/dev on https:\/\/config\.example\.com\/tenant-a$/)
+		expect(detailsOf('profiles.source-detach')).toHaveTextContent(/^$/)
+	})
+
+	it('keeps the target line for an attach entry without app and env, and for other ops', () => {
+		mockUseAudit({ entries: [{ ...configEntries[0], app: undefined, env: undefined }, { ...objectEntries[0], app: 'x', env: 'y' }] })
+		render(<Audit />)
+
+		expect(detailsOf('profiles.source-attach')).toHaveTextContent(/^Target: https:\/\/config\.example\.com\/tenant-a$/)
+		expect(detailsOf('grants.remove')).toHaveTextContent(/^Target: hosts$/)
+	})
+
 	it('leaves the Details cell empty for an entry with no target, group or tags', () => {
 		mockUseAudit()
 		render(<Audit />)

@@ -78,6 +78,30 @@ describe('api/http ApiError code and body', () => {
 		expect(fakeLocation.href).toBe('/login')
 	})
 
+	it('dispatches envmgr:setup-required on a 503 setup_required and still throws', async () => {
+		const heard = vi.fn()
+		window.addEventListener('envmgr:setup-required', heard)
+		const fakeLocation = { ...window.location, href: '' } as Location
+		vi.spyOn(window, 'location', 'get').mockReturnValue(fakeLocation)
+		try {
+			mockFetchResponse(503, async () => ({ error: 'admin setup required', code: 'setup_required' }))
+			const err = await failureOf('/api/v1/machines')
+			expect(err.status).toBe(503)
+			expect(err.code).toBe('setup_required')
+			expect(heard).toHaveBeenCalledTimes(1)
+			expect(fakeLocation.href).toBe('')
+
+			// Another 503, or the code on another status, dispatches nothing.
+			mockFetchResponse(503, async () => ({ error: 'unavailable', code: 'hub_unavailable' }))
+			await failureOf('/api/v1/machines')
+			mockFetchResponse(409, async () => ({ error: 'x', code: 'setup_required' }))
+			await failureOf('/api/v1/machines')
+			expect(heard).toHaveBeenCalledTimes(1)
+		} finally {
+			window.removeEventListener('envmgr:setup-required', heard)
+		}
+	})
+
 	it('keeps the session on a failed TOTP re-check and passes its body along', async () => {
 		const fakeLocation = { ...window.location, href: '' } as Location
 		vi.spyOn(window, 'location', 'get').mockReturnValue(fakeLocation)

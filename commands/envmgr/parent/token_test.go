@@ -11,6 +11,7 @@ import (
 
 func TestTokenCreateListRevoke(t *testing.T) {
 	t.Setenv("ENVMGR_HOME", t.TempDir())
+	seedTokenAdmin(t)
 
 	// Required flags are enforced by the CLI.
 	if _, _, err := run(t, "parent", "token", "create", "--scope", "read", "--expires", "30d"); err == nil || !strings.Contains(err.Error(), "--name") {
@@ -141,5 +142,19 @@ func TestGroupRejectsUnknownSubcommand(t *testing.T) {
 		if out := mustRun(t, "parent", group); !strings.Contains(out, "envmgr parent "+group) {
 			t.Errorf("parent %s help: %q", group, out)
 		}
+	}
+}
+
+// seedTokenAdmin writes an admin into the hub folder of the current
+// ENVMGR_HOME: a token is bound to the admin (phase G), so token create
+// refuses without one. Call it after setting ENVMGR_HOME.
+func seedTokenAdmin(t *testing.T) {
+	t.Helper()
+	dir, err := tokenParentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := admin.InitCreds(dir, admin.DefaultUsername, "token-test-password"); err != nil {
+		t.Fatal(err)
 	}
 }

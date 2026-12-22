@@ -1345,7 +1345,7 @@ func TestDotfilesGrantRemoval(t *testing.T) {
 	}
 	rec = e.do(t, http.MethodDelete, "/api/v1/machines/kid/grants/printers", e.sess, "", map[string]any{"totpCode": e.code(t)}, nil)
 	hdlWant(t, "remove an unknown grant", rec, http.StatusBadRequest)
-	if got := hdlErrorText(t, rec); got != "this grant cannot be removed from the panel (only hosts, inventory, dotfiles and packages)" {
+	if got := hdlErrorText(t, rec); got != "this grant cannot be removed from the panel (only hosts, inventory, dotfiles, packages and config)" {
 		t.Fatalf("refusal text %q", got)
 	}
 }

@@ -107,6 +107,7 @@ func (h *apiHandlers) getMachine(w http.ResponseWriter, r *http.Request) {
 	invMap, err := h.hub.State().LoadInventory()
 	if err == nil {
 		if inv, ok := invMap[name]; ok {
+			inv = redactLockedConfig(inv)
 			detail.Inventory = &inv
 		}
 	}
@@ -128,7 +129,36 @@ func (h *apiHandlers) getMachineInventory(w http.ResponseWriter, r *http.Request
 		writeJSONError(w, http.StatusNotFound, "no inventory collected")
 		return
 	}
-	writeJSON(w, http.StatusOK, inv)
+	writeJSON(w, http.StatusOK, redactLockedConfig(inv))
+}
+
+// redactLockedConfig returns inv with the remote variable names of every
+// profile that holds secret references emptied (count kept): the panel
+// shows no names of a locked profile (phase G, G3-14). It is a display rule,
+// not a boundary against the hub, which stores the names as sent. inv's
+// profiles and blocks are copied, never changed in place.
+func redactLockedConfig(inv remote.InventoryResult) remote.InventoryResult {
+	if len(inv.Profiles) == 0 {
+		return inv
+	}
+	profiles := make([]remote.InventoryProfile, len(inv.Profiles))
+	copy(profiles, inv.Profiles)
+	for i := range profiles {
+		profiles[i].Config = lockedConfig(profiles[i].Config, profiles[i].HasReferences)
+	}
+	inv.Profiles = profiles
+	return inv
+}
+
+// lockedConfig returns c, or for a locked profile a copy of c without its
+// remote names (an empty list; the count stays).
+func lockedConfig(c *remote.InventoryConfig, locked bool) *remote.InventoryConfig {
+	if c == nil || !locked {
+		return c
+	}
+	cp := *c
+	cp.RemoteNames = []string{}
+	return &cp
 }
 
 // hdlCaps returns caps, or an empty list instead of nil.

@@ -15,6 +15,8 @@ import (
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/prompt"
+	"github.com/andradev-io/environment-manager/internal/resolve"
 	"github.com/spf13/cobra"
 )
 
@@ -25,6 +27,9 @@ const (
 	KeyEnvWithheld = "env-withheld" // $ENVMGR_CONFIG_API_KEY is set, the server is not trusted, nothing stored
 	KeyNone        = "none"         // no key at all
 	KeyError       = "error"        // the lookup failed (store unreadable, timed out)
+	// KeyNotLookedUp: a source your parent set that is not accepted, or whose
+	// server breaks the attach rule; no key is looked up for it.
+	KeyNotLookedUp = "not-looked-up"
 )
 
 // Cache states reported by `config status`.
@@ -42,8 +47,14 @@ const keyLookupTimeout = 5 * time.Second
 // lists them all).
 const maxSkippedShown = 20
 
-// findKey looks up the API key (tests replace it).
-var findKey = configsrc.FindKeyContext
+// findScopedKey looks up the API key of a source the person set, and
+// findAppKey the key of a source a parent set (exactly its account); tests
+// replace them. They go through the resolver, so `config status` applies
+// the same rules as an activation.
+var (
+	findScopedKey = configsrc.FindKeyScopedContext
+	findAppKey    = configsrc.FindAppKeyContext
+)
 
 // CacheState is what `config status` knows about a profile's offline cache.
 type CacheState struct {
@@ -66,8 +77,10 @@ var statCache = func(c configsrc.Cache, server, app, env string) CacheState {
 // now is the clock of the cache age (tests replace it).
 var now = time.Now
 
-// statusReport is the --json document. Every key is always present; values
-// that are not known are null. It never holds a variable value or a key.
+// statusReport is the --json document. Every key is always present (except
+// setByParent and parentValuesAccepted, present only for a source your
+// parent set); values that are not known are null. It never holds a
+// variable value or a key.
 type statusReport struct {
 	OK       bool            `json:"ok"`
 	Profiles []profileStatus `json:"profiles"`
@@ -90,6 +103,11 @@ type profileStatus struct {
 	Skipped        []string    `json:"skipped"`
 	Cache          cacheReport `json:"cache"`
 	Problems       []string    `json:"problems"`
+	// SetByParent: the source was set by this machine's parent (admin
+	// panel); it uses only a key stored for exactly its app/env, and only
+	// once ParentAccepted.
+	SetByParent    bool  `json:"setByParent,omitempty"`
+	ParentAccepted *bool `json:"parentValuesAccepted,omitempty"`
 }
 
 type cacheReport struct {
@@ -100,7 +118,7 @@ type cacheReport struct {
 
 func (c *commandDefinition) status(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
-	store, err := profile.NewStore()
+	store, err := c.deps.store()
 	if err != nil {
 		return err
 	}
@@ -161,8 +179,12 @@ func failed(name, problem string) profileStatus {
 }
 
 // checkProfile looks up the key of p's source, makes one request to the
-// server (never when there is no key to send) and reads the cache state. It
-// writes nothing: the offline cache is not updated here.
+// server (never when there is no key to send) and reads the cache state. The
+// key lookup is the activation's (resolve.Resolver.LookupKey: the
+// trusted-server rule, and for a source a parent set the acceptance and the
+// exact-account gate), and the key state and the result are recorded in the
+// status files the admin panel reads, as an activation records them. The
+// offline cache is not updated here.
 func checkProfile(ctx stdcontext.Context, store *profile.Store, p profile.Profile) profileStatus {
 	src := *p.Source
 	st := profileStatus{
@@ -170,52 +192,74 @@ func checkProfile(ctx stdcontext.Context, store *profile.Store, p profile.Profil
 		Server:        src.Server,
 		App:           src.App,
 		Env:           src.Env,
-		ServerTrusted: serverTrusted(src.Server),
+		ServerTrusted: serverTrusted(src.Server) && !p.SourceFromParent,
 		Skipped:       []string{},
 		Problems:      []string{},
 	}
+	if p.SourceFromParent {
+		st.SetByParent = true
+		st.ParentAccepted = boolPtr(!p.RemoteWritten)
+	}
 	st.Cache = cacheOf(statCache(configsrc.Cache{Dir: store.Dir}, src.Server, src.App, src.Env))
 
-	key, ok := st.lookupKey(ctx, src)
+	r := resolve.ForStore(store, nil)
+	r.KeyScopedContext = findScopedKey
+	r.AppKeyContext = findAppKey
+	key, ok := st.lookupKey(ctx, r, p)
 	if ok {
-		st.fetch(ctx, src, key)
+		st.fetch(ctx, r, src, key)
 	}
 	st.OK = len(st.Problems) == 0
 	return st
 }
 
 // lookupKey fills the key fields; ok is false when there is no key to send.
-func (st *profileStatus) lookupKey(ctx stdcontext.Context, src profile.Source) (string, bool) {
+func (st *profileStatus) lookupKey(ctx stdcontext.Context, r *resolve.Resolver, p profile.Profile) (string, bool) {
 	envSet := strings.TrimSpace(os.Getenv(configsrc.EnvAPIKey)) != ""
 	kctx, cancel := stdcontext.WithTimeout(ctx, keyLookupTimeout)
 	defer cancel()
-	key, from, err := findKey(kctx, src.Server, src.App, src.Env)
+	k, err := r.LookupKey(kctx, p)
+	problem := func() {
+		st.Problems = append(st.Problems, strings.TrimPrefix(err.Error(), fmt.Sprintf("profile %q: ", p.Name)))
+	}
 	switch {
-	case err == nil && from == "$"+configsrc.EnvAPIKey:
+	case err == nil && k.Scope == configsrc.ScopeEnv:
 		st.KeySource = KeyEnv
-		return key, true
+		return k.Key, true
 	case err == nil:
 		st.KeySource = KeyStored
 		st.EnvKeyWithheld = envSet && !st.ServerTrusted
-		return key, true
+		return k.Key, true
+	case errors.Is(err, resolve.ErrNotAccepted), errors.Is(err, resolve.ErrParentServer):
+		st.KeySource = KeyNotLookedUp
+		st.EnvKeyWithheld = envSet
+		problem()
 	case errors.Is(err, configsrc.ErrEnvKeyUntrusted):
 		st.KeySource, st.EnvKeyWithheld = KeyEnvWithheld, true
-		st.Problems = append(st.Problems, err.Error())
+		problem()
 	case errors.Is(err, configsrc.ErrNoKey):
 		st.KeySource = KeyNone
-		st.Problems = append(st.Problems, fmt.Sprintf("no API key for %s/%s on %s; run \"envmgr config login %s/%s --server %s\" (or set $%s and $%s)",
-			src.App, src.Env, src.Server, src.App, src.Env, src.Server, configsrc.EnvAPIKey, configsrc.EnvServer))
+		st.EnvKeyWithheld = envSet && p.SourceFromParent
+		if p.SourceFromParent {
+			problem()
+			break
+		}
+		src := *p.Source
+		st.Problems = append(st.Problems, fmt.Sprintf("no API key for %s/%s on %s; run \"envmgr config login --profile %s\" (or set $%s and $%s)",
+			src.App, src.Env, prompt.Printable(src.Server), p.Name, configsrc.EnvAPIKey, configsrc.EnvServer))
 	default:
 		st.KeySource = KeyError
-		st.Problems = append(st.Problems, err.Error())
+		problem()
 	}
 	return "", false
 }
 
-// fetch makes the one request and fills the server fields. Fetch redacts the
-// key from every error and skipped name it returns.
-func (st *profileStatus) fetch(ctx stdcontext.Context, src profile.Source, key string) {
-	rec := &statusRecorder{base: http.DefaultTransport}
+// fetch makes the one request, fills the server fields and records the
+// result. Fetch redacts the key from every error and skipped name it
+// returns. The transport is configsrc's own for the server (for plain http:
+// no proxy, loopback addresses only), wrapped to see the HTTP status.
+func (st *profileStatus) fetch(ctx stdcontext.Context, r *resolve.Resolver, src profile.Source, key string) {
+	rec := &statusRecorder{base: configsrc.TransportFor(src.Server)}
 	client := &configsrc.Client{HTTP: &http.Client{
 		Timeout:   requestTimeout(),
 		Transport: rec,
@@ -224,6 +268,7 @@ func (st *profileStatus) fetch(ctx stdcontext.Context, src profile.Source, key s
 	}}
 	st.Requested = true
 	res, err := client.Fetch(ctx, src.Server, src.App, src.Env, key)
+	r.RecordFetch(src, err)
 	st.HTTPStatus = rec.status
 	st.Reachable = rec.status != 0
 	if err == nil {
@@ -308,9 +353,17 @@ func writeText(w io.Writer, r statusReport) {
 		if p.Server == "" {
 			fmt.Fprintf(w, "profile %s\n", p.Profile)
 		} else {
-			fmt.Fprintf(w, "profile %s (%s/%s on %s)\n", p.Profile, p.App, p.Env, p.Server)
+			fmt.Fprintf(w, "profile %s (%s/%s on %s)\n", p.Profile, p.App, p.Env, prompt.Printable(p.Server))
+			if p.SetByParent {
+				fmt.Fprintf(w, "  set by:     %s\n", describeParent(p))
+			}
 			fmt.Fprintf(w, "  key:        %s\n", describeKey(p))
-			fmt.Fprintf(w, "  trusted:    %s\n", yesNo(p.ServerTrusted, "yes ($"+configsrc.EnvAPIKey+" may be sent here)", "no ($"+configsrc.EnvAPIKey+" is not sent here)"))
+			switch {
+			case p.SetByParent:
+				fmt.Fprintf(w, "  trusted:    never ($%s is not used for a source your parent set)\n", configsrc.EnvAPIKey)
+			default:
+				fmt.Fprintf(w, "  trusted:    %s\n", yesNo(p.ServerTrusted, "yes ($"+configsrc.EnvAPIKey+" may be sent here)", "no ($"+configsrc.EnvAPIKey+" is not sent here)"))
+			}
 			fmt.Fprintf(w, "  server:     %s\n", describeServer(p))
 			if p.KeyAccepted != nil {
 				fmt.Fprintf(w, "  accepted:   %s\n", yesNo(*p.KeyAccepted, "yes", "no"))
@@ -333,7 +386,23 @@ func writeText(w io.Writer, r statusReport) {
 	}
 }
 
+// describeParent is the "set by" line of a source your parent set.
+func describeParent(p profileStatus) string {
+	if p.ParentAccepted != nil && *p.ParentAccepted {
+		return "your parent (accepted)"
+	}
+	return "your parent (not accepted: run `envmgr config accept " + p.Profile + "`)"
+}
+
 func describeKey(p profileStatus) string {
+	switch {
+	case p.SetByParent && p.KeySource == KeyStored:
+		return "OS credential store (the key stored for exactly " + p.App + "/" + p.Env + ")"
+	case p.SetByParent && p.KeySource == KeyNone:
+		return "none stored for exactly " + p.App + "/" + p.Env + " (a source your parent set uses no other key)"
+	case p.KeySource == KeyNotLookedUp:
+		return "not looked up"
+	}
 	switch p.KeySource {
 	case KeyStored:
 		if p.EnvKeyWithheld {

@@ -36,6 +36,9 @@ import {
 } from '../api/client'
 import type { HostsResult, InventoryHostsGroup, InventoryProfile, InventoryResult, MachineSystem } from '../api/types'
 import { statusColors } from '../theme'
+import { contentConfig } from '../contentConfig'
+import { SourceBadge } from '../components/config/SourceBadge'
+import { MachineSourceAttach } from '../components/config/MachineSourceAttach'
 
 function SystemTab({ system }: { system: MachineSystem }) {
   // Only Linux reports a distro; Windows and macOS leave both fields out.
@@ -61,7 +64,9 @@ function SystemTab({ system }: { system: MachineSystem }) {
 }
 
 // ProfilesTab lists the machine's profiles from its inventory. The arrays
-// come from the child as uploaded, so a null list is read as empty.
+// come from the child as uploaded, so a null list is read as empty. A
+// profile's config-server source shows as a badge (phase G); a profile with
+// secret references stays locked whatever its source.
 function ProfilesTab({ machine, profiles }: { machine: string; profiles: InventoryProfile[] }) {
   if (profiles.length === 0) {
     return <EmptyState message={content.machineDetail.noProfiles} />
@@ -75,6 +80,7 @@ function ProfilesTab({ machine, profiles }: { machine: string; profiles: Invento
           <TableCell>Hosts</TableCell>
           <TableCell>Remote</TableCell>
           <TableCell>Refs</TableCell>
+          <TableCell>{contentConfig.columns.columnSource}</TableCell>
         </TableRow>
       </TableHead>
       <TableBody>
@@ -91,6 +97,9 @@ function ProfilesTab({ machine, profiles }: { machine: string; profiles: Invento
             <TableCell>{p.hostsEntryCount}</TableCell>
             <TableCell>{p.remoteWritten ? '✓' : ''}</TableCell>
             <TableCell>{p.hasReferences ? '🔒' : ''}</TableCell>
+            <TableCell>
+              <SourceBadge config={p.config} configInvalid={p.configInvalid} />
+            </TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -311,10 +320,10 @@ function HostsSummary({ inventory }: { inventory: InventoryResult | null }) {
 }
 
 // The grants the panel can remove (the hub's removableCaps). Dotfiles
-// control and package requests are allowed by the person at the machine
-// (`envmgr agent allow dotfiles|packages`); the panel can take them away,
-// never give them.
-const REMOVABLE_CAPS: readonly string[] = ['hosts', 'inventory', 'dotfiles', 'packages']
+// control, package requests and config-server sources are allowed by the
+// person at the machine (`envmgr agent allow dotfiles|packages|config`); the
+// panel can take them away, never give them.
+const REMOVABLE_CAPS: readonly string[] = ['hosts', 'inventory', 'dotfiles', 'packages', 'config']
 
 // GrantsTab: a Remove grant action per granted cap (phase C7, remove-only).
 function GrantsTab({ machine, role, caps, onChanged }: { machine: string; role: string; caps: readonly string[]; onChanged: () => void }) {
@@ -453,7 +462,18 @@ export function MachineDetail() {
 
       {tab === 0 && (inventory ? <SystemTab system={inventory.system} /> : <NoInventory />)}
 
-      {tab === 1 && (inventory ? <ProfilesTab machine={machine.name} profiles={inventory.profiles ?? []} /> : <NoInventory />)}
+      {tab === 1 && (
+        <Box>
+          {inventory ? <ProfilesTab machine={machine.name} profiles={inventory.profiles ?? []} /> : <NoInventory />}
+          <MachineSourceAttach
+            key={machine.name}
+            machine={machine.name}
+            machineState={machine}
+            version={inventory?.system?.envmgrVersion}
+            onChanged={refresh}
+          />
+        </Box>
+      )}
 
       {tab === 2 && (
         <Box>

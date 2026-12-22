@@ -1,6 +1,6 @@
 import { request } from './http'
-import { SESSION_PATH } from './session'
-import type { SessionProbeResult, SessionResponse } from './session'
+import { SESSION_PATH, SETUP_REQUIRED_CODE } from './session'
+import type { SessionProbe, SessionProbeResult, SessionResponse } from './session'
 import type {
   LoginRequest,
   LoginResponse,
@@ -31,12 +31,33 @@ export async function logout(): Promise<void> {
   await request<void>('/api/v1/logout', { method: 'POST' })
 }
 
+async function jsonObject(response: Response): Promise<Record<string, unknown> | null> {
+  const body: unknown = await response.json().catch(() => null)
+  return body !== null && typeof body === 'object' && !Array.isArray(body) ? (body as Record<string, unknown>) : null
+}
+
+// probeFailure reads a failed probe: 401 is no session, a 503 whose body
+// has code "setup_required" is a hub without an admin (phase G), anything
+// else is 'unreachable'.
+async function probeFailure(response: Response): Promise<SessionProbeResult> {
+  if (response.status === 401) {
+    return 'unauthenticated'
+  }
+  if (response.status === 503) {
+    const body = await jsonObject(response)
+    return body?.code === SETUP_REQUIRED_CODE ? 'setup_required' : 'unreachable'
+  }
+  return 'unreachable'
+}
+
 // getSession asks the hub whether this browser still holds a valid session.
 // It calls fetch itself instead of request(): a 401 here is an answer (no
 // session), not a lost session, so it must not send the page to /login,
 // which probes again on load and would loop. It never throws: a network
-// error, a 5xx or any other unexpected answer is 'unreachable'.
-export async function getSession(signal?: AbortSignal): Promise<SessionProbeResult> {
+// error, a 5xx or any other unexpected answer is 'unreachable'. The
+// username comes only with 'authenticated', and only when the hub sent a
+// non-empty one.
+export async function getSession(signal?: AbortSignal): Promise<SessionProbe> {
   let response: Response
   try {
     response = await fetch(SESSION_PATH, {
@@ -46,17 +67,17 @@ export async function getSession(signal?: AbortSignal): Promise<SessionProbeResu
       signal,
     })
   } catch {
-    return 'unreachable'
-  }
-  if (response.status === 401) {
-    return 'unauthenticated'
+    return { result: 'unreachable' }
   }
   if (!response.ok) {
-    return 'unreachable'
+    return { result: await probeFailure(response) }
   }
-  const body: unknown = await response.json().catch(() => null)
-  const authenticated = body !== null && typeof body === 'object' && (body as Partial<SessionResponse>).authenticated === true
-  return authenticated ? 'authenticated' : 'unreachable'
+  const body = (await jsonObject(response)) as Partial<SessionResponse> | null
+  if (body?.authenticated !== true) {
+    return { result: 'unreachable' }
+  }
+  const username = typeof body.username === 'string' && body.username !== '' ? body.username : undefined
+  return { result: 'authenticated', username }
 }
 
 export async function fetchMachines(signal?: AbortSignal): Promise<MachinesResponse> {

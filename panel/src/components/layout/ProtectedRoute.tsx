@@ -3,10 +3,13 @@ import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { content } from '../../content'
 import { useAuth } from '../../hooks/useAuth'
 
-// LoginRedirectState is what ProtectedRoute hands the login page: the page
-// that was asked for, so a sign-in lands there.
+// LoginRedirectState is what the login page is handed: the page that was
+// asked for (from ProtectedRoute), so a sign-in lands there, or the notice
+// the setup page leaves when the admin was created but the hub made no
+// login session (phase G).
 export interface LoginRedirectState {
-  from: string
+  from?: string
+  notice?: 'admin_created'
 }
 
 // SessionLoading is shown while the panel asks the hub whether its session
@@ -25,11 +28,15 @@ export function SessionLoading() {
 }
 
 export function ProtectedRoute() {
-  const { status } = useAuth()
+  const { status, setupRequired } = useAuth()
   const location = useLocation()
 
   if (status === 'unknown') {
     return <SessionLoading />
+  }
+  // A hub without an admin has nothing to sign in to: the setup page first.
+  if (setupRequired) {
+    return <Navigate to="/setup" replace />
   }
   if (status !== 'authenticated') {
     const state: LoginRedirectState = { from: location.pathname + location.search }

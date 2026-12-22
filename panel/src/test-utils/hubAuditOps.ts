@@ -8,6 +8,8 @@ export const HUB_AUDIT_OPS: readonly string[] = [
 	'profiles.unset',
 	'profiles.delete',
 	'profiles.reveal',
+	'profiles.source-attach',
+	'profiles.source-detach',
 	'hosts.add',
 	'hosts.remove',
 	'hosts.group.enable',

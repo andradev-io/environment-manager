@@ -40,6 +40,34 @@ describe('Profiles', () => {
 		expectUniqueControlNames()
 	})
 
+	it('shows the config-server source badge of each machine, the parent mark and a dropped block', async () => {
+		const config = { type: 'config-server', server: 'https://config.example.com', app: 'billing', env: 'dev', setBy: 'parent', needsAccept: true, keyState: 'missing', remoteCount: 0, remoteNames: [], noCache: true }
+		routeFetch({
+			'GET /api/v1/profiles': () =>
+				jsonResponse({
+					profiles: [
+						{ ...profilesBody.profiles[0], config },
+						{ ...profilesBody.profiles[1], config: { ...config, setBy: 'local', needsAccept: undefined, keyState: 'stored', remoteNames: [] } },
+						{ ...profilesBody.profiles[2], configInvalid: true },
+					],
+				}),
+		})
+		render(
+			<MemoryRouter initialEntries={['/profiles']}>
+				<Profiles />
+			</MemoryRouter>,
+		)
+
+		const devRow = await screen.findByRole('row', { name: /^dev / })
+		expect(within(devRow).getByRole('img', { name: 'config-server source: billing/dev on https://config.example.com' })).toBeInTheDocument()
+		expect(within(devRow).getByText('set by parent')).toBeInTheDocument()
+		expect(within(devRow).getByText('invalid config-server summary')).toBeInTheDocument()
+		const vaultRow = screen.getByRole('row', { name: /^vault / })
+		expect(within(vaultRow).getByText('billing/dev')).toBeInTheDocument()
+		expect(within(vaultRow).queryByText('set by parent')).not.toBeInTheDocument()
+		expect(screen.getByRole('columnheader', { name: 'Source' })).toBeInTheDocument()
+	})
+
 	it('opens a profile from a link on its name, which the keyboard reaches', async () => {
 		routeFetch({ 'GET /api/v1/profiles': () => jsonResponse(profilesBody) })
 		render(

@@ -57,13 +57,28 @@ func VerifyCodeAt(secret, code string, at time.Time) (matchedStep int64, err err
 	return 0, errors.New("invalid TOTP code")
 }
 
-// TOTPLabel is the label of the TOTP QR code, envmgr:<username>@<host>.
-//
-// C0 contract: the bounded host rule of section 15.7 (bytes outside
-// [A-Za-z0-9.-] replaced, 32 bytes, "envmgr" when empty) is wp-auth's; the
-// stub joins the parts as given.
+// maxLabelHost bounds the hostname part of the TOTP label, in bytes.
+const maxLabelHost = 32
+
+// TOTPLabel is the label of the TOTP QR code, envmgr:<username>@<host>. The
+// hostname is cosmetic and is cleaned (every byte outside [A-Za-z0-9.-]
+// replaced by '-') and cut to 32 bytes, "envmgr" when empty, so the URI stays
+// inside the QR encoder's version 10 whatever the machine is called. The
+// username follows the username rule already.
 func TOTPLabel(username, hostname string) string {
-	return "envmgr:" + username + "@" + hostname
+	if len(hostname) > maxLabelHost {
+		hostname = hostname[:maxLabelHost]
+	}
+	host := []byte(hostname)
+	for i, c := range host {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '.' || c == '-') {
+			host[i] = '-'
+		}
+	}
+	if len(host) == 0 {
+		host = []byte("envmgr")
+	}
+	return "envmgr:" + username + "@" + string(host)
 }
 
 // GenerateQRURI builds an otpauth:// URI for QR code display; label is the

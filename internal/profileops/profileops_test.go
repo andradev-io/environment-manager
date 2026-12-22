@@ -350,6 +350,7 @@ func TestVerifySource(t *testing.T) {
 
 func TestSaveAPIKey(t *testing.T) {
 	keyring.MockInit()
+	t.Setenv("ENVMGR_HOME", t.TempDir()) // the login record goes there
 	t.Setenv(configsrc.EnvAPIKey, "")
 	for _, k := range []string{"", "  ", "\t\n"} {
 		if err := SaveAPIKey("https://s", "a", "b", k); !errors.Is(err, ErrEmptyKey) || err.Error() != "empty API key" {
