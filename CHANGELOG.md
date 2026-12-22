@@ -30,6 +30,8 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 ### Changes
 
 - **New:** `envmgr completion <shell> --output <file>` writes the completion script to a file (replaced atomically, mode 0644) instead of stdout, so no redirection is needed: `envmgr completion zsh --output ~/.envmgr-completion`, then source that file from `.zshrc` when it exists.
+- **New:** `envmgr mcp` serves envmgr to AI agents (Claude Code, Claude Desktop, other MCP clients) over the Model Context Protocol on stdin and stdout: `claude mcp add --transport stdio envmgr -- envmgr mcp`. It is read-only and never returns values, secrets or reference paths: 10 tools give profile and variable names, what `envmgr use` would set or unset, the selected profile, config-server cache age, hosts block, dotfiles and packages status. Text from files or servers comes only under an `untrusted` field. Each call has a deadline (`ENVMGR_MCP_TIMEOUT`, default 10s). Not tried yet with Claude Code or Claude Desktop by hand; tested with an in-memory client and over real pipes.
+- **New:** `envmgr config status [profile]` shows each config-server profile's offline cache age and variable count without fetching or reading the API key.
 
 ## 1.0.0-beta.8
 
