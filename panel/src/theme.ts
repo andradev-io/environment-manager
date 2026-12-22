@@ -13,10 +13,12 @@ export const theme = createTheme({
     mode: 'dark',
     primary: { main: ACCENT, dark: '#8f9548', contrastText: '#121212' },
     secondary: { main: '#f5f5f5', contrastText: '#121212' },
-    info: { main: '#4b9bb3' },
+    // Dark text on the filled info and error colours: MUI's default white
+    // gives about 3.2:1 there, under WCAG AA's 4.5:1 (#121212: about 6:1).
+    info: { main: '#4b9bb3', contrastText: '#121212' },
     success: { main: '#b3bb4b' },
     warning: { main: '#e5a530' },
-    error: { main: '#ff4d4d' },
+    error: { main: '#ff4d4d', contrastText: '#121212' },
     background: { default: '#121212', paper: '#222222' },
     text: { primary: '#f5f5f5', secondary: '#a7a9a3' },
     divider: DIVIDER,
