@@ -291,10 +291,14 @@ func updateStatus(dir, account string, wait time.Duration, change func(*Status))
 	if b, err := readFileRetry(path); err == nil {
 		var old Status
 		if json.Unmarshal(b, &old) == nil && old.Account == account {
-			if old.Version > StatusVersion {
+			switch {
+			case old.Version > StatusVersion:
 				return errNewerStatus
+			case old.Version >= 1:
+				st = old
 			}
-			st = old
+			// Version < 1 is unusable (readEntry refuses it): started afresh,
+			// so a login record in it never comes back as an open gate.
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err

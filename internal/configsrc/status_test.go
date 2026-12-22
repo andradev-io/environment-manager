@@ -387,3 +387,36 @@ func TestAccountIsInjective(t *testing.T) {
 		}
 	}
 }
+
+// Regression (fix round 1, F2): an entry of version 0 is unusable; a write
+// starts it afresh instead of promoting it, so a login record in it never
+// becomes an open gate.
+func TestVersionZeroEntryIsNotPromoted(t *testing.T) {
+	dir := t.TempDir()
+	if err := RecordLogin(dir, stServer, stApp, stEnv, stAt, time.Second); err != nil {
+		t.Fatal(err)
+	}
+	path := statusPath(dir, Account(stServer, stApp, stEnv))
+	b, _ := os.ReadFile(path)
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["version"] = 0
+	b, _ = json.Marshal(m)
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if LoginRecorded(dir, stServer, stApp, stEnv) {
+		t.Fatal("a version 0 entry opened the gate")
+	}
+	if err := RecordKey(dir, stServer, stApp, stEnv, KeyEnv, "", stAt); err != nil {
+		t.Fatal(err)
+	}
+	if LoginRecorded(dir, stServer, stApp, stEnv) {
+		t.Fatal("RecordKey promoted a version 0 entry with its login record")
+	}
+	if st := readOK(t, dir, stServer, stApp, stEnv); st.LoginAt != nil || st.KeyState != KeyEnv || st.Version != StatusVersion {
+		t.Fatalf("%+v", st)
+	}
+}
