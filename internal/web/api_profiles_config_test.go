@@ -154,7 +154,8 @@ func (e *srcEnv) reveal(t *testing.T, prof, variable, code string) *httptest.Res
 // Reveal order: a remote-only name and an unreadable inventory are refused
 // before the TOTP step, audited, and leave the code unused; a name that is
 // also a local override is revealed (its local value); the later refusals
-// keep today's texts.
+// keep today's texts. A locked profile's remote-only name is not refused
+// before the step: it gets the references refusal after it (G3-14).
 func TestRevealOrderWithConfigNames(t *testing.T) {
 	e := newSrcEnv(t, srcOpts{})
 	if err := e.store.SetVar("open", "SHARED", "local-shared-value"); err != nil {
@@ -167,8 +168,6 @@ func TestRevealOrderWithConfigNames(t *testing.T) {
 	if last := hdlLastEntry(t, e.dir); last.Op != "profiles.reveal" || last.Result != "error" || last.Error != remoteVariableText || last.Variable != "REMOTE_A" {
 		t.Fatalf("remote_variable audit %+v", last)
 	}
-	// A remote-only name of a locked profile is refused the same way.
-	wantCodeErr(t, "remote only, locked", e.reveal(t, "locked", "REMOTE_L", code), http.StatusBadRequest, "remote_variable", remoteVariableText)
 	inv := filepath.Join(e.dir, "inventory.json")
 	saved, err := os.ReadFile(inv)
 	if err != nil {
@@ -193,15 +192,66 @@ func TestRevealOrderWithConfigNames(t *testing.T) {
 	if v := dfDecode[revealResponse](t, rec); v.Value != "local-shared-value" {
 		t.Fatalf("override value %q", v.Value)
 	}
-	// After the step: references keep their text, a missing profile its.
-	rec = e.reveal(t, "locked", "SECRET_REF", e.code(t))
-	hdlWant(t, "references", rec, http.StatusBadRequest)
-	if hdlErrorText(t, rec) != "profile has secret references; values cannot be revealed" {
-		t.Fatalf("references text %q", hdlErrorText(t, rec))
+	// After the step: references keep their text, also for a remote-only
+	// name of a locked profile; a missing profile its.
+	for _, v := range []string{"SECRET_REF", "REMOTE_L"} {
+		rec = e.reveal(t, "locked", v, e.code(t))
+		hdlWant(t, "references "+v, rec, http.StatusBadRequest)
+		if hdlErrorText(t, rec) != "profile has secret references; values cannot be revealed" {
+			t.Fatalf("references text for %s: %q", v, hdlErrorText(t, rec))
+		}
 	}
 	hdlWant(t, "unknown profile", e.reveal(t, "ghost", "X", e.code(t)), http.StatusNotFound)
 	// Those two spent their codes: reusing one fails.
 	c2 := e.code(t)
 	hdlWant(t, "unknown profile again", e.reveal(t, "ghost", "X", c2), http.StatusNotFound)
 	hdlWant(t, "spent code", e.reveal(t, "open", "SHARED", c2), http.StatusUnauthorized)
+}
+
+// A locked profile (secret references) hides its names on every panel route
+// (G3-14), so the reveal must not tell its remote-only names from unknown
+// ones: with a wrong TOTP code both get the same 401, with a right one the
+// same references refusal; no remote_variable answer or audit line, nothing
+// relayed. (Before the fix the remote-only name got 400 remote_variable
+// before the TOTP step, whatever the code.)
+func TestRevealLockedRemoteNameHidden(t *testing.T) {
+	e := newSrcEnv(t, srcOpts{})
+	e.seedConfigInventory(t)
+	good := e.code(t)
+	wrong := []byte(good)
+	for i := range wrong {
+		wrong[i] = '0' + (wrong[i]-'0'+5)%10
+	}
+	type answer struct {
+		status int
+		body   string
+	}
+	try := func(variable, code string) answer {
+		rec := e.reveal(t, "locked", variable, code)
+		return answer{rec.Code, rec.Body.String()}
+	}
+	remoteWrong, unknownWrong := try("REMOTE_L", string(wrong)), try("NOT_THERE", string(wrong))
+	if remoteWrong.status != http.StatusUnauthorized || remoteWrong != unknownWrong {
+		t.Fatalf("wrong code: remote-only name %+v, unknown name %+v", remoteWrong, unknownWrong)
+	}
+	refused := answer{http.StatusBadRequest, ""}
+	for _, v := range []string{"REMOTE_L", "NOT_THERE"} {
+		got := try(v, e.code(t))
+		if got.status != refused.status || !strings.Contains(got.body, "profile has secret references; values cannot be revealed") || strings.Contains(got.body, "remote_variable") {
+			t.Fatalf("right code, %s: %+v", v, got)
+		}
+		if refused.body == "" {
+			refused.body = got.body
+		} else if got.body != refused.body {
+			t.Fatalf("right code: %s answered %q, the other name %q", v, got.body, refused.body)
+		}
+	}
+	for _, a := range hdlAuditEntries(t, e.dir) {
+		if a.Error == remoteVariableText {
+			t.Fatalf("a locked profile's name was refused as remote: %+v", a)
+		}
+	}
+	if n := len(e.kid.received()); n != 0 {
+		t.Fatalf("relayed %d jobs for a locked profile", n)
+	}
 }

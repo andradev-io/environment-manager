@@ -3,10 +3,11 @@ package remote
 // Admin panel phase G, section 4.3 "Older hub" and section 9 group 6: a hub
 // before G decodes the inventory strictly and answers 400 to the config
 // block. The agent then sends the inventory once more without any block and
-// leaves them out until it restarts; a hub before E then also refuses the
+// leaves them out until it reconnects; a hub before E then also refuses the
 // dotfiles detail, which the agent drops as before (two retries at most).
-// Relayed inventory answers get the same fallback. A config job gets its own
-// log line.
+// A part is left out only when the retry without it was taken. Relayed
+// inventory answers get the same fallback. A config job gets its own log
+// line.
 
 import (
 	"context"
@@ -73,11 +74,16 @@ type preEGResult struct {
 
 // olderHub is a parent that takes inventories and results as a hub of an
 // older phase: "G" refuses config blocks, "E" refuses them and the dotfiles
-// detail, "" takes everything.
+// detail, "" takes everything; "all" refuses every inventory and result with
+// 400, as a current hub does for a reason that is not a block (hosts groups
+// that break the rules, a body it cannot read). pollFail polls fail (500)
+// before the next one is answered; every poll waits pollDelay.
 type olderHub struct {
 	srv         *httptest.Server
 	mu          sync.Mutex
 	before      string
+	pollFail    int
+	pollDelay   time.Duration
 	jobs        []string
 	inventories []json.RawMessage
 	invPosts    int
@@ -90,6 +96,8 @@ func newOlderHub(t *testing.T, before string) *olderHub {
 	h := &olderHub{before: before}
 	accepts := func(raw []byte, inv bool) bool {
 		switch {
+		case h.before == "all":
+			return false
 		case h.before == "G" && inv:
 			return decodesAs[preGInventory](raw)
 		case h.before == "G":
@@ -114,9 +122,22 @@ func newOlderHub(t *testing.T, before string) *olderHub {
 		h.inventories = append(h.inventories, raw)
 		w.WriteHeader(http.StatusNoContent)
 	})
+	mux.HandleFunc("GET /v1/agent/ping", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(AgentInfo{Name: "kid", Role: RoleReadWrite, Caps: []string{CapInventory, CapDotfiles}, Parent: "older"})
+	})
 	mux.HandleFunc("GET /v1/agent/poll", func(w http.ResponseWriter, r *http.Request) {
 		h.mu.Lock()
+		delay := h.pollDelay
+		h.mu.Unlock()
+		time.Sleep(delay)
+		h.mu.Lock()
 		defer h.mu.Unlock()
+		if h.pollFail > 0 {
+			h.pollFail--
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
 		if len(h.jobs) == 0 {
 			w.WriteHeader(http.StatusNoContent)
 			return
@@ -350,5 +371,118 @@ func TestConfigJobThroughTheAgent(t *testing.T) {
 	}
 	if p, err := a.store.Get("new"); err != nil || !p.SourceFromParent || !p.RemoteWritten {
 		t.Fatalf("profile %+v %v", p, err)
+	}
+}
+
+// A current hub that refuses one upload with 400 for a reason that is not a
+// block: the retries without the config blocks and without the detail are
+// refused as well (three posts, at most two retries), so nothing proves the
+// blocks caused it and nothing is left out later. The next upload, taken,
+// carries both. (Before the fix the first 400 left the blocks and the detail
+// out until the agent restarted.)
+func TestInventoryOtherRefusalKeepsConfig(t *testing.T) {
+	installFakeStatus(t)
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	h := newOlderHub(t, "all")
+	a, buf := configAgent(t, h, w)
+	if a.uploadInventory(context.Background(), true) {
+		t.Fatal("a refused upload counted as done")
+	}
+	if posts, kept, _, _ := h.counts(); posts != 3 || kept != 0 {
+		t.Fatalf("%d posts, %d kept", posts, kept)
+	}
+	if a.omitConfig.Load() || a.omitDetail.Load() {
+		t.Fatalf("omit config %v, detail %v after a refusal the retries got too", a.omitConfig.Load(), a.omitDetail.Load())
+	}
+	if strings.Contains(buf.String(), "older envmgr") {
+		t.Fatalf("log %q", buf.String())
+	}
+	h.mu.Lock()
+	h.before = ""
+	h.mu.Unlock()
+	if !a.uploadInventory(context.Background(), true) {
+		t.Fatal("second upload failed")
+	}
+	if posts, kept, _, _ := h.counts(); posts != 4 || kept != 1 {
+		t.Fatalf("%d posts, %d kept", posts, kept)
+	}
+	inv := h.lastInventory(t)
+	if inv.Profiles[0].Config == nil || inv.Dotfiles == nil || inv.Dotfiles.Detail == nil {
+		t.Fatalf("the blocks or the detail stayed out on a hub that takes them: %+v", inv)
+	}
+}
+
+// The same for a relayed inventory answer: a refusal the retries get too
+// leaves nothing out of the next answer.
+func TestInventoryOtherRefusalKeepsConfigRelayed(t *testing.T) {
+	installFakeStatus(t)
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	h := newOlderHub(t, "all")
+	h.jobs = []string{`{"id":"%ID%","op":"inventory"}`, `{"id":"%ID%","op":"inventory"}`}
+	a, _ := configAgent(t, h, w)
+	if err := a.once(context.Background()); StatusOf(err) != http.StatusBadRequest {
+		t.Fatalf("refused answer: %v", err)
+	}
+	if _, _, posts, kept := h.counts(); posts != 3 || kept != 0 || a.omitConfig.Load() || a.omitDetail.Load() {
+		t.Fatalf("%d posts, %d kept, omit config %v, detail %v", posts, kept, a.omitConfig.Load(), a.omitDetail.Load())
+	}
+	h.mu.Lock()
+	h.before = ""
+	h.mu.Unlock()
+	if err := a.once(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	h.mu.Lock()
+	raw := h.results[0]
+	h.mu.Unlock()
+	if _, _, posts, _ := h.counts(); posts != 4 || !hasConfig(raw) || !hasDetail(raw) {
+		t.Fatalf("%d posts, answer %s", posts, raw)
+	}
+}
+
+// The marks hold until the agent reconnects: a hub before G makes the agent
+// leave the blocks out; after a reconnect (the hub may run a newer envmgr
+// now) the upload on connect carries them again.
+func TestInventoryConfigTriedAgainAfterReconnect(t *testing.T) {
+	installFakeStatus(t)
+	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	h := newOlderHub(t, "G")
+	h.pollDelay = 20 * time.Millisecond
+	a, _ := configAgent(t, h, w)
+	a.MaxBackoff = 100 * time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- a.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+	waitFor := func(what string, ok func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !ok() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	waitFor("the upload without blocks", func() bool {
+		_, kept, _, _ := h.counts()
+		return kept == 1 && a.omitConfig.Load()
+	})
+	if h.lastInventory(t).Profiles[0].Config != nil {
+		t.Fatal("an older hub kept the blocks")
+	}
+	h.mu.Lock()
+	h.before = ""
+	h.pollFail = 1
+	h.mu.Unlock()
+	waitFor("the upload with blocks after the reconnect", func() bool {
+		_, kept, _, _ := h.counts()
+		return kept >= 2
+	})
+	if h.lastInventory(t).Profiles[0].Config == nil || a.omitConfig.Load() {
+		t.Fatalf("the blocks stayed out after a reconnect, omit %v", a.omitConfig.Load())
 	}
 }

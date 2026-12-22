@@ -273,13 +273,15 @@ type Agent struct {
 	// InventoryInterval is how often the agent uploads inventory when
 	// unchanged (default 10 minutes). Zero disables periodic uploads.
 	InventoryInterval time.Duration
-	// omitDetail is set when the parent refused an inventory with the
+	// omitDetail is set when the parent took an inventory only without the
 	// dotfiles detail (a parent older than phase E decodes strictly): until
-	// the agent restarts, uploads and inventory job results leave it out.
+	// the agent reconnects, uploads and inventory job results leave it out
+	// (rememberOmitted).
 	omitDetail atomic.Bool
-	// omitConfig is set when the parent refused an inventory with config
-	// blocks (a parent older than phase G decodes strictly): until the agent
-	// restarts, uploads and inventory job results leave every block out.
+	// omitConfig is set when the parent took an inventory only without the
+	// config blocks (a parent older than phase G decodes strictly): until the
+	// agent reconnects, uploads and inventory job results leave every block
+	// out (rememberOmitted).
 	omitConfig atomic.Bool
 	// dotfiles overrides the dotfiles service of dotfiles jobs and the
 	// inventory detail (tests); nil is the one `envmgr dotfiles` builds.
@@ -545,6 +547,11 @@ func (a *Agent) Run(ctx context.Context) error {
 				if st := a.packagesState(); st != nil {
 					st.signal() // report what the parent missed
 				}
+				// A parent refused the config blocks or the dotfiles
+				// detail of an earlier connection (rememberOmitted): this
+				// one may run a newer envmgr, so they are tried again.
+				a.omitConfig.Store(false)
+				a.omitDetail.Store(false)
 				// Upload full inventory on connect when granted.
 				if HasCap(a.b.Caps, CapInventory) {
 					a.uploadInventory(ctx, true)
@@ -632,21 +639,24 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 		return true // unchanged; not a failure
 	}
 	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	// A parent older than phase G decodes strictly and refuses the config
+	// blocks (400): send it once more without them. A parent older than
+	// phase E then refuses the dotfiles detail too: once more without it. At
+	// most two retries. A current parent also answers 400 for other reasons
+	// (hosts groups that break the rules, a body it cannot read), so the
+	// parts are left out of later uploads only when a retry without them was
+	// taken (rememberOmitted).
+	droppedConfig, droppedDetail := false, false
 	if StatusOf(err) == http.StatusBadRequest && withoutConfig(&inv) {
-		// A parent older than phase G decodes strictly and refuses the
-		// config blocks: send it once more without, and leave them out from
-		// now on. A parent older than phase E then refuses the dotfiles
-		// detail too (below): at most two retries.
-		a.omitConfig.Store(true)
-		a.log.Printf("the parent refused the config-server blocks of the inventory (an older envmgr); sending it without until this agent restarts")
+		droppedConfig = true
 		_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
 	}
 	if StatusOf(err) == http.StatusBadRequest && withoutDetail(&inv) {
-		// A parent older than phase E decodes strictly and refuses the
-		// detail: send it once more without, and leave it out from now on.
-		a.omitDetail.Store(true)
-		a.log.Printf("the parent refused the dotfiles detail of the inventory (an older envmgr); sending it without until this agent restarts")
+		droppedDetail = true
 		_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	}
+	if err == nil {
+		a.rememberOmitted(droppedConfig, droppedDetail, "the inventory")
 	}
 	if StatusOf(err) == http.StatusTooManyRequests {
 		// The parent limits uploads; the periodic one sends the state later.
@@ -715,17 +725,20 @@ func (a *Agent) once(ctx context.Context) error {
 		withoutConfig(res.Inventory)
 	}
 	err = a.postResult(ctx, job.ID, res)
+	// The older-parent fallback of uploads (at most two retries, the parts
+	// left out of later answers only when a retry without them was taken),
+	// so a relayed inventory never makes the agent reconnect.
+	droppedConfig, droppedDetail := false, false
 	if StatusOf(err) == http.StatusBadRequest && job.Op == OpInventory && res.Inventory != nil && withoutConfig(res.Inventory) {
-		// The older-parent fallback of uploads, first for the config blocks.
-		a.omitConfig.Store(true)
-		a.log.Printf("the parent refused the config-server blocks of an inventory answer (an older envmgr); sending it without until this agent restarts")
+		droppedConfig = true
 		err = a.postResult(ctx, job.ID, res)
 	}
 	if StatusOf(err) == http.StatusBadRequest && job.Op == OpInventory && res.Inventory != nil && withoutDetail(res.Inventory) {
-		// The same older-parent fallback as for uploads: once more without
-		// the detail, so a relayed inventory never makes the agent reconnect.
-		a.omitDetail.Store(true)
+		droppedDetail = true
 		err = a.postResult(ctx, job.ID, res)
+	}
+	if err == nil {
+		a.rememberOmitted(droppedConfig, droppedDetail, "an inventory answer")
 	}
 	if StatusOf(err) == http.StatusUnauthorized {
 		// The parent refused the post before it looked at the answer.
@@ -745,6 +758,24 @@ func (a *Agent) once(ctx context.Context) error {
 		return nil // parent stopped waiting
 	}
 	return err
+}
+
+// rememberOmitted leaves the config blocks (config) and the dotfiles detail
+// (detail) out of later uploads and inventory answers, after a post of what
+// (the inventory or an inventory answer) was taken only without them: the
+// parent runs an envmgr older than phase G (or E). It is called only when the
+// retry without them succeeded, which proves they caused the 400; a 400 the
+// retry gets as well (a current parent refusing for another reason) changes
+// nothing, and the next post carries them again. The marks hold until the
+// agent reconnects (Run clears them), so a parent updated in between gets
+// them again.
+func (a *Agent) rememberOmitted(config, detail bool, what string) {
+	if config && !a.omitConfig.Swap(true) {
+		a.log.Printf("the parent refused the config-server blocks of %s (an older envmgr); sending it without until this agent reconnects", what)
+	}
+	if detail && !a.omitDetail.Swap(true) {
+		a.log.Printf("the parent refused the dotfiles detail of %s (an older envmgr); sending it without until this agent reconnects", what)
+	}
 }
 
 // resultPostTimeout is how long the post of a job's answer may still take
