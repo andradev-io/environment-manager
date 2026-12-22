@@ -37,7 +37,7 @@ function fill(values: { server?: string; app?: string; env?: string; totp?: stri
   if (values.totp !== undefined) fireEvent.change(screen.getByLabelText('TOTP code'), { target: { value: values.totp } })
 }
 
-const good = { server: ' https://config.example.com/ ', app: 'billing', env: 'dev', totp: '123456' }
+const good = { server: ' https://config.example.com ', app: 'billing', env: 'dev', totp: '123456' }
 
 function submit() {
   fireEvent.click(screen.getByRole('button', { name: 'Attach' }))
@@ -70,7 +70,7 @@ describe('AttachSourceDialog', () => {
     submit()
     await vi.waitFor(() => expect(onAttached).toHaveBeenCalledWith('dev', attachAnswer))
     expect(onClose).toHaveBeenCalled()
-    expect(callsTo(ATTACH)).toEqual([{ server: 'https://config.example.com/', app: 'billing', env: 'dev', totpCode: '123456' }])
+    expect(callsTo(ATTACH)).toEqual([{ server: 'https://config.example.com', app: 'billing', env: 'dev', totpCode: '123456' }])
   })
 
   it.each([
@@ -79,6 +79,9 @@ describe('AttachSourceDialog', () => {
     [{ server: 'http://10.0.0.5' }, 'server must be an https URL without user info, query or fragment (plain http only for 127.x.x.x or [::1])'],
     [{ server: "https://a.test$(touch$IFS'x')" }, /^server must be https:\/\/<host>/],
     [{ server: 'http://localhost:9000' }, /^server must be https:\/\/<host>/],
+    [{ server: 'https://cfg.example.com/' }, /^server must be https:\/\/<host>/],
+    [{ server: 'HTTPS://cfg.example.com' }, /^server must be https:\/\/<host>/],
+    [{ server: 'https://cfg.example.com/a/' }, /^server must be https:\/\/<host>/],
     [{ app: '.x' }, "app and env must be 1-128 letters, digits, '.', '_' or '-', starting with a letter or digit"],
   ])('refuses %j before any request, keeping the code', (change, text) => {
     renderDialog()

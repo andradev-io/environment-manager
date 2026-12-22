@@ -44,7 +44,8 @@ export type ConfigErrorCode = (typeof CONFIG_ERROR_CODES)[number]
 
 // AttachSourceRequest is the body of PUT
 // /api/v1/machines/{machine}/profiles/{profile}/source (session only, with a
-// TOTP re-check). The hub normalizes server and checks the attach rule.
+// TOTP re-check). The hub checks server as sent against the attach rule,
+// which takes only a string already in normalized form.
 export interface AttachSourceRequest {
   server: string
   app: string
@@ -112,8 +113,9 @@ function sourcePath(machine: string, profile: string): string {
 }
 
 // attachSource points a profile on one machine at a config-server source
-// (session only, after a TOTP re-check; API tokens cannot). The hub trims
-// and normalizes server and checks every rule again; nothing is fetched.
+// (session only, after a TOTP re-check; API tokens cannot). The hub checks
+// server as sent, without trimming or normalizing it, against every rule
+// again; nothing is fetched.
 // A code that is not 6 digits is refused here, before any request.
 export async function attachSource(
   machine: string,

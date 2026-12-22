@@ -214,6 +214,12 @@ export function normalizeServer(raw: string): string | null {
   return `${scheme}://${authority}${path.replace(/\/+$/, '')}`
 }
 
+// attachServerToSend is the server the dialog sends: what was typed, without
+// the spaces around it. attachInputError checks this same string.
+export function attachServerToSend(typed: string): string {
+  return typed.trim()
+}
+
 export interface AttachInput {
   server: string
   app: string
@@ -222,11 +228,14 @@ export interface AttachInput {
 
 // attachInputError checks an attach body in the hub's order (section 4.10,
 // step 2 (a)-(f)) and returns the first failing fixed text, or null. The
-// hub trims spaces from server before it checks it; app and env are taken
-// as typed.
+// hub checks server exactly as it arrives (it trims nothing and refuses a
+// space); the dialog sends it trimmed of surrounding spaces, so the trimmed
+// string is what is checked here, by the same strict rule: a trailing slash
+// or an upper-case scheme is refused, not normalized away. app and env are
+// taken as typed.
 export function attachInputError(input: AttachInput): string | null {
   const t = contentConfig.body
-  const server = input.server.trim()
+  const server = attachServerToSend(input.server)
   if (server === '' || input.app === '' || input.env === '') {
     return t.required
   }
@@ -236,11 +245,10 @@ export function attachInputError(input: AttachInput): string | null {
   if (!printableAscii(server)) {
     return t.notAscii
   }
-  const normalized = normalizeServer(server)
-  if (normalized === null) {
+  if (normalizeServer(server) === null) {
     return t.notHttps
   }
-  if (!validAttachServer(normalized)) {
+  if (!validAttachServer(server)) {
     return t.grammar
   }
   if (!isConfigSegment(input.app) || !isConfigSegment(input.env)) {
