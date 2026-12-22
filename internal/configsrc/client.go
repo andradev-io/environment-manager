@@ -52,7 +52,7 @@ type Client struct {
 }
 
 // RequestTimeout is the whole-request timeout: $ENVMGR_CONFIG_TIMEOUT, else
-// DefaultTimeout (`config check` bounds its key lookup with it too).
+// DefaultTimeout (`envmgr config status` bounds its key lookup with it too).
 func RequestTimeout() time.Duration { return timeout() }
 
 func timeout() time.Duration {
@@ -80,6 +80,18 @@ func (c *Client) http(server string) *http.Client {
 		hc.Transport = loopbackTransport()
 	}
 	return hc
+}
+
+// TransportFor is the transport the default client uses for server: for a
+// plain-http server the loopback-only transport without a proxy, else
+// http.DefaultTransport. A caller that builds its own http.Client (to
+// observe the response, as `envmgr config status` does) wraps it, so the
+// plain-http rules hold on that path too.
+func TransportFor(server string) http.RoundTripper {
+	if strings.HasPrefix(server, "http:") {
+		return loopbackTransport()
+	}
+	return http.DefaultTransport
 }
 
 // lookupIP resolves a host name for the plain-http dial guard (tests

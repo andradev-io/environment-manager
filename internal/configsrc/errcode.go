@@ -47,7 +47,8 @@ func (e *keyStoreError) Unwrap() error { return e.err }
 // for context.Canceled. Remote calls RecordFetch only when err == nil or
 // ErrorCode(err) != "", so a cancellation is never recorded as a success.
 //
-// The mapping: ErrNoKey no_key; a credential-store error or a lookup that
+// The mapping: ErrNoKey and ErrEnvKeyUntrusted (nothing stored, and
+// $ENVMGR_CONFIG_API_KEY may not go to this server) no_key; a credential-store error or a lookup that
 // timed out key_store_error; ErrAuth (401, 403) unauthorized; ErrNotFound
 // (404) not_found; another 4xx bad_request; a 3xx redirect_refused; an
 // Unavailable 5xx server_error, a deadline timeout, any other transport
@@ -62,7 +63,7 @@ func ErrorCode(err error) string {
 	switch {
 	case err == nil, errors.Is(err, context.Canceled):
 		return ""
-	case errors.Is(err, ErrNoKey):
+	case errors.Is(err, ErrNoKey), errors.Is(err, ErrEnvKeyUntrusted):
 		return "no_key"
 	case errors.As(err, &ks):
 		return "key_store_error"
@@ -88,14 +89,14 @@ func ErrorCode(err error) string {
 	return "invalid_response"
 }
 
-// LookupErrorCode is ErrorCode for the error of a key lookup: ErrNoKey
-// no_key, a cancellation "", and every other failure key_store_error (a
+// LookupErrorCode is ErrorCode for the error of a key lookup: ErrNoKey and
+// ErrEnvKeyUntrusted no_key, a cancellation "", and every other failure key_store_error (a
 // lookup that gave up, whatever its cause, is the credential store's).
 func LookupErrorCode(err error) string {
 	switch {
 	case err == nil, errors.Is(err, context.Canceled):
 		return ""
-	case errors.Is(err, ErrNoKey):
+	case errors.Is(err, ErrNoKey), errors.Is(err, ErrEnvKeyUntrusted):
 		return "no_key"
 	}
 	return "key_store_error"
