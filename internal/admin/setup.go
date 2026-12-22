@@ -347,6 +347,9 @@ func (s *Setup) CloseReason() string {
 // AdminPresent reports, per request, whether an admin exists, and runs the
 // transitions of section 15.1 the first time it answers true: the session
 // ends, the code is forgotten and setup closes for the rest of the process.
+// "Removed" (an admin seen earlier is gone) is decided by a second reading
+// under the lock, so a finish publishing between the first reading and the
+// lock is never logged as a removal.
 func (s *Setup) AdminPresent() bool {
 	p := s.present(s.opts.Dir)
 	s.mu.Lock()
@@ -364,6 +367,12 @@ func (s *Setup) AdminPresent() bool {
 		return true
 	}
 	if s.sawAdmin && !s.goneLogged {
+		// The reading above was taken before the lock: a finish (or another
+		// request) may have published and marked the admin seen in between.
+		// Removed only when a reading under the lock still says absent.
+		if s.present(s.opts.Dir) {
+			return true
+		}
 		s.goneLogged = true
 		s.logLocked("admin setup: admin credentials removed; all panel sessions ended")
 	}
