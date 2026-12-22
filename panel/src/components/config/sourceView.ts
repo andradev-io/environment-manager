@@ -45,12 +45,17 @@ export interface SourceView {
 //     answer was read_only;
 //  6. locked: the profile has secret references there.
 export function sourceView(input: SourceViewInput): SourceView {
-  const machine = input.machine
-  const version = input.version !== undefined ? input.version : machine?.system?.envmgrVersion
+  const version = effectiveVersion(input)
   const versionSupport = configVersionSupport(version)
-  const granted = machine !== null && (machine.caps ?? []).includes(CONFIG_CAP)
+  const granted = input.machine !== null && (input.machine.caps ?? []).includes(CONFIG_CAP)
   const banner = firstBanner(input, granted, versionSupport)
   return { banner, actions: banner === null, versionSupport }
+}
+
+// effectiveVersion is the machine's envmgrVersion: the caller's when it
+// gives one, else the machine list's.
+function effectiveVersion(input: MachineSnapshotInput): string | null | undefined {
+  return input.version !== undefined ? input.version : input.machine?.system?.envmgrVersion
 }
 
 function firstBanner(input: SourceViewInput, granted: boolean, versionSupport: ConfigVersionSupport): SourceBanner | null {
@@ -93,6 +98,42 @@ export function nextLastCode(prev: string | null, failureCode: string | null | u
       return failureCode
   }
   return prev
+}
+
+// The machine state a lasting refusal is tied to: what the hub lists of the
+// machine (grants, role, envmgr version) and the profile's reference flag.
+export type MachineSnapshotInput = Omit<SourceViewInput, 'lastCode'>
+
+// LastRefusal is a lasting refusal's code and the snapshot of the machine
+// state it was answered in. Once the hub shows that machine differently
+// (`envmgr agent allow config` ran there, envmgr was updated, the role or the
+// references changed) the refusal no longer holds a banner up.
+export interface LastRefusal {
+  code: string
+  snapshot: string
+}
+
+// machineSnapshot is a comparable key of the state a refusal depends on.
+export function machineSnapshot(input: MachineSnapshotInput): string {
+  const machine = input.machine
+  if (machine === null) {
+    return 'unknown'
+  }
+  const caps = [...(machine.caps ?? [])].sort()
+  return JSON.stringify([caps, machine.role, effectiveVersion(input) ?? null, input.locked])
+}
+
+// refusalCode is the code that still counts: the refusal's, while the
+// machine shows the state it was answered in; otherwise none.
+export function refusalCode(refusal: LastRefusal | null, snapshot: string): string | null {
+  return refusal !== null && refusal.snapshot === snapshot ? refusal.code : null
+}
+
+// nextRefusal is nextLastCode on a refusal tied to the snapshot the call was
+// made in.
+export function nextRefusal(prev: LastRefusal | null, failureCode: string | null | undefined, snapshot: string): LastRefusal | null {
+  const code = nextLastCode(refusalCode(prev, snapshot), failureCode)
+  return code === null ? null : { code, snapshot }
 }
 
 // attachNotice is what a successful attach says, from the hub's answer: the

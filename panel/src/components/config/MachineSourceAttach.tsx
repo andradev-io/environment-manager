@@ -4,7 +4,8 @@ import { contentConfig } from '../../contentConfig'
 import type { ConfigFailure } from '../../api/phaseG'
 import type { Machine } from '../../api/types'
 import { AttachSourceDialog } from './AttachSourceDialog'
-import { attachNotice, nextLastCode, sourceView } from './sourceView'
+import { attachNotice, sourceView } from './sourceView'
+import { useLastRefusal } from './useLastRefusal'
 
 interface MachineSourceAttachProps {
   machine: string
@@ -22,9 +23,9 @@ interface MachineSourceAttachProps {
 // rw, a current envmgr) it shows the banner that says why instead.
 export function MachineSourceAttach({ machine, machineState, version, onChanged }: MachineSourceAttachProps) {
   const [open, setOpen] = useState(false)
-  const [lastCode, setLastCode] = useState<string | null>(null)
+  const refusal = useLastRefusal({ machine: machineState, version, locked: false })
   const [notice, setNotice] = useState<string[] | null>(null)
-  const view = sourceView({ machine: machineState, version, locked: false, lastCode })
+  const view = sourceView({ machine: machineState, version, locked: false, lastCode: refusal.lastCode })
 
   return (
     <Box sx={{ mt: 2 }}>
@@ -54,11 +55,11 @@ export function MachineSourceAttach({ machine, machineState, version, onChanged 
           versionSupport={view.versionSupport}
           onClose={() => setOpen(false)}
           onAttached={(name, answer) => {
-            setLastCode(null)
+            refusal.clear()
             setNotice(attachNotice(name, machine, answer))
             onChanged()
           }}
-          onFailed={(failure: ConfigFailure) => setLastCode((prev) => nextLastCode(prev, failure.code))}
+          onFailed={(failure: ConfigFailure) => refusal.noteFailure(failure.code)}
         />
       )}
     </Box>

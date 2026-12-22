@@ -151,6 +151,65 @@ describe('SourceCard', () => {
     expect(screen.getByRole('note')).toHaveTextContent('This machine is read-only')
   })
 
+  // Gate review finding 2: a lasting refusal belongs to the machine state it
+  // came from; once the hub lists that machine differently, it no longer
+  // holds the banner up.
+  describe('a lasting refusal', () => {
+    function refuseDetach(code: string, props: { locked?: boolean } = {}) {
+      routeFetch({ [DETACH]: () => jsonResponse({ error: 'x', code }, code === 'secret_profile' ? 409 : 403) })
+      const view = renderCard({ config: localConfig, ...props })
+      fireEvent.click(screen.getByRole('button', { name: 'Detach the config-server source on laptop' }))
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Detach' }))
+      return view
+    }
+
+    function rerenderCard(view: ReturnType<typeof renderCard>, machineState: Machine, locked = false) {
+      view.rerender(
+        <SourceCard profile="dev" machine="laptop" config={localConfig} locked={locked} machineState={machineState} onChanged={() => {}} />,
+      )
+    }
+
+    const detachButton = { name: 'Detach the config-server source on laptop' }
+
+    async function closeDialog() {
+      const dialog = await screen.findByRole('dialog')
+      await vi.waitFor(() => expect(within(dialog).getByRole('alert')).toBeInTheDocument())
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    }
+
+    it('stays while the hub lists the machine the same way', async () => {
+      const view = refuseDetach('not_granted')
+      await closeDialog()
+      rerenderCard(view, { ...onlineMachine, lastSeen: 'later' })
+      expect(screen.getByRole('note')).toHaveTextContent('not allowed')
+      expect(screen.queryByRole('button', detachButton)).not.toBeInTheDocument()
+    })
+
+    it.each<[string, string, Machine]>([
+      ['not_granted', 'the allowance listed again', { ...onlineMachine, caps: ['config', 'inventory', 'hosts'] }],
+      ['not_granted', 'a new envmgr', { ...onlineMachine, system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.13' } }],
+      ['unknown_operation', 'a new envmgr', { ...onlineMachine, system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.13' } }],
+      ['read_only', 'its grants listed anew', { ...onlineMachine, caps: ['config'] }],
+    ])('goes away after %s once the machine shows %s', async (code, _, refreshed) => {
+      const view = refuseDetach(code)
+      await closeDialog()
+      expect(screen.getByRole('note')).toBeInTheDocument()
+      rerenderCard(view, refreshed)
+      expect(screen.queryByRole('note')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', detachButton)).toBeInTheDocument()
+    })
+
+    it('goes away after secret_profile once the profile reference flag changes', async () => {
+      const view = refuseDetach('secret_profile')
+      await closeDialog()
+      expect(screen.getByRole('note')).toHaveTextContent(/references/i)
+      rerenderCard(view, onlineMachine, true)
+      rerenderCard(view, onlineMachine, false)
+      expect(screen.queryByRole('note')).not.toBeInTheDocument()
+      expect(screen.getByRole('button', detachButton)).toBeInTheDocument()
+    })
+  })
+
   it('cancels a detach without a request', () => {
     routeFetch({})
     renderCard({ config: localConfig })
