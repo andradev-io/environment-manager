@@ -302,9 +302,12 @@ func TestSetupGateRefusesTheAPIWithoutAnAdmin(t *testing.T) {
 				r.AddCookie(&http.Cookie{Name: csrfCookieName, Value: sess.CSRFToken})
 				r.Header.Set("X-CSRF-Token", sess.CSRFToken)
 			},
-			"token":       func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) },
-			"idempotency": func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok); r.Header.Set(idempotencyKeyHeader, "k1") },
-			"nothing":     func(*http.Request) {},
+			"token": func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok) },
+			"idempotency": func(r *http.Request) {
+				r.Header.Set("Authorization", "Bearer "+tok)
+				r.Header.Set(idempotencyKeyHeader, "k1")
+			},
+			"nothing": func(*http.Request) {},
 		} {
 			r := httptest.NewRequest(method, "https://"+setupHost+path, strings.NewReader("{}"))
 			r.Header.Set("Content-Type", "application/json")
@@ -489,7 +492,9 @@ func TestSetupNilSetupBehavesAsBefore(t *testing.T) {
 // setup. Every answer carries the security headers.
 func TestSetupPageGateAndSecurityHeaders(t *testing.T) {
 	prev := panelFiles
-	panelFiles = func() fs.FS { return fstest.MapFS{"assets/app.js": {Data: []byte("x")}, "favicon.svg": {Data: []byte("x")}} }
+	panelFiles = func() fs.FS {
+		return fstest.MapFS{"assets/app.js": {Data: []byte("x")}, "favicon.svg": {Data: []byte("x")}}
+	}
 	t.Cleanup(func() { panelFiles = prev })
 	e := newSetupWebEnv(t, "", true)
 	c := e.client("10.0.0.1")
