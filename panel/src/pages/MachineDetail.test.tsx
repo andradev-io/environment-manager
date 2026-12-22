@@ -210,7 +210,7 @@ describe('MachineDetail', () => {
 	})
 
 	it('reloads the machine when a dotfiles answer says the grant is gone', async () => {
-		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.6' } } }
+		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.10' } } }
 		let revoked = false
 		routeFetch({
 			'GET /api/v1/machines/devbox': () => jsonResponse(revoked ? { ...granted, caps: ['inventory'] } : granted),
@@ -236,7 +236,7 @@ describe('MachineDetail', () => {
 
 	it('reloads the machine after a dotfiles pull until its fresh inventory replaces the summary', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true })
-		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.6' } } }
+		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.10' } } }
 		const fresh = { ...granted, inventory: { ...granted.inventory, dotfiles: { registered: true, linksOk: 6, linksBroken: 0 }, collectedAt: '2026-12-07T08:05:00Z' } }
 		let gets = 0
 		routeFetch({
@@ -281,7 +281,7 @@ describe('MachineDetail', () => {
 
 	it('keeps the tab, the pull outcome and the summary when a follow-up reload fails, and recovers on the next one', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true })
-		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.6' } } }
+		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.10' } } }
 		const fresh = { ...granted, inventory: { ...granted.inventory, dotfiles: { registered: true, linksOk: 6, linksBroken: 0 }, collectedAt: '2026-12-07T08:05:00Z' } }
 		let gets = 0
 		routeFetch({
@@ -338,7 +338,7 @@ describe('MachineDetail', () => {
 
 	it('keeps an open plan dialog and its typed code when a follow-up reload fails', async () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true })
-		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.6' } } }
+		const granted = { ...linuxMachine, online: true, caps: ['inventory', 'dotfiles'], inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.10' } } }
 		let gets = 0
 		routeFetch({
 			'GET /api/v1/machines/devbox': () => {
