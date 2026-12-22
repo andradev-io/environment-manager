@@ -84,14 +84,14 @@ func (c *commandDefinition) check(cmd *cobra.Command, args []string) error {
 		kctx, cancel := gocontext.WithTimeout(ctx, configsrc.RequestTimeout())
 		defer cancel()
 		key, from, scope, err := configsrc.FindKeyScopedContext(kctx, server, app, env)
-		setState(describeKey(scope, err))
+		setState(describeKeyScope(scope, err))
 		return key, from, scope, err
 	}
 	r.AppKeyContext = func(ctx gocontext.Context, server, app, env string) (string, string, error) {
 		kctx, cancel := gocontext.WithTimeout(ctx, configsrc.RequestTimeout())
 		defer cancel()
 		key, from, err := configsrc.FindAppKeyContext(kctx, server, app, env)
-		setState(describeKey(configsrc.ScopeApp, err))
+		setState(describeKeyScope(configsrc.ScopeApp, err))
 		return key, from, err
 	}
 	remote, err := r.Remote(ctx, p)
@@ -105,7 +105,7 @@ func (c *commandDefinition) check(cmd *cobra.Command, args []string) error {
 	return nil
 }
 
-func describeKey(scope string, err error) string {
+func describeKeyScope(scope string, err error) string {
 	switch {
 	case err == nil && scope == configsrc.ScopeEnv:
 		return "from $" + configsrc.EnvAPIKey

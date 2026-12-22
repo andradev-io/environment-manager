@@ -48,7 +48,7 @@ export const grantedMachine = {
       distroId: 'debian',
       distroVersion: '12',
       hostname: 'devbox',
-      envmgrVersion: '1.0.0-beta.6',
+      envmgrVersion: '1.0.0-beta.10',
       shells: null,
     },
     profiles: null,

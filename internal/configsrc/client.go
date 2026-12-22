@@ -206,6 +206,11 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 	if err != nil {
 		return Result{}, withKind(err, ErrInvalidResponse)
 	}
+	// All or nothing: an answer over the limits is refused whole. Names are
+	// valid variable names here, but may still spell the key.
+	if err := checkLimits(vars, func(name string) string { return redactText(name, key, Redacted) }); err != nil {
+		return Result{}, fmt.Errorf("config server answer for %s/%s refused: %w", app, env, err)
+	}
 	// Skipped names come from the server and reach a warning.
 	for i, name := range skipped {
 		skipped[i] = redactText(name, key, Redacted)

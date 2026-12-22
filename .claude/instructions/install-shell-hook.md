@@ -1,6 +1,6 @@
 # Install the shell hook (follow the tray / `envmgr select`)
 
-The hook makes an open shell switch to the machine-wide selected profile on its next prompt. Background and guarantees: `.claude/docs/tray.md`.
+The hook makes an open shell switch to the machine-wide selected profile on its next prompt, and apply its active profile again when that profile changed (zsh and fish also check before each command). Background and guarantees: `.claude/docs/tray.md`.
 
 ## Install
 
@@ -69,6 +69,7 @@ envmgr select a          # next prompt: echo $URL -> http://a
 
 ## Troubleshooting
 
+- **An edited value does not show up**: the check is at the prompt (bash and PowerShell: press Enter once after the change), and only for changes to the local profile file, not on a config server or in gopass. A shell opened before an envmgr update runs the old hook: reload the profile file.
 - **Nothing happens at the prompt**: check `envmgr current --status`; `(pinned)` means this shell ran `use` or the TUI: run `envmgr follow` (evaluated). Check the selection with `envmgr selected`.
 - **Windows PowerShell 5.1 does not load the profile** ("running scripts is disabled"): the execution policy blocks profile scripts. Changing it is your decision, e.g. `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`; envmgr never changes it.
 - **Different `ENVMGR_HOME` per shell**: the hook reads `$ENVMGR_HOME/selected.json` at each prompt, so set it before the prompt; the tray watches the home it was started with.

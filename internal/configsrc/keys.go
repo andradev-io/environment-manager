@@ -14,10 +14,18 @@ import (
 // without a Secret Service).
 const EnvAPIKey = "ENVMGR_CONFIG_API_KEY"
 
+// EnvTrustedServers lists, comma separated, the config servers $ENVMGR_CONFIG_API_KEY
+// may be sent to, besides $ENVMGR_CONFIG_URL.
+const EnvTrustedServers = "ENVMGR_CONFIG_TRUSTED_SERVERS"
+
 const keyringService = "envmgr-config"
 
 // ErrNoKey: no API key for the target.
 var ErrNoKey = errors.New("no API key stored")
+
+// ErrEnvKeyUntrusted: $ENVMGR_CONFIG_API_KEY is set but the server is not one
+// it may be sent to, and no stored key exists either.
+var ErrEnvKeyUntrusted = errors.New("$" + EnvAPIKey + " is set but not sent to this server")
 
 // keyringGet reads one credential-store entry (tests replace it).
 var keyringGet = keyring.Get
@@ -46,16 +54,17 @@ func DeleteKey(server, app, env string) error {
 	return err
 }
 
-// FindKey returns the API key for a target: ENVMGR_CONFIG_API_KEY, else the
-// app/env key, else the server-wide key from the credential store. It has no
+// FindKey returns the API key for a target: ENVMGR_CONFIG_API_KEY (only for a
+// trusted server, see envKeyFor), else the app/env key, else the server-wide
+// key from the credential store. It has no
 // time limit: a locked OS key store can make it wait for an unlock dialog
 // (Linux Secret Service) or a `security` run (macOS). Use FindKeyContext
 // where waiting is not acceptable.
 func FindKey(server, app, env string) (key, from string, err error) {
-	if v := envKey(); v != "" {
+	if v, trusted := envKeyFor(server); v != "" && trusted {
 		return v, "$" + EnvAPIKey, nil
 	}
-	key, from, _, err = storedKey(server, app, env)
+	key, from, _, err = storedOrUntrusted(server, app, env)
 	return key, from, err
 }
 
@@ -74,10 +83,10 @@ func FindKeyContext(ctx context.Context, server, app, env string) (key, from str
 // answered: ScopeEnv ($ENVMGR_CONFIG_API_KEY), ScopeApp (Account(server, app,
 // env)) or ScopeServer (Account(server, "", "")). from keeps today's texts.
 func FindKeyScopedContext(ctx context.Context, server, app, env string) (key, from, scope string, err error) {
-	if v := envKey(); v != "" {
+	if v, trusted := envKeyFor(server); v != "" && trusted {
 		return v, "$" + EnvAPIKey, ScopeEnv, nil
 	}
-	return AwaitScopedKey(ctx, func() (string, string, string, error) { return storedKey(server, app, env) })
+	return AwaitScopedKey(ctx, func() (string, string, string, error) { return storedOrUntrusted(server, app, env) })
 }
 
 // FindAppKeyContext reads only Account(server, app, env) from the credential
@@ -155,7 +164,43 @@ func appKeyWaitError(err error) error {
 	return fmt.Errorf("looking up the API key was cancelled: %w", err)
 }
 
-func envKey() string { return strings.TrimSpace(os.Getenv(EnvAPIKey)) }
+// envKeyFor returns $ENVMGR_CONFIG_API_KEY and whether it may be sent to
+// server. A profile file can name any server (it can arrive through a
+// dotfiles pull or a shared repo), so the key from the environment goes only
+// to $ENVMGR_CONFIG_URL or a server in $ENVMGR_CONFIG_TRUSTED_SERVERS. Keys
+// in the credential store are bound to their server by their account name.
+func envKeyFor(server string) (key string, trusted bool) {
+	key = strings.TrimSpace(os.Getenv(EnvAPIKey))
+	if key == "" {
+		return "", false
+	}
+	want, err := NormalizeServer(server)
+	if err != nil {
+		return key, false
+	}
+	candidates := append([]string{os.Getenv(EnvServer)}, strings.Split(os.Getenv(EnvTrustedServers), ",")...)
+	for _, c := range candidates {
+		if c = strings.TrimSpace(c); c == "" {
+			continue
+		}
+		if got, err := NormalizeServer(c); err == nil && strings.EqualFold(got, want) {
+			return key, true
+		}
+	}
+	return key, false
+}
+
+// storedOrUntrusted reads the credential store; when it has nothing and an
+// environment key was withheld, the error says why.
+func storedOrUntrusted(server, app, env string) (key, from, scope string, err error) {
+	key, from, scope, err = storedKey(server, app, env)
+	if errors.Is(err, ErrNoKey) {
+		if v, trusted := envKeyFor(server); v != "" && !trusted {
+			return "", "", "", fmt.Errorf("%w %s: set $%s to that address, or list it in $%s", ErrEnvKeyUntrusted, server, EnvServer, EnvTrustedServers)
+		}
+	}
+	return key, from, scope, err
+}
 
 // storedKey reads the app/env key, else the server-wide key, and reports the
 // scope of the account that answered.

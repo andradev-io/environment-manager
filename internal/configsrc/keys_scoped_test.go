@@ -69,7 +69,15 @@ func TestFindKeyScopedOrderAndScopes(t *testing.T) {
 	if k, _, scope, _ := FindKeyScopedContext(ctx, "https://s", "a", "b"); k != "app" || scope != ScopeApp {
 		t.Fatalf("app: %q %q", k, scope)
 	}
+	// $ENVMGR_CONFIG_API_KEY only for a trusted server (main's rule): an
+	// untrusted one leaves the stored key in charge.
 	t.Setenv(EnvAPIKey, "envkey")
+	t.Setenv(EnvServer, "")
+	t.Setenv(EnvTrustedServers, "")
+	if k, _, scope, _ := FindKeyScopedContext(ctx, "https://s", "a", "b"); k != "app" || scope != ScopeApp {
+		t.Fatalf("untrusted env: %q %q", k, scope)
+	}
+	t.Setenv(EnvTrustedServers, "https://other, https://s")
 	if k, from, scope, _ := FindKeyScopedContext(ctx, "https://s", "a", "b"); k != "envkey" || scope != ScopeEnv || from != "$"+EnvAPIKey {
 		t.Fatalf("env: %q %q %q", k, from, scope)
 	}

@@ -60,6 +60,7 @@ func TestAddFromConfigKeepsReferences(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv("ENVMGR_CONFIG_API_KEY", "cfs_test")
+	t.Setenv("ENVMGR_CONFIG_URL", srv.URL)
 	_, errOut, err := execute("profile", "add", "dev", "--from-config", "billing/dev", "--server", srv.URL)
 	if err != nil {
 		t.Fatalf("%v (%s)", err, errOut)

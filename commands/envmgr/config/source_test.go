@@ -288,6 +288,7 @@ func TestCheckAndDetach(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv(configsrc.EnvAPIKey, typed)
+	t.Setenv(configsrc.EnvServer, srv.URL) // trusted for the env key (main's rule)
 	out, errOut, err := r.run("config", "check", "dev")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, errOut)
