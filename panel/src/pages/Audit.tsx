@@ -15,6 +15,7 @@ import {
   Typography,
 } from '@mui/material'
 import { contentPhaseC } from '../contentPhaseC'
+import { contentConfig } from '../contentConfig'
 import { useAudit } from '../hooks/usePhaseC'
 import { exportAuditJsonl } from '../api/phasec'
 import type { AuditEntry } from '../api/phasec'
@@ -38,13 +39,20 @@ function downloadText(text: string, fileName: string, type: string) {
   URL.revokeObjectURL(url)
 }
 
+// ATTACH_OP is the audit op of a config-server source attach (phase G): its
+// target holds the server, beside app and env.
+const ATTACH_OP = 'profiles.source-attach'
+
 // AuditDetails shows what an entry acted on besides its machine, profile and
 // variable, one labelled line each: the target (a grant, token, template,
 // webhook subscription or delivery, or a hosts entry's hostnames), the hosts
-// group and the tags. The hub writes names there, never a value.
+// group and the tags; for a config-server source attach, "app/env on
+// <server>". The hub writes names there, never a value.
 function AuditDetails({ entry }: { entry: AuditEntry }) {
   const lines: [string, string][] = []
-  if (entry.target) {
+  if (entry.op === ATTACH_OP && entry.app && entry.env) {
+    lines.push([contentConfig.audit.detailSource, contentConfig.audit.source(entry.app, entry.env, entry.target ?? '')])
+  } else if (entry.target) {
     lines.push([contentPhaseC.audit.detailTarget, entry.target])
   }
   if (entry.group) {

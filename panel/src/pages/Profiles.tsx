@@ -7,6 +7,8 @@ import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { statusColors } from '../theme'
+import { contentConfig } from '../contentConfig'
+import { SourceBadge } from '../components/config/SourceBadge'
 
 export function Profiles() {
   const { profiles, loading, error, refresh } = useProfiles()
@@ -48,6 +50,7 @@ export function Profiles() {
               <TableCell>{content.profiles.columnName}</TableCell>
               <TableCell>{content.profiles.columnMachines}</TableCell>
               <TableCell>{content.profiles.columnVars}</TableCell>
+              <TableCell>{contentConfig.columns.columnSource}</TableCell>
               <TableCell>{content.profiles.columnLocked}</TableCell>
             </TableRow>
           </TableHead>
@@ -67,6 +70,20 @@ export function Profiles() {
                   </TableCell>
                   <TableCell>{machineNames}</TableCell>
                   <TableCell>{totalVars}</TableCell>
+                  {/* One badge per machine whose profile has a source (or
+                      whose summary the hub dropped). */}
+                  <TableCell>
+                    <Box sx={{ display: 'flex', flexDirection: 'column', gap: 0.5, alignItems: 'flex-start' }}>
+                      {instances
+                        .filter((i) => i.config || i.configInvalid)
+                        .map((i) => (
+                          <Box key={i.machine} sx={{ display: 'flex', alignItems: 'center', gap: 1 }}>
+                            <Typography variant="caption" color="text.secondary">{i.machine}</Typography>
+                            <SourceBadge config={i.config} configInvalid={i.configInvalid} />
+                          </Box>
+                        ))}
+                    </Box>
+                  </TableCell>
                   <TableCell>
                     {locked && (
                       <Chip
