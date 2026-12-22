@@ -30,8 +30,9 @@ import (
 // result "error" when the attempt itself failed (unknown machine, offline
 // machine, missing object, a child refusal, a state file the route reads
 // that cannot be read: 500 with the error "internal error"); each call below
-// names which. One route differs by design: a dotfiles link audits every
-// failed TOTP re-check too (a missing or wrong code: one "error" line).
+// names which. Two routes differ by design: a dotfiles link and a
+// config-server source attach audit every failed TOTP re-check too (a
+// missing or wrong code: one "error" line).
 //
 // Never audited by design, and walked here so a change that starts auditing
 // them (or stops refusing them before a handler runs) fails:
@@ -56,12 +57,6 @@ var walkNotAudited = map[string]string{
 	// send and cancel are walked (packages.request, packages.send,
 	// packages.cancel).
 	"POST /api/v1/machines/{machine}/packages/options": "reading a machine's package options changes nothing; never audited (phase F section 6)",
-	// Phase G C0: the config-server source routes are registered with stub
-	// handlers that answer 501 and change nothing. wp-hub, which writes their
-	// handlers and audit ops (profiles.source-attach, profiles.source-detach),
-	// removes these two entries and walks both routes instead.
-	"PUT /api/v1/machines/{machine}/profiles/{profile}/source":    "C0 stub: answers 501 and changes nothing until wp-hub builds the handler",
-	"DELETE /api/v1/machines/{machine}/profiles/{profile}/source": "C0 stub: answers 501 and changes nothing until wp-hub builds the handler",
 }
 
 // walkEnv is a parent with three enrolled machines, all read-write and
@@ -128,6 +123,12 @@ func newWalkEnv(t *testing.T) *walkEnv {
 	if err := state.SetLocalCap(kid, remote.CapDotfiles, true); err != nil {
 		t.Fatal(err)
 	}
+	if kid, err = state.Agent("kid"); err != nil {
+		t.Fatal(err)
+	}
+	if err := state.SetLocalCap(kid, remote.CapConfig, true); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"kid", "kid2"} {
 		rec, err := state.Agent(name)
 		if err != nil {
@@ -146,6 +147,8 @@ func newWalkEnv(t *testing.T) *walkEnv {
 	startAgent(t, func(ctx context.Context) {
 		pkgRunChild(ctx, hub.PublicHandler(), cred, remote.Target{
 			Store: store, Role: remote.RoleReadWrite, Caps: caps, HostsFile: hostsPath,
+			// The person at kid allowed config-server sources (phase G).
+			Allowance: func(c string) (bool, error) { return c == remote.CapConfig, nil },
 		}, &pkgChild{answer: pkgAnswer})
 	})
 	startAgent(t, func(ctx context.Context) {
@@ -469,7 +472,35 @@ func walkRows(subID string, drafts walkDrafts) []walkRow {
 	link := func(code string) walkBody {
 		return walkBody{"planId": dfPlanA, "mode": "link", "totpCode": code}
 	}
+	src := func(server, code string) walkBody {
+		b := walkBody{"server": server, "app": "walk-app", "env": "dev"}
+		if code != "" {
+			b["totpCode"] = code
+		}
+		return b
+	}
+	const cfg = "https://config.walk.test"
 	return []walkRow{
+		// Phase G: attach before detach, which removes what attach set.
+		{pattern: "PUT /api/v1/machines/{machine}/profiles/{profile}/source", op: "profiles.source-attach", calls: []walkCall{
+			walkWrite("attach", m+"kid/profiles/walk-src/source", src(cfg, walkCode), http.StatusOK),
+			walkQuiet("a server that breaks the attach rule", m+"kid/profiles/walk-src/source", src("https://walk.test;id", walkCode), http.StatusBadRequest),
+			walkQuiet("an unknown key", m+"kid/profiles/walk-src/source", walkBody{"server": cfg, "app": "a", "env": "b", "totpCode": walkCode, "key": "x"}, http.StatusBadRequest),
+			walkFailed("no TOTP code", m+"kid/profiles/walk-src/source", src(cfg, ""), http.StatusBadRequest),
+			walkFailed("wrong TOTP code", m+"kid/profiles/walk-src/source", src(cfg, walkWrongCode), http.StatusUnauthorized),
+			walkFailed("unknown machine", m+"walk-ghost/profiles/walk-src/source", src(cfg, walkCode), http.StatusNotFound),
+			walkFailed("no config allowance", m+"kid2/profiles/walk-src/source", src(cfg, walkCode), http.StatusForbidden),
+			walkBroken("inventory unreadable", m+"kid/profiles/walk-src/source", src(cfg, walkCode), "inventory.json"),
+		}},
+		{pattern: "DELETE /api/v1/machines/{machine}/profiles/{profile}/source", op: "profiles.source-detach", calls: []walkCall{
+			walkWrite("detach", m+"kid/profiles/walk-src/source", nil, http.StatusOK),
+			walkWrite("detach again: nothing to remove", m+"kid/profiles/walk-src/source", walkBody{}, http.StatusOK),
+			walkFailed("unknown profile", m+"kid/profiles/walk-nosrc/source", nil, http.StatusNotFound),
+			walkQuiet("a body with a key", m+"kid/profiles/walk-src/source", walkBody{"x": 1}, http.StatusBadRequest),
+			walkFailed("unknown machine", m+"walk-ghost/profiles/walk-src/source", nil, http.StatusNotFound),
+			walkFailed("no config allowance", m+"kid2/profiles/walk-src/source", nil, http.StatusForbidden),
+			walkBroken("inventory unreadable", m+"kid/profiles/walk-src/source", nil, "inventory.json"),
+		}},
 		{pattern: "POST /api/v1/profiles/{name}/reveal", op: "profiles.reveal", calls: []walkCall{
 			walkWrite("reveal", "/api/v1/profiles/walk-reveal/reveal", reveal("kid", "WALK_A", walkCode), http.StatusOK),
 			walkQuiet("no TOTP code", "/api/v1/profiles/walk-reveal/reveal", reveal("kid", "WALK_A", ""), http.StatusBadRequest),
