@@ -13,7 +13,7 @@ import { contentConfig, configFailureText } from '../../contentConfig'
 import { useConfigSource } from '../../hooks/useConfigSource'
 import type { ConfigFailure, ConfigVersionSupport } from '../../api/phaseG'
 import type { AttachSourceResponse } from '../../api/types'
-import { attachInputError, isProfileName } from './attachRules'
+import { attachInputError, attachServerToSend, isProfileName } from './attachRules'
 
 // The fields of a URL or name the admin types: no spell checker, autofill,
 // autocorrect or capitalisation may change them.
@@ -70,7 +70,7 @@ export function AttachSourceDialog({ machine, profile, prefill, versionSupport, 
     }
     const code = totpCode
     setTotpCode('')
-    const outcome = await attach(machine, target, { server: server.trim(), app, env, totpCode: code })
+    const outcome = await attach(machine, target, { server: attachServerToSend(server), app, env, totpCode: code })
     if (outcome === null) {
       return
     }

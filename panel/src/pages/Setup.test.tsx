@@ -274,6 +274,40 @@ describe('first-run setup page', () => {
 		expect(callsTo(CODES)).toEqual([{}])
 	})
 
+	// Gate review finding 4: a stage change never leaves the focus on <body>.
+	it('moves the focus to the card heading or the first field on every stage change', async () => {
+		renderPanel('/setup')
+		await codeStage()
+		expect(field(/^Setup code/)).toHaveFocus()
+
+		await toAccount()
+		expect(field(/^Username/)).toHaveFocus()
+
+		fireEvent.change(field(/^Username/), { target: { value: 'vini' } })
+		fireEvent.change(field(/^Password/), { target: { value: 'a long password' } })
+		fireEvent.change(field(/^Confirm password/), { target: { value: 'a long password' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+		await screen.findByRole('img', { name: 'QR code for your authenticator app' })
+		const heading = screen.getByRole('heading', { name: 'Create the admin account' })
+		expect(heading).toHaveFocus()
+		expect(heading).toHaveAttribute('tabindex', '-1')
+
+		fireEvent.change(field(/^6-digit code/), { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: 'Verify' }))
+		await screen.findByRole('list', { name: 'Recovery codes' })
+		expect(screen.getByRole('heading', { name: 'Create the admin account' })).toHaveFocus()
+
+		fireEvent.click(screen.getByRole('button', { name: 'Start over' }))
+		await codeStage()
+		expect(field(/^Setup code/)).toHaveFocus()
+	})
+
+	it('moves the focus to the card heading when a reload lands on a notice', async () => {
+		renderPanel('/setup', { ...baseRoutes(), [STATUS]: () => jsonResponse({ state: 'expired', loopback: true }) })
+		await screen.findByText(/The setup code expired/)
+		expect(screen.getByRole('heading', { name: 'Create the admin account' })).toHaveFocus()
+	})
+
 	it('goes back from verify to the account step', async () => {
 		renderPanel('/setup')
 		await toVerify()

@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { getContrastRatio } from '@mui/material/styles'
 import { theme } from './theme'
 
 // The panel copies the site's dark scheme (decision G2-1): no package or
@@ -99,6 +100,15 @@ function contrast(a: string, b: string): number {
 	const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x)
 	return (hi + 0.05) / (lo + 0.05)
 }
+
+// Gate review finding 3: a contained button, a filled chip or a filled
+// alert puts contrastText on main; WCAG AA asks 4.5:1 for normal text.
+describe('text on a filled colour', () => {
+	it.each(['primary', 'secondary', 'error', 'warning', 'info', 'success'] as const)('keeps %s.contrastText at 4.5:1 or more on its main', (key) => {
+		const { main, contrastText } = theme.palette[key]
+		expect(getContrastRatio(contrastText, main)).toBeGreaterThanOrEqual(4.5)
+	})
+})
 
 describe('header colour contrast (design note 3.7)', () => {
 	it('keeps the pill and wordmark texts well above 7:1', () => {

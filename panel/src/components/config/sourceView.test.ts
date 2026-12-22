@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { attachNotice, detachNotice, nextLastCode, sourceView } from './sourceView'
+import { attachNotice, detachNotice, machineSnapshot, nextLastCode, nextRefusal, refusalCode, sourceView } from './sourceView'
 import type { SourceViewInput } from './sourceView'
 import type { AttachSourceResponse } from '../../api/types'
 
@@ -73,6 +73,31 @@ describe('nextLastCode', () => {
     expect(nextLastCode('read_only', 'busy')).toBe('read_only')
     expect(nextLastCode('read_only', null)).toBe('read_only')
     expect(nextLastCode(null, 'offline')).toBeNull()
+  })
+})
+
+describe('machineSnapshot and refusals', () => {
+  const snap = (over: Partial<SourceViewInput> = {}) => machineSnapshot(input(over))
+
+  it('changes with the grants, the role, the version and the reference flag, not the grant order', () => {
+    const base = snap()
+    expect(snap({ machine: { online: true, role: 'rw', caps: ['config', 'inventory'], system: current } })).toBe(base)
+    expect(snap({ machine: { online: false, role: 'rw', caps: ['inventory', 'config'], system: current } })).toBe(base)
+    expect(snap({ machine: { online: true, role: 'rw', caps: ['inventory'], system: current } })).not.toBe(base)
+    expect(snap({ machine: { online: true, role: 'ro', caps: ['inventory', 'config'], system: current } })).not.toBe(base)
+    expect(snap({ machine: { online: true, role: 'rw', caps: ['inventory', 'config'], system: old } })).not.toBe(base)
+    expect(snap({ version: '1.0.0-beta.13' })).not.toBe(base)
+    expect(snap({ locked: true })).not.toBe(base)
+  })
+
+  it('counts a refusal only in the state it was answered in', () => {
+    const base = snap()
+    const refusal = nextRefusal(null, 'not_granted', base)
+    expect(refusalCode(refusal, base)).toBe('not_granted')
+    expect(refusalCode(refusal, snap({ version: '1.0.0-beta.13' }))).toBeNull()
+    expect(nextRefusal(refusal, 'busy', base)).toEqual(refusal)
+    expect(nextRefusal(refusal, 'busy', snap({ locked: true }))).toBeNull()
+    expect(nextRefusal(refusal, undefined, base)).toBeNull()
   })
 })
 

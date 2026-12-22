@@ -6,7 +6,8 @@ import type { ConfigFailure } from '../../api/phaseG'
 import type { InventoryConfig, Machine } from '../../api/types'
 import { AttachSourceDialog } from './AttachSourceDialog'
 import { DetachSourceDialog } from './DetachSourceDialog'
-import { attachNotice, detachNotice, nextLastCode, sourceView } from './sourceView'
+import { useLastRefusal } from './useLastRefusal'
+import { attachNotice, detachNotice, sourceView } from './sourceView'
 import type { SourceBanner } from './sourceView'
 
 const mono = { fontFamily: '"JetBrains Mono", monospace', wordBreak: 'break-all' } as const
@@ -51,14 +52,14 @@ type OpenDialog = 'attach' | 'detach' | null
 // machine allows them (one banner says why not otherwise).
 export function SourceCard({ profile, machine, config, configInvalid, locked, machineState, onChanged }: SourceCardProps) {
   const [dialog, setDialog] = useState<OpenDialog>(null)
-  const [lastCode, setLastCode] = useState<string | null>(null)
+  const refusal = useLastRefusal({ machine: machineState ?? null, locked })
   const t = contentConfig.card
-  const view = machineState === undefined ? null : sourceView({ machine: machineState, locked, lastCode })
+  const view = machineState === undefined ? null : sourceView({ machine: machineState, locked, lastCode: refusal.lastCode })
   const actions = view?.actions === true
 
-  const noteFailure = (failure: ConfigFailure) => setLastCode((prev) => nextLastCode(prev, failure.code))
+  const noteFailure = (failure: ConfigFailure) => refusal.noteFailure(failure.code)
   const succeeded = (notice: string[]) => {
-    setLastCode(null)
+    refusal.clear()
     onChanged(notice)
   }
 

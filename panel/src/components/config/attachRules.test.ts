@@ -113,9 +113,9 @@ describe('normalizeServer', () => {
 describe('attachInputError', () => {
   const ok = { server: 'https://config.example.com', app: 'billing-service', env: 'dev' }
 
-  it('passes a good source, spaces around the server included', () => {
+  it('passes a good source, spaces around the server included (the dialog sends it trimmed)', () => {
     expect(attachInputError(ok)).toBeNull()
-    expect(attachInputError({ ...ok, server: '  https://config.example.com/  ' })).toBeNull()
+    expect(attachInputError({ ...ok, server: '  https://config.example.com  ' })).toBeNull()
     expect(attachInputError({ ...ok, server: 'http://127.0.0.1:8080' })).toBeNull()
   })
 
@@ -133,7 +133,8 @@ describe('attachInputError', () => {
     expect(attachInputError({ ...ok, server: 'https://user@a.test' })).toBe(body.notHttps)
     expect(attachInputError({ ...ok, server: 'http://10.0.0.5' })).toBe(body.notHttps)
     expect(attachInputError({ ...ok, server: 'https://a.test?x=1' })).toBe(body.notHttps)
-    // (e) the attach grammar, after normalization
+    // (e) the attach grammar, on the string as sent (the hub does not
+    // normalize it first)
     expect(attachInputError({ ...ok, server: 'https://A.test' })).toBe(body.grammar)
     expect(attachInputError({ ...ok, server: 'http://localhost:8080' })).toBe(body.grammar)
     expect(attachInputError({ ...ok, server: 'https://a.test;id' })).toBe(body.grammar)
@@ -145,13 +146,20 @@ describe('attachInputError', () => {
     expect(attachInputError({ ...ok, server: 'https://A.test', app: '.x' })).toBe(body.grammar)
   })
 
-  it('refuses every group 4 row that is not only a trailing slash or an upper-case scheme', () => {
+  it('refuses every group 4 row', () => {
     for (const server of REFUSED) {
-      const verdict = attachInputError({ ...ok, server })
-      const normalizedOnly = ['https://a.test/', 'HTTPS://a.test', 'Https://a.test'].includes(server)
-      expect(verdict === null, server).toBe(normalizedOnly)
+      expect(attachInputError({ ...ok, server }), server).not.toBeNull()
     }
   })
+
+  // Gate review finding 1: the hub checks the server as sent, and only a
+  // string already in normalized form meets ValidAttachServer.
+  it.each(['https://cfg.example.com/', 'HTTPS://cfg.example.com', 'https://cfg.example.com/a/', ' Https://cfg.example.com/ '])(
+    'refuses %j with the grammar text, as the hub does',
+    (server) => {
+      expect(attachInputError({ ...ok, server })).toBe(body.grammar)
+    },
+  )
 })
 
 describe('names', () => {
