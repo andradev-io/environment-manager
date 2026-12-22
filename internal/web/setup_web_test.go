@@ -716,6 +716,11 @@ func TestSetupStartExpiredWhileASessionLives(t *testing.T) {
 	if r := other.do(http.MethodGet, "/api/v1/setup", nil); r.Body.String() != "{\"state\":\"expired\"}\n" {
 		t.Errorf("other's state %q", r.Body.String())
 	}
+	// Without a session of its own the other caller gets 410 on a POST step
+	// and, on the GET of the TOTP view, the ended-session answer (only off
+	// answers a GET with 410).
+	expectStatus(t, other.do(http.MethodPost, "/api/v1/setup/cancel", map[string]string{}), http.StatusGone, "setup_expired")
+	expectStatus(t, other.do(http.MethodGet, "/api/v1/setup/totp", nil), http.StatusUnauthorized, "setup_session")
 	// The holder can still go on.
 	holder.account(t, "vini")
 }

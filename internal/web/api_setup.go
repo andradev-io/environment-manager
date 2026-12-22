@@ -240,7 +240,13 @@ func (h *apiHandlers) setupTOTP(w http.ResponseWriter, r *http.Request) {
 	setup := h.setupOf(r)
 	ss, err := setup.Lookup(cookieValue(r, setupCookieName), "", "", false)
 	if err != nil {
-		writeSetupLookupError(w, setup, err)
+		// Section 15.1: only off answers a GET with 410; while expired or
+		// disabled a GET without a session is a session that ended.
+		if setup.Status().State == admin.SetupOff {
+			writeJSONErrorCode(w, http.StatusGone, setupOffText, "setup_off")
+			return
+		}
+		writeSetupSessionEnded(w)
 		return
 	}
 	view, err := setup.TOTP(ss)
