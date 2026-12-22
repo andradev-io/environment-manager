@@ -411,7 +411,9 @@ func TestConfigRoleAndAllowance(t *testing.T) {
 	// A binding that cannot be read: config_failed (the person took nothing
 	// back, so not not_granted, which would drop the hub's mirror), and the
 	// cause only in the log.
-	broken := w.target(RoleReadWrite, func(string) (bool, error) { return false, errors.New("parent.json: sharing violation C:\\secret\\path") })
+	broken := w.target(RoleReadWrite, func(string) (bool, error) {
+		return false, errors.New("parent.json: sharing violation C:\\secret\\path")
+	})
 	res := w.run(t, broken, j)
 	wantRefusal(t, res, CodeConfigFailed)
 	if !strings.Contains(w.log.String(), "the allowance could not be read") || strings.Contains(res.Error, "secret") {
