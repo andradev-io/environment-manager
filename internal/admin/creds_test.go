@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 )
 
@@ -144,5 +145,26 @@ func TestFormatRecoveryCode(t *testing.T) {
 	want := "abcd-efgh-ijkl-mnop"
 	if got != want {
 		t.Fatalf("FormatRecoveryCode: got %q, want %q", got, want)
+	}
+}
+
+func TestConsumeRecoveryCodeAsPrinted(t *testing.T) {
+	dir := t.TempDir()
+	codes, _, err := InitCreds(dir, DefaultUsername, "testpassword123")
+	if err != nil {
+		t.Fatalf("InitCreds: %v", err)
+	}
+	for i, typed := range []string{
+		FormatRecoveryCode(codes[0]),
+		" " + strings.ToUpper(FormatRecoveryCode(codes[1])) + " ",
+		codes[2],
+	} {
+		consumed, err := ConsumeRecoveryCode(dir, typed)
+		if err != nil || !consumed {
+			t.Errorf("form %d: consumed=%v err=%v", i, consumed, err)
+		}
+	}
+	if consumed, err := ConsumeRecoveryCode(dir, codes[0]); err != nil || consumed {
+		t.Errorf("used code: consumed=%v err=%v", consumed, err)
 	}
 }

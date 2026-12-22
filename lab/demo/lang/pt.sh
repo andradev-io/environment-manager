@@ -1,0 +1,33 @@
+# Brazilian Portuguese captions, machine labels and typed comment lines. Command output and the app stay English.
+M_server='servidor' M_host='host' M_laptop='notebook'
+M_panel='navegador: painel web' M_config='navegador: servidor de configuração'
+
+T_admin='Criar a conta de administrador'
+T_up='Subir o servidor e a máquina do usuário'
+T_invite='Convidar uma máquina'
+T_join='O notebook entra'
+T_machines='O servidor já vê o notebook'
+T_profile='Usar um perfil no shell'
+T_gopass='Guardar um segredo no gopass'
+T_push='Definir uma variável pelo painel'
+T_synced='A variável já está no notebook'
+T_context='Configurações do time em um servidor'
+T_config='Adicionar um item à configuração'
+T_use='Usar no shell'
+
+C_admin='criar a conta de administrador do painel web'
+C_admin_done='pronto: senha e código autenticador (QR e códigos de recuperação ocultos aqui)'
+C_invite='um código de entrada de uso único, que expira; a permissão de hosts é opcional'
+C_join='o notebook entra com esse código e fica vinculado a este servidor'
+C_profile='um perfil dev: as variáveis valem só no shell que o ativa'
+C_gopass='o segredo fica no gopass; o perfil guarda apenas uma referência'
+C_synced='definida no painel web, já está aqui'
+C_context1='as configurações de dev do time ficam em um servidor de configuração'
+C_context2='este notebook ainda não tem nenhuma delas'
+C_use='variáveis do servidor de configuração, ativadas somente neste shell'
+
+# Title screen: chapter name, subtitle of each video, footer.
+T_intro='Introdução'
+I_main='Seu ambiente sob controle, em todas as máquinas'
+I_config='Opcional: configurações do time em um servidor'
+I_footer='perfis  |  segredos  |  máquinas'

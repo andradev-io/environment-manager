@@ -97,7 +97,9 @@ var _ preparedPlan = (*install.Prepared)(nil)
 // `envmgr packages install --group`); names give Request{Names, IgnoreFile,
 // BuiltinOnly} (built-in catalog ids only: no package file is read). Every
 // other field stays zero: no file, content, policy, origin, catalog path,
-// manager or target. A spec that is not valid (both lists, or neither) gives
+// manager or target, and no Bootstrap: a request from a parent never plans
+// the nix install through apt (that stays a choice made on the machine with
+// `envmgr packages plan|install` or the setup wizard). A spec that is not valid (both lists, or neither) gives
 // a request the service refuses, never one that plans every group.
 func RequestFor(s pkgrequest.Spec) packages.Request {
 	if len(s.Groups) > 0 && s.Names == nil {

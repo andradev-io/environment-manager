@@ -1,0 +1,24 @@
+#!/usr/bin/env bash
+# Prints how to sign in to the two web UIs of the lab (throwaway values of this lab only).
+set -euo pipefail
+
+secret=$(jq -r .totpSecret /data/parent/admin-creds.json)
+
+cat <<EOF
+envmgr panel    https://127.0.0.1:7780   (self-signed certificate: accept the warning)
+  password      $(cat /lab/admin/panel-password)
+  code now      $(oathtool --totp -b "$secret")   (30 seconds; each code works once)
+  TOTP secret   $secret
+
+config server   http://localhost:8090
+  user          admin
+  password      $(cat /lab/admin/config-admin-password)
+  API key       $(cat /lab/share/config-api-key 2>/dev/null || echo "not created yet")
+EOF
+if [ "${1:-}" = "--qr" ]; then
+  qrencode -t ansiutf8 "otpauth://totp/envmgr:lab?secret=$secret&issuer=envmgr"
+  echo "Recovery codes are in /lab/admin/admin-init.log"
+else
+  echo
+  echo "lab-info --qr also prints a QR code for an authenticator app."
+fi

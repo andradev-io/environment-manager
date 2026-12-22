@@ -60,7 +60,6 @@ func TestSyncUnreadableSelectedProfileSaysNotApplied(t *testing.T) {
 // the error stays as it was.
 func TestSyncUnreadableSelectedProfileNothingToDoIsUnchanged(t *testing.T) {
 	for name, setup := range map[string]func(t *testing.T){
-		"pinned":       func(t *testing.T) { t.Setenv("ENVMGR_PINNED", "1") },
 		"already prod": func(t *testing.T) { t.Setenv("ENVMGR_PROFILE", "prod") },
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -448,11 +448,14 @@ func matchRecoveryCode(hashes []string, code string) int {
 
 // ConsumeRecoveryCode compares code with every stored bcrypt hash (no early
 // exit), removes the matching entry and rewrites the file, and returns true;
-// false when no code matches. The comparisons run outside the creds lock;
-// the removal re-reads the file under it, so two logins can never both use
-// one code, and a file removed meanwhile is never written again
-// (ErrCredsNotExist): a recovery login must never recreate a deleted admin.
+// false when no code matches. The code is accepted with or without the dashes
+// and spaces of the printed form (FormatRecoveryCode), in any case. The
+// comparisons run outside the creds lock; the removal re-reads the file under
+// it, so two logins can never both use one code, and a file removed meanwhile
+// is never written again (ErrCredsNotExist): a recovery login must never
+// recreate a deleted admin.
 func ConsumeRecoveryCode(dir, code string) (bool, error) {
+	code = normalizeRecoveryCode(code)
 	c, err := LoadCreds(dir)
 	if err != nil {
 		return false, err
@@ -496,7 +499,13 @@ func ScanRecoveryCodes(creds *AdminCreds, code string) bool {
 	if creds == nil {
 		return false
 	}
-	return matchRecoveryCode(creds.RecoveryCodes, code) >= 0
+	return matchRecoveryCode(creds.RecoveryCodes, normalizeRecoveryCode(code)) >= 0
+}
+
+// normalizeRecoveryCode strips the dashes and spaces of the printed form and
+// lower-cases the code: the stored hashes are of the bare lower-case code.
+func normalizeRecoveryCode(code string) string {
+	return strings.ToLower(strings.NewReplacer("-", "", " ", "").Replace(code))
 }
 
 // VerifyPassword checks a plaintext password against the stored argon2id PHC hash.

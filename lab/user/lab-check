@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Checks the user side of the lab in a temporary envmgr home: config login, a config-server profile, use, run and
+# deactivate, and the binding to the server.
+set -euo pipefail
+
+ok() { echo "ok    $*"; }
+fail() { echo "FAIL  $*" >&2; exit 1; }
+
+envmgr agent status >/dev/null 2>&1 || fail "not bound to the server (envmgr agent status)"
+ok "bound to the server"
+
+home=$(mktemp -d)
+export ENVMGR_HOME=$home
+# "lab-check" is an app of its own, so this never touches a key you stored for demo-app.
+trap 'envmgr config logout lab-check/dev >/dev/null 2>&1; rm -rf "$home"' EXIT
+
+envmgr config login lab-check/dev </lab/share/config-api-key >/dev/null 2>&1 || fail "config login"
+ok "config login (key stored in the Secret Service)"
+envmgr profile add check --from-config lab-check/dev >/dev/null 2>&1 || fail "profile add --from-config"
+ok "profile add --from-config"
+
+[ "$(envmgr run check -- printenv LAB_GREETING 2>/dev/null)" = "hello from the lab" ] || fail "run"
+ok "run with the profile's variables"
+
+code=$(envmgr use check --shell bash 2>/dev/null) || fail "use"
+eval "$code"
+[ "${LAB_GREETING:-}" = "hello from the lab" ] || fail "use did not set the variable"
+eval "$(envmgr deactivate --shell bash 2>/dev/null)"
+[ -z "${LAB_GREETING:-}" ] || fail "deactivate kept the variable"
+ok "use and deactivate in this shell"

@@ -198,6 +198,16 @@ func (f *fakeMachine) Query(ctx context.Context, s proc.Spec, limit time.Duratio
 		}
 		f.log("query choco %s", id)
 		return res(0, ""), nil
+	case strings.HasSuffix(s.Path, "/nix") && len(args) >= 5 && args[2] == "profile" && args[3] == "list":
+		// version 3 layout: one element per installed nix package.
+		f.log("query /usr/bin/nix profile list")
+		var elems []string
+		for k := range f.installed {
+			if id, ok := strings.CutPrefix(k, "nix:"); ok && f.installed[k] {
+				elems = append(elems, fmt.Sprintf(`"%s":{"active":true,"attrPath":"legacyPackages.x86_64-linux.%s","storePaths":["/nix/store/x-%s"]}`, id, id, id))
+			}
+		}
+		return res(0, `{"version":3,"elements":{`+strings.Join(elems, ",")+`}}`), nil
 	case s.Path == f.sudoPath && len(args) >= 3 && args[0] == "-n" && args[1] == "-l":
 		f.log("query sudo -n -l %s", strings.Join(args[3:], " "))
 		// A detached query sees no ticket of the terminal: only NOPASSWD.

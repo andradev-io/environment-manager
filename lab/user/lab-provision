@@ -1,0 +1,118 @@
+#!/usr/bin/env bash
+# Sets up gopass and dotfiles on the user machine from environment variables. Each part runs only when its variable
+# is set, and leaves what is already there alone, so it is safe to run again. Runs on start and by hand.
+#
+#   LAB_GOPASS_EMAIL       create a new store with a new key for this address
+#   LAB_GOPASS_NAME        name on that key and on the store's commits (default: lab)
+#   LAB_GOPASS_STORE       clone this store instead of creating one (git URL or path)
+#   LAB_GOPASS_CRYPTO      gpg (default) or age, for a new store
+#   LAB_GOPASS_PASSPHRASE  protects the new key; required for age, empty means an unprotected gpg key
+#   LAB_GOPASS_KEY_FILE    gpg private key to import first (needed to read a cloned store)
+#   LAB_DOTFILES           dotfiles repository: "envmgr dotfiles clone" then link (a folder is registered and linked)
+#   LAB_DOTFILES_DIR       where the clone goes (default: ~/dotfiles)
+set -euo pipefail
+
+say() { echo "lab-provision: $*" >&2; }
+die() { say "$*"; exit 1; }
+# Never wait for a person: no stdin, and a limit.
+quiet() { timeout 180 "$@" </dev/null; }
+
+install_gopass() {
+  command -v gopass >/dev/null && return 0
+  say "installing gopass"
+  sudo bash /usr/local/share/lab/install-gopass.sh /usr/local/bin
+}
+
+# Prints the fingerprint of the first secret key that matches $1 (any key without $1).
+gpg_fingerprint() {
+  # gpg exits 2 when no key matches, which is not a failure here.
+  { gpg --batch --list-secret-keys --with-colons ${1:+"$1"} 2>/dev/null || true; } |
+    awk -F: '$1 == "sec" { want = 1 } want && $1 == "fpr" { print $10; exit }'
+}
+
+import_key() {
+  [ -n "${LAB_GOPASS_KEY_FILE:-}" ] || return 0
+  [ -r "$LAB_GOPASS_KEY_FILE" ] || die "cannot read LAB_GOPASS_KEY_FILE=$LAB_GOPASS_KEY_FILE"
+  quiet gpg --batch --pinentry-mode loopback --import "$LAB_GOPASS_KEY_FILE"
+  # Trust every key that has its secret half here, so gpg encrypts to it without asking.
+  gpg --batch --list-secret-keys --with-colons |
+    awk -F: '$1 == "sec" { want = 1; next } want && $1 == "fpr" { print $10 ":6:"; want = 0 }' |
+    timeout 60 gpg --batch --import-ownertrust
+}
+
+new_gpg_store() {
+  local uid="$name <$LAB_GOPASS_EMAIL>" fpr
+  fpr=$(gpg_fingerprint "$LAB_GOPASS_EMAIL")
+  if [ -z "$fpr" ]; then
+    say "creating a gpg key for $LAB_GOPASS_EMAIL"
+    # The passphrase goes through stdin, never the command line.
+    printf '%s\n' "${LAB_GOPASS_PASSPHRASE:-}" | timeout 180 gpg --batch --pinentry-mode loopback \
+      --passphrase-fd 0 --quick-generate-key "$uid" default default never
+    fpr=$(gpg_fingerprint "$LAB_GOPASS_EMAIL")
+  fi
+  [ -n "$fpr" ] || die "no gpg key for $LAB_GOPASS_EMAIL"
+  quiet gopass init --crypto gpgcli --storage gitfs "$fpr"
+}
+
+new_age_store() {
+  [ -n "${LAB_GOPASS_PASSPHRASE:-}" ] || die "LAB_GOPASS_CRYPTO=age needs LAB_GOPASS_PASSPHRASE"
+  local recipient
+  recipient=$(GOPASS_AGE_PASSWORD=$LAB_GOPASS_PASSPHRASE quiet gopass age identities keygen 2>&1 |
+    grep -oE 'age1[0-9a-z]+' | head -n 1)
+  [ -n "$recipient" ] || die "gopass did not print an age recipient"
+  GOPASS_AGE_PASSWORD=$LAB_GOPASS_PASSPHRASE quiet gopass init --crypto age --storage gitfs "$recipient"
+}
+
+setup_gopass() {
+  [ -n "${LAB_GOPASS_EMAIL:-}${LAB_GOPASS_STORE:-}" ] || return 0
+  install_gopass
+  export GOPASS_NO_NOTIFY=1
+  if quiet gopass ls --flat >/dev/null 2>&1; then
+    say "gopass already has a store"
+    return 0
+  fi
+
+  name=${LAB_GOPASS_NAME:-lab}
+  export GIT_AUTHOR_NAME=$name GIT_COMMITTER_NAME=$name
+  export GIT_AUTHOR_EMAIL=${LAB_GOPASS_EMAIL:-lab@example.invalid}
+  export GIT_COMMITTER_EMAIL=$GIT_AUTHOR_EMAIL
+
+  import_key
+  if [ -n "${LAB_GOPASS_STORE:-}" ]; then
+    say "cloning the gopass store"
+    quiet gopass --yes clone "$LAB_GOPASS_STORE"
+  else
+    case "${LAB_GOPASS_CRYPTO:-gpg}" in
+      gpg) new_gpg_store ;;
+      age) new_age_store ;;
+      *) die "LAB_GOPASS_CRYPTO must be gpg or age" ;;
+    esac
+  fi
+  quiet gopass ls --flat >/dev/null || die "gopass still has no working store"
+  say "gopass is ready"
+}
+
+setup_dotfiles() {
+  [ -n "${LAB_DOTFILES:-}" ] || return 0
+  local dest=${LAB_DOTFILES_DIR:-$HOME/dotfiles}
+  if [ -d "$dest/.git" ]; then
+    envmgr dotfiles register "$dest"
+    envmgr dotfiles link
+  elif [ -d "$LAB_DOTFILES" ] && [ -d "$LAB_DOTFILES/.git" ]; then
+    # A checkout that is already in the container (a mounted folder): use it where it is.
+    envmgr dotfiles register "$LAB_DOTFILES"
+    envmgr dotfiles link
+  else
+    quiet envmgr dotfiles clone "$LAB_DOTFILES" "$dest" --link
+  fi
+  say "dotfiles linked"
+}
+
+# One part failing does not skip the other. Not "( part ) || ...": bash ignores set -e inside that.
+status=0
+set +e
+(set -e; setup_dotfiles)
+[ $? = 0 ] || { say "dotfiles failed"; status=1; }
+(set -e; setup_gopass)
+[ $? = 0 ] || { say "gopass failed"; status=1; }
+exit $status

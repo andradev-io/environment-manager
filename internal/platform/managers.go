@@ -21,6 +21,10 @@ type ManagerInfo struct {
 	Manager pkgid.Manager
 	Path    string // the executable (scoop: scoop.ps1); set only when Usable
 	Usable  bool
+	// Pending: not installed yet. The plan installs it first through another
+	// manager, so Path is where it will be and Usable is true only for that
+	// plan. Detection never sets it.
+	Pending bool     `json:",omitempty"`
 	Why     string   // why not usable
 	HowTo   string   // official instructions URL for installing it; empty when that is not the fix
 	Buckets []string // scoop: the buckets already added, sorted
@@ -484,9 +488,18 @@ func (d *detector) brew(m pkgid.Manager) ManagerInfo {
 		known = []string{"/usr/local/bin/brew", "/opt/homebrew/bin/brew"}
 	}
 	if p := d.find("brew", known...); p != "" {
+		if d.m.Privilege.Root && !d.brewAllowsRoot() {
+			return notUsable(m, fmt.Sprintf("brew was found at %s, but Homebrew refuses to run as root; run envmgr as a normal user", p), "")
+		}
 		return usable(m, p)
 	}
 	return notUsable(m, "brew not found", howToBrew)
+}
+
+// brewAllowsRoot mirrors Homebrew's own exception: it runs as root only
+// inside a Docker or Podman container.
+func (d *detector) brewAllowsRoot() bool {
+	return d.m.OS == "linux" && (d.exists("/.dockerenv") || d.exists("/run/.containerenv"))
 }
 
 // cask is brew-cask: the same brew, for macOS applications.
