@@ -44,6 +44,12 @@ type Item struct {
 	Real   string // where dest really is (its parent folders resolved); shown when it differs
 	State  State
 	Detail string
+	// Sensitive and Approved are set by Service.Plan (not BuildPlan): the
+	// destination is on the sensitive list (it can run code or hold
+	// credentials), and the entry is approved exactly as the manifest writes
+	// it (dotfiles-approved.json, or linked by envmgr before there was one).
+	Sensitive bool
+	Approved  bool
 
 	loc     spot // Real, split
 	located bool

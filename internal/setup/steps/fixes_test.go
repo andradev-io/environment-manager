@@ -36,6 +36,8 @@ func TestLinkRunRefusesChangedSource(t *testing.T) {
 	f := newFixture(t)
 	repo := f.localRepo("repo")
 	f.register(repo, "")
+	// ~/.gitconfig is a sensitive destination: --yes links it only when approved
+	f.approveLinks(repo)
 	_, op := prepareLink(t, f)
 	files := defaultFiles()
 	files["evil"] = "EVIL\n"
@@ -106,7 +108,10 @@ func TestLinkRunRefusesResolvedSourceChange(t *testing.T) {
 // the second run give the same exit code (3) and list the entry.
 func TestLinkYesRefusedEntriesSameExitCode(t *testing.T) {
 	f := newFixture(t)
-	f.register(f.localRepo("repo", link{Src: "gitconfig", Dest: "~/.gitconfig"}, link{Src: "nope", Dest: "~/.nope"}), "")
+	repo := f.localRepo("repo", link{Src: "gitconfig", Dest: "~/.gitconfig"}, link{Src: "nope", Dest: "~/.nope"})
+	f.register(repo, "")
+	// ~/.gitconfig is a sensitive destination: --yes links it only when approved
+	f.approveLinks(repo, link{Src: "gitconfig", Dest: "~/.gitconfig"})
 	ans := map[string]string{AnswerLinkMode: f.linkModeHere()}
 	r1 := f.run(yesRun, ans, "")
 	r2 := f.run(yesRun, ans, "")
@@ -432,7 +437,8 @@ func TestDotfilesExplicitStepPull(t *testing.T) {
 	if res.Outcome != setup.Done {
 		t.Fatalf("%v %v\n%s", res.Outcome, res.Err, out)
 	}
-	if readFile(t, filepath.Join(dest, "newfile")) != "new\n" {
+	// CRLF: git runs with the system configuration (core.autocrlf on Windows)
+	if strings.ReplaceAll(readFile(t, filepath.Join(dest, "newfile")), "\r\n", "\n") != "new\n" {
 		t.Error("not pulled")
 	}
 	// "keep it": already done, nothing asked again.

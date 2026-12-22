@@ -82,10 +82,18 @@ type Plan struct {
 	Guard   Guard
 	Items   []Item
 	Applied Applied // the record the plan was made against
+	// Manifest is the manifest the plan was made from, and Hash its
+	// ManifestHash (what an approval covers).
+	Manifest Manifest
+	Hash     string
+
+	approved         []ApprovedLink // the approved entries (approvalOf)
+	approvalRecorded bool           // approved comes from dotfiles-approved.json for this repository
 }
 
 // Plan loads the manifest of the repository (dir, else the registered one)
-// and resolves every entry. It writes nothing.
+// and resolves every entry, marking the sensitive ones (Item.Sensitive) and
+// the approved ones (Item.Approved). It writes nothing.
 func (s Service) Plan(dir string) (Plan, error) {
 	repo, err := s.RepoDir(dir)
 	if err != nil {
@@ -100,11 +108,21 @@ func (s Service) Plan(dir string) (Plan, error) {
 	if err != nil {
 		return p, err
 	}
+	p.Manifest, p.Hash = m, ManifestHash(m)
 	if p.Applied, err = s.Store.LoadApplied(); err != nil {
 		return p, err
 	}
-	p.Items, err = BuildPlan(m, runtime.GOOS, p.Guard, s.Env, p.Applied)
-	return p, err
+	rec, ok, err := s.Store.LoadApproval()
+	if err != nil {
+		return p, err
+	}
+	if p.Items, err = BuildPlan(m, runtime.GOOS, p.Guard, s.Env, p.Applied); err != nil {
+		return p, err
+	}
+	markSensitive(p.Items, p.Guard.Home, p.Guard.RealHome, runtime.GOOS, s.Env)
+	p.approved, p.approvalRecorded = approvalOf(rec, ok, repo, p.Items, p.Applied)
+	markApproved(p.Items, p.approved)
+	return p, nil
 }
 
 // InsideHome reports whether the real destination of it (its parents
@@ -265,6 +283,14 @@ type LinkOptions struct {
 	// Only, when set, picks the entries to act on; the others get no action
 	// (they stay in Result.Plan.Items). It sees each entry as planned.
 	Only func(Item) bool
+	// ExpectHash, when set, is the ManifestHash the caller reviewed: under
+	// the lock, a manifest with another hash links nothing
+	// (ErrManifestChanged).
+	ExpectHash string
+	// Approve records the entries acted on without an error as approved
+	// (dotfiles-approved.json) once the run completes (not on DryRun, not
+	// when it stopped early).
+	Approve bool
 }
 
 // LinkResult is the plan Link made and what it did.
@@ -302,6 +328,9 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 	if err != nil {
 		return res, err
 	}
+	if opt.ExpectHash != "" && p.Hash != opt.ExpectHash {
+		return res, ErrManifestChanged
+	}
 	items := p.Items
 	if opt.Only != nil {
 		items = nil
@@ -325,6 +354,11 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 	}
 	if err := ctx.Err(); err != nil && len(res.Actions) < len(items) {
 		return res, fmt.Errorf("stopped after %d of %d entries: %w", len(res.Actions), len(items), err)
+	}
+	if opt.Approve && !opt.DryRun {
+		if err := s.approve(p, res.Actions); err != nil {
+			return res, fmt.Errorf("the links were made, but their approval could not be saved: %w", err)
+		}
 	}
 	return res, nil
 }

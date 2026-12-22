@@ -26,7 +26,7 @@ Take the destinations from the repo's own `scripts/zsh/init/*.zsh` (the `create_
 
 ```bash
 envmgr dotfiles clone git@github.com:you/dotfiles.git          # to ~/dotfiles, registered
-envmgr dotfiles clone <source> /path/to/dest --link             # and link right away
+envmgr dotfiles clone <source> /path/to/dest --link             # and link right away (asks first)
 envmgr dotfiles register /path/you/already/have                 # use an existing checkout
 ```
 
@@ -41,9 +41,28 @@ envmgr dotfiles link --dry-run  # shows backups it would make
 
 ```bash
 envmgr dotfiles link            # backs up anything in the way as <dest>.envmgr-bak-<time>
-envmgr dotfiles pull            # git pull --ff-only, then link
+envmgr dotfiles pull            # git pull --ff-only, then link (asks when the links changed)
 envmgr dotfiles unlink          # removes only what envmgr made, restores the backups
 ```
+
+### When `pull` or `clone --link` asks
+
+They link only links you approved. When the manifest's `links` changed since you last approved them (or on the first run), they list the change and ask:
+
+```text
+envmgr: the links of /home/me/dotfiles/.dotfiles.config.json changed since you approved them:
+  + ~/.zshenv (/home/me/.zshenv) <- zsh/.zshenv  [sensitive]
+  ~ ~/.config/nvim (/home/me/.config/nvim) <- nvim2 (was <- nvim)
+  - ~/.tmux.conf <- tmux/.tmux.conf (no longer in the manifest; envmgr does not unlink it)
+  Approve these links and link them? [y/N]
+```
+
+1. Check each `+` and `~` line in the repository (`git -C <repo> log -p -- .dotfiles.config.json`, and the source files) before saying yes. Nothing is shown of what the files hold.
+2. A `[sensitive]` entry (shell start files, `~/.ssh`, `~/.gitconfig`, PowerShell profiles, `~/.npmrc`, `~/.aws`... full list in `.claude/docs/dotfiles.md`) is refused until you pass `--allow-sensitive`: `envmgr dotfiles pull --allow-sensitive` (it still asks).
+3. In a script or cron job there is nobody to ask: add `--yes` (and `--allow-sensitive` if needed) only for a repository you trust; without them the command links nothing and exits 2. Exit 0 after a "no", 130 after Ctrl-C.
+4. `envmgr dotfiles link` (by name) does not ask and approves what it links, so `envmgr dotfiles status` then `link` is the manual way to review. An unchanged manifest links without a question. After upgrading from a version without approvals, entries envmgr already linked count as approved.
+
+`setup --yes --link` links a sensitive entry only once it was approved (by `pull`, `link` or an attended `setup`); otherwise it lists it for you.
 
 ## Windows
 
@@ -83,4 +102,10 @@ envmgr dotfiles link --home "$(mktemp -d)" --dry-run
 - `the record names ... as the backup, which is not a name envmgr makes`: `dotfiles-applied.json` was edited by hand; envmgr only restores `<dest>.envmgr-bak-...` files next to the destination. Fix the record or restore by hand.
 - `another envmgr is changing the dotfiles record right now`: another `link`, `unlink`, `clone` or `register` is running. Wait for it and run the command again; nothing was written. The lock goes away when that process ends, also if it was killed; do not delete `dotfiles.lock` by hand. After `clone` with this error the folder was cloned but not registered: run `envmgr dotfiles register <dir>`.
 - `... is a link or junction that cannot be followed` (Windows): a parent of the destination is a link or junction envmgr cannot open; fix or remove it.
+- `the links in the dotfiles manifest changed since they were last approved ... nothing was linked` (exit 2): no terminal to ask; review the change and run again in a terminal, or with `--yes`.
+- `the changed links include sensitive destinations ... nothing was linked` (exit 2): check the `[sensitive]` lines, then run again with `--allow-sensitive`.
+- `the dotfiles manifest changed after it was reviewed`: someone changed it while you answered; run the command again.
+- `the dotfiles approval record cannot be used (...dotfiles-approved.json: ...)`: the file was edited or damaged; delete it and every link is reviewed again (entries already linked count as approved).
+- A destination shows `refused ... gopass's configuration` / `the password store` / `GnuPG's home`: envmgr never links into (or over a folder holding) gopass's and GnuPG's folders; manage them outside the dotfiles repository.
+- git in `pull`/`clone` ignores `GIT_SSH_COMMAND`, `GIT_SSH` and other `GIT_*` variables, and runs no hooks: set `core.sshCommand` in your git config if you need another ssh command; run `git lfs pull` yourself for LFS files.
 - `changed since it was checked`: something changed between the preview and the write (often an earlier entry of the same manifest); run `status` and look at the real paths.

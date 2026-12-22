@@ -30,7 +30,8 @@ type Guard struct {
 }
 
 // NewGuard protects home and realHome, the repository, envmgrHome
-// (ENVMGR_HOME) and the tools folder of each home. Empty values are left out.
+// (ENVMGR_HOME), the tools folder of each home and the trust anchors of each
+// home (TrustAnchors). Empty values are left out.
 func NewGuard(repo, home, realHome, envmgrHome, goos string, env func(string) string) Guard {
 	g := Guard{Repo: repo, Home: home, RealHome: realHome}
 	roots := []Root{
@@ -43,12 +44,59 @@ func NewGuard(repo, home, realHome, envmgrHome, goos string, env func(string) st
 			roots = append(roots, Root{"the envmgr tools folder of your real home", t})
 		}
 	}
+	roots = append(roots, TrustAnchors(home, goos, env)...)
+	if realHome != "" && !samePath(realHome, home) {
+		roots = append(roots, TrustAnchors(realHome, goos, env)...)
+	}
 	for _, r := range roots {
-		if r.Path != "" {
+		if r.Path != "" && !hasRoot(g.Protected, r.Path) {
 			g.Protected = append(g.Protected, r)
 		}
 	}
 	return g
+}
+
+func hasRoot(roots []Root, p string) bool {
+	for _, r := range roots {
+		if samePath(r.Path, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// TrustAnchors are folders that secure the user's secrets: gopass's
+// configuration (~/.config/gopass, $XDG_CONFIG_HOME/gopass, and on Windows
+// %APPDATA%\gopass), the password store (~/.password-store) and GnuPG's home
+// (~/.gnupg, and on Windows %APPDATA%\gnupg). Nothing may be linked at, above
+// or inside them, and no repository may be cloned or registered there. They
+// are protected before they exist. GNUPGHOME and PASSWORD_STORE_DIR are not
+// read. A variable that is not an absolute path is ignored.
+func TrustAnchors(home, goos string, env func(string) string) []Root {
+	if home == "" {
+		return nil
+	}
+	if env == nil {
+		env = os.Getenv
+	}
+	roots := []Root{
+		{"gopass's configuration", filepath.Join(home, ".config", "gopass")},
+		{"the password store", filepath.Join(home, ".password-store")},
+		{"GnuPG's home", filepath.Join(home, ".gnupg")},
+	}
+	if x := env("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+		roots = append(roots, Root{"gopass's configuration", filepath.Join(x, "gopass")})
+	}
+	if goos == "windows" {
+		appData := env("APPDATA")
+		if !filepath.IsAbs(appData) {
+			appData = filepath.Join(home, "AppData", "Roaming")
+		}
+		roots = append(roots,
+			Root{"gopass's configuration", filepath.Join(appData, "gopass")},
+			Root{"GnuPG's home", filepath.Join(appData, "gnupg")})
+	}
+	return roots
 }
 
 // ToolsDir is the folder the planned tool installs will use (roadmap phase 8):

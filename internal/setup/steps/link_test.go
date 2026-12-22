@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/setup"
 )
 
@@ -23,7 +24,10 @@ func TestLinkWithoutRepository(t *testing.T) {
 
 func TestLinkMissingThenDone(t *testing.T) {
 	f := newFixture(t)
-	f.register(f.localRepo("repo"), "")
+	repo := f.localRepo("repo")
+	f.register(repo, "")
+	// ~/.gitconfig is a sensitive destination: --yes links it only when approved
+	f.approveLinks(repo)
 	mode := f.linkModeHere()
 	y := yesEnv(f, map[string]string{AnswerLinkMode: mode})
 	st := f.detect(setup.IDLink, y)
@@ -166,7 +170,10 @@ func TestLinkHostileManifest(t *testing.T) {
 // Without symlink rights: --yes --link needs a person; --copy copies.
 func TestLinkNoSymlinkRights(t *testing.T) {
 	f := newFixture(t)
-	f.register(f.localRepo("repo"), "")
+	repo := f.localRepo("repo")
+	f.register(repo, "")
+	// ~/.gitconfig is a sensitive destination: --yes links it only when approved
+	f.approveLinks(repo)
 	f.d.sys.symlinks = func() (bool, error) { return false, nil }
 	y := yesEnv(f, map[string]string{AnswerLinkMode: LinkModeSymlink})
 	st := f.detect(setup.IDLink, y)
@@ -217,7 +224,10 @@ func TestPlanLinkNoSymlinkRights(t *testing.T) {
 // A deleted link is reported and repaired by the next run.
 func TestLinkDeletedLinkIsRepaired(t *testing.T) {
 	f := newFixture(t)
-	f.register(f.localRepo("repo"), "")
+	repo := f.localRepo("repo")
+	f.register(repo, "")
+	// ~/.gitconfig is a sensitive destination: --yes links it only when approved
+	f.approveLinks(repo)
 	ans := map[string]string{AnswerLinkMode: f.linkModeHere()}
 	if r := f.run(yesRun, ans, ""); r.entry(t, setup.IDLink).Outcome != setup.Done {
 		t.Fatalf("first run: %s", r.stderr)
@@ -236,5 +246,70 @@ func TestLinkDeletedLinkIsRepaired(t *testing.T) {
 	r.outcome(t, setup.IDLink, setup.Done)
 	if _, err := os.Lstat(filepath.Join(f.home, ".gitconfig")); err != nil {
 		t.Error("not repaired")
+	}
+}
+
+// approveLinks records links of repo as approved (dotfiles-approved.json), as
+// an earlier `envmgr dotfiles link` or an attended setup run would have;
+// none given: the default links.
+func (f *fixture) approveLinks(repo string, links ...link) {
+	f.t.Helper()
+	if len(links) == 0 {
+		links = defaultLinks
+	}
+	var ls []dotfiles.ApprovedLink
+	for _, l := range links {
+		ls = append(ls, dotfiles.ApprovedLink{Dest: l.Dest, Src: l.Src, OS: l.OS})
+	}
+	if err := (dotfiles.Store{Dir: f.em}).SaveApproval(dotfiles.Approval{Repo: repo, Links: ls}); err != nil {
+		f.t.Fatal(err)
+	}
+}
+
+// --yes --link does not link a sensitive destination (~/.gitconfig) that was
+// never approved; it links the others and leaves that one to a person. Once
+// approved (here: by an attended run), --yes links it.
+func TestLinkYesSkipsUnapprovedSensitive(t *testing.T) {
+	f := newFixture(t)
+	repo := f.localRepo("repo")
+	f.register(repo, "")
+	y := yesEnv(f, map[string]string{AnswerLinkMode: f.linkModeHere()})
+	st := f.detect(setup.IDLink, y)
+	op, err := prepare(t, f.step(setup.IDLink), y, st, flagAsker(y))
+	if err != nil || op == nil {
+		t.Fatalf("%v %v", op, err)
+	}
+	res, out := runOp(t, op, true)
+	if res.Outcome != setup.NeedsPerson || len(res.Changed) != 1 || !strings.HasSuffix(res.Changed[0], ".vimrc") {
+		t.Fatalf("%v %v %v\n%s", res.Outcome, res.Err, res.Changed, out)
+	}
+	var left string
+	for _, l := range res.Leftovers {
+		left += l.Text + "\n"
+	}
+	if !strings.Contains(left, ".gitconfig") || !strings.Contains(left, "sensitive") {
+		t.Errorf("leftovers:\n%s", left)
+	}
+	if _, err := os.Lstat(filepath.Join(f.home, ".gitconfig")); err == nil {
+		t.Fatal("an unapproved sensitive destination was linked under --yes")
+	}
+	// what --yes linked is approved now; ~/.gitconfig is not
+	svc := dotfiles.Service{Store: dotfiles.Store{Dir: f.em}, Home: f.home}
+	if rev, err := svc.Review(repo); err != nil || len(rev.Changes) != 1 || rev.Changes[0].Link.Dest != "~/.gitconfig" {
+		t.Fatalf("review after --yes: %+v %v", rev.Changes, err)
+	}
+
+	// attended: the person confirms the preview, which approves it
+	env := f.newEnv(map[string]string{AnswerLinkMode: f.linkModeHere()})
+	st = f.detect(setup.IDLink, env)
+	op, err = prepare(t, f.step(setup.IDLink), env, st, &scripted{t: t})
+	if err != nil || op == nil {
+		t.Fatalf("attended: %v %v", op, err)
+	}
+	if res, out := runOp(t, op, false); res.Outcome != setup.Done {
+		t.Fatalf("attended: %v %v\n%s", res.Outcome, res.Err, out)
+	}
+	if rev, err := svc.Review(repo); err != nil || len(rev.Changes) != 0 {
+		t.Fatalf("review after the attended run: %+v %v", rev.Changes, err)
 	}
 }
