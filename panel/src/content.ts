@@ -25,24 +25,24 @@ function grantBackSteps(machine: string, role: string, caps: readonly string[]):
   const packages = caps.includes('packages')
     ? ' The new join starts without package requests: run `envmgr agent allow packages` on the machine after it to allow them again.'
     : ''
-  return `on the parent run \`envmgr parent revoke ${machine}\`, then \`${invite}\`; on the machine run \`envmgr join <code> --force\` with the code the invite prints. The revoke also drops the machine's tags.${dotfiles}${packages}`
+  const config = caps.includes('config')
+    ? ' The new join starts without config-server sources from the parent: run `envmgr agent allow config` on the machine after it to allow them again.'
+    : ''
+  return `on the parent run \`envmgr parent revoke ${machine}\`, then \`${invite}\`; on the machine run \`envmgr join <code> --force\` with the code the invite prints. The revoke also drops the machine's tags.${dotfiles}${packages}${config}`
 }
 
 // LOCAL_ALLOWANCES end the warning for removing a grant the person at the
-// machine gives (`envmgr agent allow dotfiles|packages`), never an invite:
+// machine gives (`envmgr agent allow dotfiles|packages|config`), never an invite:
 // removing it drops the hub's copy at once, the machine deletes its
 // allowance when it next checks in, and only that person gives it back.
 const LOCAL_ALLOWANCES: Readonly<Record<string, string>> = {
   dotfiles: 'dotfiles control is allowed on the machine itself, which deletes its allowance when it next checks in; to get it back, run `envmgr agent allow dotfiles` on the machine.',
   packages: 'package requests are allowed on the machine itself, which deletes its allowance when it next checks in; to get it back, run `envmgr agent allow packages` on the machine.',
+  config: 'config-server sources are allowed on the machine itself, which deletes its allowance when it next checks in; to get it back, run `envmgr agent allow config` on the machine.',
 }
 
 export const content = {
-  app: {
-    title: 'ENVMGR ADMIN',
-  },
   login: {
-    title: 'ENVMGR ADMIN',
     passwordLabel: 'Password',
     totpLabel: 'TOTP Code',
     submitButton: 'Sign in',
@@ -191,8 +191,8 @@ export const content = {
     removeLabel: (cap: string) => `Remove grant ${cap}`,
     removeDialogTitle: (machine: string, cap: string) => `Remove ${cap} grant from ${machine}`,
     // cap is the grant being removed; role and caps are the machine's now,
-    // that grant included: the steps give them all back. dotfiles and
-    // packages are not invite grants but the machine's own allowances
+    // that grant included: the steps give them all back. dotfiles,
+    // packages and config are not invite grants but the machine's own allowances
     // (LOCAL_ALLOWANCES): a revoke and new invite never gives them back.
     removeWarning: (machine: string, cap: string, role: string, caps: readonly string[]) =>
       Object.prototype.hasOwnProperty.call(LOCAL_ALLOWANCES, cap)

@@ -71,6 +71,17 @@ describe('RemoveGrantDialog', () => {
 		expect(hostsWarning).toHaveTextContent('run `envmgr agent allow packages` on the machine after it')
 	})
 
+	it('says the config allowance comes back only from the machine, never from a revoke and invite', () => {
+		const { rerender } = render(<RemoveGrantDialog {...defaultProps} cap="config" caps={['inventory', 'config']} />)
+		const warning = screen.getByText(/reduces what the parent may do/)
+		expect(warning).toHaveTextContent('run `envmgr agent allow config` on the machine')
+		expect(warning).not.toHaveTextContent(/parent revoke|parent invite|join <code>/)
+
+		rerender(<RemoveGrantDialog {...defaultProps} cap="hosts" caps={['inventory', 'hosts', 'config']} />)
+		const hostsWarning = screen.getByText(/reduces what the parent may do/)
+		expect(hostsWarning).toHaveTextContent('run `envmgr agent allow config` on the machine after it')
+	})
+
 	it('disables the remove button until a 6-digit TOTP code is entered', () => {
 		render(<RemoveGrantDialog {...defaultProps} />)
 		const button = screen.getByRole('button', { name: /remove grant/i })
