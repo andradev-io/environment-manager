@@ -364,3 +364,43 @@ func TestSaveAPIKey(t *testing.T) {
 		t.Fatalf("%q %v", k, err)
 	}
 }
+
+// A source a parent set: the refusal says so, names `config accept` only
+// while the parent's values are not accepted, never hints at --force
+// (G3-20), and prints the server through prompt.Printable.
+func TestSetSourceExistsFromParent(t *testing.T) {
+	st := newStore(t)
+	p := profile.Profile{Name: "dev", Vars: map[string]string{"A": "1"}}
+	p.AttachSource(source(t, "https://cfg.example.com", "billing", "dev"), true)
+	p.RemoteWritten = true
+	if err := st.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	src := source(t, "https://config.example.com", "billing", "dev")
+	_, err := SetSource(st, "dev", src, SourceOptions{})
+	var exists *SourceExistsError
+	if !errors.As(err, &exists) || !exists.FromParent || !exists.Marked {
+		t.Fatalf("err %v", err)
+	}
+	want := `profile "dev" already pulls from https://cfg.example.com billing/dev; its source was set by your parent; to let it fetch, review and accept its values with ` + "`envmgr config accept dev`"
+	if err.Error() != want {
+		t.Fatalf("text %q\nwant %q", err.Error(), want)
+	}
+	// Accepted: who set it, nothing more.
+	p.RemoteWritten = false
+	if err := st.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	_, err = SetSource(st, "dev", src, SourceOptions{})
+	if err == nil || err.Error() != `profile "dev" already pulls from https://cfg.example.com billing/dev; its source was set by your parent` {
+		t.Fatalf("accepted: %v", err)
+	}
+	// The server is made safe to print whoever set it (the store keeps
+	// servers normalized; this is the text's own guard).
+	for _, fromParent := range []bool{false, true} {
+		e := &SourceExistsError{Profile: "dev", Current: profile.Source{Server: "https://a.test/\x1b[2J\u202e", App: "billing", Env: "dev"}, FromParent: fromParent}
+		if msg := e.Error(); strings.ContainsAny(msg, "\x1b\u202e") || strings.Contains(msg, "force") {
+			t.Fatalf("text %q", msg)
+		}
+	}
+}

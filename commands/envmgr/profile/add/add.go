@@ -48,6 +48,12 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	p, err := profileops.SetSource(store, name, src, profileops.SourceOptions{Force: c.force})
 	var exists *profileops.SourceExistsError
 	if errors.As(err, &exists) {
+		if exists.FromParent {
+			// No hint toward adopting or replacing a source the parent set
+			// (G3-20): the text says who set it (and `config accept` while
+			// the parent's values are not accepted).
+			return exists
+		}
 		return fmt.Errorf("%v; pass --force to change its source", exists)
 	}
 	// A parent-set source in a profile the person has not accepted yet

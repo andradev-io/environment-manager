@@ -401,6 +401,11 @@ the parent.
   marked profile is refused: `<p> holds values your parent chose; review them
   with \`envmgr profile show <p> --reveal\` and accept them with \`envmgr config
   accept <p>\` first`. Once accepted, adopting or replacing it works as before.
+  Without `--force`, `profile add` over a parent-set source never hints at
+  `--force`: `profile "<p>" already pulls from <server> <app>/<env>; its source
+  was set by your parent`, plus `; to let it fetch, review and accept its
+  values with \`envmgr config accept <p>\`` while the profile is marked (the
+  server through `prompt.Printable`, as in every such text).
   `secrets ref --accept-parent-values` refuses such a profile too: `<p> has a
   config-server source set by your parent; review and accept its values with
   \`envmgr config accept <p>\` first, then add the reference` (G3-21:
