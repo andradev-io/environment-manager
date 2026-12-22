@@ -775,9 +775,9 @@ func TestAuditWalkEveryStateChangingRoute(t *testing.T) {
 	t.Run("never audited", func(t *testing.T) {
 		login := walkRow{pattern: "POST /api/v1/login"}
 		e.walk(t, login, walkCall{what: "failed login", path: "/api/v1/login", auth: walkNoAuth,
-			body: walkBody{"password": "walk-wrong-password", "totpCode": walkCode}, status: http.StatusUnauthorized})
+			body: walkBody{"username": "admin", "password": "walk-wrong-password", "totpCode": walkCode}, status: http.StatusUnauthorized})
 		e.walk(t, login, walkCall{what: "login", path: "/api/v1/login", auth: walkNoAuth,
-			body: walkBody{"password": testPassword, "totpCode": walkCode}, status: http.StatusOK})
+			body: walkBody{"username": "admin", "password": testPassword, "totpCode": walkCode}, status: http.StatusOK})
 		e.walk(t, walkRow{pattern: "POST /api/v1/logout"}, walkCall{what: "logout", path: "/api/v1/logout", status: http.StatusNoContent})
 		// A dotfiles status and plan run on the machine and write nothing,
 		// with the session and with a dotfiles:write token alike.

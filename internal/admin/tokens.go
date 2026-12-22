@@ -620,8 +620,14 @@ func CreateToken(parentDir, name string, scopes []string, expires time.Time) (st
 	if err != nil {
 		return "", TokenRecord{}, err
 	}
+	// The token is bound to the current admin (phase G); with no admin, or
+	// a creds file that cannot be read, it is stored unbound, and every
+	// production check refuses an unbound token. Only a read of the creds
+	// file: CreateToken never takes the creds lock (EnsureAdminID's lock
+	// order).
+	adminID, _ := CurrentAdminID(parentDir)
 	rec := TokenRecord{Name: name, Prefix: tokenPrefixOf(plain), Hash: hash,
-		Scopes: append([]string(nil), scopes...), CreatedAt: now.UTC(), ExpiresAt: expires.UTC()}
+		Scopes: append([]string(nil), scopes...), CreatedAt: now.UTC(), ExpiresAt: expires.UTC(), AdminID: adminID}
 	err = withTokensLock(parentDir, tokensLockWait, func(tx tokensTx) error {
 		list, err := tx.load()
 		if err != nil {
@@ -692,6 +698,33 @@ func ListTokens(parentDir string) ([]TokenRecord, error) {
 	active := filterActive(list, time.Now())
 	sort.Slice(active, func(i, j int) bool { return active[i].Name < active[j].Name })
 	return active, nil
+}
+
+// bindUnboundTokens binds every token record without an admin id to id,
+// under the token store's lock, and returns how many it bound. Only
+// EnsureAdminID calls it, once per home, after releasing the creds lock.
+func bindUnboundTokens(parentDir, id string) (int, error) {
+	n := 0
+	err := withTokensLock(parentDir, tokensLockWait, func(tx tokensTx) error {
+		list, err := tx.load()
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			if list[i].AdminID == "" {
+				list[i].AdminID = id
+				n++
+			}
+		}
+		if n == 0 {
+			return nil
+		}
+		return tx.save(list)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // RevokeToken removes a token by name. Unknown names wrap ErrTokenNotFound.
