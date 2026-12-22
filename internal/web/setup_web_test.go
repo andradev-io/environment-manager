@@ -1339,3 +1339,137 @@ func TestSetupTOTPRowsAreTheURIMatrix(t *testing.T) {
 		t.Errorf("URI %q", v.OTPAuthURI)
 	}
 }
+
+// The web starter's adapter hands parent serve the code once, the Setup's
+// Closed channel, and after a close the reason it closed with.
+func TestSetupHandleAdapter(t *testing.T) {
+	clock := &setupWebClock{t: time.Now()}
+	setup, err := admin.NewSetup(admin.SetupOptions{Dir: t.TempDir(), Enabled: true, Loopback: true, Now: clock.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var h remote.SetupHandle = setupHandle{setup}
+	if st := h.Status(); st.State != "open" || st.Reason != "" || !st.Loopback || st.ExpiresAt.IsZero() {
+		t.Errorf("open status %+v", st)
+	}
+	if code, exp := h.TakeCode(); code == "" || exp.IsZero() {
+		t.Error("no code from the handle")
+	}
+	if code, _ := h.TakeCode(); code != "" {
+		t.Error("the handle gave the code twice")
+	}
+	if h.Closed() != setup.Closed() {
+		t.Error("the handle's Closed is not the Setup's")
+	}
+	clock.advance(admin.SetupCodeTTL)
+	if st := h.Status(); st.State != "expired" || st.Reason != "the setup code expired" {
+		t.Errorf("expired status %+v", st)
+	}
+	select {
+	case <-h.Closed():
+	default:
+		t.Error("Closed did not fire on expiry")
+	}
+}
+
+// The production stack (group 9): newWebStackWithSetup with a real Setup and
+// admin.CurrentAdminID, as server.go wires it, over a creds file written by
+// InitCreds. Login, a profile write through a fake child, a read with a
+// token from CreateToken, the session probe and an idempotent replay all
+// work; after ReinitCreds with a new admin id the old session and the old
+// token are refused.
+//
+// Depends on wp-auth: the login body's username, the admin id that
+// InitCreds and CreateToken record, the session probe's username and the
+// admin-id check in withAuth.
+func TestSetupProductionStack(t *testing.T) {
+	dir := t.TempDir()
+	if _, _, err := admin.InitCreds(dir, "vini", setupPassword); err != nil {
+		t.Fatal(err)
+	}
+	creds, err := admin.LoadCreds(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hub, err := remote.NewHub(remote.HubConfig{State: remote.NewHubState(dir), Logger: log.New(io.Discard, "", 0),
+		PollTimeout: 300 * time.Millisecond, RelayTimeout: 5 * time.Second, OfflineAfter: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessMgr := admin.NewSessionManager()
+	setup, err := admin.NewSetup(admin.SetupOptions{Dir: dir, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := setup.TakeCode(); code != "" {
+		t.Fatal("a code was made although an admin exists")
+	}
+	loader := func() (*admin.AdminCreds, error) { return admin.LoadCreds(dir) }
+	stack := newWebStackWithSetup(hub, sessMgr, loader, dir, log.New(io.Discard, "", 0), setup,
+		func() (string, error) { return admin.CurrentAdminID(dir) })
+	child := coreStartAgent(t, &coreEnv{stack: stack, hub: hub, dir: dir, sessMgr: sessMgr}, "m1", false)
+	serve := func(r *http.Request) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		stack.top.ServeHTTP(rec, coreFrom(r, "10.0.0.1"))
+		return rec
+	}
+
+	login := serve(coreRequest(http.MethodPost, "/api/v1/login", coreJSON(t, map[string]string{
+		"username": "vini", "password": setupPassword, "totpCode": coreTOTPCodeAt(t, creds.TOTPSecret, time.Now().Unix()/30),
+	}), nil))
+	if login.Code != http.StatusOK {
+		t.Fatalf("login: %d %s", login.Code, login.Body.String())
+	}
+	var sessID, csrf string
+	for _, c := range login.Result().Cookies() {
+		switch c.Name {
+		case sessionCookieName:
+			sessID = c.Value
+		case csrfCookieName:
+			csrf = c.Value
+		}
+	}
+	withSession := func(r *http.Request) *http.Request {
+		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessID})
+		r.AddCookie(&http.Cookie{Name: csrfCookieName, Value: csrf})
+		r.Header.Set("X-CSRF-Token", csrf)
+		return r
+	}
+	if rec := serve(withSession(coreRequest(http.MethodGet, "/api/v1/session", nil, nil))); rec.Code != http.StatusOK ||
+		rec.Body.String() != "{\"authenticated\":true,\"username\":\"vini\"}\n" {
+		t.Errorf("session probe: %d %q", rec.Code, rec.Body.String())
+	}
+
+	write := func() *httptest.ResponseRecorder {
+		return serve(withSession(coreRequest(http.MethodPost, "/api/v1/machines/m1/profiles/dev/set",
+			coreJSON(t, map[string]string{"variable": "API_URL", "value": "https://dev.example"}),
+			map[string]string{"Idempotency-Key": "prod-stack-1"})))
+	}
+	first := write()
+	if first.Code != http.StatusOK {
+		t.Fatalf("profile write: %d %s", first.Code, first.Body.String())
+	}
+	replay := write()
+	if replay.Code != first.Code || replay.Body.String() != first.Body.String() || replay.Header().Get(idempotencyReplayedHeader) != "true" {
+		t.Errorf("replay: %d %q replayed=%q", replay.Code, replay.Body.String(), replay.Header().Get(idempotencyReplayedHeader))
+	}
+	if n := child.jobs.Load(); n != 1 {
+		t.Errorf("the child ran %d jobs, want 1", n)
+	}
+
+	tok := coreCreateToken(t, dir, "reader", "read")
+	if rec := serve(coreWithToken(coreRequest(http.MethodGet, "/api/v1/machines", nil, nil), tok)); rec.Code != http.StatusOK {
+		t.Errorf("token read: %d %s", rec.Code, rec.Body.String())
+	}
+
+	// A new admin id: the old session and token stop working.
+	if _, _, err := admin.ReinitCreds(dir, "vini", setupPassword, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec := serve(withSession(coreRequest(http.MethodGet, "/api/v1/machines", nil, nil))); rec.Code != http.StatusUnauthorized {
+		t.Errorf("old session after the new admin id: %d", rec.Code)
+	}
+	if rec := serve(coreWithToken(coreRequest(http.MethodGet, "/api/v1/machines", nil, nil), tok)); rec.Code != http.StatusUnauthorized {
+		t.Errorf("old token after the new admin id: %d", rec.Code)
+	}
+}
