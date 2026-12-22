@@ -68,6 +68,23 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   cut by the terminal is refused (`setup.md`, hidden input).
 - Lookup order: `$ENVMGR_CONFIG_API_KEY`, the app/env key, the server-wide key.
   Use the env var in CI/containers or Linux without a Secret Service.
+  **The env key is sent only to a trusted server**: `$ENVMGR_CONFIG_URL`, or a
+  server in `$ENVMGR_CONFIG_TRUSTED_SERVERS` (comma separated). A profile file
+  can arrive through a dotfiles pull or a shared repo and name any server, so
+  without this rule it would receive your CI key. For any other server the env
+  key is ignored: a stored key is still used, else the error is
+  `ErrEnvKeyUntrusted` (names the two variables, never the key) and no request
+  is made. Stored keys are bound to their server by the account name. Code:
+  `envKeyFor` / `storedOrUntrusted` in `internal/configsrc/keys.go`.
+- **Names a server may not set** (`configsrc.Unsafe`, `unsafe.go`): `PATH`,
+  `PROMPT_COMMAND`, `PS1`, `BASH_ENV`, `NODE_OPTIONS`, `GIT_SSH_COMMAND`,
+  `GIT_CONFIG_*`, `LD_*`, `DYLD_*`, `HOME` and similar loader, shell start-up and
+  helper variables (case-insensitive). They are skipped with a warning, from a
+  live fetch and from a cache written before the list existed, because the
+  prompt hook applies a profile at the next prompt and `run` hands it to a
+  child. A variable set in the profile itself (`envmgr set`) is not filtered
+  and wins over the server's, so a user who needs `PATH` from a server writes it
+  locally.
 - The credential-store lookup has no time limit of its own (a locked Linux
   Secret Service waits for its unlock dialog; macOS runs `security`).
   Resolving uses `configsrc.FindKeyContext`: the env var answers at once, the
