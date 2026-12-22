@@ -225,12 +225,17 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 // ever listens beyond loopback).
 var serveIsLoopback = remote.IsLoopbackAddr
 
+// ensureAdminID is admin.EnsureAdminID; a variable only so a test can see
+// when serve calls it and make it fail.
+var ensureAdminID = agent.EnsureAdminID
+
 // prepareAdminID gives a creds file made before phase G its admin id (and
 // binds the earlier tokens once) before the hub starts (section 15.6). No
 // creds file is fine (there is no admin yet), and so is a file that cannot
 // be read or decoded: the bind rule decides about it (on loopback the hub
-// starts and login answers 500 until admin init --force). Any other failure
-// stops serve with the fixed text.
+// starts and login answers 500 until admin init --force). Any other failure,
+// the file vanishing between the check and the lock included, stops serve
+// with the fixed text.
 func prepareAdminID(dir string) error {
 	if !agent.CredsPresent(dir) {
 		return nil
@@ -238,8 +243,12 @@ func prepareAdminID(dir string) error {
 	if _, err := agent.LoadCreds(dir); err != nil {
 		return nil
 	}
-	if _, err := agent.EnsureAdminID(dir); err != nil && !errors.Is(err, agent.ErrCredsNotExist) {
-		return fmt.Errorf("cannot start: could not prepare admin-creds.json (%v); make sure no other envmgr command is using this home, then start again", err)
+	if _, err := ensureAdminID(dir); err != nil {
+		reason := err.Error()
+		if errors.Is(err, agent.ErrCredsNotExist) {
+			reason = "the file disappeared while it was being read"
+		}
+		return fmt.Errorf("cannot start: could not prepare admin-creds.json (%s); make sure no other envmgr command is using this home, then start again", reason)
 	}
 	return nil
 }
