@@ -2,11 +2,12 @@
 // machine-wide profile selection (internal/selected), and installs it in the
 // shell's profile file.
 //
-// On every prompt the hook does a cheap in-shell check of selected.json
+// On every prompt (zsh and fish also before every command line) the hook does a
+// cheap in-shell check of selected.json and of the active profile's file
 // (PowerShell: last-write time and size; bash/zsh/fish: the file content, read
-// with a builtin) against the value cached in the session, and only when it
+// with a builtin) against the values cached in the session, and only when one
 // changed runs `envmgr sync` and evaluates its output. Pinned sessions
-// (ENVMGR_PINNED) skip the check entirely. Nothing is printed when nothing
+// (ENVMGR_PINNED) do not check selected.json. Nothing is printed when nothing
 // changes; the previous exit status is preserved for the user's prompt.
 package hook
 
@@ -83,18 +84,34 @@ func Script(k shell.Kind, p Params) (string, error) {
 func posixBody(k shell.Kind) string {
 	return `__envmgr_hook() {
   local __envmgr_ret=$?
+  local __envmgr_f __envmgr_cur __envmgr_sync=""
   if [ -z "${ENVMGR_PINNED:-}" ] || [ "${ENVMGR_PINNED}" = 0 ]; then
-    local __envmgr_f="${ENVMGR_HOME:+$ENVMGR_HOME/selected.json}"
+    __envmgr_f="${ENVMGR_HOME:+$ENVMGR_HOME/selected.json}"
     __envmgr_f="${__envmgr_f:-$__envmgr_default_sel}"
-    local __envmgr_cur=""
+    __envmgr_cur=""
     if [ -f "$__envmgr_f" ]; then
       { IFS= read -r -d '' __envmgr_cur < "$__envmgr_f"; } 2>/dev/null || true
     fi
     __envmgr_cur="$__envmgr_f|$__envmgr_cur"
     if [ "$__envmgr_cur" != "${__envmgr_last-}" ]; then
       __envmgr_last=$__envmgr_cur
-      eval "$("$__envmgr_exe" sync --shell ` + string(k) + `)"
+      __envmgr_sync=1
     fi
+  fi
+  if [ -n "${ENVMGR_PROFILE:-}" ]; then
+    __envmgr_f="${ENVMGR_HOME:-${__envmgr_default_sel%/*}}/profiles/$ENVMGR_PROFILE.json"
+    __envmgr_cur=""
+    if [ -f "$__envmgr_f" ]; then
+      { IFS= read -r -d '' __envmgr_cur < "$__envmgr_f"; } 2>/dev/null || true
+    fi
+    __envmgr_cur="$__envmgr_f|$__envmgr_cur"
+    if [ "$__envmgr_cur" != "${__envmgr_last_profile-}" ]; then
+      __envmgr_last_profile=$__envmgr_cur
+      __envmgr_sync=1
+    fi
+  fi
+  if [ -n "$__envmgr_sync" ]; then
+    eval "$("$__envmgr_exe" sync --shell ` + string(k) + `)"
   fi
   return $__envmgr_ret
 }
@@ -115,6 +132,13 @@ __envmgr_default_sel=` + shell.BashQuote(p.posixPath(p.DefaultSelection)) + `
     fi
     ;;
 esac
+# bash has no preexec of its own; with bash-preexec loaded, also check before each command.
+if [ -n "${bash_preexec_imported:-${__bp_imported:-}}" ]; then
+  case " ${preexec_functions[*]:-} " in
+    *" __envmgr_hook "*) ;;
+    *) preexec_functions+=(__envmgr_hook) ;;
+  esac
+fi
 `
 }
 
@@ -124,6 +148,8 @@ __envmgr_exe=` + shell.BashQuote(p.posixPath(p.Exe)) + `
 __envmgr_default_sel=` + shell.BashQuote(p.posixPath(p.DefaultSelection)) + `
 ` + posixBody(shell.Zsh) + `autoload -Uz add-zsh-hook
 add-zsh-hook precmd __envmgr_hook
+# Also before each command line, so it already sees a change made meanwhile.
+add-zsh-hook preexec __envmgr_hook
 `
 }
 
@@ -132,22 +158,45 @@ func fishScript(p Params) string {
 set -g __envmgr_exe ` + shell.FishQuote(p.posixPath(p.Exe)) + `
 set -g __envmgr_default_sel ` + shell.FishQuote(p.posixPath(p.DefaultSelection)) + `
 function __envmgr_hook --on-event fish_prompt
-    if set -q ENVMGR_PINNED; and test -n "$ENVMGR_PINNED"; and test "$ENVMGR_PINNED" != 0
-        return
+    set -l do_sync 0
+    if not set -q ENVMGR_PINNED; or test -z "$ENVMGR_PINNED"; or test "$ENVMGR_PINNED" = 0
+        set -l f $__envmgr_default_sel
+        if set -q ENVMGR_HOME; and test -n "$ENVMGR_HOME"
+            set f "$ENVMGR_HOME/selected.json"
+        end
+        set -l cur ""
+        if test -f "$f"
+            read -z cur < "$f" 2>/dev/null
+        end
+        set cur "$f|$cur"
+        if not set -q __envmgr_last; or test "$cur" != "$__envmgr_last"
+            set -g __envmgr_last $cur
+            set do_sync 1
+        end
     end
-    set -l f $__envmgr_default_sel
-    if set -q ENVMGR_HOME; and test -n "$ENVMGR_HOME"
-        set f "$ENVMGR_HOME/selected.json"
+    if set -q ENVMGR_PROFILE; and test -n "$ENVMGR_PROFILE"
+        set -l dir (string replace -r '/[^/]*$' '' -- $__envmgr_default_sel)
+        if set -q ENVMGR_HOME; and test -n "$ENVMGR_HOME"
+            set dir $ENVMGR_HOME
+        end
+        set -l f "$dir/profiles/$ENVMGR_PROFILE.json"
+        set -l cur ""
+        if test -f "$f"
+            read -z cur < "$f" 2>/dev/null
+        end
+        set cur "$f|$cur"
+        if not set -q __envmgr_last_profile; or test "$cur" != "$__envmgr_last_profile"
+            set -g __envmgr_last_profile $cur
+            set do_sync 1
+        end
     end
-    set -l cur ""
-    if test -f "$f"
-        read -z cur < "$f" 2>/dev/null
-    end
-    set cur "$f|$cur"
-    if not set -q __envmgr_last; or test "$cur" != "$__envmgr_last"
-        set -g __envmgr_last $cur
+    if test $do_sync = 1
         $__envmgr_exe sync --shell fish | source
     end
+end
+# Also before each command line, so it already sees a change made meanwhile.
+function __envmgr_preexec --on-event fish_preexec
+    __envmgr_hook
 end
 `
 }
@@ -160,17 +209,29 @@ func powershellScript(p Params) string {
 $global:__envmgr_exe = ` + shell.PowerShellQuote(p.Exe) + `
 $global:__envmgr_default_sel = ` + shell.PowerShellQuote(p.DefaultSelection) + `
 if (-not (Test-Path Variable:global:__envmgr_last)) { $global:__envmgr_last = $null }
-function global:__envmgr_hook {
-    if ($env:ENVMGR_PINNED -and $env:ENVMGR_PINNED -ne '0') { return }
-    $f = $global:__envmgr_default_sel
-    if ($env:ENVMGR_HOME) { $f = [System.IO.Path]::Combine($env:ENVMGR_HOME, 'selected.json') }
-    $key = $f + '|missing'
+if (-not (Test-Path Variable:global:__envmgr_last_profile)) { $global:__envmgr_last_profile = $null }
+function global:__envmgr_key($f) {
     try {
         $i = [System.IO.FileInfo]::new($f)
-        if ($i.Exists) { $key = $f + '|' + $i.LastWriteTimeUtc.Ticks + '|' + $i.Length }
+        if ($i.Exists) { return $f + '|' + $i.LastWriteTimeUtc.Ticks + '|' + $i.Length }
     } catch { }
-    if ($key -ne $global:__envmgr_last) {
-        $global:__envmgr_last = $key
+    return $f + '|missing'
+}
+function global:__envmgr_hook {
+    $sync = $false
+    if (-not $env:ENVMGR_PINNED -or $env:ENVMGR_PINNED -eq '0') {
+        $f = $global:__envmgr_default_sel
+        if ($env:ENVMGR_HOME) { $f = [System.IO.Path]::Combine($env:ENVMGR_HOME, 'selected.json') }
+        $key = __envmgr_key $f
+        if ($key -ne $global:__envmgr_last) { $global:__envmgr_last = $key; $sync = $true }
+    }
+    if ($env:ENVMGR_PROFILE) {
+        $dir = $env:ENVMGR_HOME
+        if (-not $dir) { $dir = [System.IO.Path]::GetDirectoryName($global:__envmgr_default_sel) }
+        $key = __envmgr_key ($dir + [System.IO.Path]::DirectorySeparatorChar + 'profiles' + [System.IO.Path]::DirectorySeparatorChar + $env:ENVMGR_PROFILE + '.json')
+        if ($key -ne $global:__envmgr_last_profile) { $global:__envmgr_last_profile = $key; $sync = $true }
+    }
+    if ($sync) {
         $code = & $global:__envmgr_exe sync --shell powershell
         foreach ($line in @($code)) { if ($line) { Invoke-Expression $line } }
     }

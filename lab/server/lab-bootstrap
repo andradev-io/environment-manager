@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Waits for the config server, then makes sure /lab/share/config-api-key holds a working read-only API key.
+set -euo pipefail
+
+api=http://config-server-api:8080
+keyfile=/lab/share/config-api-key
+
+for _ in $(seq 1 60); do
+  curl -fsS -o /dev/null "$api/health" 2>/dev/null && break
+  sleep 2
+done
+
+works() { curl -fsS -o /dev/null -H "X-Api-Key: $(cat "$keyfile")" "$api/config/demo-app/dev?format=env" 2>/dev/null; }
+
+if [ -s "$keyfile" ] && works; then
+  echo "lab-bootstrap: the API key still works"
+  exit 0
+fi
+
+body=$(jq -n --arg p "$(cat /lab/admin/config-admin-password)" '{username:"admin",password:$p}')
+token=$(curl -fsS -H 'Content-Type: application/json' --data "$body" "$api/api/auth/login" | jq -r .token)
+curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+  --data '{"name":"envmgr-lab","apps":["demo-app","lab-check"],"environments":["dev","stg"],"permission":"read"}' \
+  "$api/api/keys" | jq -r .secret >"$keyfile"
+chmod 0644 "$keyfile"
+works || { echo "lab-bootstrap: the new API key does not work" >&2; exit 1; }
+echo "lab-bootstrap: API key written to $keyfile"

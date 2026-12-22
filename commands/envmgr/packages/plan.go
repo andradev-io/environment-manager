@@ -69,7 +69,7 @@ func (c *commandDefinition) runPlan(cmd *cobra.Command, args []string, v planFla
 	if cmd.Flags().Changed("managers") && !cmd.Flags().Changed("target") {
 		return refusef("--managers describes the simulated machine of --target; on this machine envmgr detects the managers itself (use --target to simulate one)")
 	}
-	req := ipkg.Request{Groups: v.groups, Names: args, CatalogPath: v.catalog}
+	req := ipkg.Request{Groups: v.groups, Names: args, CatalogPath: v.catalog, Bootstrap: true}
 	if v.target != "" {
 		m, err := ipkg.ParseTarget(v.target)
 		if err != nil {

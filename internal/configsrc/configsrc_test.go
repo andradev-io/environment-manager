@@ -180,6 +180,7 @@ func TestKeys(t *testing.T) {
 		t.Errorf("app/env key must win, got %q", k)
 	}
 	t.Setenv(EnvAPIKey, "fromenv")
+	t.Setenv(EnvServer, "https://s")
 	if k, from, _ := FindKey("https://s", "a", "b"); k != "fromenv" || !strings.Contains(from, EnvAPIKey) {
 		t.Errorf("env override: %q %q", k, from)
 	}
