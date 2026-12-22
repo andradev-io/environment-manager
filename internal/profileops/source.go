@@ -9,6 +9,7 @@ import (
 	"io"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/internal/resolve"
 )
 
@@ -17,13 +18,26 @@ import (
 var ErrSourceExists = errors.New("the profile already has a config-server source")
 
 // SourceExistsError: SetSource found a source and was not told to replace it.
+// For a source a parent set (FromParent) the text says so and, while the
+// profile still holds values the parent chose (Marked), names `envmgr config
+// accept`; it never hints at replacing or adopting that source (G3-20). The
+// server is always made safe to print.
 type SourceExistsError struct {
-	Profile string
-	Current profile.Source
+	Profile    string
+	Current    profile.Source
+	FromParent bool
+	Marked     bool
 }
 
 func (e *SourceExistsError) Error() string {
-	return fmt.Sprintf("profile %q already pulls from %s %s/%s", e.Profile, e.Current.Server, e.Current.App, e.Current.Env)
+	msg := fmt.Sprintf("profile %q already pulls from %s %s/%s", e.Profile, prompt.Printable(e.Current.Server), e.Current.App, e.Current.Env)
+	switch {
+	case e.FromParent && e.Marked:
+		return msg + fmt.Sprintf("; its source was set by your parent; to let it fetch, review and accept its values with `envmgr config accept %s`", e.Profile)
+	case e.FromParent:
+		return msg + "; its source was set by your parent"
+	}
+	return msg
 }
 
 func (e *SourceExistsError) Is(target error) bool { return target == ErrSourceExists }
@@ -107,7 +121,7 @@ func SetSource(store *profile.Store, name string, src profile.Source, opts Sourc
 			saved = p
 			return nil
 		case p.Source != nil && !opts.Force:
-			return &SourceExistsError{Profile: name, Current: *p.Source}
+			return &SourceExistsError{Profile: name, Current: *p.Source, FromParent: p.SourceFromParent, Marked: p.RemoteWritten}
 		case p.SourceFromParent && p.RemoteWritten:
 			return &ParentValuesError{Profile: name}
 		}

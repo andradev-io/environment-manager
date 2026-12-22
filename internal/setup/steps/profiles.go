@@ -514,7 +514,14 @@ func (s *Profiles) askReference(ctx context.Context, env *setup.Env, v *profileV
 	}
 	if found && p.RemoteWritten {
 		// The wizard never offers to accept such a profile: a parent chose
-		// its values, which could send the secret elsewhere.
+		// its values, which could send the secret elsewhere. A source the
+		// parent set refuses --accept-parent-values too (G3-21): there the
+		// way is `envmgr config accept`.
+		if p.Source != nil && p.SourceFromParent {
+			note(ask, "Profile %s was written by another machine (a parent): setup adds no secret reference to it. %s", name, (&profileops.ParentSourceError{Profile: name}).Error())
+			op.refused = append(op.refused, setup.Leftover{Text: "profile " + name + " has a config-server source set by your parent: review and accept its values before adding a secret reference", Command: "envmgr config accept " + name})
+			return nil, nil
+		}
 		note(ask, "Profile %s was written by another machine (a parent): setup adds no secret reference to it. Review it with envmgr profile show %s --reveal; to add one after that: envmgr secrets ref %s <VAR> <path> --accept-parent-values", name, name, name)
 		op.refused = append(op.refused, setup.Leftover{Text: "profile " + name + " was written by another machine: review it before adding a secret reference", Command: "envmgr profile show " + name + " --reveal"})
 		return nil, nil

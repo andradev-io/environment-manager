@@ -43,7 +43,10 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
 - `profile show <name>` prints on stderr the source line
   (`source: config-server <app>/<env> on <server>`, plus `(set by your parent
   "<label>")` or `(set by a parent)` for a source a parent set, below), and a
-  `key:` line read from the status files (below): `stored (for exactly this
+  `key:` line read from the status files (below; for a person-set source the
+  inventory's rule, `configsrc.KeyStateOf`: the newer of the app/env and the
+  server-wide entries by `keyAt`, the server-wide one winning a tie, so the
+  CLI and the panel agree): `stored (for exactly this
   app/env)`, `stored (the server-wide key)`, `from $ENVMGR_CONFIG_API_KEY`,
   `unknown (run \`envmgr config status <name>\`)`, or `missing; run \`envmgr
   config login --profile <name>\``. For a parent-set source it reads only the
@@ -398,10 +401,17 @@ the parent.
   marked profile is refused: `<p> holds values your parent chose; review them
   with \`envmgr profile show <p> --reveal\` and accept them with \`envmgr config
   accept <p>\` first`. Once accepted, adopting or replacing it works as before.
+  Without `--force`, `profile add` over a parent-set source never hints at
+  `--force`: `profile "<p>" already pulls from <server> <app>/<env>; its source
+  was set by your parent`, plus `; to let it fetch, review and accept its
+  values with \`envmgr config accept <p>\`` while the profile is marked (the
+  server through `prompt.Printable`, as in every such text).
   `secrets ref --accept-parent-values` refuses such a profile too: `<p> has a
   config-server source set by your parent; review and accept its values with
   \`envmgr config accept <p>\` first, then add the reference` (G3-21:
-  `config accept` is the only way).
+  `config accept` is the only way). Without the flag, `secrets ref`, the
+  wizard and the TUI's reference form give that same advice for such a
+  profile, never `--accept-parent-values`.
 - **The wizard** reads only the login record for a parent-set source (`set by
   your parent; key for exactly <app>/<env>: stored|missing; accepted|not
   accepted ...`), asks no key and fetches nothing for it, and says `the source
@@ -420,7 +430,9 @@ the parent.
 16 hex characters of SHA-256 over `status\n` and the account string, so never
 a cache file's name), one per credential-store account (`server|app/env`, or
 the server alone for a server-wide key), written by `internal/configsrc`
-(`status.go`) under a per-entry lock (`<hash>.status.lock`). They hold codes,
+(`status.go`) under a per-entry lock (`<hash>.status.lock`), the way the
+cache writes (a new temporary file with a random name, `O_EXCL`, mode 0600,
+renamed over the entry; never an existing file or link). They hold codes,
 times and the account string, never a value, a key or a server text:
 
 - `version` (1), `account`; the observed key state (`keyState` `stored`, `env`

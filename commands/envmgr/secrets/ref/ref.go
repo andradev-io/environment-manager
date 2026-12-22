@@ -54,7 +54,7 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return fmt.Errorf("nothing was saved: %w", err)
 	}
 	if errors.Is(err, profile.ErrRemoteWritten) {
-		return refuseRemote(stderr, name, err)
+		return refuseRemote(stderr, name, res.Remote, err)
 	}
 	if err != nil {
 		return err
@@ -72,9 +72,15 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 }
 
 // refuseRemote explains a refusal of a profile marked as written from
-// another machine; nothing was saved.
-func refuseRemote(w io.Writer, name string, err error) error {
+// another machine; nothing was saved. remote is the profile as it was. When
+// its config-server source was set by the parent, --accept-parent-values is
+// refused too (G3-21), so the advice is `envmgr config accept` instead.
+func refuseRemote(w io.Writer, name string, remote *profile.Profile, err error) error {
 	profileops.ParentValuesWarning(w)
+	if remote != nil && remote.Source != nil && remote.SourceFromParent {
+		fmt.Fprintf(w, "envmgr: %s (run the same command again after that)\n", (&profileops.ParentSourceError{Profile: name}).Error())
+		return fmt.Errorf("nothing was saved: %w", err)
+	}
 	fmt.Fprintf(w, "envmgr: review the values with \"envmgr profile show %s --reveal\", then run the same command again with --accept-parent-values to keep them and add the reference\n", name)
 	return fmt.Errorf("nothing was saved: %w", err)
 }

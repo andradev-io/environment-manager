@@ -137,3 +137,37 @@ func assertNoServerInCommands(t *testing.T, out string) {
 		}
 	}
 }
+
+// A person-set source takes the newer of the app/env and the server-wide
+// entries by KeyAt, the server-wide one winning a tie: the inventory's rule
+// (design 4.3), so show and the panel agree.
+func TestShowPersonSetSourceNewerEntryWins(t *testing.T) {
+	st := home(t)
+	const server = "https://cfg.example.com"
+	save(t, st, "mine", server, false, false)
+	t0 := time.Now().Add(-time.Hour)
+	if err := configsrc.RecordKey(st.Dir, server, "billing", "dev", configsrc.KeyMissing, "", t0); err != nil {
+		t.Fatal(err)
+	}
+	// A later `config login --server-wide`.
+	if err := configsrc.RecordLogin(st.Dir, server, "", "", t0.Add(time.Minute), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut := run(t, "mine"); !strings.Contains(errOut, "key: stored (the server-wide key)") {
+		t.Fatalf("a newer server-wide login was ignored:\n%s", errOut)
+	}
+	// A later lookup of the app/env that found no key wins again.
+	if err := configsrc.RecordKey(st.Dir, server, "billing", "dev", configsrc.KeyMissing, "", t0.Add(2*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut := run(t, "mine"); !strings.Contains(errOut, "key: missing; run `envmgr config login --profile mine`") {
+		t.Fatalf("the newer app/env entry was ignored:\n%s", errOut)
+	}
+	// A tie: the server-wide entry wins.
+	if err := configsrc.RecordLogin(st.Dir, server, "", "", t0.Add(2*time.Minute), time.Second); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut := run(t, "mine"); !strings.Contains(errOut, "key: stored (the server-wide key)") {
+		t.Fatalf("a tie did not go to the server-wide entry:\n%s", errOut)
+	}
+}
