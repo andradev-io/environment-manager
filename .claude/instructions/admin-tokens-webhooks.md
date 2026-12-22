@@ -31,11 +31,11 @@ Phase D of the admin panel as fixed on branch `phase-d` (not merged or released 
 | Scope | Allows |
 | --- | --- |
 | `read` | every `GET` except the webhook and token routes: machines, inventory, profile names, the audit log, tags, template names |
-| `profiles:write` | profile put, set, unset and delete on one machine, **and** fan-out (`/api/v1/fanout/use`, `unset`, `delete`, `push-template`) to every machine with a tag. Names starting with `ENVMGR_` and values with a NUL byte are refused (400). |
+| `profiles:write` | profile put, set, unset and delete on one machine (on branch `phase-g` also detaching a profile's config-server source, `DELETE .../profiles/{profile}/source`), **and** fan-out (`/api/v1/fanout/use`, `unset`, `delete`, `push-template`) to every machine with a tag. Names starting with `ENVMGR_` and values with a NUL byte are refused (400). |
 | `hosts:write` | add and remove hosts entries, enable and disable a user group (the machine also needs the `hosts` grant). Critical names (`localhost`, `broadcasthost`, `ip6-*`, ...) and profile groups (`profile:<name>`) are refused (400): a profile's hosts change only through apply and unapply, which no token can call. |
 | `webhooks:admin` | list, create and delete subscriptions, list deliveries, resend |
 
-No token, whatever its scopes, can log in, reveal a value, apply or unapply hosts, remove a grant, change tags, create, change or delete templates, or manage tokens: those answer 403 `not available to API tokens`. Give a token only the scopes its job needs; a `profiles:write` token can change every tagged machine at once.
+No token, whatever its scopes, can log in, reveal a value, apply or unapply hosts, attach a config-server source (phase G), remove a grant, change tags, create, change or delete templates, or manage tokens: those answer 403 `not available to API tokens`. Give a token only the scopes its job needs; a `profiles:write` token can change every tagged machine at once.
 
 ## Call the API with a token
 
@@ -87,14 +87,14 @@ The listing shows name, prefix, scopes, created, expires and last used (updated 
    PowerShell: `$SECRET = envmgr parent webhook add --name audit --url https://receiver.example.internal/hook --event machine.online --event profile.changed`.
 
    - stderr shows `subscription "audit" created (events ...; id wh-...)`; keep the id for `remove` and `deliveries`.
-   - `--event` repeats and takes literal names only (no `*`): `machine.online`, `machine.offline`, `machine.inventory_changed`, `profile.changed`, `hosts.changed`, `operation.failed`, `admin.login_failed`, `dotfiles.changed`, `packages.requested`, `packages.approved`, `packages.finished`, `packages.failed`. On `main` and `phase-e` the four `packages.*` events are accepted but nothing emits them; on branch `phase-f` they are emitted and no event is reserved, so the reserved part and note below do not appear there. `envmgr parent webhook add --help` lists every name on the `--event` line: the emitted ones, then the reserved ones after `; not emitted yet:`. Without `--event` the command fails with `at least one --event is required (valid: ...)`, naming every event the same way. A reserved event can be subscribed; `add` then prints `note: <events> is not emitted yet (reserved for a later phase); the subscription receives nothing for it until then` on stderr (`are` and `them` for more than one).
+   - `--event` repeats and takes literal names only (no `*`): `machine.online`, `machine.offline`, `machine.inventory_changed`, `profile.changed`, `hosts.changed`, `operation.failed`, `admin.login_failed`, `admin.created` (phase G), `dotfiles.changed`, `packages.requested`, `packages.approved`, `packages.finished`, `packages.failed`. On `main` and `phase-e` the four `packages.*` events are accepted but nothing emits them; on branch `phase-f` they are emitted and no event is reserved, so the reserved part and note below do not appear there. `envmgr parent webhook add --help` lists every name on the `--event` line: the emitted ones, then the reserved ones after `; not emitted yet:`. Without `--event` the command fails with `at least one --event is required (valid: ...)`, naming every event the same way. A reserved event can be subscribed; `add` then prints `note: <events> is not emitted yet (reserved for a later phase); the subscription receives nothing for it until then` on stderr (`are` and `them` for more than one).
    - The URL must be `https`, or plain `http` only to `localhost`, `*.localhost`, `127.0.0.0/8` or `::1`, without a user or password in it. Redirects are never followed.
    - At most 20 subscriptions; names follow the token name rule.
    - From the panel's Webhooks screen or `POST /api/v1/webhooks/subscriptions` (scope `webhooks:admin`) the answer is 201 with the secret. A request without events (`events` left out, `null` or `[]`) is 400 `webhooks: at least one event is required (valid: ...)`, naming every event the same way (the reserved ones after `; not emitted yet:`). The API accepts a reserved event without a note.
 2. Store the signing secret: it is shown once and never served back (the hub keeps it in clear in `subscriptions.json` to sign).
 3. A running hub picks the subscription up with the next event; no restart is needed.
 
-What a receiver gets: `POST`, `Content-Type: application/json`, `User-Agent: envmgr-webhooks`, the header `X-Envmgr-Signature: t=<unix>,v1=<hex>` and a JSON body with only the keys `event`, `ts`, `machine`, `op`, `profile`, `variable`, `error`, `user`, `ip` (empty ones left out), for example `{"event":"profile.changed","ts":"2026-12-09T12:00:00Z","machine":"laptop","profile":"dev","variable":"API_URL"}`. Never a value or a secret reference; but `operation.failed` carries the child's error text (for a dotfiles job the hub's fixed text for its code instead) and `admin.login_failed` the client IP. `dotfiles.changed` carries only `machine` and `op` (`dotfiles.pull`, `dotfiles.link` or `dotfiles.unlink`). On branch `phase-f` two keys follow `ip`: `request` and `state`; a `packages.*` event carries `machine`, `request`, `state` and, for `packages.failed`, the fixed text of its state and reason as `error`, never a group or package name. Field details: `.claude/docs/admin-panel.md`, "Webhooks".
+What a receiver gets: `POST`, `Content-Type: application/json`, `User-Agent: envmgr-webhooks`, the header `X-Envmgr-Signature: t=<unix>,v1=<hex>` and a JSON body with only the keys `event`, `ts`, `machine`, `op`, `profile`, `variable`, `error`, `user`, `ip` (empty ones left out), for example `{"event":"profile.changed","ts":"2026-12-09T12:00:00Z","machine":"laptop","profile":"dev","variable":"API_URL"}`. Never a value or a secret reference; but `operation.failed` carries the child's error text (for a dotfiles job, and on branch `phase-g` for a config-server source change, the hub's fixed text for its code instead), `admin.login_failed` the client IP and as `user` the stored username when the typed one matched, else `(unknown)` (the username since phase G), and `admin.created` (phase G: the first-run setup page created the admin) `user` and `ip`. On branch `phase-g` a `profile.changed` for a config-server source attach or detach carries `op` (`config.attach` or `config.detach`) and never the server, app or env. `dotfiles.changed` carries only `machine` and `op` (`dotfiles.pull`, `dotfiles.link` or `dotfiles.unlink`). On branch `phase-f` two keys follow `ip`: `request` and `state`; a `packages.*` event carries `machine`, `request`, `state` and, for `packages.failed`, the fixed text of its state and reason as `error`, never a group or package name. Field details: `.claude/docs/admin-panel.md`, "Webhooks".
 
 ## Verify deliveries in the receiver
 
@@ -199,9 +199,11 @@ The panel screens need a binary built after `make panel` (`.claude/instructions/
    ```sh
    export ENVMGR_HOME="$(mktemp -d)"
    echo "$ENVMGR_HOME"            # note this path
-   envmgr parent admin init       # only needed to log in to the panel
+   envmgr parent admin init       # needed: without an admin the API answers 503
    envmgr parent serve --addr 127.0.0.1:17777 --web --web-addr 127.0.0.1:17780   # keeps running
    ```
+
+   Since phase G (branch `phase-g`) a hub without an admin answers every API route 503 `admin setup required` and `parent token create` refuses (`no admin exists yet; ...`), so create the admin first (`admin-init.md`; the setup page works too).
 
    PowerShell:
 
@@ -209,7 +211,7 @@ The panel screens need a binary built after `make panel` (`.claude/instructions/
    $env:ENVMGR_HOME = Join-Path $env:TEMP ("envmgr-try-" + [guid]::NewGuid())
    New-Item -ItemType Directory $env:ENVMGR_HOME | Out-Null
    $env:ENVMGR_HOME               # note this path
-   envmgr parent admin init       # only needed to log in to the panel
+   envmgr parent admin init       # needed: without an admin the API answers 503
    envmgr parent serve --addr 127.0.0.1:17777 --web --web-addr 127.0.0.1:17780
    ```
 
@@ -250,7 +252,7 @@ If a trial token or subscription landed in your real store by mistake, remove it
 
 ## Troubleshooting
 
-- `401 unauthenticated` with a token: unknown, mistyped, expired or revoked, or created in another `ENVMGR_HOME` than the hub's. Create a new one.
+- `401 unauthenticated` with a token: unknown, mistyped, expired or revoked, or created in another `ENVMGR_HOME` than the hub's. Since phase G also a token of an earlier admin: `envmgr parent admin init --force` makes a new admin id, which ends every token of the earlier admin and revokes them, and removes every webhook subscription (`--keep-tokens-and-webhooks` keeps both). Create a new one.
 - `429 too many failed token attempts, try again later`: 10 failed token attempts from this IP within 5 minutes. Every token from that IP is refused for 5 minutes (`Retry-After`); fix the client first. A 401 for a token that was revoked while its own request was being checked does not count toward the 10 (the token was valid a moment before).
 - `403 not available to API tokens`: the route is one no token may call (see "Pick the scopes"), or it does not exist. Use the panel.
 - `403 token lacks the required scope`: create a token with that scope; scopes of an existing token cannot change.
