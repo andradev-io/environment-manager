@@ -65,6 +65,9 @@ type Request struct {
 	Via pkgid.Manager
 	// Target simulates a machine (plan --target); nil detects this one.
 	Target *Target
+	// Bootstrap lets the plan install nix first, with apt, for packages
+	// that need it (packages plan, packages install, the setup wizard).
+	Bootstrap bool
 }
 
 // Service plans packages. The zero value plans for this machine with an
@@ -176,6 +179,7 @@ func (s *Service) planWithBasis(ctx context.Context, r Request, m manager.Mode) 
 		FilePath:     src.path,
 		FileHash:     src.hash,
 		RepoFile:     src.repoFile,
+		Bootstrap:    r.Bootstrap,
 	}
 	mw, err := s.machine(ctx, r.Target, env, &in)
 	if err != nil {

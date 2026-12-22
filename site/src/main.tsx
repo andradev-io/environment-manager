@@ -6,6 +6,7 @@ import GlobalStyles from '@mui/material/GlobalStyles'
 import './index.css'
 import { theme } from './theme'
 import App from './App'
+import { LangProvider } from './components/layout/LangProvider'
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
@@ -14,7 +15,9 @@ createRoot(document.getElementById('root')!).render(
         {/* Must render before CssBaseline: the first @layer statement fixes the layer order. */}
         <GlobalStyles styles="@layer theme, base, mui, components, utilities;" />
         <CssBaseline />
-        <App />
+        <LangProvider>
+          <App />
+        </LangProvider>
       </ThemeProvider>
     </StyledEngineProvider>
   </StrictMode>,

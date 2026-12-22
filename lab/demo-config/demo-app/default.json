@@ -1,0 +1,5 @@
+{
+  "APP_NAME": "demo-app",
+  "MY_API_URL": "https://api.example.invalid",
+  "DB": { "HOST": "db.example.invalid", "PORT": 5432 }
+}

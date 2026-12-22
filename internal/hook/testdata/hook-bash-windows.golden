@@ -3,18 +3,34 @@ __envmgr_exe='C:/Users/José O'\''Neil/bin/envmgr.exe'
 __envmgr_default_sel='C:/Users/José O'\''Neil/AppData/Roaming/envmgr/selected.json'
 __envmgr_hook() {
   local __envmgr_ret=$?
+  local __envmgr_f __envmgr_cur __envmgr_sync=""
   if [ -z "${ENVMGR_PINNED:-}" ] || [ "${ENVMGR_PINNED}" = 0 ]; then
-    local __envmgr_f="${ENVMGR_HOME:+$ENVMGR_HOME/selected.json}"
+    __envmgr_f="${ENVMGR_HOME:+$ENVMGR_HOME/selected.json}"
     __envmgr_f="${__envmgr_f:-$__envmgr_default_sel}"
-    local __envmgr_cur=""
+    __envmgr_cur=""
     if [ -f "$__envmgr_f" ]; then
       { IFS= read -r -d '' __envmgr_cur < "$__envmgr_f"; } 2>/dev/null || true
     fi
     __envmgr_cur="$__envmgr_f|$__envmgr_cur"
     if [ "$__envmgr_cur" != "${__envmgr_last-}" ]; then
       __envmgr_last=$__envmgr_cur
-      eval "$("$__envmgr_exe" sync --shell bash)"
+      __envmgr_sync=1
     fi
+  fi
+  if [ -n "${ENVMGR_PROFILE:-}" ]; then
+    __envmgr_f="${ENVMGR_HOME:-${__envmgr_default_sel%/*}}/profiles/$ENVMGR_PROFILE.json"
+    __envmgr_cur=""
+    if [ -f "$__envmgr_f" ]; then
+      { IFS= read -r -d '' __envmgr_cur < "$__envmgr_f"; } 2>/dev/null || true
+    fi
+    __envmgr_cur="$__envmgr_f|$__envmgr_cur"
+    if [ "$__envmgr_cur" != "${__envmgr_last_profile-}" ]; then
+      __envmgr_last_profile=$__envmgr_cur
+      __envmgr_sync=1
+    fi
+  fi
+  if [ -n "$__envmgr_sync" ]; then
+    eval "$("$__envmgr_exe" sync --shell bash)"
   fi
   return $__envmgr_ret
 }
@@ -28,3 +44,10 @@ case ";${PROMPT_COMMAND[*]:-};" in
     fi
     ;;
 esac
+# bash has no preexec of its own; with bash-preexec loaded, also check before each command.
+if [ -n "${bash_preexec_imported:-${__bp_imported:-}}" ]; then
+  case " ${preexec_functions[*]:-} " in
+    *" __envmgr_hook "*) ;;
+    *) preexec_functions+=(__envmgr_hook) ;;
+  esac
+fi

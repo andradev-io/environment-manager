@@ -512,7 +512,7 @@ Hub and web:
 - **`packages.requested`** also fires when a request is first seen approved without an `awaiting_approval` report before it, so it always precedes `packages.approved`.
 - **Options catalog:** a catalog id that is not a valid catalog name or a revision below 1 is dropped and the answer kept, not refused.
 - **Audit ops:** `packages.request`, `packages.send`, `packages.cancel`; the target is cut to 256 bytes and starts with `request=<id>`. The panel's audit op list (`HUB_AUDIT_OPS`) holds them since `240c2b3`; at `917866d` the test held them as pending.
-- **The panel** shows 503 `hub_unavailable` with its own text since `240c2b3` (at `917866d` it was not in `PACKAGES_ERROR_CODES`). `MIN_PACKAGES_VERSION` is `1.0.0-beta.7`, provisional. Create, send and cancel use a private `postWithKey` (Idempotency-Key `panel-<32 hex>`, reused only after an attempt that got no answer); options send no key. Refusal banners never block and clear only after an accepted call that disproves them.
+- **The panel** shows 503 `hub_unavailable` with its own text since `240c2b3` (at `917866d` it was not in `PACKAGES_ERROR_CODES`). `MIN_PACKAGES_VERSION` is `1.0.0-beta.11`, provisional (since 2026-12-22: `v1.0.0-beta.6` to `v1.0.0-beta.9` shipped from `main` without phases E and F). Create, send and cancel use a private `postWithKey` (Idempotency-Key `panel-<32 hex>`, reused only after an attempt that got no answer); options send no key. Refusal banners never block and clear only after an accepted call that disproves them.
 - **Removable caps** in the panel: hosts, inventory, dotfiles, packages; the test that a cap cannot be removed now uses `printers`.
 
 Child:

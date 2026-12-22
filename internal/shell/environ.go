@@ -9,8 +9,8 @@ import (
 // them) with the active envmgr profile undone, the way deactivate would undo
 // it: every variable the profile set gets back the value backed up in
 // ENVMGR_PREV_<VAR>, or is removed when it had none, and envmgr's state
-// variables (ENVMGR_PROFILE, ENVMGR_VARS, ENVMGR_PINNED, ENVMGR_PREV_*) are
-// removed. Names compare case-insensitively on Windows. environ is not
+// variables (ENVMGR_PROFILE, ENVMGR_REV, ENVMGR_VARS, ENVMGR_PINNED,
+// ENVMGR_PREV_*) are removed. Names compare case-insensitively on Windows. environ is not
 // changed.
 //
 // Secret providers start from this environment: the active profile (perhaps
@@ -82,7 +82,7 @@ func unwrittenRestores(names []string, restores map[string]*restore, key func(st
 
 func isStateVar(k string, key func(string) string) bool {
 	switch k {
-	case key(EnvProfile), key(EnvVars), key(EnvPinned):
+	case key(EnvProfile), key(EnvRev), key(EnvVars), key(EnvPinned):
 		return true
 	}
 	return strings.HasPrefix(k, key(PrevPrefix))

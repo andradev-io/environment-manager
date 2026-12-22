@@ -330,6 +330,7 @@ func TestVerifySource(t *testing.T) {
 	}))
 	defer srv.Close()
 	t.Setenv(configsrc.EnvAPIKey, "cfs_test")
+	t.Setenv(configsrc.EnvTrustedServers, srv.URL)
 	if err := st.SetVar("dev", "LOCAL", "l"); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,155 @@
+# End-to-end test lab for envmgr: a parent (envmgr server + web panel), a user machine and a config server.
+#
+#   podman compose up --build -d        (or: docker compose up --build -d)
+#
+# Nothing to prepare: the setup service generates the passwords, the certificates and the demo data on the first start.
+# Steps and checks: lab/README.md. For testing only: throwaway passwords in volumes, ports on 127.0.0.1.
+name: envmgr-lab
+
+x-server-image: &server-image
+  image: envmgr-lab-server:local
+  build:
+    context: .
+    dockerfile: lab/Dockerfile
+    target: server
+
+services:
+  # Deploy script (lab/server/lab-setup): passwords, TLS certificate and demo configuration files (only what is
+  # missing), then a read-only API key once the config server answers. Healthy as soon as the files exist.
+  setup:
+    <<: *server-image
+    entrypoint: ["/usr/local/bin/lab-setup"]
+    init: true
+    volumes:
+      - admin:/lab/admin
+      - share:/lab/share
+      - config:/lab/config
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/lab-ready"]
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+
+  config-server-api:
+    image: ghcr.io/andradev-io/config-server-api:${CONFIG_SERVER_VERSION:-0.2.0}
+    entrypoint:
+      - sh
+      - -c
+      - export Auth__Local__AdminPassword="$$(cat /lab/admin/config-admin-password)"; exec dotnet ConfigServer.Application.Api.dll
+    environment:
+      Auth__Mode: Local
+      Auth__Local__AdminUsername: admin
+      ConfigSource__AllowWrite: "true"
+      ForwardedHeaders__Enabled: "true"
+      ForwardedHeaders__TrustAllProxies: "true"
+    volumes:
+      - admin:/lab/admin:ro
+      - config:/app/config-files
+      - config-data:/app/data
+    depends_on:
+      setup:
+        condition: service_healthy
+    restart: unless-stopped
+
+  config-server-web:
+    image: ghcr.io/andradev-io/config-server-web:${CONFIG_SERVER_VERSION:-0.2.0}
+    environment:
+      API_UPSTREAM: config-server-api:8080
+    ports:
+      - "127.0.0.1:${LAB_CONFIG_PORT:-8090}:8080"
+    depends_on:
+      - config-server-api
+    restart: unless-stopped
+
+  # envmgr only talks https to a config server that is not on localhost, so the lab puts TLS in front of the web UI.
+  config-tls:
+    image: envmgr-lab-proxy:local
+    build:
+      context: .
+      dockerfile: lab/Dockerfile
+      target: proxy
+    volumes:
+      - admin:/lab/admin:ro
+    networks:
+      default:
+        aliases: [config.lab.test]
+    depends_on:
+      setup:
+        condition: service_healthy
+    restart: unless-stopped
+
+  server:
+    <<: *server-image
+    hostname: server
+    init: true
+    volumes:
+      - admin:/lab/admin
+      - share:/lab/share
+      - server-data:/data
+    ports:
+      - "127.0.0.1:${LAB_PANEL_PORT:-7780}:7780"
+    depends_on:
+      setup:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/lab-ready"]
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+
+  user:
+    image: envmgr-lab-user:local
+    build:
+      context: .
+      dockerfile: lab/Dockerfile
+      target: user
+    hostname: laptop
+    init: true
+    environment:
+      # 0: do not enroll on start; run "lab-join" yourself.
+      LAB_AUTO_JOIN: ${LAB_AUTO_JOIN:-1}
+      # gopass and dotfiles, set up on start by lab-provision (lab/README.md). Empty: left alone.
+      # Set them in the shell or in a .env file next to this one (ignored by git and by the image build).
+      LAB_DOTFILES: ${LAB_DOTFILES:-}
+      LAB_DOTFILES_DIR: ${LAB_DOTFILES_DIR:-}
+      LAB_GOPASS_EMAIL: ${LAB_GOPASS_EMAIL:-}
+      LAB_GOPASS_NAME: ${LAB_GOPASS_NAME:-}
+      LAB_GOPASS_STORE: ${LAB_GOPASS_STORE:-}
+      LAB_GOPASS_CRYPTO: ${LAB_GOPASS_CRYPTO:-}
+      LAB_GOPASS_PASSPHRASE: ${LAB_GOPASS_PASSPHRASE:-}
+      LAB_GOPASS_KEY_FILE: ${LAB_GOPASS_KEY_FILE:-}
+    volumes:
+      - share:/lab/share:ro
+      - user-home:/home/dev
+    depends_on:
+      server:
+        condition: service_healthy
+      config-tls:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "test", "-f", "/tmp/lab-ready"]
+      interval: 3s
+      retries: 40
+    restart: unless-stopped
+
+  # Browser tests (lab/tests): only with "--profile e2e"; lab/tests/run.sh uses it.
+  e2e:
+    profiles: [e2e]
+    image: envmgr-lab-e2e:local
+    build:
+      context: lab/tests/browser
+    environment:
+      DESTRUCTIVE: ${DESTRUCTIVE:-0}
+    volumes:
+      - admin:/lab/admin:ro
+      - share:/lab/share:ro
+      - server-data:/data:ro
+      - ./lab/tests/results/browser:/e2e/results
+
+volumes:
+  admin:
+  share:
+  config:
+  config-data:
+  server-data:
+  user-home:

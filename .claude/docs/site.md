@@ -10,10 +10,25 @@ Vite 8 · React 19 · TypeScript 6 strict · MUI 9 + Emotion · Vitest. `src/the
 
 - `src/content.ts` — all copy and data (install commands, feature rows, extras). Components stay presentational.
 - `site/go.mod` — stub so `go build/test ./...` skips this folder (some npm packages ship Go files).
-- `src/components/{layout,sections,common}` — `TopBar`, `Footer`; `Hero`, `Install`, `Features`/`FeatureRow`, `How`; `CodeBlock` (copy button), `Shot` (GIF frame).
+- `src/components/{layout,sections,common}` — `TopBar`, `Footer`; `Hero`, `Install`, `Demo` (the walkthrough videos and their language switch), `Features`/`FeatureRow`, `How`; `CodeBlock` (copy button), `Shot` (GIF frame), `ChapterVideo` (a video with a button per step).
 - `src/hooks/useClipboard.ts` — copy with feedback, fails soft.
 - `scripts/copy-media.mjs` — copies `docs/showcase/media` into `public/media` before dev and build (git-ignored). The README and the site share the same GIFs; there is one source.
 - `vite.config.ts` — `base: './'` so it works at `<user>.github.io/environment-manager/` and on a custom domain.
+
+## Languages
+
+The whole page is in English or Brazilian Portuguese, switched by EN / PT in the top bar. The choice is kept in `localStorage` (`envmgr-lang`); a first visit follows the browser language. All text is in `src/content.ts` (`UI`, `FEATURES`, `EXTRAS`, `DEMOS`), read through `useLang` (`src/lang.ts`). Commands, the GIFs and the static tags in `index.html` stay English.
+
+## Demo videos
+
+The "See it run" section shows the main walkthrough and, below it and smaller, a second video for the config server integration, marked optional. Both are narrated and follow the page language. They start muted, with a button over the video that turns the sound on. Data: `DEMOS` in `src/content.ts`, with separate chapter times per video and language.
+
+| Video | English | Portuguese |
+| --- | --- | --- |
+| Main | `demo.mp4`, `demo-poster.jpg` | `demo.pt.mp4`, `demo-poster.pt.jpg` |
+| Config server | `demo-config-server.mp4`, `demo-config-server-poster.jpg` | `demo-config-server.pt.mp4`, `demo-config-server-poster.pt.jpg` |
+
+All are in `docs/showcase/media/`, recorded from the compose lab by `lab/demo/record.sh`: terminals with VHS, the web panel and config server with Playwright (`lab/demo/browser/demo.spec.ts`), joined and captioned by `compose-video.sh`. It uses its own compose project (`envmgr-lab-demo`) and throwaway values only; the admin QR code and recovery codes are cut from the recording, while the join code shown is used up and its server destroyed. Recorded with podman in WSL; not tried with `docker compose`.
 
 ## Deploy
 

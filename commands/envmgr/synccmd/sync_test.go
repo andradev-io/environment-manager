@@ -80,6 +80,7 @@ func TestSelectSelectedSyncFollow(t *testing.T) {
 	t.Setenv("ENVMGR_PROFILE", "a")
 	t.Setenv("ENVMGR_VARS", "URL")
 	t.Setenv("URL", "aa")
+	setRevision(t, "a")
 	if out, errOut, err := execute("sync", "--shell", "powershell"); err != nil || out != "" || errOut != "" {
 		t.Fatalf("unchanged: %q %q %v", out, errOut, err)
 	}
