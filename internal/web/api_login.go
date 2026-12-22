@@ -77,6 +77,13 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer release()
+	// The wait for a slot can outlast the checks above: failures that landed
+	// meanwhile may have locked the IP or the account. Checked again here, a
+	// queued request never evaluates credentials past a lock (the same 429,
+	// not counted, no event; the deferred release frees the slot).
+	if !h.checkLoginLocks(w, ip, false) {
+		return
+	}
 	creds, err := h.credsLoader()
 	if err != nil {
 		h.log.Printf("login: could not load admin creds: %v", err)
@@ -213,6 +220,12 @@ func (h *apiHandlers) failLogin(w http.ResponseWriter, ip, user string) {
 // refusals of the same lock are not, so a client hammering a locked login
 // cannot flood the webhook queue and push other events out.
 func (h *apiHandlers) loginAllowed(w http.ResponseWriter, ip string) bool {
+	return h.checkLoginLocks(w, ip, true)
+}
+
+// checkLoginLocks is loginAllowed; with notify false a refusal is never
+// reported (the re-check after the credential-check slot).
+func (h *apiHandlers) checkLoginLocks(w http.ResponseWriter, ip string, notify bool) bool {
 	lockKey := "ip:" + ip
 	err := h.limiter.CheckIP(ip)
 	if err == nil {
@@ -225,7 +238,7 @@ func (h *apiHandlers) loginAllowed(w http.ResponseWriter, ip string) bool {
 	var locked *admin.ErrLockedOut
 	if errors.As(err, &locked) {
 		setRetryAfter(w, locked.RetryAfter)
-		if h.loginLocks.firstRefusal(lockKey, locked.Until, time.Now()) {
+		if notify && h.loginLocks.firstRefusal(lockKey, locked.Until, time.Now()) {
 			h.emitLoginFailed(ip, h.storedUsername())
 		}
 	}

@@ -347,6 +347,9 @@ func (s *Setup) CloseReason() string {
 // AdminPresent reports, per request, whether an admin exists, and runs the
 // transitions of section 15.1 the first time it answers true: the session
 // ends, the code is forgotten and setup closes for the rest of the process.
+// "Removed" (an admin seen earlier is gone) is decided by a second reading
+// under the lock, so a finish publishing between the first reading and the
+// lock is never logged as a removal.
 func (s *Setup) AdminPresent() bool {
 	p := s.present(s.opts.Dir)
 	s.mu.Lock()
@@ -364,6 +367,12 @@ func (s *Setup) AdminPresent() bool {
 		return true
 	}
 	if s.sawAdmin && !s.goneLogged {
+		// The reading above was taken before the lock: a finish (or another
+		// request) may have published and marked the admin seen in between.
+		// Removed only when a reading under the lock still says absent.
+		if s.present(s.opts.Dir) {
+			return true
+		}
 		s.goneLogged = true
 		s.logLocked("admin setup: admin credentials removed; all panel sessions ended")
 	}
@@ -694,17 +703,17 @@ func (s *Setup) Finish(ss *SetupSession, create func(*AdminCreds) error) (userna
 		RecoveryCodes: append([]string(nil), ss.hashes...),
 		CreatedAt:     s.now().UTC(),
 	}
-	// The finished marker is set before the file is published, so a second
-	// finish of this session (a double click) that reaches the gate once the
-	// file exists already finds it; a failed create takes it back.
+	// finishing marks this session as writing the file. The finished marker
+	// is set only once create succeeded (another creator may win while create
+	// waits for the creds lock): a second finish of this session (a double
+	// click) waits on ss.mu, in Finish or in FinishedBy, and then sees the
+	// outcome.
 	s.mu.Lock()
 	s.finishing = ss
-	s.finishedID, s.finishedCSRF, s.finishedUser, s.finishedAt = ss.ID, ss.CSRFToken, ss.user, s.now()
 	s.mu.Unlock()
 	if err := create(c); err != nil {
 		s.mu.Lock()
 		s.finishing = nil
-		s.finishedID, s.finishedCSRF, s.finishedUser = "", "", ""
 		if errors.Is(err, ErrAdminExists) {
 			s.sawAdmin = true
 			if s.session == ss {
@@ -719,6 +728,7 @@ func (s *Setup) Finish(ss *SetupSession, create func(*AdminCreds) error) (userna
 	username, step = ss.user, ss.step
 	s.mu.Lock()
 	s.finishing = nil
+	s.finishedID, s.finishedCSRF, s.finishedUser, s.finishedAt = ss.ID, ss.CSRFToken, ss.user, s.now()
 	s.sawAdmin = true
 	if s.session == ss {
 		s.endSessionLocked()
@@ -730,8 +740,22 @@ func (s *Setup) Finish(ss *SetupSession, create func(*AdminCreds) error) (userna
 }
 
 // FinishedBy reports the username when id is the session that finished the
-// setup within the last 5 minutes (the finished marker of route 7).
+// setup within the last 5 minutes (the finished marker of route 7). While
+// that session's Finish is still writing the file it waits for the outcome
+// (Finish holds the session's mutex for the whole step), so a double click
+// that reaches the gate once the file exists is answered by whether this
+// session's create won. The caller must not hold that session's mutex.
 func (s *Setup) FinishedBy(id string) (username string, ok bool) {
+	s.mu.Lock()
+	f := s.finishing
+	if f == nil || id == "" || subtle.ConstantTimeCompare([]byte(f.ID), []byte(id)) != 1 {
+		defer s.mu.Unlock()
+		return s.finishedLocked(id)
+	}
+	s.mu.Unlock()
+	// Wait for the running Finish to end (an empty critical section).
+	f.mu.Lock()
+	f.mu.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.finishedLocked(id)
