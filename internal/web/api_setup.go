@@ -53,6 +53,10 @@ var setupLoginSession = func(sm *admin.SessionManager, user, adminID string, ste
 	return sm.CreateWithTOTPStepFor(user, adminID, step)
 }
 
+// setupCreateCreds writes the first admin (admin.CreateCreds); a variable
+// only so a test can make it answer each of its errors.
+var setupCreateCreds = admin.CreateCreds
+
 // registerSetupRest registers the first-run setup routes of section 15.4 on
 // the setup mux (GET /api/v1/setup, POST start, account, verify, codes,
 // finish, cancel and GET totp), outside withAuth and apiRouteRules. With a
@@ -236,7 +240,7 @@ func (h *apiHandlers) setupTOTP(w http.ResponseWriter, r *http.Request) {
 	setup := h.setupOf(r)
 	ss, err := setup.Lookup(cookieValue(r, setupCookieName), "", "", false)
 	if err != nil {
-		writeSetupSessionEnded(w)
+		writeSetupLookupError(w, setup, err)
 		return
 	}
 	view, err := setup.TOTP(ss)
@@ -305,7 +309,7 @@ func (h *apiHandlers) setupFinish(w http.ResponseWriter, r *http.Request) {
 			writeSetupSignIn(w, user)
 			return
 		}
-		writeSetupLookupError(w, err)
+		writeSetupLookupError(w, setup, err)
 		return
 	}
 	if ss.Stage() != admin.StageCodes {
@@ -317,7 +321,7 @@ func (h *apiHandlers) setupFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	username, adminID, step, err := setup.Finish(ss, func(c *admin.AdminCreds) error {
-		return admin.CreateCreds(h.parentDir, c)
+		return setupCreateCreds(h.parentDir, c)
 	})
 	switch {
 	case err == nil:
@@ -399,9 +403,10 @@ func (h *apiHandlers) setupWriteSession(w http.ResponseWriter, r *http.Request, 
 	} else if !decodeJSON(w, r, dst) {
 		return nil, false
 	}
-	ss, err := h.setupOf(r).Lookup(cookieValue(r, setupCookieName), r.Header.Get("X-CSRF-Token"), cookieValue(r, setupCSRFCookieName), true)
+	setup := h.setupOf(r)
+	ss, err := setup.Lookup(cookieValue(r, setupCookieName), r.Header.Get("X-CSRF-Token"), cookieValue(r, setupCSRFCookieName), true)
 	if err != nil {
-		writeSetupLookupError(w, err)
+		writeSetupLookupError(w, setup, err)
 		return nil, false
 	}
 	return ss, true
@@ -466,12 +471,25 @@ func (h *apiHandlers) setupStepError(w http.ResponseWriter, err error) bool {
 	return false
 }
 
-func writeSetupLookupError(w http.ResponseWriter, err error) {
+// writeSetupLookupError answers a request without a usable session: 403 for
+// a CSRF mismatch; without a live session, 410 with the state's code when
+// setup is off, expired or disabled (a live session would have gone on),
+// else 401 setup_session.
+func writeSetupLookupError(w http.ResponseWriter, setup *admin.Setup, err error) {
 	if errors.Is(err, admin.ErrSetupCSRF) {
 		writeJSONError(w, http.StatusForbidden, "invalid CSRF token")
 		return
 	}
-	writeSetupSessionEnded(w)
+	switch setup.Status().State {
+	case admin.SetupOff:
+		writeJSONErrorCode(w, http.StatusGone, setupOffText, "setup_off")
+	case admin.SetupExpired:
+		writeJSONErrorCode(w, http.StatusGone, setupExpiredText, "setup_expired")
+	case admin.SetupDisabled:
+		writeJSONErrorCode(w, http.StatusGone, setupDisabledText, "setup_disabled")
+	default:
+		writeSetupSessionEnded(w)
+	}
 }
 
 func writeSetupSessionEnded(w http.ResponseWriter) {

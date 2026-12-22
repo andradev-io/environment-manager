@@ -102,6 +102,17 @@ func setupPageGate(setup *admin.Setup, next http.Handler) http.Handler {
 	})
 }
 
+// panelFiles is the embedded panel's file tree; a variable only so a test can
+// stand in a built panel's assets (the repository holds only the placeholder
+// page).
+var panelFiles = func() fs.FS {
+	root, err := fs.Sub(panelFS, "dist")
+	if err != nil {
+		return nil
+	}
+	return root
+}
+
 // isEmbeddedAsset reports whether path names a file of the embedded panel
 // other than its page (index.html): the assets the setup page loads.
 func isEmbeddedAsset(path string) bool {
@@ -109,8 +120,8 @@ func isEmbeddedAsset(path string) bool {
 	if name == "" || name == "index.html" {
 		return false
 	}
-	root, err := fs.Sub(panelFS, "dist")
-	if err != nil {
+	root := panelFiles()
+	if root == nil {
 		return false
 	}
 	st, err := fs.Stat(root, name)
