@@ -401,7 +401,9 @@ the parent.
   `secrets ref --accept-parent-values` refuses such a profile too: `<p> has a
   config-server source set by your parent; review and accept its values with
   \`envmgr config accept <p>\` first, then add the reference` (G3-21:
-  `config accept` is the only way).
+  `config accept` is the only way). Without the flag, `secrets ref`, the
+  wizard and the TUI's reference form give that same advice for such a
+  profile, never `--accept-parent-values`.
 - **The wizard** reads only the login record for a parent-set source (`set by
   your parent; key for exactly <app>/<env>: stored|missing; accepted|not
   accepted ...`), asks no key and fetches nothing for it, and says `the source

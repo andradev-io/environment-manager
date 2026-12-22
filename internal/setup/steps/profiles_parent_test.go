@@ -206,3 +206,27 @@ func addSourcedAt(t *testing.T, f *fixture, name, server string) {
 		t.Fatal(err)
 	}
 }
+
+// A secret reference on a profile whose source the parent set: the note and
+// the leftover point to `envmgr config accept`, never to
+// --accept-parent-values, which is refused for such a profile (G3-21).
+func TestProfilesReferenceOnParentSourceAdvisesConfigAccept(t *testing.T) {
+	f := newFixture(t)
+	src := profile.Source{Type: profile.SourceConfigServer, Server: "https://cfg.invalid", App: "billing", Env: "dev"}
+	saveParentSourced(t, f, "remote", src, true)
+	env := explicitEnv(f, setup.IDProfiles)
+	st := f.detect(setup.IDProfiles, env)
+	rig := f.termAsker("3\nremote\nd\n")
+	op, err := prepare(t, f.step(setup.IDProfiles), env, st, rig.ask)
+	var pn *setup.PersonNeeded
+	if op != nil || !errors.As(err, &pn) || len(pn.Leftovers) != 1 || pn.Leftovers[0].Command != "envmgr config accept remote" {
+		t.Fatalf("%v %v", op, err)
+	}
+	out := rig.out.String()
+	if strings.Contains(out, "--accept-parent-values") || !strings.Contains(out, "`envmgr config accept remote` first, then add the reference") {
+		t.Errorf("%s", out)
+	}
+	if p, _ := f.env.Store.Get("remote"); len(p.Secrets) != 0 || !p.RemoteWritten {
+		t.Errorf("%+v", p)
+	}
+}

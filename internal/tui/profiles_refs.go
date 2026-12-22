@@ -12,6 +12,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/profileops"
 	"github.com/andradev-io/environment-manager/internal/secretcheck"
 )
 
@@ -23,8 +24,9 @@ import (
 // Profiles written from another machine are refused: the store refuses a
 // reference on them (profile.RemoteWrittenError) unless the values were
 // accepted, and accepting is only offered by `envmgr secrets ref
-// --accept-parent-values` after its review. The TUI never calls
-// SetSecretAccepted.
+// --accept-parent-values` after its review (or, for a profile whose
+// config-server source the parent set, by `envmgr config accept`: G3-21).
+// The TUI never calls SetSecretAccepted.
 
 // Fields of the reference form.
 const (
@@ -108,7 +110,7 @@ func (s *profilesScreen) startRefForm() tea.Cmd {
 		key = s.selectedVar()
 	}
 	if s.current.RemoteWritten {
-		s.showRemoteRefusal(name, key)
+		s.showRemoteRefusal(name, key, parentSource(s.current))
 		return nil
 	}
 	if ref, ok := s.current.Secrets[key]; ok && (!safeText(ref.Path) || !safeText(ref.Field)) {
@@ -248,7 +250,7 @@ func (s *profilesScreen) startRefSave() tea.Cmd {
 	}
 	if p.RemoteWritten {
 		s.closeRefForm()
-		s.showRemoteRefusal(p.Name, key)
+		s.showRemoteRefusal(p.Name, key, parentSource(p))
 		return nil
 	}
 	checker, path := s.env.checker, ref.Path
@@ -384,11 +386,13 @@ func (s *profilesScreen) updateRefConfirmReplace(km tea.KeyMsg) tea.Cmd {
 // from another machine.
 func (s *profilesScreen) writeRef() tea.Cmd {
 	name, key, ref, expect := s.ref.profile, strings.TrimSpace(s.refVar.Value()), s.formRef(), s.ref.expect
+	fromParent := false
 	err := s.env.store.WithLock(func(l profile.Locked) error {
 		p, err := l.Get(name)
 		if err != nil {
 			return err
 		}
+		fromParent = parentSource(p)
 		if !sameNamesOf(p, key).equal(expect) {
 			return errChangedMeanwhile
 		}
@@ -397,7 +401,7 @@ func (s *profilesScreen) writeRef() tea.Cmd {
 	switch {
 	case errors.Is(err, profile.ErrRemoteWritten):
 		s.closeRefForm()
-		s.showRemoteRefusal(name, key)
+		s.showRemoteRefusal(name, key, fromParent)
 		return nil
 	case errors.Is(err, profile.ErrNotFound):
 		s.closeRefForm()
@@ -445,7 +449,24 @@ func savedRefMessage(name, key string, replaced sameNames, active bool) string {
 // showRemoteRefusal explains why no reference is added to a profile written
 // from another machine and offers the CLI command, which shows the values to
 // review and how to accept them.
-func (s *profilesScreen) showRemoteRefusal(name, key string) {
+func (s *profilesScreen) showRemoteRefusal(name, key string, fromParent bool) {
+	if fromParent {
+		// --accept-parent-values is refused for such a profile (G3-21).
+		cmdline := s.env.command + " config accept " + name
+		s.notice = notice{
+			title: "No reference added to " + name,
+			lines: []string{
+				printable((&profile.RemoteWrittenError{Profile: name}).Error()) + ".",
+				"",
+				printable((&profileops.ParentSourceError{Profile: name}).Error()) + ". Review and accept them in your shell:",
+				"  " + printable(cmdline),
+			},
+			oneLine: cmdline,
+		}
+		s.mode = modeNotice
+		s.setStatus("", false)
+		return
+	}
 	if key == "" {
 		key = "<VAR>"
 	}
@@ -463,6 +484,9 @@ func (s *profilesScreen) showRemoteRefusal(name, key string) {
 	s.mode = modeNotice
 	s.setStatus("", false)
 }
+
+// parentSource reports a config-server source the parent set.
+func parentSource(p profile.Profile) bool { return p.Source != nil && p.SourceFromParent }
 
 // openPicker loads the secret names in the background and shows them.
 func (s *profilesScreen) openPicker() tea.Cmd {
