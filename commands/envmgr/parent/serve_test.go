@@ -5,6 +5,7 @@ import (
 	ctx "context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -14,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/admin"
 	agent "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/internal/webhooks"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -548,5 +551,514 @@ func TestStartServedHubStopsTheNotifierWhenTheHubFails(t *testing.T) {
 		}
 	default:
 		t.Error("no notifier was built")
+	}
+}
+
+// --- first-run admin setup (phase G, G4, sections 15.2 and 15.8) ---
+
+// setupTestPassword is the password of the test admins (never a real one).
+const setupTestPassword = "correct-horse-battery"
+
+// servedRun is a `parent serve` running in the test's home.
+type servedRun struct {
+	dir  string
+	out  *syncBuffer
+	done chan error
+}
+
+// startServe runs `parent serve --addr 127.0.0.1:0 args...` in the home the
+// test set, waits until the hub answers and its start lines are printed, and
+// stops it when the test ends. Only loopback listeners on ports the system
+// picks are used.
+func startServe(t *testing.T, args ...string) *servedRun {
+	t.Helper()
+	fakeSystemSignals(t)
+	dir, err := agent.ParentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, cancel := ctx.WithCancel(ctx.Background())
+	s := &servedRun{dir: dir, out: &syncBuffer{}, done: make(chan error, 1)}
+	finished := make(chan struct{})
+	go func() {
+		s.done <- runContext(c, s.out, append([]string{"parent", "serve", "--addr", "127.0.0.1:0"}, args...)...)
+		close(finished)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(onlineDeadline):
+		}
+	})
+	waitForHub(t, dir, s.done, s.out)
+	s.waitFor(t, "invite a child with:")
+	return s
+}
+
+// waitFor waits until serve's stderr holds text.
+func (s *servedRun) waitFor(t *testing.T, text string) {
+	t.Helper()
+	deadline := time.Now().Add(onlineDeadline)
+	for !strings.Contains(s.out.String(), text) {
+		if time.Now().After(deadline) {
+			t.Fatalf("serve never printed %q:\n%s", text, s.out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// webAddr is the address of the "admin panel on" line.
+func (s *servedRun) webAddr(t *testing.T) string {
+	t.Helper()
+	m := regexp.MustCompile(`admin panel on https://(\S+)`).FindStringSubmatch(s.out.String())
+	if m == nil {
+		t.Fatalf("no admin panel line:\n%s", s.out.String())
+	}
+	return m[1]
+}
+
+// setupCodeLine matches the one fixed code line of section 15.2.
+var setupCodeLine = regexp.MustCompile(`(?m)^envmgr admin setup code: ([a-z2-7]{4}(?:-[a-z2-7]{4}){5}) \(valid until (\S+); open https://(\S+)/setup\)$`)
+
+// webCall sends one request to the hub's web listener (its certificate is
+// the hub identity's; the test trusts the loopback peer).
+func webCall(t *testing.T, method, url string, body string) (int, map[string]any) {
+	t.Helper()
+	tr := &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12, InsecureSkipVerify: true}} //nolint:gosec // loopback test peer
+	defer tr.CloseIdleConnections()
+	client := &http.Client{Transport: tr, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	var rd io.Reader
+	if body != "" {
+		rd = strings.NewReader(body)
+	}
+	req, err := http.NewRequest(method, url, rd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, url, err)
+	}
+	defer resp.Body.Close()
+	var m map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&m)
+	return resp.StatusCode, m
+}
+
+// writeTestAdmin writes a usable admin into dir.
+func writeTestAdmin(t *testing.T, dir string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := admin.InitCreds(dir, "vini", setupTestPassword); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// writeCredsFile writes content as dir's admin-creds.json.
+func writeCredsFile(t *testing.T, dir, content string) {
+	t.Helper()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "admin-creds.json"), []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// nonLoopbackServe makes serve apply the non-loopback rules of section 15.8
+// to its loopback test listener (no test listens beyond loopback).
+func nonLoopbackServe(t *testing.T) {
+	t.Helper()
+	orig := serveIsLoopback
+	serveIsLoopback = func(string) bool { return false }
+	t.Cleanup(func() { serveIsLoopback = orig })
+}
+
+// A loopback hub without an admin prints the code line once, before the
+// panel line, and the printed code starts a setup session; no warning, the
+// new loopback note, and every other API route answers 503 setup_required.
+func TestServeSetupCodeLineOnLoopback(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	before := time.Now()
+	s := startServe(t, "--web", "--web-addr", "127.0.0.1:0")
+	out := s.out.String()
+	lines := setupCodeLine.FindAllStringSubmatch(out, -1)
+	if len(lines) != 1 {
+		t.Fatalf("want exactly one code line:\n%s", out)
+	}
+	code, until, addr := lines[0][1], lines[0][2], lines[0][3]
+	if strings.Count(out, code) != 1 || strings.Count(out, strings.ReplaceAll(code, "-", "")) != 0 {
+		t.Errorf("the code appears more than once:\n%s", out)
+	}
+	if strings.Index(out, "envmgr admin setup code:") > strings.Index(out, "admin panel on https://") {
+		t.Errorf("the code line comes after the panel line:\n%s", out)
+	}
+	if addr != s.webAddr(t) {
+		t.Errorf("code line names %s, the panel is on %s", addr, s.webAddr(t))
+	}
+	exp, err := time.Parse(time.RFC3339, until)
+	if err != nil || exp.Before(before.Add(29*time.Minute)) || exp.After(time.Now().Add(31*time.Minute)) {
+		t.Errorf("valid until %q (%v), want about 30 minutes from the start", until, err)
+	}
+	if strings.Contains(out, "admin setup is open") {
+		t.Errorf("a loopback hub printed the setup warning:\n%s", out)
+	}
+	if !strings.Contains(out, "web listener on loopback only; use --web-addr <lan-ip>:7780 to expose it on the LAN (finish the admin setup first)") {
+		t.Errorf("no loopback note:\n%s", out)
+	}
+	base := "https://" + addr
+	if st, m := webCall(t, http.MethodGet, base+"/api/v1/setup", ""); st != http.StatusOK || m["state"] != "open" || m["loopback"] != true {
+		t.Errorf("GET /api/v1/setup: %d %v", st, m)
+	}
+	if st, m := webCall(t, http.MethodGet, base+"/api/v1/machines", ""); st != http.StatusServiceUnavailable || m["code"] != "setup_required" {
+		t.Errorf("machines without an admin: %d %v", st, m)
+	}
+	if st, m := webCall(t, http.MethodPost, base+"/api/v1/setup/start", `{"code":"`+code+`"}`); st != http.StatusOK || m["stage"] != "account" {
+		t.Errorf("start with the printed code: %d %v", st, m)
+	}
+}
+
+// Under --no-setup no code is made or printed: GET /api/v1/setup answers
+// {"state":"off"}, start 410 setup_off, and the API 503 setup_required.
+func TestServeNoSetupOnLoopback(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	s := startServe(t, "--web", "--web-addr", "127.0.0.1:0", "--no-setup")
+	if strings.Contains(s.out.String(), "setup code") {
+		t.Errorf("a code line under --no-setup:\n%s", s.out.String())
+	}
+	base := "https://" + s.webAddr(t)
+	if st, m := webCall(t, http.MethodGet, base+"/api/v1/setup", ""); st != http.StatusOK || len(m) != 1 || m["state"] != "off" {
+		t.Errorf("GET /api/v1/setup: %d %v", st, m)
+	}
+	if st, m := webCall(t, http.MethodPost, base+"/api/v1/setup/start", `{"code":"abcd"}`); st != http.StatusGone || m["code"] != "setup_off" {
+		t.Errorf("start: %d %v", st, m)
+	}
+	if st, m := webCall(t, http.MethodGet, base+"/api/v1/machines", ""); st != http.StatusServiceUnavailable || m["code"] != "setup_required" {
+		t.Errorf("machines: %d %v", st, m)
+	}
+}
+
+// The bind rule of section 15.8, row by row.
+func TestServeWebBindRule(t *testing.T) {
+	const noTOTP = `{"username":"vini","adminId":"0123456789abcdef0123456789abcdef","passwordHash":"x","totpSecret":"","recoveryCodes":[],"createdAt":"2026-12-09T00:00:00Z"}`
+	type creds int
+	const (
+		none creds = iota
+		usable
+		broken
+		withoutTOTP
+	)
+	write := func(t *testing.T, c creds) {
+		dir, err := agent.ParentDir()
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch c {
+		case usable:
+			writeTestAdmin(t, dir)
+		case broken:
+			writeCredsFile(t, dir, "{")
+		case withoutTOTP:
+			writeCredsFile(t, dir, noTOTP)
+		}
+	}
+	refusals := []struct {
+		name    string
+		creds   creds
+		noSetup bool
+		want    string
+	}{
+		{"broken file", broken, false, "refusing to bind web listener to non-loopback address 127.0.0.1:0: admin-creds.json cannot be used (run 'envmgr parent admin init --force')"},
+		{"file without TOTP secret", withoutTOTP, false, "refusing to bind web listener to non-loopback address 127.0.0.1:0: admin-creds.json cannot be used (run 'envmgr parent admin init --force')"},
+		{"no admin and --no-setup", none, true, "refusing to bind web listener to non-loopback address 127.0.0.1:0: no admin exists and --no-setup is set (run 'envmgr parent admin init' first)"},
+	}
+	for _, tc := range refusals {
+		t.Run("non-loopback refuses "+tc.name, func(t *testing.T) {
+			t.Setenv("ENVMGR_HOME", t.TempDir())
+			nonLoopbackServe(t)
+			fakeSystemSignals(t)
+			write(t, tc.creds)
+			args := []string{"parent", "serve", "--addr", "127.0.0.1:0", "--web", "--web-addr", "127.0.0.1:0"}
+			if tc.noSetup {
+				args = append(args, "--no-setup")
+			}
+			var out syncBuffer
+			err := runContext(ctx.Background(), &out, args...)
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("serve: %v, want %q\n%s", err, tc.want, out.String())
+			}
+			if strings.Contains(out.String(), "setup code") {
+				t.Errorf("a refused start printed a code line:\n%s", out.String())
+			}
+		})
+	}
+	starts := []struct {
+		name        string
+		nonLoopback bool
+		creds       creds
+		noSetup     bool
+		code        bool
+	}{
+		{"non-loopback with an admin", true, usable, false, false},
+		{"non-loopback without an admin", true, none, false, true},
+		{"loopback with an admin", false, usable, false, false},
+		{"loopback with a broken file", false, broken, false, false},
+		{"loopback without an admin", false, none, false, true},
+		{"loopback without an admin and --no-setup", false, none, true, false},
+	}
+	for _, tc := range starts {
+		t.Run(tc.name+" starts", func(t *testing.T) {
+			t.Setenv("ENVMGR_HOME", t.TempDir())
+			if tc.nonLoopback {
+				nonLoopbackServe(t)
+			}
+			write(t, tc.creds)
+			args := []string{"--web", "--web-addr", "127.0.0.1:0"}
+			if tc.noSetup {
+				args = append(args, "--no-setup")
+			}
+			s := startServe(t, args...)
+			if got := setupCodeLine.MatchString(s.out.String()); got != tc.code {
+				t.Errorf("code line printed %v, want %v:\n%s", got, tc.code, s.out.String())
+			}
+			if tc.nonLoopback && tc.code {
+				s.waitFor(t, setupWarning(s.webAddr(t)))
+			}
+			if !tc.code && strings.Contains(s.out.String(), "admin setup is open") {
+				t.Errorf("a warning without setup:\n%s", s.out.String())
+			}
+			if tc.creds != none {
+				// An admin file is present: /setup is gone.
+				if st, _ := webCall(t, http.MethodGet, "https://"+s.webAddr(t)+"/api/v1/setup", ""); st != http.StatusNotFound {
+					t.Errorf("GET /api/v1/setup with an admin file: %d", st)
+				}
+			}
+		})
+	}
+}
+
+// fakeSetupTicker makes serve's setup watcher tick only when the test sends
+// on the returned channel, and records the period it asked for.
+func fakeSetupTicker(t *testing.T) (chan time.Time, *time.Duration) {
+	t.Helper()
+	ch := make(chan time.Time, 4)
+	var period time.Duration
+	orig := newSetupTicker
+	newSetupTicker = func(d time.Duration) (<-chan time.Time, func()) {
+		period = d
+		return ch, func() {}
+	}
+	t.Cleanup(func() { newSetupTicker = orig })
+	return ch, &period
+}
+
+// On a non-loopback address the warning is printed at start and on every
+// 5-minute tick while setup is open; once an admin appears the close line is
+// printed once and the ticks print nothing more. The code is never part of
+// either.
+func TestServeSetupWarningAndCloseLine(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	nonLoopbackServe(t)
+	tick, period := fakeSetupTicker(t)
+	s := startServe(t, "--web", "--web-addr", "127.0.0.1:0")
+	warning := setupWarning(s.webAddr(t))
+	s.waitFor(t, warning)
+	if *period != 5*time.Minute {
+		t.Errorf("ticker period %s, want 5m", *period)
+	}
+	tick <- time.Now()
+	deadline := time.Now().Add(onlineDeadline)
+	for strings.Count(s.out.String(), warning) < 2 {
+		if time.Now().After(deadline) {
+			t.Fatalf("no warning on the tick:\n%s", s.out.String())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	writeTestAdmin(t, s.dir)
+	tick <- time.Now()
+	s.waitFor(t, "admin setup closed: an admin exists\n")
+	select {
+	case tick <- time.Now():
+	default:
+	}
+	time.Sleep(100 * time.Millisecond)
+	out := s.out.String()
+	if n := strings.Count(out, warning); n != 2 {
+		t.Errorf("%d warnings, want 2 (start and one tick):\n%s", n, out)
+	}
+	if n := strings.Count(out, "admin setup closed:"); n != 1 {
+		t.Errorf("%d close lines, want 1:\n%s", n, out)
+	}
+	code := setupCodeLine.FindStringSubmatch(out)
+	if code == nil || strings.Count(out, code[1]) != 1 {
+		t.Errorf("the code is printed other than on its line:\n%s", out)
+	}
+}
+
+// fakeSetupHandle is a remote.SetupHandle whose state the test sets.
+type fakeSetupHandle struct {
+	mu     sync.Mutex
+	view   agent.SetupView
+	closed chan struct{}
+}
+
+func (f *fakeSetupHandle) TakeCode() (string, time.Time) { return "", time.Time{} }
+
+func (f *fakeSetupHandle) Status() agent.SetupView {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.view
+}
+
+func (f *fakeSetupHandle) Closed() <-chan struct{} { return f.closed }
+
+func (f *fakeSetupHandle) close(reason string) {
+	f.mu.Lock()
+	f.view = agent.SetupView{State: "expired", Reason: reason}
+	f.mu.Unlock()
+	close(f.closed)
+}
+
+// The close line is printed once for each reason, and no warning follows a
+// close; a loopback hub never gets the warning.
+func TestWatchSetupCloseLinePerReason(t *testing.T) {
+	for _, reason := range []string{"an admin exists", "the setup code expired", "the setup code was disabled"} {
+		t.Run(reason, func(t *testing.T) {
+			tick, _ := fakeSetupTicker(t)
+			h := &fakeSetupHandle{view: agent.SetupView{State: "open"}, closed: make(chan struct{})}
+			var out syncBuffer
+			stop := watchSetup(&out, h, "10.0.0.5:7780", true)
+			tick <- time.Now()
+			h.close(reason)
+			deadline := time.Now().Add(onlineDeadline)
+			for !strings.Contains(out.String(), "admin setup closed:") {
+				if time.Now().After(deadline) {
+					t.Fatalf("no close line:\n%s", out.String())
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			stop()
+			stop()
+			if got, want := strings.Count(out.String(), "admin setup closed: "+reason+"\n"), 1; got != want {
+				t.Errorf("close lines %d, want %d:\n%s", got, want, out.String())
+			}
+			if n := strings.Count(out.String(), "WARNING: admin setup is open on https://10.0.0.5:7780 (not loopback)"); n < 1 || n > 2 {
+				t.Errorf("%d warnings:\n%s", n, out.String())
+			}
+		})
+	}
+	t.Run("loopback", func(t *testing.T) {
+		tick, _ := fakeSetupTicker(t)
+		h := &fakeSetupHandle{view: agent.SetupView{State: "open"}, closed: make(chan struct{})}
+		var out syncBuffer
+		stop := watchSetup(&out, h, "127.0.0.1:7780", false)
+		tick <- time.Now()
+		time.Sleep(50 * time.Millisecond)
+		stop()
+		if strings.Contains(out.String(), "WARNING") {
+			t.Errorf("loopback warning:\n%s", out.String())
+		}
+	})
+}
+
+// serve prepares the admin id before the hub starts, and a failure stops it
+// with the fixed text without starting a hub; a file that vanished under the
+// lock is such a failure. Without a creds file nothing is asked.
+func TestServeEnsureAdminIDBeforeTheHub(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		err  error
+		want string
+	}{
+		{"lock busy", admin.ErrCredsBusy, "cannot start: could not prepare admin-creds.json (" + admin.ErrCredsBusy.Error() + "); make sure no other envmgr command is using this home, then start again"},
+		{"vanished", admin.ErrCredsNotExist, "cannot start: could not prepare admin-creds.json (the file disappeared while it was being read); make sure no other envmgr command is using this home, then start again"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("ENVMGR_HOME", t.TempDir())
+			fakeSystemSignals(t)
+			dir, err := agent.ParentDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeTestAdmin(t, dir)
+			hubRunning := make(chan bool, 1)
+			orig := ensureAdminID
+			ensureAdminID = func(d string) (string, error) {
+				_, err := agent.ReadAdminInfo(d)
+				hubRunning <- err == nil
+				return "", tc.err
+			}
+			t.Cleanup(func() { ensureAdminID = orig })
+			var out syncBuffer
+			err = runContext(ctx.Background(), &out, "parent", "serve", "--addr", "127.0.0.1:0")
+			if err == nil || err.Error() != tc.want {
+				t.Fatalf("serve: %v, want %q", err, tc.want)
+			}
+			select {
+			case up := <-hubRunning:
+				if up {
+					t.Error("EnsureAdminID ran after the hub started")
+				}
+			default:
+				t.Fatal("serve never called EnsureAdminID")
+			}
+			if _, err := agent.ReadAdminInfo(dir); !errors.Is(err, agent.ErrHubNotRunning) {
+				t.Errorf("a hub started: %v", err)
+			}
+		})
+	}
+	t.Run("no creds file", func(t *testing.T) {
+		t.Setenv("ENVMGR_HOME", t.TempDir())
+		called := false
+		orig := ensureAdminID
+		ensureAdminID = func(string) (string, error) { called = true; return "", nil }
+		t.Cleanup(func() { ensureAdminID = orig })
+		startServe(t)
+		if called {
+			t.Error("EnsureAdminID was asked without a creds file")
+		}
+	})
+}
+
+// A creds file made before phase G gets its admin id when serve starts.
+//
+// Depends on wp-auth: EnsureAdminID's body (the C0 stub returns the file's
+// id without writing one).
+func TestServeMigratesAPreGCredsFile(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	dir, err := agent.ParentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeTestAdmin(t, dir)
+	c, err := admin.LoadCreds(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.AdminID = ""
+	b, err := json.Marshal(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(b, &m); err != nil {
+		t.Fatal(err)
+	}
+	delete(m, "adminId")
+	b, _ = json.Marshal(m)
+	writeCredsFile(t, dir, string(b))
+	startServe(t)
+	got, err := admin.LoadCreds(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !regexp.MustCompile(`^[0-9a-f]{32}$`).MatchString(got.AdminID) {
+		t.Errorf("admin id after serve: %q, want 32 hex characters", got.AdminID)
 	}
 }
