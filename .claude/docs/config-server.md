@@ -42,6 +42,95 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   the local part of a profile travels; the child has no key).
 - Variable names from the server that are not `[A-Za-z_][A-Za-z0-9_]*` or use
   the reserved `ENVMGR_` prefix are skipped with a warning.
+- **Limits** (`internal/configsrc/limits.go`): an answer with more than 512
+  variables (`MaxVars`), a value over 32 KiB (`MaxValueBytes`) or more than
+  256 KiB of values together (`MaxTotalValueBytes`) is refused whole with an
+  `ErrLimits` error: nothing of it is applied and it is not cached (`Put`
+  refuses it too). They are counted after parsing, so skipped names do not
+  count; exactly at a limit passes. The message names an over-size variable
+  with the API key redacted, never a value. Such an answer is not
+  "unavailable": the server did answer, so the cache is not served instead.
+  The 1 MiB body cap still applies before parsing.
+
+- **Open shells never see a change made only on the server.** The prompt hook
+  reapplies a profile when its `ENVMGR_REV` differs from the stored
+  `profile.Revision()`, a hash of the local file (vars, references, source);
+  server values are not part of it. A new shell fetches. In an open shell run
+  `envmgr refresh` (below).
+
+## Refresh: `envmgr refresh [profile]`
+
+Code: `commands/envmgr/refresh`. Fetches the source of the profile active in
+this shell (`ENVMGR_PROFILE`; no argument) through `resolve.Resolve`, so the
+rules are those of `use`: a fresh answer updates the offline cache, an
+unreachable server or a 5xx falls back to the cache with the dated warning,
+401/403/404 fail with nothing on stdout. Secret references are read again
+(gopass may prompt on a terminal). It prints the activation code for
+`--shell` and on stderr `refreshed profile "dev" from app/env (N variables, M
+changed in this shell)` (counts only, never names or values).
+
+- **Pin kept as it was** (`refresh.Code`): `shell.Pinned` true renders
+  `shell.Use` (`ENVMGR_PINNED=1` again), else `shell.FollowUse` (unset), the
+  same choice `selected.SyncContext` makes for a `Refresh` decision. It never
+  pins a following shell and never unpins a pinned one.
+- `ENVMGR_REV` is set to the stored revision (`Resolve` keeps it through
+  `WithRevision`), so after the code is evaluated the hook finds the shell up
+  to date and neither reapplies nor fetches again; the refreshed values stay.
+  A local change made since the shell last applied the profile is applied too.
+  `ENVMGR_PREV_*` keeps the values from before the first activation.
+- No active profile and no argument: error, asks for a name. A profile without
+  `source`: error (`set` changes reach hooked shells by themselves). A named
+  profile that is not active in this shell: only fetched (`resolve.Remote`,
+  cache updated, no secrets read), nothing on stdout, stderr names the `use`
+  command. Only the environment scope; hosts are untouched. The machine-wide
+  selection is not changed, and `follow` and the tray's retry still do not
+  refetch on their own.
+
+## Check: `envmgr config status [profile] [--json]`
+
+Code: `commands/envmgr/config/status.go`. No argument: every profile with a
+`source` (others are left out); a named profile without one is a problem.
+Per profile, never a value and never a key:
+
+- key source: `stored` (credential store, app/env or server-wide), `env`
+  (`$ENVMGR_CONFIG_API_KEY`, server trusted), `env-withheld` (env key set,
+  server not trusted, nothing stored: no request is made), `none`, `error`
+  (store unreadable or no answer within 5 s); `envKeyWithheld` is also true
+  when a stored key is used while the env key is withheld.
+- `serverTrusted`: the server is `$ENVMGR_CONFIG_URL` or in
+  `$ENVMGR_CONFIG_TRUSTED_SERVERS` (same rule as `configsrc.envKeyFor`,
+  repeated in `serverTrusted` because that function is unexported).
+- one request through `configsrc.Client.Fetch` (redaction, no redirects,
+  `$ENVMGR_CONFIG_TIMEOUT`; the server URL was checked when the profile was
+  read) with a transport that records the HTTP status: `reachable`,
+  `httpStatus` (0 without an answer), `keyAccepted` (true on 200, false on
+  401/403/404, null otherwise), `variables` (count after skipping), `skipped`
+  (names only; quoted in the text report, at most 20 shown there).
+- `cache`: `present` with `fetchedAt` and `ageSeconds`, `absent`, or
+  `unknown`. One seam, `statCache` in `status.go`, reads it through
+  `Cache.Stat` (no values; a copy over the limits counts as absent).
+- It writes nothing (the cache is not updated). Exit 0 when every reported
+  profile is OK (key found and HTTP 200; skipped names and a withheld env key
+  with a stored key are not problems), else exit 1 with no extra line (the
+  report says why). No sourced profile: stderr says so, exit 0.
+
+`--json` (stable keys, all always present; unknown values are `null`; `skipped`
+and `problems` are arrays, never null):
+
+```json
+{ "ok": false,
+  "profiles": [ {
+    "profile": "dev", "ok": false,
+    "server": "https://config.example.com", "app": "billing", "env": "dev",
+    "serverTrusted": true, "keySource": "env", "envKeyWithheld": false,
+    "requested": true, "reachable": true, "httpStatus": 401,
+    "keyAccepted": false, "variables": null, "skipped": [],
+    "cache": { "state": "present", "fetchedAt": "2026-12-20T10:00:00Z", "ageSeconds": 7200 },
+    "problems": ["billing/dev: config server rejected the API key (HTTP 401: ...)"] } ] }
+```
+
+`server`, `app`, `env` are empty and `keySource` is `""` for an entry that
+could not be checked (not found, unreadable, no source).
 
 ## Credentials
 
@@ -143,11 +232,31 @@ unreachable, times out or answers 5xx, with a warning showing its date. 400,
 401, 403 and 404 never use it: a revoked key or a removed env must fail, not
 silently serve stale values. The cache holds plain-text values like profiles do.
 
+- **Max age**: 7 days (`DefaultCacheMaxAge`), changed by
+  `$ENVMGR_CONFIG_CACHE_MAX_AGE`, a Go duration (`72h`) or whole days (`30d`);
+  an invalid, zero or negative value falls back to 7 days, like
+  `$ENVMGR_CONFIG_TIMEOUT`. A copy older than that is not served: the
+  original fetch error is returned with a note (`the cached copy of app/env
+  from <date> is 8d old: expired, older than the max age of 7d set by
+  $ENVMGR_CONFIG_CACHE_MAX_AGE, so it is not used`). Within the max age the
+  warning shows the date and age; past 80% of it the warning adds `IT EXPIRES
+  SOON: in <time>`. A copy dated in the future counts as just fetched.
+- **Read checks**: `Cache.Load` (and `Get`, which wraps it) applies the live
+  rules again: names that are invalid, use `ENVMGR_` or are `Unsafe` are
+  dropped (the resolver warns, listing them made safe to print), and a copy
+  over the limits is refused whole (`the cached copy ... cannot be used`).
+- **Writes**: `Put` writes a new temporary file next to the entry with a
+  random name (`os.CreateTemp`: `O_EXCL`, mode 0600), then renames it over
+  the entry; a file or link planted at a fixed name is never used.
+- **Status without values**: `Cache.Stat(server, app, env, now)` returns
+  `(exists, fetchedAt, age, varCount)` through the same read checks
+  (`cache_stat.go`), for `config status`.
+
 ## Code map
 
 `internal/configsrc` (URL rules, `Client.Fetch`, `ParseEnv`, `Cache`, key store),
 `internal/profile.Source`, `internal/resolve`, `commands/envmgr/profile/add`,
-`commands/envmgr/config`.
+`commands/envmgr/config` (`login`, `logout`, `status`), `commands/envmgr/refresh`.
 
 ## Tests
 
@@ -157,11 +266,23 @@ key; `keys_context_test.go` (a hung key store is given up, the env var
 answers at once, cancel), `sanitize_test.go` (body sanitising, worded
 refused connection and deadline), `redact_test.go` (an echoed key in every
 form, short and empty keys, skipped names, a redirect URL in a transport
-error; end to end: `synccmd` `TestSyncEchoedAPIKeyIsRedacted`); `internal/resolve/budget_test.go` (half the
+error; end to end: `synccmd` `TestSyncEchoedAPIKeyIsRedacted`), `limits_test.go`
+(answers over each limit refused whole, exactly at the limits accepted, cache
+read filtering and limits, unique temporary names, max-age parsing, `Stat`);
+`internal/resolve/cache_age_test.go` (expired cache not served, near-expiry
+warning, max-age env, an over-limit answer leaves the cache alone);
+`internal/resolve/budget_test.go` (half the
 time for the server, cache fallback leaves time for secrets);
 `commands/envmgr/config/config_linux_test.go` (a real pty: echo off while
 the key is read, restored after an answer, Ctrl-C (exit 130), SIGTERM and
-Ctrl-D) and `config_windows_test.go` (a fake mintty pty is refused). Manual
+Ctrl-D) and `config_windows_test.go` (a fake mintty pty is refused).
+`commands/envmgr/config/status_test.go` (OK, 401/403/404, 5xx, unreachable
+with a cache, env key withheld with and without a stored key, no key, skipped
+names, the `--json` shape, the cache seam; no key or value in any output) and
+`commands/envmgr/refresh/refresh_test.go` (a changed value applied in bash and
+PowerShell with the pin kept either way, the hook's sync finding the shell up
+to date afterwards, no source, no active profile, no cache on 4xx, cache on
+5xx, an inactive profile only fetched). Manual
 walkthrough: `.claude/instructions/config-server.md`. A locked Secret Service
 or Keychain was not tried on a real machine.
 
@@ -169,5 +290,8 @@ or Keychain was not tried on a real machine.
 
 - Not verified against the real demo (it needs a per-visitor workspace key);
   verified against a local fake server speaking the same contract.
-- Write-back to the server, JSON/YAML formats, `config status`, parent-side
-  resolution for children, per-profile server defaults beyond the stored URL.
+- Write-back to the server, JSON/YAML formats, parent-side resolution for
+  children, per-profile server defaults beyond the stored URL.
+- Server-side changes reach an open shell only through `envmgr refresh`:
+  `follow`, the tray's retry and the hook do not refetch, and nothing tells the
+  shell that the server changed. `config status` does not verify on `login`.
