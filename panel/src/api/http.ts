@@ -4,6 +4,8 @@
 // thrown message (with its "code" and the parsed body when there are any),
 // and one rule for 401 answers.
 
+import { SETUP_REQUIRED_CODE, SETUP_REQUIRED_EVENT } from './session'
+
 export const LOGIN_PATH = '/api/v1/login'
 
 // The hub answers a failed TOTP re-check (reveal, hosts apply and unapply,
@@ -90,6 +92,12 @@ async function handleResponse<T>(response: Response, path: string): Promise<T> {
     if (response.status === 401 && isSessionLoss(path, message)) {
       window.location.href = '/login'
       throw new ApiError(401, 'Unauthorized')
+    }
+    // A hub whose admin file was removed answers every API route 503
+    // setup_required (phase G): AuthContext hears the event and sends the
+    // panel to /setup. The error is still thrown to the caller.
+    if (response.status === 503 && code === SETUP_REQUIRED_CODE) {
+      window.dispatchEvent(new Event(SETUP_REQUIRED_EVENT))
     }
     throw new ApiError(response.status, message, code, body)
   }

@@ -18,6 +18,23 @@ export interface SessionResponse {
 // 5xx, anything else).
 export type SessionProbeResult = 'authenticated' | 'unauthenticated' | 'setup_required' | 'unreachable'
 
+// SessionProbe is what getSession answers: the result, and the session's
+// username when the hub named one (phase G; never for another result).
+export interface SessionProbe {
+  result: SessionProbeResult
+  username?: string
+}
+
+// SETUP_REQUIRED_CODE is the code of the hub's 503 while no admin exists
+// (phase G, G4): every API route but the setup routes answers it.
+export const SETUP_REQUIRED_CODE = 'setup_required'
+
+// SETUP_REQUIRED_EVENT is the window event api/http.ts dispatches when a
+// later API call answers 503 setup_required (the admin file was removed
+// while the panel was open); AuthContext listens and sends the panel to
+// /setup. http.ts has no router, hence the event.
+export const SETUP_REQUIRED_EVENT = 'envmgr:setup-required'
+
 // Fixed texts of the session check. The notice never carries the error
 // itself.
 export const sessionContent = {
