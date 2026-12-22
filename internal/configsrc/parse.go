@@ -46,7 +46,7 @@ func ParseEnv(body string) (vars map[string]string, skipped []string, err error)
 		if perr != nil {
 			return nil, nil, fmt.Errorf("config server .env line %d: %w", i+1, perr)
 		}
-		if !validVar(key) || strings.HasPrefix(strings.ToUpper(key), "ENVMGR_") || Unsafe(key) {
+		if !allowedName(key) {
 			skipped = append(skipped, key)
 			continue
 		}
