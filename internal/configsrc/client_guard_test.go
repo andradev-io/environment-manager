@@ -148,3 +148,24 @@ func TestProxyIgnoredForPlainHTTP(t *testing.T) {
 		t.Fatal("the plain-http transport has a proxy")
 	}
 }
+
+// Regression (fix round 1, F4): the scheme is compared without case, as
+// net/http does: HTTP:// keeps the plain-http rules, HTTPS:// the default.
+func TestUppercaseSchemeKeepsTheLoopbackRules(t *testing.T) {
+	for _, server := range []string{"HTTP://cfg.localhost:1", "Http://127.0.0.1:1", "http://127.0.0.1:1"} {
+		if hc := (&Client{}).http(server); hc.Transport != loopbackTransport() {
+			t.Errorf("Client.http(%q) did not get the loopback transport", server)
+		}
+		if TransportFor(server) != loopbackTransport() {
+			t.Errorf("TransportFor(%q) did not get the loopback transport", server)
+		}
+	}
+	for _, server := range []string{"HTTPS://config.example.com", "https://config.example.com"} {
+		if hc := (&Client{}).http(server); hc.Transport != nil {
+			t.Errorf("Client.http(%q) got the plain-http transport", server)
+		}
+		if TransportFor(server) != http.DefaultTransport {
+			t.Errorf("TransportFor(%q) is not the default transport", server)
+		}
+	}
+}

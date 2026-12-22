@@ -76,10 +76,18 @@ func (c *Client) http(server string) *http.Client {
 		// Never follow redirects: the key must only go to the configured host.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	if strings.HasPrefix(server, "http:") {
+	if plainHTTP(server) {
 		hc.Transport = loopbackTransport()
 	}
 	return hc
+}
+
+// plainHTTP reports whether server is reached without TLS: anything that is
+// not an https URL (the scheme compared without case, as net/http does), so
+// the plain-http rules (no proxy, loopback only) are the default.
+func plainHTTP(server string) bool {
+	scheme, _, ok := strings.Cut(server, ":")
+	return !ok || !strings.EqualFold(scheme, "https")
 }
 
 // TransportFor is the transport the default client uses for server: for a
@@ -88,7 +96,7 @@ func (c *Client) http(server string) *http.Client {
 // observe the response, as `envmgr config status` does) wraps it, so the
 // plain-http rules hold on that path too.
 func TransportFor(server string) http.RoundTripper {
-	if strings.HasPrefix(server, "http:") {
+	if plainHTTP(server) {
 		return loopbackTransport()
 	}
 	return http.DefaultTransport
