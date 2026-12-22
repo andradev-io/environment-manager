@@ -277,6 +277,10 @@ type Agent struct {
 	// dotfiles detail (a parent older than phase E decodes strictly): until
 	// the agent restarts, uploads and inventory job results leave it out.
 	omitDetail atomic.Bool
+	// omitConfig is set when the parent refused an inventory with config
+	// blocks (a parent older than phase G decodes strictly): until the agent
+	// restarts, uploads and inventory job results leave every block out.
+	omitConfig atomic.Bool
 	// dotfiles overrides the dotfiles service of dotfiles jobs and the
 	// inventory detail (tests); nil is the one `envmgr dotfiles` builds.
 	dotfiles *dotfiles.Service
@@ -621,10 +625,22 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 		a.log.Printf("inventory collect failed: %v", err)
 		return false
 	}
+	if a.omitConfig.Load() {
+		withoutConfig(&inv)
+	}
 	if !force && inv.Hash == a.lastInventoryHash && a.lastInventoryHash != "" {
 		return true // unchanged; not a failure
 	}
 	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	if StatusOf(err) == http.StatusBadRequest && withoutConfig(&inv) {
+		// A parent older than phase G decodes strictly and refuses the
+		// config blocks: send it once more without, and leave them out from
+		// now on. A parent older than phase E then refuses the dotfiles
+		// detail too (below): at most two retries.
+		a.omitConfig.Store(true)
+		a.log.Printf("the parent refused the config-server blocks of the inventory (an older envmgr); sending it without until this agent restarts")
+		_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	}
 	if StatusOf(err) == http.StatusBadRequest && withoutDetail(&inv) {
 		// A parent older than phase E decodes strictly and refuses the
 		// detail: send it once more without, and leave it out from now on.
@@ -681,6 +697,10 @@ func (a *Agent) once(ctx context.Context) error {
 		// One line per packages job: the op, the request id's prefix, ok, the
 		// state and the code; never a name, a path or text.
 		a.log.Print(packagesJobLine(job, res))
+	case job.IsConfig():
+		// One line per config job: the op, the profile, ok, changed and the
+		// code; never the server, the app or the env.
+		a.log.Print(configJobLine(job, res))
 	default:
 		a.log.Printf("parent op=%s profile=%q ok=%v", job.Op, job.Args.Profile, res.OK)
 	}
@@ -691,7 +711,16 @@ func (a *Agent) once(ctx context.Context) error {
 	if job.Op == OpInventory && res.Inventory != nil && a.omitDetail.Load() {
 		withoutDetail(res.Inventory)
 	}
+	if job.Op == OpInventory && res.Inventory != nil && a.omitConfig.Load() {
+		withoutConfig(res.Inventory)
+	}
 	err = a.postResult(ctx, job.ID, res)
+	if StatusOf(err) == http.StatusBadRequest && job.Op == OpInventory && res.Inventory != nil && withoutConfig(res.Inventory) {
+		// The older-parent fallback of uploads, first for the config blocks.
+		a.omitConfig.Store(true)
+		a.log.Printf("the parent refused the config-server blocks of an inventory answer (an older envmgr); sending it without until this agent restarts")
+		err = a.postResult(ctx, job.ID, res)
+	}
 	if StatusOf(err) == http.StatusBadRequest && job.Op == OpInventory && res.Inventory != nil && withoutDetail(res.Inventory) {
 		// The same older-parent fallback as for uploads: once more without
 		// the detail, so a relayed inventory never makes the agent reconnect.
@@ -755,6 +784,27 @@ func (a *Agent) markDirtyAfter(job Job, res Result) {
 	if resultChangedChild(job, res) && HasCap(a.b.Caps, CapInventory) {
 		a.MarkInventoryDirty()
 	}
+}
+
+// withoutConfig removes the config block of every profile of inv (and sets
+// its hash again); it reports whether there was one. It mirrors
+// withoutDetail.
+func withoutConfig(inv *InventoryResult) bool {
+	if inv == nil {
+		return false
+	}
+	had := false
+	for i := range inv.Profiles {
+		if inv.Profiles[i].Config != nil || inv.Profiles[i].ConfigInvalid {
+			inv.Profiles[i].Config = nil
+			inv.Profiles[i].ConfigInvalid = false
+			had = true
+		}
+	}
+	if had {
+		inv.Hash = computeInventoryHash(*inv)
+	}
+	return had
 }
 
 func errSuffix(res Result) string {
