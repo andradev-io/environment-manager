@@ -88,6 +88,8 @@ func TestLinkRunRefusesResolvedSourceChange(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.register(repo, "")
+	// ~/.gitconfig is sensitive: --yes links it only when approved
+	f.approveLinks(repo, link{Src: "gitconfig", Dest: "~/.gitconfig"})
 	_, op := prepareLink(t, f)
 	if err := os.Remove(src); err != nil {
 		t.Fatal(err)
