@@ -11,9 +11,12 @@ In the dotfiles repository, add a `links` section to `.dotfiles.config.json` (ke
   { "src": ".zshrc",              "dest": "~/.zshrc" },
   { "src": "nvim",                "dest": "~/.config/nvim" },
   { "src": "tmux/.tmux.conf",     "dest": "~/.tmux.conf" },
-  { "src": "hyprland",            "dest": "~/.config/hypr", "os": ["linux"] }
+  { "src": "hyprland",            "dest": "~/.config/hypr", "os": ["linux"] },
+  { "src": "zellij",              "dest": "~/.config/zellij", "requires": ["zellij"] }
 ]
 ```
+
+`"requires"` lists commands that must be on `PATH`; while one is missing the entry shows as `skipped` (`needs zellij, which is not installed`) and nothing is linked, and the next `link` or `pull` links it once the tool is installed. It takes bare command names only (no path, spaces or leading dash) and envmgr only looks them up, it runs nothing. A shell without the tool's folder on `PATH` (for example `~/.nix-profile/bin` in a non-login `ssh host command`) counts the tool as missing.
 
 A destination may use `~`, `$HOME`, `$USERPROFILE` (all three mean the `--home` folder), `$XDG_CONFIG_HOME`, `$XDG_DATA_HOME`, `$XDG_STATE_HOME`, `$XDG_CACHE_HOME`, `$APPDATA` and `$LOCALAPPDATA` (`$NAME` or `${NAME}`). Any other variable refuses that entry. Network (`\\host\share`, `//host/share`), device (`\\?\`, `\\.\`) and NT (`\??\...`) paths are refused, and on Windows so are device names (`NUL`, `CON`, `COM1`, `nul.txt`...) in a destination or `src`.
 

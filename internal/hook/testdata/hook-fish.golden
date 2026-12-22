@@ -2,20 +2,43 @@
 set -g __envmgr_exe '/opt/env mgr/envmgr'
 set -g __envmgr_default_sel '/home/u/.config/envmgr/selected.json'
 function __envmgr_hook --on-event fish_prompt
-    if set -q ENVMGR_PINNED; and test -n "$ENVMGR_PINNED"; and test "$ENVMGR_PINNED" != 0
-        return
+    set -l do_sync 0
+    if not set -q ENVMGR_PINNED; or test -z "$ENVMGR_PINNED"; or test "$ENVMGR_PINNED" = 0
+        set -l f $__envmgr_default_sel
+        if set -q ENVMGR_HOME; and test -n "$ENVMGR_HOME"
+            set f "$ENVMGR_HOME/selected.json"
+        end
+        set -l cur ""
+        if test -f "$f"
+            read -z cur < "$f" 2>/dev/null
+        end
+        set cur "$f|$cur"
+        if not set -q __envmgr_last; or test "$cur" != "$__envmgr_last"
+            set -g __envmgr_last $cur
+            set do_sync 1
+        end
     end
-    set -l f $__envmgr_default_sel
-    if set -q ENVMGR_HOME; and test -n "$ENVMGR_HOME"
-        set f "$ENVMGR_HOME/selected.json"
+    if set -q ENVMGR_PROFILE; and test -n "$ENVMGR_PROFILE"
+        set -l dir (string replace -r '/[^/]*$' '' -- $__envmgr_default_sel)
+        if set -q ENVMGR_HOME; and test -n "$ENVMGR_HOME"
+            set dir $ENVMGR_HOME
+        end
+        set -l f "$dir/profiles/$ENVMGR_PROFILE.json"
+        set -l cur ""
+        if test -f "$f"
+            read -z cur < "$f" 2>/dev/null
+        end
+        set cur "$f|$cur"
+        if not set -q __envmgr_last_profile; or test "$cur" != "$__envmgr_last_profile"
+            set -g __envmgr_last_profile $cur
+            set do_sync 1
+        end
     end
-    set -l cur ""
-    if test -f "$f"
-        read -z cur < "$f" 2>/dev/null
-    end
-    set cur "$f|$cur"
-    if not set -q __envmgr_last; or test "$cur" != "$__envmgr_last"
-        set -g __envmgr_last $cur
+    if test $do_sync = 1
         $__envmgr_exe sync --shell fish | source
     end
+end
+# Also before each command line, so it already sees a change made meanwhile.
+function __envmgr_preexec --on-event fish_preexec
+    __envmgr_hook
 end

@@ -1,0 +1,4 @@
+{
+  "MY_API_URL": "https://api.dev.example.invalid",
+  "DB": { "HOST": "db.dev.example.invalid" }
+}

@@ -159,6 +159,9 @@ func TestDecideTable(t *testing.T) {
 		{"cleared with nothing active", Input{}, NoChange, "", false},
 		{"deleted selection, active", Input{Selection: "a", Current: "a", Active: true}, Deactivate, "", true},
 		{"deleted selection, nothing active", Input{Selection: "a"}, NoChange, "", true},
+		{"changed profile", Input{Selection: "a", Exists: true, Current: "a", Active: true, Stale: true}, Refresh, "a", false},
+		{"changed profile, pinned", Input{Selection: "b", Exists: true, Current: "a", Active: true, Pinned: true, Stale: true}, Refresh, "a", false},
+		{"changed profile, another selected", Input{Selection: "b", Exists: true, Current: "a", Active: true, Stale: true}, Activate, "b", false},
 	}
 	for _, c := range cases {
 		d := Decide(c.in)

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Writes a new join code for the user machine to /lab/share/join-code (single use, valid 24 hours).
+set -euo pipefail
+
+envmgr parent cancel laptop >/dev/null 2>&1 || true
+envmgr parent invite --name laptop --allow-hosts --expires 24h --addr-public server:7777 \
+  | awk '{ print $3 }' >/lab/share/join-code
+chmod 0644 /lab/share/join-code
+echo "lab-invite: join code ready; on the user machine run: lab-join"
