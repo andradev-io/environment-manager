@@ -35,8 +35,12 @@ export async function freshCode(): Promise<string> {
   return totp(step)
 }
 
+// The admin account lab-admin-init creates.
+export const panelUsername = 'admin'
+
 export async function signIn(page: Page, path = '/login') {
   await page.goto(path)
+  await page.getByLabel('Username').fill(panelUsername)
   await page.getByLabel('Password').fill(panelPassword())
   await page.getByLabel('TOTP Code').fill(await freshCode())
   await page.getByRole('button', { name: 'Sign in' }).click()

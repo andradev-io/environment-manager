@@ -1269,4 +1269,4 @@ Recorded from the build on branch `phase-g` (checked at `4e3fa02`) for the owner
 
 ### Found while writing the docs (not changed; outside `wp-docs`)
 
-- The lab predates the username: `lab/server/lab-admin-init` expects the password prompt first, but `admin init` on a terminal now asks `Admin username [admin]:` first (the expect script would time out), and `lab/tests/browser/specs/1-login.spec.ts` posts a login without `username` (now 401). `lab/README.md` describes the panel admin as created by that script.
+- The lab predates the username: `lab/server/lab-admin-init` expects the password prompt first, but `admin init` on a terminal now asks `Admin username [admin]:` first (the expect script would time out), and `lab/tests/browser/specs/1-login.spec.ts` posts a login without `username` (now 401). `lab/README.md` describes the panel admin as created by that script. Fixed at integration: the script runs `admin init --username admin`, and the browser tests (`helpers.ts`, `1-login`, `6-destructive`, the demo spec) fill the username; the lab suite has not run on it yet.

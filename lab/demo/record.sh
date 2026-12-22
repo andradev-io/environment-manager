@@ -99,7 +99,7 @@ record_main() {
     say "$C_admin"
     cat <<EOF
 Sleep 1s
-Type "envmgr parent admin init" Enter
+Type "envmgr parent admin init --username admin" Enter
 Sleep 2s
 Type "$password"
 Enter

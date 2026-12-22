@@ -1,5 +1,5 @@
 #!/usr/bin/expect -f
-# Drives "envmgr parent admin init", which only reads the password from a terminal. The output (QR code and
+# Drives "envmgr parent admin init --username admin", which only reads the password from a terminal. The output (QR code and
 # recovery codes, shown once) is kept in /lab/admin for "lab-info".
 set timeout 60
 log_user 0
@@ -7,7 +7,7 @@ set password [string trim [read [set f [open /lab/admin/panel-password]]]]
 close $f
 log_file -noappend -a /lab/admin/admin-init.log
 
-spawn envmgr parent admin init
+spawn envmgr parent admin init --username admin
 expect {
     "Admin password*hidden): " { send -- "$password\r" }
     timeout { puts "lab-admin-init: no password prompt"; exit 1 }

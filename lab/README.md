@@ -149,7 +149,7 @@ docker compose up --build -d      # after a code change
 envmgr is built from the checkout, panel included, not installed from a release.
 
 - **TLS proxy.** envmgr accepts plain `http` for a config server only on localhost, so the lab makes a CA, which the user machine trusts. The CA key is deleted after signing the one certificate.
-- **Panel admin.** `parent admin init` reads the password only from a terminal, so `server/lab-admin-init` drives it with `expect`. QR code and recovery codes: `/lab/admin/admin-init.log` in the server.
+- **Panel admin.** `parent admin init` reads the password only from a terminal, so `server/lab-admin-init` drives it with `expect`. It creates the account `admin` (`--username admin`), the name the browser tests sign in with. QR code and recovery codes: `/lab/admin/admin-init.log` in the server.
 - **Join codes** are single-use and expire. The server writes a new one (valid 24 hours) on each start while `laptop` is not enrolled; `lab-invite` writes one on demand. The user machine restarts its agent only when the binding changes, so a revoked machine does not run into the server's lockout.
 - **API keys** on the user machine go to a real Secret Service (gnome-keyring), so `config login` behaves as on a desktop.
 - **Hosts file.** The user machine uses `ENVMGR_HOSTS_FILE=/home/dev/lab/hosts`: a container's `/etc/hosts` is a mount point, which envmgr cannot replace on Linux. Entries there do not change name resolution.
