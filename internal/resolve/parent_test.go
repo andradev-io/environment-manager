@@ -462,39 +462,89 @@ func TestRemoteRecordsEveryCode(t *testing.T) {
 }
 
 // An interrupted command records nothing: a cancellation during the lookup
-// and during the fetch leave lastOkAt and every other field as they were.
+// and during the fetch leave the fetch record as it was. The clock moves and
+// an earlier error is on record, so a wrong write (a success, or a new
+// error) would show.
 func TestCancellationRecordsNothing(t *testing.T) {
 	g := newGServer(t)
 	dir := t.TempDir()
 	r, h := gResolver(t, dir)
+	clock := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return clock }
 	h.scopedAnswer = func() (string, string, string, error) { return gKey, "x", configsrc.ScopeApp, nil }
 	p := personProfile("mine", g.URL, "billing", "dev")
 	if _, err := r.Remote(context.Background(), p); err != nil {
 		t.Fatal(err)
 	}
+	okAt := clock
+	clock = clock.Add(time.Hour)
+	g.set(500)
+	_, _ = r.Remote(context.Background(), p)
+	errAt := clock
+	wantFetch := func(where string) {
+		t.Helper()
+		st, _ := configsrc.ReadStatus(dir, g.URL, "billing", "dev")
+		if st.LastOkAt == nil || !st.LastOkAt.Equal(okAt) || st.LastError != "server_error" || st.LastErrorAt == nil || !st.LastErrorAt.Equal(errAt) {
+			t.Fatalf("%s: the fetch record changed: %+v", where, st)
+		}
+	}
+	wantFetch("setup")
 	before := snapshotStatus(t, dir)
-	// During the lookup.
-	release := make(chan struct{})
-	defer close(release)
-	h.scopedAnswer = func() (string, string, string, error) { <-release; return "", "", "", errors.New("late") }
+
+	// During the lookup. The abandoned lookup is released and waited for
+	// before the hook is changed again (no race on scopedAnswer).
+	clock = clock.Add(time.Hour)
+	release, returned := make(chan struct{}), make(chan struct{})
+	h.scopedAnswer = func() (string, string, string, error) {
+		defer close(returned)
+		<-release
+		return "", "", "", errors.New("late")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { time.Sleep(50 * time.Millisecond); cancel() }()
 	if _, err := r.Remote(ctx, p); !errors.Is(err, context.Canceled) {
 		t.Fatalf("lookup cancel: %v", err)
 	}
+	close(release)
+	<-returned
 	if snapshotStatus(t, dir) != before {
 		t.Fatal("a cancelled lookup was recorded")
 	}
+
 	// During the fetch (the lookup itself is recorded: it ran).
+	clock = clock.Add(time.Hour)
 	h.scopedAnswer = func() (string, string, string, error) { return gKey, "x", configsrc.ScopeApp, nil }
 	g.set(-2)
 	t.Setenv(configsrc.EnvTimeout, "60s")
 	ctx, cancel = context.WithCancel(context.Background())
 	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
 	_, _ = r.Remote(ctx, p)
-	st, _ := configsrc.ReadStatus(dir, g.URL, "billing", "dev")
-	if st.LastError != "" || st.LastOkAt == nil || !strings.Contains(before, st.LastOkAt.Format("2006-01-02T15:04:05")) {
-		t.Fatalf("a cancelled fetch was recorded: %+v", st)
+	wantFetch("fetch cancel")
+}
+
+// Regression (fix round 1, F1): a fetch cancelled while the server is slow
+// is not recorded as a success over an earlier error.
+func TestCancelledFetchIsNotRecordedAsSuccess(t *testing.T) {
+	g := newGServer(t)
+	dir := t.TempDir()
+	r, h := gResolver(t, dir)
+	clock := time.Date(2026, 12, 10, 9, 0, 0, 0, time.UTC)
+	r.Now = func() time.Time { return clock }
+	h.scopedAnswer = func() (string, string, string, error) { return gKey, "x", configsrc.ScopeApp, nil }
+	p := personProfile("mine", g.URL, "billing", "dev")
+	g.set(500)
+	_, _ = r.Remote(context.Background(), p)
+	if st, _ := configsrc.ReadStatus(dir, g.URL, "billing", "dev"); st.LastError != "server_error" || st.LastOkAt != nil {
+		t.Fatalf("setup: %+v", st)
+	}
+	clock = clock.Add(time.Hour)
+	g.set(-2)
+	t.Setenv(configsrc.EnvTimeout, "60s")
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { time.Sleep(100 * time.Millisecond); cancel() }()
+	_, _ = r.Remote(ctx, p)
+	if st, _ := configsrc.ReadStatus(dir, g.URL, "billing", "dev"); st.LastOkAt != nil || st.LastError != "server_error" {
+		t.Fatalf("a cancelled fetch changed the fetch record: %+v", st)
 	}
 }
 

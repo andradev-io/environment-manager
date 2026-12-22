@@ -392,7 +392,8 @@ func (r *Resolver) fetch(ctx context.Context, p profile.Profile, src profile.Sou
 		}
 		return res.Vars, nil
 	}
-	r.recordFetch(src, configsrc.ErrorCode(ferr))
+	// A cancelled fetch (code "") records nothing: never a success.
+	r.RecordFetch(src, ferr)
 	var un *configsrc.Unavailable
 	if !errors.As(ferr, &un) {
 		if errors.Is(ferr, configsrc.ErrAuth) {
