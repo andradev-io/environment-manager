@@ -152,6 +152,9 @@ func TestFindAppKeyErrorTexts(t *testing.T) {
 	ctx2, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel2()
 	_, _, _, err = FindKeyScopedContext(ctx2, "https://s", "a", "b")
+	// The abandoned lookup has read keyringGet once it says it started: wait
+	// for that, so the cleanup's restore does not race with its read.
+	<-started
 	if err == nil || !strings.Contains(err.Error(), EnvAPIKey) || ErrorCode(err) != "key_store_error" {
 		t.Fatalf("person-set timeout: %v", err)
 	}
