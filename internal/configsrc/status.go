@@ -309,14 +309,36 @@ func updateStatus(dir, account string, wait time.Duration, change func(*Status))
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp" // a fixed name: only the lock holder writes it
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	return writeStatusFile(sd, path, b)
+}
+
+// writeStatusFile writes b to path the way Cache.Put writes the cache: to a
+// new temporary file in dir with a random name, created exclusively with
+// mode 0600 (never an existing file or link), then renamed over path. The
+// temporary file is removed on any failure.
+func writeStatusFile(dir, path string, b []byte) error {
+	f, err := createTemp(dir, filepath.Base(path)+".*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	done := false
+	defer func() {
+		if !done {
+			_ = os.Remove(tmp)
+		}
+	}()
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
 		return err
 	}
 	if err := renameRetry(tmp, path); err != nil {
-		_ = os.Remove(tmp)
 		return err
 	}
+	done = true
 	return nil
 }
 

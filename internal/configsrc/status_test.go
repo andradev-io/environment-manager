@@ -420,3 +420,62 @@ func TestVersionZeroEntryIsNotPromoted(t *testing.T) {
 		t.Fatalf("%+v", st)
 	}
 }
+
+// A status file is written like the cache (design 4.2): a new temporary file
+// with a random name, created exclusively with mode 0600, then renamed. A
+// hard link or a file planted at the old fixed name `<entry>.tmp` is never
+// written through nor lends its mode.
+func TestStatusWriteUsesExclusiveTemp(t *testing.T) {
+	dir := t.TempDir()
+	victim := filepath.Join(dir, "victim.txt")
+	if err := os.WriteFile(victim, []byte("precious"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(statusDir(dir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := statusPath(dir, Account(stServer, stApp, stEnv))
+	fixed := path + ".tmp"
+	linked := os.Link(victim, fixed) == nil
+	if !linked {
+		// No hard links here: a world-readable file at the fixed name.
+		if err := os.WriteFile(fixed, []byte("planted"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := RecordFetch(dir, stServer, stApp, stEnv, stAt, ""); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(victim); string(b) != "precious" {
+		t.Fatalf("written through the planted link: %q", b)
+	}
+	if _, err := os.Stat(fixed); err != nil {
+		t.Fatalf("the planted file was used: %v", err)
+	}
+	if os.PathSeparator == '/' {
+		if fi, err := os.Stat(path); err != nil || fi.Mode().Perm() != 0o600 {
+			t.Fatalf("mode %v %v", fi.Mode(), err)
+		}
+	}
+	readOK(t, dir, stServer, stApp, stEnv)
+	tmps, _ := filepath.Glob(path + ".*.tmp")
+	if len(tmps) != 0 {
+		t.Fatalf("temporary files left: %v", tmps)
+	}
+}
+
+// A rename that fails (a folder holding a file where the entry goes) removes
+// its temporary file.
+func TestStatusWriteRemovesTempOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	blocked := statusPath(dir, Account(stServer, stApp, "prod"))
+	if err := os.MkdirAll(filepath.Join(blocked, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeStatusFile(statusDir(dir), blocked, []byte("{}")); err == nil {
+		t.Fatal("wrote over a folder")
+	}
+	if tmps, _ := filepath.Glob(blocked + ".*.tmp"); len(tmps) != 0 {
+		t.Fatalf("temporary files left after a failed rename: %v", tmps)
+	}
+}

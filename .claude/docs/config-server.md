@@ -422,7 +422,9 @@ the parent.
 16 hex characters of SHA-256 over `status\n` and the account string, so never
 a cache file's name), one per credential-store account (`server|app/env`, or
 the server alone for a server-wide key), written by `internal/configsrc`
-(`status.go`) under a per-entry lock (`<hash>.status.lock`). They hold codes,
+(`status.go`) under a per-entry lock (`<hash>.status.lock`), the way the
+cache writes (a new temporary file with a random name, `O_EXCL`, mode 0600,
+renamed over the entry; never an existing file or link). They hold codes,
 times and the account string, never a value, a key or a server text:
 
 - `version` (1), `account`; the observed key state (`keyState` `stored`, `env`
