@@ -42,6 +42,15 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
   the local part of a profile travels; the child has no key).
 - Variable names from the server that are not `[A-Za-z_][A-Za-z0-9_]*` or use
   the reserved `ENVMGR_` prefix are skipped with a warning.
+- **Limits** (`internal/configsrc/limits.go`): an answer with more than 512
+  variables (`MaxVars`), a value over 32 KiB (`MaxValueBytes`) or more than
+  256 KiB of values together (`MaxTotalValueBytes`) is refused whole with an
+  `ErrLimits` error: nothing of it is applied and it is not cached (`Put`
+  refuses it too). They are counted after parsing, so skipped names do not
+  count; exactly at a limit passes. The message names an over-size variable
+  with the API key redacted, never a value. Such an answer is not
+  "unavailable": the server did answer, so the cache is not served instead.
+  The 1 MiB body cap still applies before parsing.
 
 ## Credentials
 
@@ -143,6 +152,26 @@ unreachable, times out or answers 5xx, with a warning showing its date. 400,
 401, 403 and 404 never use it: a revoked key or a removed env must fail, not
 silently serve stale values. The cache holds plain-text values like profiles do.
 
+- **Max age**: 7 days (`DefaultCacheMaxAge`), changed by
+  `$ENVMGR_CONFIG_CACHE_MAX_AGE`, a Go duration (`72h`) or whole days (`30d`);
+  an invalid, zero or negative value falls back to 7 days, like
+  `$ENVMGR_CONFIG_TIMEOUT`. A copy older than that is not served: the
+  original fetch error is returned with a note (`the cached copy of app/env
+  from <date> is 8d old: expired, older than the max age of 7d set by
+  $ENVMGR_CONFIG_CACHE_MAX_AGE, so it is not used`). Within the max age the
+  warning shows the date and age; past 80% of it the warning adds `IT EXPIRES
+  SOON: in <time>`. A copy dated in the future counts as just fetched.
+- **Read checks**: `Cache.Load` (and `Get`, which wraps it) applies the live
+  rules again: names that are invalid, use `ENVMGR_` or are `Unsafe` are
+  dropped (the resolver warns, listing them made safe to print), and a copy
+  over the limits is refused whole (`the cached copy ... cannot be used`).
+- **Writes**: `Put` writes a new temporary file next to the entry with a
+  random name (`os.CreateTemp`: `O_EXCL`, mode 0600), then renames it over
+  the entry; a file or link planted at a fixed name is never used.
+- **Status without values**: `Cache.Stat(server, app, env, now)` returns
+  `(exists, fetchedAt, age, varCount)` through the same read checks
+  (`cache_stat.go`), for `config status`.
+
 ## Code map
 
 `internal/configsrc` (URL rules, `Client.Fetch`, `ParseEnv`, `Cache`, key store),
@@ -157,7 +186,12 @@ key; `keys_context_test.go` (a hung key store is given up, the env var
 answers at once, cancel), `sanitize_test.go` (body sanitising, worded
 refused connection and deadline), `redact_test.go` (an echoed key in every
 form, short and empty keys, skipped names, a redirect URL in a transport
-error; end to end: `synccmd` `TestSyncEchoedAPIKeyIsRedacted`); `internal/resolve/budget_test.go` (half the
+error; end to end: `synccmd` `TestSyncEchoedAPIKeyIsRedacted`), `limits_test.go`
+(answers over each limit refused whole, exactly at the limits accepted, cache
+read filtering and limits, unique temporary names, max-age parsing, `Stat`);
+`internal/resolve/cache_age_test.go` (expired cache not served, near-expiry
+warning, max-age env, an over-limit answer leaves the cache alone);
+`internal/resolve/budget_test.go` (half the
 time for the server, cache fallback leaves time for secrets);
 `commands/envmgr/config/config_linux_test.go` (a real pty: echo off while
 the key is read, restored after an answer, Ctrl-C (exit 130), SIGTERM and

@@ -169,7 +169,8 @@ func (r *Resolver) remoteWithin(ctx context.Context, p profile.Profile) (map[str
 
 // Remote returns the profile's config-server variables (nil without a
 // source). A fresh fetch updates the offline cache; when the server is
-// unavailable the cached copy is used. It never reads secrets. A key lookup
+// unavailable the cached copy is used unless it is older than
+// configsrc.CacheMaxAge or over the limits. It never reads secrets. A key lookup
 // that fails, or does not answer before ctx ends, is an error: the cache is
 // not served then.
 func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]string, error) {
@@ -199,17 +200,38 @@ func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]st
 	if !errors.As(ferr, &un) {
 		return nil, fmt.Errorf("profile %q: %w", p.Name, ferr)
 	}
-	cached, at, ok := r.Cache.Get(src.Server, src.App, src.Env)
-	if !ok {
-		return nil, fmt.Errorf("profile %q: %w (and there is no cached copy to fall back on)", p.Name, ferr)
+	return r.fromCache(p.Name, src, ferr)
+}
+
+// fromCache answers an unavailable server from the offline cache: the copy is
+// checked like a live answer (Cache.Load) and must not be older than
+// configsrc.CacheMaxAge. Every refusal returns ferr with a note.
+func (r *Resolver) fromCache(name string, src profile.Source, ferr error) (map[string]string, error) {
+	cached, err := r.Cache.Load(src.Server, src.App, src.Env)
+	if errors.Is(err, configsrc.ErrNoCache) {
+		return nil, fmt.Errorf("profile %q: %w (and there is no cached copy to fall back on)", name, ferr)
 	}
-	for k := range cached {
-		if configsrc.Unsafe(k) {
-			delete(cached, k) // a copy saved before the unsafe list existed
-		}
+	if err != nil {
+		return nil, fmt.Errorf("profile %q: %w (and the cached copy of %s/%s cannot be used: %v)", name, ferr, src.App, src.Env, err)
 	}
-	r.warnf("%v; using the cached copy of %s/%s from %s", ferr, src.App, src.Env, at.Local().Format("2006-01-02 15:04"))
-	return cached, nil
+	if len(cached.Dropped) > 0 {
+		r.warnf("the cached copy of %s/%s holds %d variable(s) a config server may not set (invalid name, ENVMGR_ prefix, or PATH, LD_*, shell start-up...): %s: skipped",
+			src.App, src.Env, len(cached.Dropped), strings.Join(cached.Dropped, ", "))
+	}
+	age := configsrc.CacheAge(cached.FetchedAt, r.now())
+	maxAge := configsrc.CacheMaxAge()
+	when := cached.FetchedAt.Local().Format("2006-01-02 15:04")
+	if age > maxAge {
+		return nil, fmt.Errorf("profile %q: %w (the cached copy of %s/%s from %s is %s old: expired, older than the max age of %s set by $%s, so it is not used)",
+			name, ferr, src.App, src.Env, when, configsrc.FormatAge(age), configsrc.FormatAge(maxAge), configsrc.EnvCacheMaxAge)
+	}
+	if configsrc.CacheNearlyExpired(age, maxAge) {
+		r.warnf("%v; using the cached copy of %s/%s from %s (%s old); IT EXPIRES SOON: in %s (max age %s, $%s), after which it is no longer used until the config server answers",
+			ferr, src.App, src.Env, when, configsrc.FormatAge(age), configsrc.FormatAge(maxAge-age), configsrc.FormatAge(maxAge), configsrc.EnvCacheMaxAge)
+		return cached.Vars, nil
+	}
+	r.warnf("%v; using the cached copy of %s/%s from %s (%s old)", ferr, src.App, src.Env, when, configsrc.FormatAge(age))
+	return cached.Vars, nil
 }
 
 // findKey looks up the API key of src and stops waiting when ctx ends,
