@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/shell"
 	"golang.org/x/term"
 )
 
@@ -20,7 +21,10 @@ import (
 type GitOptions struct {
 	// Stdin is git's standard input; nil gives it the null device.
 	Stdin io.Reader
-	// Env is git's environment; nil means os.Environ().
+	// Env is the environment git's is made from; nil means os.Environ().
+	// Either way it is cleaned first (gitEnviron): a variable the active
+	// profile set is put back as it was, and only a fixed list of variables
+	// is kept (no GIT_* variable, no SSH_ASKPASS).
 	Env []string
 	// NoPrompt is for unattended runs: git may not ask for anything. It sets
 	// GIT_TERMINAL_PROMPT=0 and, unless the environment (GIT_SSH_COMMAND,
@@ -57,7 +61,7 @@ func Clone(ctx context.Context, source, dest string, out io.Writer, opt GitOptio
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	args := []string{"clone"}
+	args := []string{"clone", "--no-recurse-submodules"}
 	if isTerminal(out) {
 		args = append(args, "--progress")
 	}
@@ -88,7 +92,7 @@ func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, source
 		}
 		sources = append(sources, r.value)
 	}
-	args := []string{"-C", dir, "pull", "--ff-only"}
+	args := []string{"-C", dir, "pull", "--ff-only", "--no-recurse-submodules"}
 	if isTerminal(out) {
 		args = append(args, "--progress")
 	}
@@ -107,7 +111,7 @@ func remoteURLs(ctx context.Context, env []string, dir string) []configEntry {
 		return nil
 	}
 	// -z: "key\nvalue\0" per entry, so a value holding a newline stays whole
-	q := exec.CommandContext(ctx, "git", "-C", dir, "config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl)|branch\..*\.remote)$`)
+	q := exec.CommandContext(ctx, "git", append(hardening(), "-C", dir, "config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl)|branch\..*\.remote)$`)...)
 	q.Env = env
 	q.WaitDelay = gitWaitDelay
 	b, err := q.Output()
@@ -131,11 +135,75 @@ func isTerminal(out io.Writer) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
+// gitEnviron is the environment git runs with: opt.Env (else os.Environ())
+// with the active profile's variables put back as they were
+// (shell.CleanEnviron), then only the variables of keepGitVar, then the
+// hardening variables: git-lfs downloads nothing on checkout
+// (GIT_LFS_SKIP_SMUDGE) and git may use only the file, git, http, https and
+// ssh transports (GIT_ALLOW_PROTOCOL; ext, fd and other helpers are never
+// allowed). So a variable from the parent environment (GIT_SSH_COMMAND,
+// GIT_CONFIG_*, GIT_EXEC_PATH, GIT_ASKPASS, SSH_ASKPASS...) cannot make git
+// run a program or read another configuration.
 func gitEnviron(opt GitOptions) []string {
-	if opt.Env != nil {
-		return opt.Env
+	base := opt.Env
+	if base == nil {
+		base = os.Environ()
 	}
-	return os.Environ()
+	var env []string
+	for _, kv := range shell.CleanEnviron(base) {
+		if k, _, ok := strings.Cut(kv, "="); ok && keepGitVar(k) {
+			env = append(env, kv)
+		}
+	}
+	env = setEnv(env, "GIT_LFS_SKIP_SMUDGE", "1")
+	return setEnv(env, "GIT_ALLOW_PROTOCOL", gitAllowedProtocols)
+}
+
+// gitAllowedProtocols are the transports git may use (GIT_ALLOW_PROTOCOL);
+// "file" covers local paths too.
+const gitAllowedProtocols = "file:git:http:https:ssh"
+
+// gitKeptVars are the variables git and the programs it starts (ssh, a
+// credential helper) are given; any case matches.
+var gitKeptVars = []string{
+	"PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USER", "USERNAME", "LOGNAME", "SHELL",
+	"TMPDIR", "TMP", "TEMP", "TZ", "TERM", "LANG", "LANGUAGE",
+	"XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
+	"SSH_AUTH_SOCK", "SSH_AGENT_PID",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+	"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE",
+	// Windows
+	"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+	"PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)",
+	"COMMONPROGRAMW6432", "ALLUSERSPROFILE", "PUBLIC", "USERDOMAIN", "COMPUTERNAME",
+	"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
+}
+
+// keepGitVar reports whether git is given the variable k: one of gitKeptVars
+// or a locale variable (LC_*).
+func keepGitVar(k string) bool {
+	if strings.HasPrefix(k, "LC_") {
+		return true
+	}
+	for _, v := range gitKeptVars {
+		if strings.EqualFold(k, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// hardening are the options every git command envmgr runs starts with: no
+// hooks (the repository's .git/hooks or a hooksPath from its configuration
+// would run with pull), no fsmonitor program, no ext:: transport and no
+// submodule recursion, whatever git's configuration says.
+func hardening() []string {
+	return []string{
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.fsmonitor=false",
+		"-c", "protocol.ext.allow=never",
+		"-c", "submodule.recurse=false",
+	}
 }
 
 // git runs git with args; repo is the repository whose configuration may name
@@ -155,7 +223,7 @@ func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, source
 		env = noPromptEnv(ctx, env, repo)
 	}
 	w := newRedactWriter(out, sources...)
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append(hardening(), args...)...)
 	cmd.Env = env
 	cmd.Stdin = opt.Stdin
 	cmd.Stdout = w
@@ -197,10 +265,10 @@ func noPromptEnv(ctx context.Context, env []string, repo string) []string {
 // new empty folder that git may not search above, so a repository around the
 // current folder is not read. Reading configuration runs no program.
 func sshConfigured(ctx context.Context, env []string, repo string) bool {
-	args := []string{"config", "--get", "core.sshCommand"}
+	args := hardening()
 	q := exec.CommandContext(ctx, "git")
 	if repo != "" {
-		args = append([]string{"-C", repo}, args...)
+		args = append(args, "-C", repo)
 		q.Env = env
 	} else {
 		dir, err := os.MkdirTemp("", "envmgr-git-")
@@ -211,7 +279,7 @@ func sshConfigured(ctx context.Context, env []string, repo string) bool {
 		q.Dir = dir
 		q.Env = setEnv(env, "GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	}
-	q.Args = append(q.Args, args...)
+	q.Args = append(append(q.Args, args...), "config", "--get", "core.sshCommand")
 	q.WaitDelay = gitWaitDelay
 	b, err := q.Output()
 	return err == nil && strings.TrimSpace(string(b)) != ""
