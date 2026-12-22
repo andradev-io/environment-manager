@@ -710,3 +710,54 @@ func TestRemoveConfigGrant(t *testing.T) {
 	}
 	wantCodeErr(t, "detach after removal", e.detach(t, "kid", "dev", nil), http.StatusForbidden, remote.CodeNotGranted, remote.ErrAgentNoConfig.Error())
 }
+
+// A full job queue answers both routes 409 busy with the neutral text,
+// audited with relayAuditMessage's line.
+func TestSourceBusyQueue(t *testing.T) {
+	e := newSrcEnv(t, srcOpts{relayTimeout: 20 * time.Second})
+	gate := make(chan struct{})
+	e.kid.mu.Lock()
+	e.kid.gate = gate
+	e.kid.mu.Unlock()
+	results := make(chan *httptest.ResponseRecorder, 16)
+	detach := func() { results <- e.detach(t, "kid", "dev", nil) }
+	go detach()
+	deadline := time.Now().Add(10 * time.Second)
+	for len(e.kid.received()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the child never got the first job")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	for range 9 {
+		go detach()
+	}
+	var refused *httptest.ResponseRecorder
+	select {
+	case refused = <-results:
+	case <-time.After(10 * time.Second):
+		t.Fatal("no detach was refused")
+	}
+	wantCodeErr(t, "detach to a full queue", refused, http.StatusConflict, "busy", hdlBusyText)
+	wantCodeErr(t, "attach to a full queue", e.attach(t, "kid", "dev", srcBody(srcServer, "a", "b", e.code(t))), http.StatusConflict, "busy", hdlBusyText)
+	busy := 0
+	for _, a := range hdlAuditEntries(t, e.dir) {
+		if a.Result == "error" && a.Error == "busy" && (a.Op == "profiles.source-detach" || a.Op == "profiles.source-attach") {
+			busy++
+		}
+	}
+	if busy != 2 {
+		t.Fatalf("busy audit lines %d, want 2", busy)
+	}
+	close(gate)
+	for range 9 {
+		select {
+		case rec := <-results:
+			if rec.Code != http.StatusOK && rec.Code != http.StatusNotFound {
+				t.Fatalf("a queued detach answered %d %s", rec.Code, rec.Body)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("a queued detach never answered")
+		}
+	}
+}
