@@ -3,6 +3,8 @@ package envmgr
 import (
 	"bytes"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -255,5 +257,30 @@ func TestBareRunReturnsWizardAndTUIErrorsToMain(t *testing.T) {
 				t.Errorf("stdout %q, want nothing (no usage, no help)", out)
 			}
 		})
+	}
+}
+
+func TestCompletionOutputWritesTheFile(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, ".envmgr-completion")
+	if err := os.WriteFile(file, []byte("old"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := execRoot(t, "completion", "zsh", "--output", file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "#compdef") {
+		t.Error("the script was printed as well as written")
+	}
+	b, err := os.ReadFile(file)
+	if err != nil || !strings.Contains(string(b), "#compdef envmgr") {
+		t.Fatalf("file: %v, %d bytes", err, len(b))
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Errorf("a temporary file was left behind: %v", entries)
+	}
+	if _, _, err := execRoot(t, "completion", "zsh", "--output", dir); err == nil {
+		t.Error("a folder was accepted as the output")
 	}
 }

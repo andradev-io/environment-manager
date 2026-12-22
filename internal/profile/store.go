@@ -61,6 +61,9 @@ type Profile struct {
 	// resolved marks a copy made by Resolved (it holds secret values); Save
 	// refuses it.
 	resolved bool
+	// rev is the Revision of the stored profile a resolved copy was made
+	// from (see WithRevision).
+	rev string
 }
 
 // SourceConfigServer is the only Source.Type.

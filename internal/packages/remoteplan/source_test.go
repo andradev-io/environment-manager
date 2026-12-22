@@ -124,14 +124,14 @@ func TestImports(t *testing.T) {
 // Test group 2: RequestFor sets only what the spec says. Groups give Groups;
 // names give Names with IgnoreFile and BuiltinOnly; every other field of
 // packages.Request stays zero (no file, content, policy, origin, catalog
-// path, manager or target from the network).
+// path, manager, target or nix bootstrap from the network).
 func TestRequestForSetsOnlyTheSpecsFields(t *testing.T) {
 	typ := reflect.TypeOf(packages.Request{})
 	var fields []string
 	for i := range typ.NumField() {
 		fields = append(fields, typ.Field(i).Name)
 	}
-	known := []string{"File", "Groups", "Names", "Content", "Policy", "Origin", "CatalogPath", "BuiltinOnly", "IgnoreFile", "Via", "Target"}
+	known := []string{"File", "Groups", "Names", "Content", "Policy", "Origin", "CatalogPath", "BuiltinOnly", "IgnoreFile", "Via", "Target", "Bootstrap"}
 	if !slices.Equal(fields, known) {
 		t.Fatalf("packages.Request has the fields %q: decide what RequestFor gives a new one, then update this list", fields)
 	}

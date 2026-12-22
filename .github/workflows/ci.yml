@@ -178,6 +178,84 @@ jobs:
         shell: bash
         run: go test -count=1 ./internal/shell/
 
+  config-server-contract:
+    # The config-server client against the real server: the image the lab pins
+    # (compose.yaml, keep CONFIG_SERVER_VERSION in step), on loopback only,
+    # seeded from lab/demo-config with a read-only key made the way
+    # lab/server/lab-bootstrap makes it. The env-gated contract test must run,
+    # not skip: the log must hold --- PASS and no --- SKIP.
+    name: config server contract
+    runs-on: ubuntu-latest
+    env:
+      CONFIG_SERVER_VERSION: "0.2.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: start the pinned config server on loopback
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/config-server"
+          mkdir -p "$work/files"
+          cp -r lab/demo-config/. "$work/files/"
+          sudo chown -R 1654:1654 "$work/files" # the config server's user (lab-init does the same)
+          password="$(openssl rand -hex 12)"
+          echo "::add-mask::$password"
+          printf %s "$password" >"$work/admin-password"
+          docker volume create config-data >/dev/null
+          docker run -d --name config-server-api -p 127.0.0.1:8080:8080 \
+            -e Auth__Mode=Local \
+            -e Auth__Local__AdminUsername=admin \
+            -e Auth__Local__AdminPassword="$password" \
+            -e ConfigSource__AllowWrite=true \
+            -v "$work/files:/app/config-files" \
+            -v config-data:/app/data \
+            "ghcr.io/andradev-io/config-server-api:${CONFIG_SERVER_VERSION}"
+          for _ in $(seq 1 60); do
+            curl -fsS -o /dev/null http://127.0.0.1:8080/health && break
+            sleep 2
+          done
+          curl -fsS -o /dev/null http://127.0.0.1:8080/health || { echo "::error::the config server did not become healthy"; exit 1; }
+      - name: create a read-only API key (as lab-bootstrap does)
+        shell: bash
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/config-server"
+          api=http://127.0.0.1:8080
+          body=$(jq -n --arg p "$(cat "$work/admin-password")" '{username:"admin",password:$p}')
+          token=$(curl -fsS -H 'Content-Type: application/json' --data "$body" "$api/api/auth/login" | jq -r .token)
+          echo "::add-mask::$token"
+          key=$(curl -fsS -H "Authorization: Bearer $token" -H 'Content-Type: application/json' \
+            --data '{"name":"envmgr-ci","apps":["demo-app","lab-check"],"environments":["dev","stg"],"permission":"read"}' \
+            "$api/api/keys" | jq -r .secret)
+          if [ -z "$key" ] || [ "$key" = null ]; then
+            echo "::error::the config server returned no API key"
+            exit 1
+          fi
+          echo "::add-mask::$key"
+          printf %s "$key" >"$work/api-key"
+      - name: contract test (must run, not skip)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export ENVMGR_TEST_CONFIG_SERVER_URL=http://127.0.0.1:8080
+          ENVMGR_TEST_CONFIG_API_KEY="$(cat "$RUNNER_TEMP/config-server/api-key")"
+          export ENVMGR_TEST_CONFIG_API_KEY
+          go test -count=1 -v -run TestContractRealServerStatusMatrix ./internal/configsrc | tee contract-run.log
+          if grep -q -- '--- SKIP' contract-run.log; then
+            echo '::error::TestContractRealServerStatusMatrix skipped'
+            exit 1
+          fi
+          if ! grep -q -- '--- PASS: TestContractRealServerStatusMatrix' contract-run.log; then
+            echo '::error::TestContractRealServerStatusMatrix did not report --- PASS'
+            exit 1
+          fi
+      - name: config server log
+        if: failure()
+        run: docker logs config-server-api 2>&1 | tail -n 100
+
   site:
     # the landing page in site/: lint, typecheck, tests and a production build
     runs-on: ubuntu-latest

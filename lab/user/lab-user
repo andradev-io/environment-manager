@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# The user machine: trusts the lab CA, starts a Secret Service (where "envmgr config login" stores keys), prepares
+# samples, joins the server once and keeps the agent running.
+set -euo pipefail
+
+rm -f /tmp/lab-ready /tmp/lab-dbus
+sudo install -m 0644 /lab/share/ca.crt /usr/local/share/ca-certificates/envmgr-lab.crt
+sudo update-ca-certificates >/dev/null
+
+# Secret Service: a D-Bus session and an unlocked gnome-keyring.
+mkdir -p "$HOME/lab"
+[ -s "$HOME/lab/keyring-password" ] || (umask 077 && head -c 24 /dev/urandom | base64 >"$HOME/lab/keyring-password")
+dbus-daemon --session --fork --address="$DBUS_SESSION_BUS_ADDRESS"
+gnome-keyring-daemon --unlock --components=secrets --daemonize <"$HOME/lab/keyring-password" >/dev/null
+
+# A hosts file envmgr can replace: the container's /etc/hosts is a mount point.
+[ -f "$ENVMGR_HOSTS_FILE" ] || cp /etc/hosts "$ENVMGR_HOSTS_FILE"
+
+# A small dotfiles repository to try "envmgr dotfiles" and "envmgr packages".
+if [ ! -d "$HOME/lab/dotfiles.git" ]; then
+  work=$(mktemp -d)
+  cp -r /usr/local/share/lab/samples/dotfiles/. "$work/"
+  git -C "$work" init -q -b main
+  git -C "$work" add -A
+  git -C "$work" -c user.name=lab -c user.email=lab@example.invalid commit -q -m "lab dotfiles"
+  git clone -q --bare "$work" "$HOME/lab/dotfiles.git"
+  rm -rf "$work"
+fi
+
+binding="$HOME/.config/envmgr/agent/parent.json"
+if [ "${LAB_AUTO_JOIN:-1}" = 1 ] && [ ! -f "$binding" ]; then
+  lab-join || echo "lab-user: could not join; on the server run lab-invite, then here lab-join" >&2
+fi
+
+# Keep the agent running. After it stops (for example revoked), wait for a new binding instead of retrying: the
+# server locks out an address that keeps failing.
+(
+  last=""
+  while true; do
+    now=$(sha256sum "$binding" 2>/dev/null || true)
+    if [ -n "$now" ] && [ "$now" != "$last" ]; then
+      last=$now
+      envmgr agent run || true
+    fi
+    sleep 3
+  done
+) &
+
+# The API key is created by the setup service once the config server is up.
+for _ in $(seq 1 60); do
+  [ -s /lab/share/config-api-key ] && break
+  sleep 2
+done
+
+lab-provision || echo "lab-user: lab-provision failed (see above); fix the variables and run it again" >&2
+
+touch /tmp/lab-ready
+exec sleep infinity

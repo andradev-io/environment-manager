@@ -1,0 +1,95 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Record the narration</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; background: #11111b; color: #cdd6f4; max-width: 760px; margin: 24px auto; padding: 0 16px }
+  select, button { font: inherit; padding: 6px 14px; margin: 0 6px 6px 0 }
+  video { width: 100%; background: #000 }
+  #text { font-size: 26px; line-height: 1.45; min-height: 6em }
+  #clock.over { color: #f38ba8 }
+</style>
+<select id="video"></select>
+<button id="folder">Save into a folder…</button>
+<p><b id="where"></b> &nbsp; <span id="clock"></span></p>
+<p id="text"></p>
+<button id="prev">◀ Previous</button><button id="rec">● Record</button><button id="play" disabled>Listen</button><button id="next">Next ▶</button>
+<p id="status">Keys: Space records and stops, arrows move. Pick the folder lab\demo\voice first, or the takes go to Downloads.</p>
+<video id="clip" muted playsinline></video>
+<script>
+const data = __DATA__;
+const $ = id => document.getElementById(id);
+const takes = {};
+let index = 0, recorder = null, folder = null, timer = 0;
+const list = () => data[$('video').value];
+const fileName = () => `${$('video').value.slice(0, -4)}-${String(index + 1).padStart(2, '0')}.webm`;
+
+function show() {
+  const p = list()[index];
+  $('where').textContent = `Paragraph ${index + 1} of ${list().length} (at ${Math.round(p.start)}s)`;
+  $('text').textContent = p.text;
+  $('clock').textContent = `0.0 / ${p.slot}s`;
+  $('clock').className = '';
+  $('play').disabled = !takes[fileName()];
+  $('clip').currentTime = p.start;
+}
+
+async function toggle() {
+  if (recorder) { recorder.stop(); return; }
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { noiseSuppression: true, echoCancellation: false } });
+  const chunks = [], name = fileName(), slot = list()[index].slot, started = performance.now();
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = e => chunks.push(e.data);
+  recorder.onstop = async () => {
+    clearInterval(timer);
+    stream.getTracks().forEach(t => t.stop());
+    $('clip').pause();
+    $('rec').textContent = '● Record';
+    recorder = null;
+    const blob = new Blob(chunks, { type: 'audio/webm' });
+    takes[name] = URL.createObjectURL(blob);
+    if (folder) {
+      const out = await (await folder.getFileHandle(name, { create: true })).createWritable();
+      await out.write(blob);
+      await out.close();
+    } else {
+      Object.assign(document.createElement('a'), { href: takes[name], download: name }).click();
+    }
+    $('status').textContent = `Saved ${name}`;
+    $('play').disabled = false;
+  };
+  recorder.start();
+  $('rec').textContent = '■ Stop';
+  $('clip').currentTime = list()[index].start;
+  $('clip').play().catch(() => {});
+  timer = setInterval(() => {
+    const t = (performance.now() - started) / 1000;
+    $('clock').textContent = `${t.toFixed(1)} / ${slot}s`;
+    $('clock').className = t > slot ? 'over' : '';
+  }, 100);
+}
+
+function move(step) {
+  if (recorder) return;
+  index = Math.min(list().length - 1, Math.max(0, index + step));
+  show();
+}
+
+for (const name in data) $('video').add(new Option(name, name));
+const load = () => { index = 0; $('clip').src = `../../../docs/showcase/media/${$('video').value}`; show(); };
+$('video').onchange = load;
+$('prev').onclick = () => move(-1);
+$('next').onclick = () => move(1);
+$('rec').onclick = toggle;
+$('play').onclick = () => new Audio(takes[fileName()]).play();
+$('folder').onclick = async () => {
+  if (!window.showDirectoryPicker) { $('status').textContent = 'This browser cannot pick a folder; takes go to Downloads.'; return; }
+  folder = await window.showDirectoryPicker({ mode: 'readwrite' });
+  $('status').textContent = `Saving into ${folder.name}`;
+};
+document.onkeydown = e => {
+  if (e.code === 'Space') { e.preventDefault(); document.activeElement.blur(); toggle(); }
+  if (e.code === 'ArrowLeft') move(-1);
+  if (e.code === 'ArrowRight') move(1);
+};
+load();
+</script>

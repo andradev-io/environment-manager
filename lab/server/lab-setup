@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# The script that runs on deploy: prepares passwords, certificates and demo data, then (once the config server is
+# up) the API key. It stays running: podman cannot start a service that depends on a container that has exited.
+set -euo pipefail
+
+rm -f /tmp/lab-ready
+lab-init
+touch /tmp/lab-ready # healthy: the services that need the files can start
+lab-bootstrap
+exec sleep infinity

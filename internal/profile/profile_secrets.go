@@ -45,6 +45,7 @@ func (p Profile) Resolved(values map[string]string) Profile {
 		out.Source = &src
 	}
 	out.resolved = true
+	out.rev = p.Revision()
 	return out
 }
 

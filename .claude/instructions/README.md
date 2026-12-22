@@ -16,7 +16,7 @@ Add one line per file: `file — what it explains`.
 - `edit-hosts.md` — edit the hosts file locally and from a parent (`--allow-hosts`), safely with a temp file, elevation on Windows and Linux/macOS
 - `profiles-with-hosts.md` — define a profile with environment and hosts entries, apply env / hosts / both (`use --hosts`, `--only`, `hosts apply`), elevation notes, safe trial with temp files
 
-- `config-server.md` — create a profile sourced from the config server, store its API key, use/deactivate, troubleshoot, try it against a local fake server
+- `config-server.md` — create a profile sourced from the config server, store its API key, use/deactivate, refresh an open shell, check with `config status`, troubleshoot, try it against a local fake server
 - `record-showcase.md` — regenerate the showcase GIFs with `docs/showcase/render.sh` (VHS via nix/WSL), add or edit a tape, manual shot list for the tray and remote
 - `edit-site.md` — run, change and publish the landing page (`site/`), add a feature row, enable Pages, troubleshooting
 - `gopass-references.md` — use gopass secrets in a profile, troubleshoot, test against a real gopass without touching your own store
