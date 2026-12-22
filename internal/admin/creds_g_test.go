@@ -180,7 +180,9 @@ func TestScanRecoveryCodesVisitsEveryHash(t *testing.T) {
 	for _, tc := range []struct {
 		code string
 		want bool
-	}{{codes[0], true}, {codes[9], true}, {"zzzzzzzzzzzzzzzz", false}, {"", false}} {
+	}{{codes[0], true}, {codes[9], true}, {"zzzzzzzzzzzzzzzz", false}, {"", false},
+		// The printed form, as ConsumeRecoveryCode takes it (main's fix).
+		{FormatRecoveryCode(codes[1]), true}, {" " + strings.ToUpper(FormatRecoveryCode(codes[2])) + " ", true}} {
 		n.Store(0)
 		if got := ScanRecoveryCodes(c, tc.code); got != tc.want {
 			t.Fatalf("scan %q = %v", tc.code, got)
