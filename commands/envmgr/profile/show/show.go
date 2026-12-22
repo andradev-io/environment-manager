@@ -3,9 +3,13 @@ package show
 import (
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/prompt"
+	remote "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
@@ -36,9 +40,12 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	}
 	stderr := cmd.ErrOrStderr()
 	if p.Source != nil {
-		fmt.Fprintf(stderr, "envmgr: profile %q pulls variables from %s (%s/%s); showing only its local overrides (the remote values are fetched by \"use\" / \"run\")\n", p.Name, p.Source.Server, p.Source.App, p.Source.Env)
+		writeSource(stderr, store.Dir, p)
 	}
-	if p.RemoteWritten {
+	switch {
+	case p.RemoteWritten && p.Source != nil && p.SourceFromParent:
+		fmt.Fprintf(stderr, "envmgr: not accepted: run `envmgr config accept %s`\n", p.Name)
+	case p.RemoteWritten:
 		fmt.Fprintf(stderr, "envmgr: profile %q was written from another machine (by a parent, or pulled from a child); review its values before adding a secret reference (\"envmgr secrets ref\" needs --accept-parent-values)\n", p.Name)
 	}
 	hasVars := len(p.Vars)+len(p.Secrets) > 0
@@ -61,6 +68,68 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	return profile.Write(cmd.OutOrStdout(), p, c.reveal, c.section)
 }
 
+// parentLabel is the label of the parent this machine is bound to (false
+// when there is none); tests replace it.
+var parentLabel = func() (string, bool) {
+	dir, err := remote.AgentDir()
+	if err != nil {
+		return "", false
+	}
+	b, err := remote.LoadBinding(dir)
+	if err != nil {
+		return "", false
+	}
+	return b.Parent, true
+}
+
+// writeSource prints the source line, the key state and what the remote
+// values are. The server appears only in the source line (through
+// prompt.Printable), never inside a command.
+func writeSource(w io.Writer, home string, p profile.Profile) {
+	src := *p.Source
+	by := ""
+	if p.SourceFromParent {
+		by = " (set by a parent)"
+		if label, ok := parentLabel(); ok {
+			by = fmt.Sprintf(" (set by your parent %q)", prompt.Printable(label))
+		}
+	}
+	fmt.Fprintf(w, "envmgr: source: config-server %s/%s on %s%s\n", src.App, src.Env, prompt.Printable(src.Server), by)
+	fmt.Fprintf(w, "envmgr: showing only the local overrides of profile %q (the remote values are fetched by \"use\" / \"run\")\n", p.Name)
+	fmt.Fprintf(w, "envmgr: key: %s\n", keyState(home, p))
+}
+
+// keyState is what the status files say about the profile's key: for a
+// parent-set source the login record of exactly its account, for the
+// person's own the state its last lookup recorded.
+func keyState(home string, p profile.Profile) string {
+	src := *p.Source
+	login := fmt.Sprintf("missing; run `envmgr config login --profile %s`", p.Name)
+	if p.SourceFromParent {
+		if configsrc.LoginRecorded(home, src.Server, src.App, src.Env) {
+			return "stored for exactly " + src.App + "/" + src.Env
+		}
+		return login + " (a source set by your parent uses only a key stored for exactly " + src.App + "/" + src.Env + ")"
+	}
+	// The app/env entry records the scope the last lookup found (server-wide
+	// included); a server-wide login is the fallback before any lookup.
+	st, ok := configsrc.ReadStatus(home, src.Server, src.App, src.Env)
+	if !ok || st.KeyState == "" {
+		st, ok = configsrc.ReadServerStatus(home, src.Server)
+	}
+	switch {
+	case !ok || st.KeyState == "":
+		return fmt.Sprintf("unknown (run `envmgr config check %s`)", p.Name)
+	case st.KeyState == configsrc.KeyEnv:
+		return "from $" + configsrc.EnvAPIKey
+	case st.KeyState == configsrc.KeyStored && st.KeyScope == configsrc.ScopeServer:
+		return "stored (the server-wide key)"
+	case st.KeyState == configsrc.KeyStored:
+		return "stored (for exactly this app/env)"
+	}
+	return login
+}
+
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "show <name>",
@@ -77,6 +146,11 @@ secret, use "gopass show <path>".
 A profile written from another machine (by a parent, or pulled from a child
 with "envmgr parent pull") gets a note on stderr: its values were chosen
 there, and "envmgr secrets ref" refuses it until --accept-parent-values.
+
+A profile with a config-server source gets its source, who set it and the
+state of its API key on stderr; a source your parent set fetches only after
+"envmgr config accept <name>" and with a key stored for exactly its app/env
+("envmgr config login --profile <name>").
 
 When the profile has hosts entries, "# variables" and "# hosts" headers
 separate the parts; --section vars|hosts prints only one part, without header.`,

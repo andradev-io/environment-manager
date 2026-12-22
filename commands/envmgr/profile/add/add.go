@@ -8,6 +8,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/profileops"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
 )
@@ -49,16 +50,19 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if errors.As(err, &exists) {
 		return fmt.Errorf("%v; pass --force to change its source", exists)
 	}
+	// A parent-set source in a profile the person has not accepted yet
+	// (profileops.ParentValuesError, decision G3-20) is printed as is: its
+	// text names `profile show --reveal` and `config accept`.
 	if err != nil {
 		return err
 	}
 	stderr := cmd.ErrOrStderr()
-	fmt.Fprintf(stderr, "envmgr: profile %q now pulls its variables from %s (%s/%s); the API key is not stored in the profile\n", name, server, app, env)
+	fmt.Fprintf(stderr, "envmgr: profile %q now pulls its variables from %s (%s/%s); the API key is not stored in the profile\n", name, prompt.Printable(server), app, env)
 	if local := len(p.Vars) + len(p.Secrets); local > 0 {
 		fmt.Fprintf(stderr, "envmgr: %d local variable(s) in the profile override the remote ones\n", local)
 	}
 	if _, _, kerr := configsrc.FindKey(server, app, env); errors.Is(kerr, configsrc.ErrNoKey) {
-		fmt.Fprintf(stderr, "envmgr: no API key yet: run \"envmgr config login %s/%s --server %s\" (a read-only key is enough)\n", app, env, server)
+		fmt.Fprintf(stderr, "envmgr: no API key yet: run \"envmgr config login --profile %s\" (a read-only key is enough)\n", name)
 		return nil
 	}
 	if c.noVerify {
@@ -85,8 +89,12 @@ the shell like for any profile. Variables set in the profile itself
 
 The server comes from --server or $ENVMGR_CONFIG_URL (https only, except
 localhost). The API key never goes into the profile: store it with
-"envmgr config login <app>/<env>" (OS credential store) or set
-$ENVMGR_CONFIG_API_KEY. The last successful response is cached so the profile
+"envmgr config login --profile <name>" (OS credential store) or set
+$ENVMGR_CONFIG_API_KEY.
+
+A profile whose source your parent set and whose values you have not
+accepted yet ("envmgr config accept <name>") is refused: adopting or
+replacing that source waits for your review. The last successful response is cached so the profile
 still activates when the server is unreachable.`,
 		Args:          cobra.ExactArgs(1),
 		SilenceErrors: true,

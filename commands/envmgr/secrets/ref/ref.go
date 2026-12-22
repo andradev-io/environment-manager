@@ -3,12 +3,10 @@
 package ref
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"strings"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -48,7 +46,12 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	stderr := cmd.ErrOrStderr()
 	res, err := profileops.SaveReference(store, name, key, ref, profileops.ReferenceOptions{AcceptParentValues: c.acceptParentValues})
 	if res.Remote != nil {
-		reportRemoteValues(stderr, *res.Remote)
+		profileops.ReportParentValues(stderr, *res.Remote)
+	}
+	if errors.Is(err, profileops.ErrParentValues) {
+		// A parent-set source: `config accept` is the only way (G3-21).
+		profileops.ParentValuesWarning(stderr)
+		return fmt.Errorf("nothing was saved: %w", err)
 	}
 	if errors.Is(err, profile.ErrRemoteWritten) {
 		return refuseRemote(stderr, name, err)
@@ -68,38 +71,10 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	return nil
 }
 
-// reportRemoteValues lists what in p was chosen on another machine:
-// variable names (values masked), hosts entries in full and the config
-// server, if any.
-func reportRemoteValues(w io.Writer, p profile.Profile) {
-	fmt.Fprintf(w, "envmgr: profile %q was written from another machine (by a parent of this machine, or pulled from a child with \"envmgr parent pull\"), so these values were chosen there:\n", p.Name)
-	var vars, hostsOut bytes.Buffer
-	_ = profile.Write(&vars, p, false, profile.SectionVars)
-	_ = profile.Write(&hostsOut, p, false, profile.SectionHosts)
-	writeIndented(w, "variables (values masked)", vars.String())
-	writeIndented(w, "hosts entries", hostsOut.String())
-	if p.Source == nil {
-		fmt.Fprintln(w, "envmgr:   config server: none")
-		return
-	}
-	fmt.Fprintf(w, "envmgr:   config server: pulls variables from %s (%s/%s) at activation\n", p.Source.Server, p.Source.App, p.Source.Env)
-}
-
-func writeIndented(w io.Writer, title, lines string) {
-	if lines == "" {
-		fmt.Fprintf(w, "envmgr:   %s: none\n", title)
-		return
-	}
-	fmt.Fprintf(w, "envmgr:   %s:\n", title)
-	for _, l := range strings.Split(strings.TrimRight(lines, "\n"), "\n") {
-		fmt.Fprintf(w, "envmgr:     %s\n", l)
-	}
-}
-
 // refuseRemote explains a refusal of a profile marked as written from
 // another machine; nothing was saved.
 func refuseRemote(w io.Writer, name string, err error) error {
-	fmt.Fprintln(w, "envmgr: a variable such as a proxy (HTTPS_PROXY, HTTP_PROXY), a URL, PATH or NODE_OPTIONS, or a hosts entry, can send the secret to another machine.")
+	profileops.ParentValuesWarning(w)
 	fmt.Fprintf(w, "envmgr: review the values with \"envmgr profile show %s --reveal\", then run the same command again with --accept-parent-values to keep them and add the reference\n", name)
 	return fmt.Errorf("nothing was saved: %w", err)
 }
@@ -172,7 +147,9 @@ masked), hosts entries and config server, and exits non-zero. Review the
 values with "envmgr profile show <profile> --reveal" and run the command
 again with --accept-parent-values: the reference is saved and the profile
 counts as local from then on (a parent can no longer read or change it). On
-other profiles the flag changes nothing.
+other profiles the flag changes nothing. A profile with a config-server
+source your parent set cannot be accepted this way: review and accept it with
+"envmgr config accept <profile>" first, then add the reference.
 
   envmgr secrets ref dev API_KEY work/api/dev
   envmgr secrets ref dev DB_USER work/db/dev --field username
