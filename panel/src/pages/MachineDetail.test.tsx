@@ -692,7 +692,7 @@ describe('MachineDetail packages (phase F)', () => {
 	const phaseFMachine = {
 		...linuxMachine,
 		online: true,
-		inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.7' } },
+		inventory: { ...linuxMachine.inventory, system: { ...linuxMachine.inventory.system, envmgrVersion: '1.0.0-beta.11' } },
 	}
 	const REQUESTS = 'GET /api/v1/machines/devbox/packages/requests'
 
