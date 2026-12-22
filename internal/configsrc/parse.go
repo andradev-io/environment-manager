@@ -23,8 +23,9 @@ func validVar(s string) bool {
 
 // ParseEnv parses the server's `?format=env` body: KEY=value lines, '#'
 // comments, optional "export ", single or double quotes. Keys that are not
-// valid variable names, or use the reserved ENVMGR_ prefix, are returned in
-// skipped instead of failing the whole response.
+// valid variable names, use the reserved ENVMGR_ prefix, or are on the unsafe
+// list (Unsafe), are returned in skipped instead of failing the whole
+// response.
 func ParseEnv(body string) (vars map[string]string, skipped []string, err error) {
 	vars = map[string]string{}
 	body = strings.TrimPrefix(body, "\xef\xbb\xbf")
@@ -45,7 +46,7 @@ func ParseEnv(body string) (vars map[string]string, skipped []string, err error)
 		if perr != nil {
 			return nil, nil, fmt.Errorf("config server .env line %d: %w", i+1, perr)
 		}
-		if !validVar(key) || strings.HasPrefix(strings.ToUpper(key), "ENVMGR_") {
+		if !validVar(key) || strings.HasPrefix(strings.ToUpper(key), "ENVMGR_") || Unsafe(key) {
 			skipped = append(skipped, key)
 			continue
 		}

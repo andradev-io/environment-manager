@@ -12,7 +12,9 @@ Design and rules: `.claude/docs/config-server.md`.
    envmgr config login billing-service/dev --server https://config.demo.andradev.io
    ```
 
-   In CI or headless Linux set `ENVMGR_CONFIG_API_KEY` instead.
+   In CI or headless Linux set `ENVMGR_CONFIG_API_KEY` instead, together with
+   `ENVMGR_CONFIG_URL` (the env key is sent only to that server, or to one in
+   `ENVMGR_CONFIG_TRUSTED_SERVERS`).
 3. Create the profile (fetches once to check the key and prime the cache):
 
    ```bash
@@ -48,7 +50,7 @@ with `KEY=value` lines when the `X-Api-Key` header is right, then use
 `--server http://127.0.0.1:<port>` with a throwaway `ENVMGR_HOME`:
 
 ```bash
-export ENVMGR_HOME=$(mktemp -d) ENVMGR_CONFIG_API_KEY=cfs_demo
+export ENVMGR_HOME=$(mktemp -d) ENVMGR_CONFIG_API_KEY=cfs_demo ENVMGR_CONFIG_URL=http://127.0.0.1:PORT
 envmgr profile add dev --from-config billing-service/dev --server http://127.0.0.1:5099
 ```
 

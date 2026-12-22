@@ -188,7 +188,7 @@ func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]st
 	res, ferr := r.Client.Fetch(ctx, src.Server, src.App, src.Env, key)
 	if ferr == nil {
 		for _, k := range res.Skipped {
-			r.warnf("config server key %q is not a valid variable name (or uses the ENVMGR_ prefix): skipped", k)
+			r.warnf("config server key %q is not a valid variable name, uses the ENVMGR_ prefix or is a variable a server may not set (PATH, LD_*, shell start-up...): skipped; set it in the profile itself if you need it", k)
 		}
 		if err := r.Cache.Put(src.Server, src.App, src.Env, res.Vars, r.now()); err != nil {
 			r.warnf("could not update the offline cache: %v", err)
@@ -202,6 +202,11 @@ func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]st
 	cached, at, ok := r.Cache.Get(src.Server, src.App, src.Env)
 	if !ok {
 		return nil, fmt.Errorf("profile %q: %w (and there is no cached copy to fall back on)", p.Name, ferr)
+	}
+	for k := range cached {
+		if configsrc.Unsafe(k) {
+			delete(cached, k) // a copy saved before the unsafe list existed
+		}
 	}
 	r.warnf("%v; using the cached copy of %s/%s from %s", ferr, src.App, src.Env, at.Local().Format("2006-01-02 15:04"))
 	return cached, nil
