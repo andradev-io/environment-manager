@@ -70,7 +70,7 @@ t_remote_key_revoked() {
   token=$(cfg_token)
   answer=$(cfgbox "curl -fsS -H 'Authorization: Bearer $token' -H 'Content-Type: application/json' \
     --data '{\"name\":\"envmgr-lab-revoke\",\"apps\":[\"demo-app\"],\"environments\":[\"dev\"],\"permission\":\"read\"}' \
-    $cfgapi/api/keys | jq -r '(.secret // \"\") + \" \" + (.id // \"\" | tostring)'")
+    $cfgapi/api/keys | jq -r '(.secret // \"\") + \" \" + (.key.id // \"\" | tostring)'")
   read -r secret id <<<"$answer"
   if [ -z "$secret" ] || [ -z "${id:-}" ]; then echo "no secret or id in the POST /api/keys answer"; return 1; fi
   # With the new key the profile works (and its cache is refreshed).

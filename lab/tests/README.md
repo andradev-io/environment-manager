@@ -30,9 +30,8 @@ No case is marked `known` at the moment.
 | --- | --- | --- |
 | `--gopass` | 5.x | runs a real gopass (in the container, with fake values) |
 | `--packages` | 4.6 | real package installs are for CI and throwaway runs (project rule) |
-| `--config-changes` | 3.11-3.14 | edits the config server's demo files and makes and revokes an API key; **not run yet** (see below) |
 
-`host/3-config-changes.sh` (3.11 a value changed on the server reaches a new shell, 3.12 a removed key is gone, 3.13 a removed environment fails with 404 and never serves the cache, 3.14 a revoked key fails and never serves the cache) was written without a stack and has never run. It assumes the config server rereads its files after a change (each case waits up to 30 s for the server itself to serve the change, so a failure there points at the server, not envmgr) and that a key is revoked with `DELETE /api/keys/<id>`. It edits `/lab/config/demo-app` from the `setup` container and puts it back after each case. Once it has passed, make it part of the default run.
+`host/3-config-changes.sh` runs with the shell stage (3.11 a value changed on the server reaches a new shell, 3.12 a removed key is gone, 3.13 a removed environment fails with 404 and never serves the cache, 3.14 a revoked key fails and never serves the cache). It edits `/lab/config/demo-app` from the `setup` container and puts it back after each case; each case first waits up to 30 s for the server itself to serve the change, so a failure there points at the server, not envmgr. Passed on 2026-12-22 (podman in WSL).
 
 The same status codes are also checked without the lab: `TestContractRealServerStatusMatrix` (`internal/configsrc`) runs against the pinned config-server image in the `config-server-contract` CI job (200 on `demo-app/dev` and `stg`, 404 on `lab-check/stg`, 401 on a bad key, 403 outside the key, `format=env` parsing).
 

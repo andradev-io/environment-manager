@@ -6,7 +6,7 @@ git clone -q --bare /home/dev/lab/dotfiles.git "$repo"
 
 t_link() {
   echo mine >"$HOME/.bash_aliases"
-  envmgr dotfiles clone "$repo" "$HOME/dotfiles" --link
+  envmgr dotfiles clone "$repo" "$HOME/dotfiles" --link --yes
   envmgr dotfiles status --check
   [ -L "$HOME/.bash_aliases" ]
   eq "$(cat "$HOME"/.bash_aliases.envmgr-bak-*)" mine
@@ -25,7 +25,7 @@ t_pull() {
   echo "alias pulled=true" >>"$work/bash_aliases"
   git -C "$work" -c user.name=lab -c user.email=lab@example.invalid commit -qam change
   git -C "$work" push -q
-  envmgr dotfiles pull
+  envmgr dotfiles pull --yes
   has "$(cat "$HOME/.bash_aliases")" pulled
 }
 t_reports() {
