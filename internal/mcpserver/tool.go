@@ -162,7 +162,6 @@ func decodeArgs[In any](raw json.RawMessage, resolved *jsonschema.Resolved) (In,
 	}
 	var generic any
 	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
 	if err := dec.Decode(&generic); err != nil {
 		return in, badArgs("the arguments are not valid JSON")
 	}
@@ -212,7 +211,6 @@ func (s *server) successResult(name string, v any, outResolved *jsonschema.Resol
 	}
 	var generic any
 	dec := json.NewDecoder(bytes.NewReader(b))
-	dec.UseNumber()
 	if err := dec.Decode(&generic); err != nil || outResolved.Validate(generic) != nil {
 		// A drifted DTO: never send output its own schema does not allow.
 		s.log.Error("tool output does not match its schema", "tool", name)

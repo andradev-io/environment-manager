@@ -16,6 +16,7 @@ import (
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/internal/mcpserver"
 	"github.com/andradev-io/environment-manager/internal/mcpserver/mcptest"
+	"github.com/andradev-io/environment-manager/internal/mcpview"
 	"github.com/spf13/cobra"
 )
 
@@ -143,7 +144,7 @@ func TestRegisteredToolsInMemory(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("ENVMGR_HOME", home)
 	grants := map[string]bool{"hub": true}
-	env, err := newEnv(grants)
+	env, err := newEnv(grants, os.Getenv)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,7 +152,7 @@ func TestRegisteredToolsInMemory(t *testing.T) {
 		t.Errorf("home %q, want %q", env.Home, home)
 	}
 	srv := mcpserver.New(mcpserver.Options{Version: "test"})
-	registerTools(srv, env, grants)
+	registerTools(srv, env)
 	for _, version := range []string{mcptest.Latest, mcptest.Legacy} {
 		t.Run(version, func(t *testing.T) {
 			c := mcptest.Start(t, srv, mcptest.Options{ProtocolVersion: version})
@@ -159,14 +160,14 @@ func TestRegisteredToolsInMemory(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if len(tools) == 0 || tools[0].Name != "envmgr_overview" {
+			if len(tools) != len(toolNames) {
 				t.Fatalf("tools %+v", tools)
 			}
 			r, err := c.CallTool(ctx.Background(), "envmgr_overview", nil)
 			if err != nil || r.IsError {
 				t.Fatalf("call: %v %s", err, r.Raw)
 			}
-			var o overviewOut
+			var o mcpview.OverviewOut
 			if err := json.Unmarshal(r.Structured, &o); err != nil {
 				t.Fatal(err)
 			}

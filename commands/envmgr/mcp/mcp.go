@@ -12,13 +12,14 @@ import (
 	"os"
 	"os/signal"
 	"slices"
-	"sort"
 	"strings"
 	"syscall"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/buildinfo"
+	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
+	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/mcpserver"
 	"github.com/andradev-io/environment-manager/internal/mcpview"
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -48,7 +49,8 @@ machines is returned under "untrusted".
 
 Opt-in tools need a grant on the command line (repeat --allow or give a
 comma list): gopass (tools that run gopass), hub (the parent's inventory of
-child machines). Without a grant the tool is not offered.
+child machines). Without a grant the tool is not offered. No tool uses
+either grant yet: they are accepted and listed by envmgr_overview.
 
 Each call has a deadline: ` + mcpserver.TimeoutEnv + ` (a Go duration, default 10s).
 
@@ -109,12 +111,12 @@ func serve(parent ctx.Context, in io.Reader, out, errw io.Writer, allow []string
 	if err != nil {
 		return exitcode.New(exitcode.Refused, err)
 	}
-	env, err := newEnv(grants)
+	env, err := buildEnv(grants, getenv)
 	if err != nil {
 		return err
 	}
 	srv := mcpserver.New(mcpserver.Options{Version: buildinfo.Version, Timeout: timeout, Log: errw})
-	registerTools(srv, env, grants)
+	registerTools(srv, env)
 
 	sctx, release := stopOnSignals(parent)
 	defer release()
@@ -141,31 +143,28 @@ func parseGrants(allow []string) (map[string]bool, error) {
 	return grants, nil
 }
 
-// grantNames returns the grants that are on, sorted.
-func grantNames(grants map[string]bool) []string {
-	names := []string{}
-	for g, on := range grants {
-		if on {
-			names = append(names, g)
-		}
-	}
-	sort.Strings(names)
-	return names
-}
+// buildEnv builds the view every tool reads; a variable only so a test can
+// hand serve its own Env.
+var buildEnv = newEnv
 
 // newEnv opens the read-only view of envmgr's state (ENVMGR_HOME or the
-// default home). Nothing is created or written.
-func newEnv(grants map[string]bool) (mcpview.Env, error) {
+// default home). Nothing is created or written. The selector has no Warn
+// writer (stdout belongs to the protocol) and the tools never call its sync
+// path. The hosts file is $ENVMGR_HOSTS_FILE when set, else the system file
+// (hosts.ResolvePath without a --file flag; "" lets the collector pick the
+// system file and label it "system").
+func newEnv(grants map[string]bool, getenv func(string) string) (mcpview.Env, error) {
 	store, err := profile.NewStore()
 	if err != nil {
 		return mcpview.Env{}, fmt.Errorf("cannot find envmgr's home: %w", err)
 	}
 	return mcpview.Env{
-		Store:    store,
-		Selected: selected.For(store),
-		Home:     store.Dir,
-		Grants:   grants,
-		// ConfigCache is wired with the tools that use it.
+		Store:       store,
+		Selected:    selected.For(store),
+		Home:        store.Dir,
+		HostsPath:   getenv(hosts.EnvFile),
+		ConfigCache: configsrc.Cache{Dir: store.Dir},
+		Grants:      grants,
 	}, nil
 }
 
