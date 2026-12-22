@@ -6,7 +6,6 @@
 #   --keep      leave the test stack running      --reuse   use the stack left by --keep
 #   --no-build  do not rebuild the images         --go      also run go vet and go test on this machine
 #   --gopass    also run the gopass section       --packages  also install real packages in the user machine
-#   --config-changes  also run 3.11-3.14 (edit the config server's files and keys; not run yet)
 #
 # COMPOSE chooses the compose command (default: "docker compose", else "podman-compose").
 # Exit code: 0 when nothing failed. The log is in lab/tests/results/.
@@ -14,7 +13,7 @@ set -uo pipefail
 cd "$(dirname "$0")/../.."
 
 keep=0 reuse=0 build=1 go=0 stages=()
-export LAB_TEST_GOPASS=0 LAB_TEST_PACKAGES=0 LAB_TEST_CONFIG_CHANGES=0
+export LAB_TEST_GOPASS=0 LAB_TEST_PACKAGES=0
 for a in "$@"; do
   case $a in
     --keep) keep=1 ;;
@@ -23,9 +22,8 @@ for a in "$@"; do
     --go) go=1 ;;
     --gopass) LAB_TEST_GOPASS=1 ;;
     --packages) LAB_TEST_PACKAGES=1 ;;
-    --config-changes) LAB_TEST_CONFIG_CHANGES=1 ;;
     shell | browser | destructive) stages+=("$a") ;;
-    *) sed -n '2,12p' lab/tests/run.sh >&2; exit 2 ;;
+    *) sed -n '2,11p' lab/tests/run.sh >&2; exit 2 ;;
   esac
 done
 [ ${#stages[@]} -gt 0 ] || stages=(shell browser destructive)
@@ -104,11 +102,7 @@ main() {
       has "$out" demo-app
     }
     t 3.5 t_offline "with the config server down the cached values are used"
-    if [ $LAB_TEST_CONFIG_CHANGES = 1 ]; then
-      source lab/tests/host/3-config-changes.sh
-    else
-      skip 3.11-3.14 "config server changes: opt in with --config-changes (not run yet)"
-    fi
+    source lab/tests/host/3-config-changes.sh
     source lab/tests/host/6-parent.sh
     source lab/tests/host/7-api.sh
   fi

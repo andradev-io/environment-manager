@@ -2,7 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.10
+
+Safer config-server and dotfiles handling, new `refresh` and `config status` commands and an MCP server for AI agents. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**Read the "breaking" entries before updating.** **This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
+
+**Tested before release:** automated tests on Windows, Linux and macOS in CI, and the lab's shell stage on Linux containers. `envmgr mcp` was not tried with a real Claude Code or Claude Desktop client.
+
+### Changes
 
 - **Security (breaking for CI):** `ENVMGR_CONFIG_API_KEY` is now sent only to the server in `ENVMGR_CONFIG_URL` or one listed in the new `ENVMGR_CONFIG_TRUSTED_SERVERS` (comma separated). Before, a profile naming any server, for example one that arrived through a dotfiles pull, got the key. If you set only the key, also set `ENVMGR_CONFIG_URL`. Keys in the OS credential store are unchanged.
 - **Security:** a config server can no longer set `PATH`, `PROMPT_COMMAND`, `PS1`, `BASH_ENV`, `NODE_OPTIONS`, `GIT_SSH_COMMAND`, `LD_*`, `DYLD_*` and similar variables that change how shells and tools run code; they are skipped with a warning (an old offline cache too). Variables you set in the profile yourself are not filtered.
@@ -18,6 +26,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 - **Fixed:** `envmgr agent run` includes the applied hosts profile, the selected profile, the dotfiles summary and the package check in the inventory it uploads.
 - **Fixed:** a locked panel login says it is locked, not that the credentials are invalid.
 - **Fixed:** `envmgr setup --plan` no longer runs a gopass that is not set up yet, so it creates no gopass folders.
+- **New:** `envmgr mcp` serves envmgr to AI agents (Claude Code, Claude Desktop, other MCP clients) over the Model Context Protocol on stdin and stdout: `claude mcp add --transport stdio envmgr -- envmgr mcp`. It is read-only and never returns values, secrets or reference paths: 10 tools give profile and variable names, what `envmgr use` would set or unset, the selected profile, config-server cache age, hosts block, dotfiles and packages status. Text from files or servers comes only under an `untrusted` field. Each call has a deadline (`ENVMGR_MCP_TIMEOUT`, default 10s). Not tried yet with Claude Code or Claude Desktop by hand; tested with an in-memory client and over real pipes.
 
 ## 1.0.0-beta.9
 
@@ -30,8 +39,6 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 ### Changes
 
 - **New:** `envmgr completion <shell> --output <file>` writes the completion script to a file (replaced atomically, mode 0644) instead of stdout, so no redirection is needed: `envmgr completion zsh --output ~/.envmgr-completion`, then source that file from `.zshrc` when it exists.
-- **New:** `envmgr mcp` serves envmgr to AI agents (Claude Code, Claude Desktop, other MCP clients) over the Model Context Protocol on stdin and stdout: `claude mcp add --transport stdio envmgr -- envmgr mcp`. It is read-only and never returns values, secrets or reference paths: 10 tools give profile and variable names, what `envmgr use` would set or unset, the selected profile, config-server cache age, hosts block, dotfiles and packages status. Text from files or servers comes only under an `untrusted` field. Each call has a deadline (`ENVMGR_MCP_TIMEOUT`, default 10s). Not tried yet with Claude Code or Claude Desktop by hand; tested with an in-memory client and over real pipes.
-- **New:** `envmgr config status [profile]` shows each config-server profile's offline cache age and variable count without fetching or reading the API key.
 
 ## 1.0.0-beta.8
 
