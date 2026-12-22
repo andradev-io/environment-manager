@@ -151,47 +151,13 @@ func localKeyState(dir string, src profile.Source) string {
 	return state
 }
 
-// localKeyStateScope is the key state of a source the person set: from the
-// newer (by KeyAt) of its app/env status entry and its server's server-wide
-// entry, the server-wide one winning a tie (a stored server-wide key counts
-// for every app/env of that server; a server-wide missing only when the
-// app/env entry is not newer); unknown when neither exists. A state or scope
-// outside the known lists reads as unknown, or as no scope.
+// localKeyStateScope is the key state of a source the person set, by the
+// shared rule of configsrc.KeyStateOf (design 4.3; `profile show` uses it
+// too), read through this package's status readers.
 func localKeyStateScope(dir string, src profile.Source) (state, scope string) {
 	app, okApp := readConfigStatus(dir, src.Server, src.App, src.Env)
 	srv, okSrv := readConfigServerStatus(dir, src.Server)
-	switch {
-	case okSrv && (!okApp || !app.KeyAt.After(srv.KeyAt)):
-		switch srv.KeyState {
-		case configsrc.KeyStored:
-			return configsrc.KeyStored, configsrc.ScopeServer
-		case configsrc.KeyMissing:
-			return configsrc.KeyMissing, ""
-		}
-		// A server-wide entry holds no other state; read the app/env one.
-		if okApp {
-			return observedKeyState(app)
-		}
-		return configsrc.KeyUnknown, ""
-	case okApp:
-		return observedKeyState(app)
-	}
-	return configsrc.KeyUnknown, ""
-}
-
-// observedKeyState is the observed key state of an app/env status entry, the
-// scope only with stored and only app or server.
-func observedKeyState(st configsrc.Status) (state, scope string) {
-	switch st.KeyState {
-	case configsrc.KeyStored:
-		if st.KeyScope == configsrc.ScopeApp || st.KeyScope == configsrc.ScopeServer {
-			return configsrc.KeyStored, st.KeyScope
-		}
-		return configsrc.KeyStored, ""
-	case configsrc.KeyEnv, configsrc.KeyMissing:
-		return st.KeyState, ""
-	}
-	return configsrc.KeyUnknown, ""
+	return configsrc.KeyStateOf(app, okApp, srv, okSrv)
 }
 
 // parentKeyState is the key state of a source a parent set: stored only when

@@ -479,3 +479,34 @@ func TestStatusWriteRemovesTempOnFailure(t *testing.T) {
 		t.Fatalf("temporary files left after a failed rename: %v", tmps)
 	}
 }
+
+// KeyStateOf, the rule of design 4.3 shared by the inventory and `profile
+// show`: the newer entry by KeyAt, the server-wide one winning a tie.
+func TestKeyStateOf(t *testing.T) {
+	t0 := stAt
+	app := func(state, scope string, at time.Time) Status {
+		return Status{KeyState: state, KeyScope: scope, KeyAt: at}
+	}
+	for _, c := range []struct {
+		name         string
+		a            Status
+		okA          bool
+		s            Status
+		okS          bool
+		state, scope string
+	}{
+		{"neither", Status{}, false, Status{}, false, KeyUnknown, ""},
+		{"app only", app(KeyStored, ScopeApp, t0), true, Status{}, false, KeyStored, ScopeApp},
+		{"server only", Status{}, false, app(KeyStored, ScopeServer, t0), true, KeyStored, ScopeServer},
+		{"server newer", app(KeyMissing, "", t0), true, app(KeyStored, ScopeServer, t0.Add(time.Second)), true, KeyStored, ScopeServer},
+		{"app newer", app(KeyMissing, "", t0.Add(time.Second)), true, app(KeyStored, ScopeServer, t0), true, KeyMissing, ""},
+		{"tie", app(KeyEnv, "", t0), true, app(KeyMissing, "", t0), true, KeyMissing, ""},
+		{"server holds no state", app(KeyEnv, "", t0), true, app("", "", t0.Add(time.Second)), true, KeyEnv, ""},
+		{"odd state", app("bogus", "", t0), true, Status{}, false, KeyUnknown, ""},
+		{"odd scope", app(KeyStored, "bogus", t0), true, Status{}, false, KeyStored, ""},
+	} {
+		if state, scope := KeyStateOf(c.a, c.okA, c.s, c.okS); state != c.state || scope != c.scope {
+			t.Errorf("%s: %q %q, want %q %q", c.name, state, scope, c.state, c.scope)
+		}
+	}
+}

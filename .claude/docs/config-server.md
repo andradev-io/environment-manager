@@ -43,7 +43,10 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
 - `profile show <name>` prints on stderr the source line
   (`source: config-server <app>/<env> on <server>`, plus `(set by your parent
   "<label>")` or `(set by a parent)` for a source a parent set, below), and a
-  `key:` line read from the status files (below): `stored (for exactly this
+  `key:` line read from the status files (below; for a person-set source the
+  inventory's rule, `configsrc.KeyStateOf`: the newer of the app/env and the
+  server-wide entries by `keyAt`, the server-wide one winning a tie, so the
+  CLI and the panel agree): `stored (for exactly this
   app/env)`, `stored (the server-wide key)`, `from $ENVMGR_CONFIG_API_KEY`,
   `unknown (run \`envmgr config status <name>\`)`, or `missing; run \`envmgr
   config login --profile <name>\``. For a parent-set source it reads only the

@@ -101,7 +101,7 @@ func writeSource(w io.Writer, home string, p profile.Profile) {
 
 // keyState is what the status files say about the profile's key: for a
 // parent-set source the login record of exactly its account, for the
-// person's own the state its last lookup recorded.
+// person's own the newer of its app/env and server-wide entries.
 func keyState(home string, p profile.Profile) string {
 	src := *p.Source
 	login := fmt.Sprintf("missing; run `envmgr config login --profile %s`", p.Name)
@@ -111,23 +111,21 @@ func keyState(home string, p profile.Profile) string {
 		}
 		return login + " (a source set by your parent uses only a key stored for exactly " + src.App + "/" + src.Env + ")"
 	}
-	// The app/env entry records the scope the last lookup found (server-wide
-	// included); a server-wide login is the fallback before any lookup.
-	st, ok := configsrc.ReadStatus(home, src.Server, src.App, src.Env)
-	if !ok || st.KeyState == "" {
-		st, ok = configsrc.ReadServerStatus(home, src.Server)
-	}
+	// The inventory's rule (design 4.3): the newer of the app/env entry and
+	// the server-wide one by KeyAt, the server-wide one winning a tie, so
+	// the CLI and the panel say the same.
+	state, scope := configsrc.PersonKeyState(home, src.Server, src.App, src.Env)
 	switch {
-	case !ok || st.KeyState == "":
-		return fmt.Sprintf("unknown (run `envmgr config status %s`)", p.Name)
-	case st.KeyState == configsrc.KeyEnv:
+	case state == configsrc.KeyEnv:
 		return "from $" + configsrc.EnvAPIKey
-	case st.KeyState == configsrc.KeyStored && st.KeyScope == configsrc.ScopeServer:
+	case state == configsrc.KeyStored && scope == configsrc.ScopeServer:
 		return "stored (the server-wide key)"
-	case st.KeyState == configsrc.KeyStored:
+	case state == configsrc.KeyStored:
 		return "stored (for exactly this app/env)"
+	case state == configsrc.KeyMissing:
+		return login
 	}
-	return login
+	return fmt.Sprintf("unknown (run `envmgr config status %s`)", p.Name)
 }
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {

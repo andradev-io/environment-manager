@@ -194,6 +194,58 @@ func ReadServerStatus(dir, server string) (Status, bool) {
 	return readEntry(dir, Account(server, "", ""))
 }
 
+// PersonKeyState is the key state of a source the person set, read from the
+// status files (KeyStateOf over its app/env entry and its server's
+// server-wide entry). The inventory, `config` jobs and `profile show` all
+// judge it this way.
+func PersonKeyState(dir, server, app, env string) (state, scope string) {
+	a, okApp := ReadStatus(dir, server, app, env)
+	srv, okSrv := ReadServerStatus(dir, server)
+	return KeyStateOf(a, okApp, srv, okSrv)
+}
+
+// KeyStateOf is the rule of design 4.3 for a source the person set: the
+// newer (by KeyAt) of its app/env status entry and its server's server-wide
+// entry, the server-wide one winning a tie (a stored server-wide key counts
+// for every app/env of that server; a server-wide missing only when the
+// app/env entry is not newer); KeyUnknown when neither exists. A state or
+// scope outside the known lists reads as unknown, or as no scope. It never
+// applies to a source a parent set (LoginRecorded is its gate).
+func KeyStateOf(app Status, okApp bool, srv Status, okSrv bool) (state, scope string) {
+	switch {
+	case okSrv && (!okApp || !app.KeyAt.After(srv.KeyAt)):
+		switch srv.KeyState {
+		case KeyStored:
+			return KeyStored, ScopeServer
+		case KeyMissing:
+			return KeyMissing, ""
+		}
+		// A server-wide entry holds no other state; read the app/env one.
+		if okApp {
+			return observedKeyState(app)
+		}
+		return KeyUnknown, ""
+	case okApp:
+		return observedKeyState(app)
+	}
+	return KeyUnknown, ""
+}
+
+// observedKeyState is the observed key state of an app/env status entry, the
+// scope only with stored and only app or server.
+func observedKeyState(st Status) (state, scope string) {
+	switch st.KeyState {
+	case KeyStored:
+		if st.KeyScope == ScopeApp || st.KeyScope == ScopeServer {
+			return KeyStored, st.KeyScope
+		}
+		return KeyStored, ""
+	case KeyEnv, KeyMissing:
+		return st.KeyState, ""
+	}
+	return KeyUnknown, ""
+}
+
 // LoginRecorded is the exact-account gate of a parent-set source: the
 // app/env entry exists, its Account equals Account(server, app, env) byte
 // for byte, LoginAt is set and LoginScope is ScopeApp; and no other entry
