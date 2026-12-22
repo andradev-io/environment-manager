@@ -162,7 +162,7 @@ describe('commands in texts', () => {
     expect(configCommands.login('dev')).toBe('envmgr config login --profile dev')
     expect(configCommands.login('x; rm -rf ~')).toBe('envmgr config login --profile <profile>')
     expect(configCommands.accept('$(id)')).toBe('envmgr config accept <profile>')
-    expect(configCommands.check('dev')).toBe('envmgr config check dev')
+    expect(configCommands.status('dev')).toBe('envmgr config status dev')
   })
 
   it('gives each key state its text by who set the source', () => {
@@ -179,7 +179,7 @@ describe('commands in texts', () => {
       'no key this source may use: a source set by the parent uses only a key stored for exactly this app/env (never a server-wide key or $ENVMGR_CONFIG_API_KEY); on the machine, after checking that you trust this server, run `envmgr config login --profile dev`',
     )
     expect(k('dev', config({ keyState: 'unknown', setBy: 'local' }))).toBe(
-      'not checked on the machine yet: run `envmgr config check dev` there',
+      'not checked on the machine yet: run `envmgr config status dev` there',
     )
   })
 })

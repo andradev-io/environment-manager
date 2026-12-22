@@ -25,7 +25,7 @@ export const ALLOW_CONFIG_COMMAND = `envmgr agent allow ${CONFIG_CAP}`
 // The commands the texts name, each for one profile on the machine.
 export const configCommands = {
   login: (profile: string) => `envmgr config login --profile ${commandProfile(profile)}`,
-  check: (profile: string) => `envmgr config check ${commandProfile(profile)}`,
+  status: (profile: string) => `envmgr config status ${commandProfile(profile)}`,
   accept: (profile: string) => `envmgr config accept ${commandProfile(profile)}`,
   show: (profile: string) => `envmgr profile show ${commandProfile(profile)}`,
 }
@@ -153,7 +153,7 @@ function keyStateText(profile: string, config: Pick<InventoryConfig, 'keyState' 
         ? `no key this source may use: a source set by the parent uses only a key stored for exactly this app/env (never a server-wide key or $ENVMGR_CONFIG_API_KEY); on the machine, after checking that you trust this server, run \`${configCommands.login(profile)}\``
         : `no API key on the machine: run \`${configCommands.login(profile)}\` there`
   }
-  return `not checked on the machine yet: run \`${configCommands.check(profile)}\` there`
+  return `not checked on the machine yet: run \`${configCommands.status(profile)}\` there`
 }
 
 export const contentConfig = {
@@ -218,7 +218,7 @@ export const contentConfig = {
     count: (n: number) => (n === 1 ? '1 name' : `${n} names`),
     cut: 'only the first 500 are listed',
     noCache: (profile: string) =>
-      `No names from the config server yet: the machine has not fetched this source. It fetches when the profile is activated there, or with \`${configCommands.check(profile)}\`.`,
+      `No names from the config server yet: the machine has not fetched this source. It fetches when the profile is activated there, or with \`${configCommands.status(profile)}\`.`,
     parentMissing: 'No names are reported for this source until the machine holds a key for exactly this app/env.',
     tableLabel: (machine: string) => `Variables from the config server on ${machine}`,
     columnName: 'Name',
