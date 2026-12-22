@@ -1,6 +1,8 @@
 # MCP server for envmgr: study and design
 
-Status: study only, 2026-12-22. Nothing is built, no dependency is added. Owner decisions are in section 12.
+Status: phases 0-1 implemented (2026-12-22): `envmgr mcp` with the 10 read-only tools, 3 resources and 3 prompts, `envmgr config status`, on `github.com/modelcontextprotocol/go-sdk` v1.9.1, serving both protocol eras. The built code differs from this plan in details (for example an oversize result is an `invalid_argument` error, not a truncated result; `--allow gopass|hub` gate no tool yet); the code wins, see `.claude/docs/mcp.md`. Still open from section 9: import-graph test, golden transcripts, fuzzing, the manual client checklist. Phases 2-4 are not built.
+
+Original status: study only, 2026-12-22. Nothing is built, no dependency is added. Owner decisions are in section 12.
 
 How it was made: four read-only research agents (CLI surface and secret flow; hub web API; MCP spec and Go SDKs; config server, tests, release, docs). The orchestrator re-checked the load-bearing claims against the code (marked "checked" below). Claims about the public MCP spec and the Go SDKs come from the research agent's web reading and were **not** re-fetched by the orchestrator: they are marked `[web]` and must be re-checked before the owner approves a dependency. Nothing was built or run; no gopass, gpg, package manager or sudo was touched. `savvy-flow:savvy-flow` could not be loaded (it is user-invocation only), so only `orchestrate:team` organised the work.
 

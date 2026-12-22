@@ -2,6 +2,7 @@ package mcpserver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/mcpview"
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -109,6 +112,7 @@ func New(o Options) Server {
 		// added to it when registered.
 		Capabilities: &mcp.ServerCapabilities{},
 	})
+	sdk.AddReceivingMiddleware(escapeNotFoundURI)
 	return &server{sdk: sdk, timeout: o.Timeout, log: log, names: map[string]bool{}}
 }
 
@@ -132,3 +136,24 @@ func (s *server) Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
+
+// escapeNotFoundURI rewrites a resource-not-found error so the URI it echoes
+// back (the agent's own input) is escaped and capped, whichever code path
+// built it, including the SDK's own lookup.
+func escapeNotFoundURI(next mcp.MethodHandler) mcp.MethodHandler {
+	return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+		res, err := next(ctx, method, req)
+		if err == nil || method != "resources/read" {
+			return res, err
+		}
+		var je *jsonrpc.Error
+		if errors.As(err, &je) && je.Code == mcp.CodeResourceNotFound {
+			var d struct {
+				URI string `json:"uri"`
+			}
+			_ = json.Unmarshal(je.Data, &d)
+			return res, mcp.ResourceNotFoundError(mcpview.Escape(d.URI, 0))
+		}
+		return res, err
+	}
+}

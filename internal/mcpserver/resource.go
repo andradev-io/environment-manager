@@ -60,7 +60,7 @@ func (s *server) resourceHandler(r Resource, tmpl *uritemplate.Template) mcp.Res
 		if tmpl != nil {
 			vals := tmpl.Match(uri)
 			if vals == nil {
-				return nil, mcp.ResourceNotFoundError(uri)
+				return nil, mcp.ResourceNotFoundError(mcpview.Escape(uri, 0))
 			}
 			vars = make(map[string]string, len(vals))
 			for k, v := range vals {
@@ -101,7 +101,7 @@ func (s *server) rpcError(what, uri string, err error) error {
 	switch te.Code {
 	case mcpview.CodeNotFound:
 		if uri != "" {
-			return mcp.ResourceNotFoundError(uri)
+			return mcp.ResourceNotFoundError(mcpview.Escape(uri, 0))
 		}
 		return &jsonrpc.Error{Code: jsonrpc.CodeInvalidParams, Message: te.Message}
 	case mcpview.CodeInvalidArgument, mcpview.CodeGrantRequired:

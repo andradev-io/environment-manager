@@ -169,6 +169,12 @@ const EXTRAS_EN: Extra[] = [
       'it on their next prompt, and pick up edits to the profile they have active.',
   },
   {
+    title: 'AI agents (MCP)',
+    body:
+      'envmgr mcp lets Claude Code or another MCP client read profile names, previews and status over stdio. ' +
+      'Read-only, and it never returns values or secrets.',
+  },
+  {
     title: 'Self-updating',
     body:
       'envmgr update fetches the newest release, verifies its SHA-256 and swaps the binary. Linux, macOS and ' +
