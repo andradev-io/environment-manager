@@ -4,7 +4,7 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## 1.0.0-beta.10
 
-Safer config-server and dotfiles handling, two new commands and an MCP server for AI agents. From `1.0.0-beta.4` or later use `envmgr update`.
+Safer config-server and dotfiles handling, new `refresh` and `config status` commands and an MCP server for AI agents. From `1.0.0-beta.4` or later use `envmgr update`.
 
 **Read the "breaking" entries before updating.** **This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
 
@@ -26,6 +26,7 @@ Safer config-server and dotfiles handling, two new commands and an MCP server fo
 - **Fixed:** `envmgr agent run` includes the applied hosts profile, the selected profile, the dotfiles summary and the package check in the inventory it uploads.
 - **Fixed:** a locked panel login says it is locked, not that the credentials are invalid.
 - **Fixed:** `envmgr setup --plan` no longer runs a gopass that is not set up yet, so it creates no gopass folders.
+- **New:** `envmgr mcp` serves envmgr to AI agents (Claude Code, Claude Desktop, other MCP clients) over the Model Context Protocol on stdin and stdout: `claude mcp add --transport stdio envmgr -- envmgr mcp`. It is read-only and never returns values, secrets or reference paths: 10 tools give profile and variable names, what `envmgr use` would set or unset, the selected profile, config-server cache age, hosts block, dotfiles and packages status. Text from files or servers comes only under an `untrusted` field. Each call has a deadline (`ENVMGR_MCP_TIMEOUT`, default 10s). Not tried yet with Claude Code or Claude Desktop by hand; tested with an in-memory client and over real pipes.
 
 ## 1.0.0-beta.9
 

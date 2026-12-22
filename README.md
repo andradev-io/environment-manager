@@ -189,6 +189,16 @@ On the **child**: `envmgr join <code>`. The child dials the parent (it opens no 
 
 Since `1.0.0-beta.6`: `envmgr parent serve --web` adds a web admin panel and HTTP API on the parent (login from `envmgr parent admin init`, API tokens from `envmgr parent token`, signed webhooks from `envmgr parent webhook`), and new invites let the parent collect a read-only inventory of the child (`--no-inventory` opts out). `envmgr parent service install` and `envmgr agent service install` install the hub and the agent as background services (tested with fakes only). See [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), [`.claude/instructions/admin-init.md`](.claude/instructions/admin-init.md) and [`.claude/instructions/admin-tokens-webhooks.md`](.claude/instructions/admin-tokens-webhooks.md).
 
+### AI agents (MCP)
+
+`envmgr mcp` lets an AI agent such as Claude Code or Claude Desktop look at envmgr on this machine over the Model Context Protocol (stdio). It is read-only and gives names, counts and flags, never values: profiles and their variable names, what `envmgr use` would set or unset, the selected profile, config-server cache age, the hosts block, dotfiles and packages status.
+
+```bash
+claude mcp add --transport stdio envmgr -- envmgr mcp
+```
+
+An MCP server cannot change your shell, so the agent can preview a profile switch but you still run `envmgr use` yourself. See [`.claude/docs/mcp.md`](.claude/docs/mcp.md) and [`.claude/instructions/mcp-server.md`](.claude/instructions/mcp-server.md) (Claude Desktop setup, trying it with a temp home).
+
 ### Dotfiles
 
 Keep your dotfiles in a Git repository and describe where each file goes in its `.dotfiles.config.json` (comments allowed; other keys are ignored):
@@ -265,6 +275,7 @@ envmgr update              # download it and replace this binary
 - The hosts file is only changed inside the envmgr block, with a backup; envmgr never elevates itself.
 - Config-server profiles: the API key lives only in the OS credential store (or `ENVMGR_CONFIG_API_KEY`, sent only to `ENVMGR_CONFIG_URL` or a server in `ENVMGR_CONFIG_TRUSTED_SERVERS`), a server cannot set `PATH`, `LD_PRELOAD`, shell start-up or similar variables, the server must be `https` (plain `http` only for localhost), redirects are not followed, and a rejected key or a missing env never falls back to the cache.
 - Dotfiles never delete a file envmgr did not create; what is in the way is backed up first.
+- The MCP server (`envmgr mcp`) never returns values, secrets, reference paths or API keys; it only reads envmgr's files, starts no process and opens no network connection, and returns text from files or servers only under an `untrusted` field.
 - Secret references store a gopass path, never the value; a parent machine has no access to a profile that has them.
 - Profile files are stored with mode `0600` in `$ENVMGR_HOME` (default: your user config directory, `envmgr/`). Literal values are plain text: use a gopass reference for secrets you would not keep in a file readable by your account.
 

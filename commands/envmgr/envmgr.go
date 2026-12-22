@@ -17,6 +17,7 @@ import (
 	"github.com/andradev-io/environment-manager/commands/envmgr/hosts"
 	"github.com/andradev-io/environment-manager/commands/envmgr/join"
 	"github.com/andradev-io/environment-manager/commands/envmgr/list"
+	mcpcmd "github.com/andradev-io/environment-manager/commands/envmgr/mcp"
 	packagescmd "github.com/andradev-io/environment-manager/commands/envmgr/packages"
 	"github.com/andradev-io/environment-manager/commands/envmgr/parent"
 	"github.com/andradev-io/environment-manager/commands/envmgr/profile"
@@ -195,6 +196,7 @@ func (c *commandDefinition) defineSubCommands() {
 	tray.CreateCommand(c.context, c.cmd)
 	setupcmd.CreateCommand(c.context, c.cmd)
 	packagescmd.CreateCommand(c.context, c.cmd)
+	mcpcmd.CreateCommand(c.context, c.cmd)
 }
 
 // What a bare "envmgr" runs: the terminal check, the setup offer and the TUI.

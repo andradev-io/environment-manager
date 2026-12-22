@@ -25,6 +25,8 @@ Add one line per file: `file — what it explains`.
 
 - `cut-a-release.md` — tag and publish a release, check assets/checksums, try the install scripts and `envmgr update`, roll back a bad release
 
+- `mcp-server.md` — connect `envmgr mcp` to Claude Code or Claude Desktop, try it with a temp home, a raw JSON-RPC smoke over stdin (bash and PowerShell), add a tool (DTO, collector, register, schema, leak test), troubleshooting (stdout pollution, timeouts)
+
 - `add-tui-screen.md` — how to add a screen (tab) to the TUI: `Screen` interface, registration, output contract, tests
 
 Difference from `.claude/docs/`: docs explain what exists and why; instructions explain how to do a task.
