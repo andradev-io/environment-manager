@@ -162,10 +162,14 @@ const remoteVariableText = "this variable comes from the config server; its valu
 // Order (phase G, 4.10): (1) session, body, required fields and names (400,
 // not audited); (2) one inventory read (a failure: 500, audited, no code
 // spent); (3) a name the stored inventory lists in config.remoteNames and
-// not in varNames: 400 remote_variable, audited, no code spent; (4) the TOTP
-// re-check; (5) machine not found, references and profile not found on the
-// inventory read in (2), audited; (6) the relay. The child is the real
-// guard: it reveals local values only.
+// not in varNames, of a profile without secret references: 400
+// remote_variable, audited, no code spent; (4) the TOTP re-check; (5)
+// machine not found, references and profile not found on the inventory read
+// in (2), audited; (6) the relay. The child is the real guard: it reveals
+// local values only. A locked profile (secret references) skips (3): every
+// panel route hides its names (G3-14), and a 400 before the TOTP step would
+// tell its remote names from unknown ones at no cost; it gets the references
+// refusal after the step, as before phase G.
 func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 	if !hdlSessionOnly(w, r) {
 		return
@@ -264,11 +268,15 @@ func (h *apiHandlers) revealProfile(w http.ResponseWriter, r *http.Request) {
 
 // remoteOnlyVariable reports whether inv lists variable for profileName in
 // its config block's remote names and not among its local variable names
-// (a name in both is a local override, revealed as today).
+// (a name in both is a local override, revealed as today). Always false for
+// a profile with secret references, whose names stay hidden (G3-14).
 func remoteOnlyVariable(inv remote.InventoryResult, profileName, variable string) bool {
 	for _, p := range inv.Profiles {
 		if p.Name != profileName || p.Config == nil {
 			continue
+		}
+		if p.HasReferences {
+			return false
 		}
 		return slices.Contains(p.Config.RemoteNames, variable) && !slices.Contains(p.VarNames, variable)
 	}
