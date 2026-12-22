@@ -10,7 +10,9 @@ package agent
 // safe) and tells the parent best-effort (remote.DenyLocalCap). The packages
 // grant of phase F works the same way; `deny packages` then also cancels the
 // package requests that wait on this machine (grant_removed), after the
-// binding lock is released.
+// binding lock is released. The config grant of phase G (config-server
+// sources) works the same way; `deny config` leaves the sources a parent
+// already set (they are profile content).
 //
 // Everything goes to stderr; stdout stays empty. Every field the parent
 // supplied (its label, the address, the name it gave this machine, the text
@@ -99,7 +101,7 @@ func (c *commandDefinition) defineLocalCapCommands() {
 	caps := strings.Join(remote.LocalCaps, "|")
 	allow := &cobra.Command{
 		Use:   "allow <" + caps + ">",
-		Short: "Let the parent control this machine's dotfiles, or ask it for packages (asks first; run it yourself on this machine)",
+		Short: "Let the parent control this machine's dotfiles, ask it for packages, or set its profiles' config-server sources (asks first; run it yourself on this machine)",
 		Long: `Give the parent this machine is bound to one of these grants:
 
   dotfiles   control this machine's dotfiles: check the state of the
@@ -114,13 +116,20 @@ func (c *commandDefinition) defineLocalCapCommands() {
              with ` + "`envmgr packages pending approve`" + `, which shows every command
              first. It can never choose a command, manager, package file,
              catalog, repository, path or URL, or see command lines.
+  config     set and remove the config-server sources of this machine's
+             profiles. A source the parent sets fetches nothing until you
+             accept the profile with ` + "`envmgr config accept <profile>`" + ` and store
+             an API key for exactly its server, app and env with
+             ` + "`envmgr config login --profile <profile>`" + `. It can never receive,
+             send or store an API key, or receive a value from the config
+             server.
 
 envmgr shows what the parent may then do and asks; the answer is no unless you
 type y. It needs a terminal on stdin and stderr and has no --yes: only the
 person at this machine can give a grant (a parent, its panel or a token never
 can). The parent is told first; the allowance is recorded here only when the
-parent took it. Undo it with ` + "`envmgr agent deny dotfiles`" + ` or
-` + "`envmgr agent deny packages`" + `. Nothing is written to stdout.`,
+parent took it. Undo it with ` + "`envmgr agent deny dotfiles`" + `,
+` + "`envmgr agent deny packages`" + ` or ` + "`envmgr agent deny config`" + `. Nothing is written to stdout.`,
 		Args:         cobra.ExactArgs(1),
 		ValidArgs:    remote.LocalCaps,
 		SilenceUsage: true,
@@ -131,10 +140,12 @@ parent took it. Undo it with ` + "`envmgr agent deny dotfiles`" + ` or
 		Short: "Take back a grant given with `envmgr agent allow` (removed here first, then the parent is told)",
 		Long: `Remove a grant given with ` + "`envmgr agent allow`" + `. The allowance is removed on this
 machine first, so the parent's next dotfiles job (deny dotfiles) or package
-request (deny packages) is refused even when the parent cannot be reached; then
-the parent is told (best effort). deny packages then cancels the package
-requests that wait here (an install already running is not stopped: Ctrl-C in
-its terminal does that). No question is asked: taking a grant back is always
+request (deny packages) or config-server source change (deny config) is refused
+even when the parent cannot be reached; then the parent is told (best effort).
+deny packages then cancels the package requests that wait here (an install
+already running is not stopped: Ctrl-C in its terminal does that). deny config
+leaves the sources the parent already set; remove them with
+` + "`envmgr config detach <profile>`" + `. No question is asked: taking a grant back is always
 safe. Nothing is written to stdout.`,
 		Args:         cobra.ExactArgs(1),
 		ValidArgs:    remote.LocalCaps,
@@ -206,6 +217,8 @@ func (c *commandDefinition) runAllow(cmd *cobra.Command, args []string) error {
 	switch capName {
 	case remote.CapPackages:
 		fmt.Fprintf(stderr, "Allowed: parent %s may now ask this machine for packages (since %s). Nothing is installed until you approve a request here with `envmgr packages pending approve`.\n", quoted(b.Parent), since)
+	case remote.CapConfig:
+		fmt.Fprintf(stderr, "Allowed: parent %s may now set and remove the config-server sources of this machine's profiles (since %s). A source it sets fetches nothing until you accept the profile with `envmgr config accept <profile>` and store a key for exactly its app/env.\n", quoted(b.Parent), since)
 	default:
 		fmt.Fprintf(stderr, "Allowed: parent %s may now control the dotfiles of this machine (since %s).\n", quoted(b.Parent), since)
 	}
@@ -218,8 +231,10 @@ func (c *commandDefinition) runAllow(cmd *cobra.Command, args []string) error {
 // ErrRevoked, ErrTooManyAllowanceChanges, ErrBindingChanged, ErrBindingBusy,
 // ErrNotBound, ErrFingerprintMismatch), anything else (a network error, a
 // text the parent answered) escaped. A parent of phase E knows
-// /v1/agent/caps but not the packages grant and answers 400 to it: that is
-// an older parent too. Nothing was recorded on this machine in any of these
+// /v1/agent/caps but not the packages grant and answers 400 to it, and a
+// parent of phase F answers 400 to the config grant: that is an older parent
+// too, for every grant but dotfiles (the first one /v1/agent/caps took, so a
+// 400 to it is a real refusal). Nothing was recorded on this machine in any of these
 // cases.
 func allowError(c string, err error) error {
 	for _, known := range []error{remote.ErrParentTooOld, remote.ErrRevoked, remote.ErrTooManyAllowanceChanges, remote.ErrBindingChanged, remote.ErrBindingBusy, remote.ErrNotBound, remote.ErrFingerprintMismatch} {
@@ -228,34 +243,45 @@ func allowError(c string, err error) error {
 		}
 	}
 	var ae *remote.APIError
-	if c == remote.CapPackages && errors.As(err, &ae) && ae.Status == http.StatusBadRequest {
+	if c != remote.CapDotfiles && errors.As(err, &ae) && ae.Status == http.StatusBadRequest {
 		return remote.ErrParentTooOld
 	}
 	return fmt.Errorf("could not allow it: %s; the allowance was not recorded on this machine", prompt.Printable(err.Error()))
 }
 
 // capWhat is what the parent may do with capability c, for the deny lines:
-// "control the dotfiles of this machine" or "ask this machine for packages".
+// "control the dotfiles of this machine", "ask this machine for packages" or
+// "set or remove the config-server sources of this machine's profiles".
 func capWhat(c string) string {
-	if c == remote.CapPackages {
+	switch c {
+	case remote.CapPackages:
 		return "ask this machine for packages"
+	case remote.CapConfig:
+		return "set or remove the config-server sources of this machine's profiles"
 	}
 	return "control the dotfiles of this machine"
 }
 
-// capJob names one job of capability c: "dotfiles job" or "package request".
+// capJob names one job of capability c: "dotfiles job", "package request" or
+// "config-server source change".
 func capJob(c string) string {
-	if c == remote.CapPackages {
+	switch c {
+	case remote.CapPackages:
 		return "package request"
+	case remote.CapConfig:
+		return "config-server source change"
 	}
 	return "dotfiles job"
 }
 
-// capFeature names capability c's feature at the parent: "dotfiles control"
-// or "package requests".
+// capFeature names capability c's feature at the parent: "dotfiles control",
+// "package requests" or "config-server sources".
 func capFeature(c string) string {
-	if c == remote.CapPackages {
+	switch c {
+	case remote.CapPackages:
 		return "package requests"
+	case remote.CapConfig:
+		return "config-server sources"
 	}
 	return "dotfiles control"
 }
@@ -299,6 +325,10 @@ func (c *commandDefinition) runDeny(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(stderr, "Denied: the local %s allowance was removed; parent %s can no longer %s.\n", capName, quoted(b.Parent), capWhat(capName))
 	} else {
 		fmt.Fprintf(stderr, "%s was not allowed on this machine; nothing to remove here.\n", capName)
+	}
+	if capName == remote.CapConfig {
+		// Nothing to cancel: config jobs do not wait on this machine.
+		fmt.Fprintln(stderr, "Sources it already set stay until you remove them with `envmgr config detach <profile>`.")
 	}
 	// The binding lock is released (DenyLocalCap): the package requests that
 	// wait here are cancelled under the store lock, never both held.
@@ -364,8 +394,64 @@ func disclosure(c string, b *remote.Binding) (text, question string, ok bool) {
 		return dotfilesDisclosure(b)
 	case remote.CapPackages:
 		return packagesDisclosure(b)
+	case remote.CapConfig:
+		return configDisclosure(b)
 	}
 	return "", "", false
+}
+
+// configDisclosure is what allow shows before it asks for the config grant
+// (phase G, section 4.4): what the parent may then do, what follows for a
+// source it sets, what it can never do through envmgr, what it already could
+// (the trust a parent that writes profiles has), and how to undo it.
+func configDisclosure(b *remote.Binding) (text, question string, ok bool) {
+	var s strings.Builder
+	s.WriteString(bindingLine(b))
+	s.WriteString(`If you allow config-server sources, the admin of that parent (in its panel;
+setting a source needs a TOTP re-check there, removing one an API token
+can do) can:
+  - point any profile on this machine at a config server (an https URL, or
+    plain http only to the loopback address 127.x.x.x or [::1] written as
+    numbers), choose its app and env, and create a profile for it
+  - replace a source it set, and remove any profile's source (local
+    overrides stay); with remove or delete it can also put its own source
+    where yours was
+What follows for a source the parent set:
+  - it is used only with an API key you stored on this machine for exactly
+    that server, app and env with
+    ` + "`envmgr config login <app>/<env> --server <url>`" + ` (or
+    ` + "`envmgr config login --profile <profile>`" + `), never with
+    $ENVMGR_CONFIG_API_KEY, never with a server-wide key
+  - and only after you accepted the profile's values with
+    ` + "`envmgr config accept <profile>`" + ` (asked again after every change the
+    parent makes to it)
+  - without both nothing is fetched and activation fails with a message;
+    nothing is fetched when the parent sets a source
+  - once both hold, every activation of the profile here fetches, including
+    the prompt hook, ` + "`envmgr follow`" + ` and the tray when the profile is the
+    machine-wide selection
+What it can never do through envmgr: receive, send or store an API key, or
+receive a value from the config server (it sees variable names, key state
+and error codes).
+What it already could, and still can: a parent that may write profiles can
+set a variable that your shell runs (such as PROMPT_COMMAND or BASH_ENV); in a
+shell that activates such a profile that variable runs commands as you, which
+can read the values in that shell and the API keys stored on this machine. It
+can also set TLS and proxy settings for that shell (SSL_CERT_FILE,
+SSL_CERT_DIR, HTTPS_PROXY) which, with a hosts entry the parent may write, let
+it read what envmgr sends from that shell. The rules above protect envmgr's
+own fetch, not a shell running the parent's commands or using the parent's
+settings: allow this only for a parent you trust with your shell.
+`)
+	if b.Role != remote.RoleReadWrite {
+		s.WriteString("This parent has the read-only role here: it can set or remove no source.\n")
+	}
+	s.WriteString(`Undo it at any time with ` + "`envmgr agent deny config`" + ` on this machine, or by
+removing the grant in the parent's panel; sources already set stay until
+removed with ` + "`envmgr config detach <profile>`" + ` or the panel.
+
+`)
+	return s.String(), fmt.Sprintf("Allow parent %s to set and remove the config-server sources of this machine's profiles?", quoted(b.Parent)), true
 }
 
 // bindingLine names the parent, its address, this machine's name there and

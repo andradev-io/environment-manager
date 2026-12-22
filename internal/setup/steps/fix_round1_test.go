@@ -33,7 +33,7 @@ func (s *serverKeys) install(f *fixture) {
 		}
 		return "", "", configsrc.ErrNoKey
 	}
-	f.d.saveKey = func(server, app, env, key string) error {
+	f.d.saveKey = func(_, server, app, env, key string) error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.saved = append(s.saved, server+"|"+app+"/"+env+"="+key)
@@ -138,8 +138,8 @@ func TestProfilesFetchDoesNotFollowAChangeDuringRun(t *testing.T) {
 	a, b := newRecorder(t), newRecorder(t)
 	ks.set(b.url, "billing/dev", "KEY-FOR-B")
 	save := f.d.saveKey
-	f.d.saveKey = func(server, app, env, key string) error {
-		err := save(server, app, env, key)
+	f.d.saveKey = func(home, server, app, env, key string) error {
+		err := save(home, server, app, env, key)
 		saveSourced(t, f, "remote", b.url) // someone else, right after the key was saved
 		return err
 	}

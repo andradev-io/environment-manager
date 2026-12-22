@@ -486,11 +486,13 @@ func collectInventory(ctx context.Context, store *profile.Store, hostsFilePath, 
 		names, err := store.List()
 		if err == nil {
 			inv.Profiles = make([]InventoryProfile, 0, len(names))
+			read := make(map[string]profile.Profile, len(names))
 			for _, name := range names {
 				p, err := store.Get(name)
 				if err != nil {
 					continue // skip unreadable profiles
 				}
+				read[name] = p
 				varNames := make([]string, 0, len(p.Vars)+len(p.Secrets))
 				for k := range p.Vars {
 					varNames = append(varNames, k)
@@ -507,6 +509,9 @@ func collectInventory(ctx context.Context, store *profile.Store, hostsFilePath, 
 					HasReferences:   p.HasSecrets(),
 				})
 			}
+			// Config-server sources (phase G): names, codes and times from
+			// files only (inventory_config.go).
+			addInventoryConfig(store.Dir, inv.Profiles, read, now)
 		}
 	}
 

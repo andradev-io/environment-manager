@@ -29,9 +29,6 @@ type ReferenceOptions struct {
 // marked as written by the parent that has a config-server source a parent
 // set; `envmgr config accept` is the only way to accept such a profile.
 // errors.Is ErrParentValues.
-//
-// C0 contract: the type and its text; SaveReference returns it from
-// wp-cfglocal.
 type ParentSourceError struct {
 	Profile string
 }
@@ -55,7 +52,9 @@ type ReferenceResult struct {
 // check of the remote-written mark, what key was before, opts.Check and the
 // write happen under one store lock. A profile written from another machine
 // is refused (errors.Is profile.ErrRemoteWritten, nothing saved) unless
-// opts.AcceptParentValues is set. The secret is never read.
+// opts.AcceptParentValues is set; one that also has a config-server source a
+// parent set is refused even then (*ParentSourceError: `envmgr config
+// accept` first). The secret is never read.
 func SaveReference(store *profile.Store, name, key string, ref profile.SecretRef, opts ReferenceOptions) (ReferenceResult, error) {
 	var res ReferenceResult
 	if err := CheckNames(name, key); err != nil {
@@ -73,6 +72,11 @@ func SaveReference(store *profile.Store, name, key string, ref profile.SecretRef
 		if p.RemoteWritten {
 			cp := p
 			res.Remote = &cp
+		}
+		if opts.AcceptParentValues && p.RemoteWritten && p.Source != nil && p.SourceFromParent {
+			// Accepting would let the parent-set source fetch with no
+			// question asked: `config accept` is the only way (G3-21).
+			return &ParentSourceError{Profile: name}
 		}
 		if opts.Check != nil {
 			if err := opts.Check(p, found); err != nil {

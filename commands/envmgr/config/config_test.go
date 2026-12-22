@@ -46,6 +46,7 @@ func execute(in io.Reader, args ...string) (string, string, error) {
 func mockKeys(t *testing.T) {
 	t.Helper()
 	keyring.MockInit()
+	t.Setenv("ENVMGR_HOME", t.TempDir()) // login records go there, never to the real home
 	t.Setenv(configsrc.EnvAPIKey, "")
 }
 
