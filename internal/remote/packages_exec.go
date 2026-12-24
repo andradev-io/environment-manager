@@ -375,8 +375,8 @@ func (st *PackagesState) options(ctx context.Context, start time.Time) Result {
 	octx, cancel := context.WithDeadline(ctx, start.Add(packagesSyncBudget))
 	ch := make(chan answer, 1)
 	go func() {
-		defer st.endOptions()
 		o, err := st.planner.Options(octx)
+		st.endOptions() // before the answer: the next request may ask again
 		ch <- answer{o, err}
 	}()
 	var got answer
