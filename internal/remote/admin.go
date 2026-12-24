@@ -77,6 +77,7 @@ type RunningHub struct {
 	admin       *http.Server
 	web         *http.Server
 	webHandle   *WebServerHandle
+	handling    *inflight // the public and admin listeners' requests
 	publicErr   chan error
 	adminClosed chan error
 	webClosed   chan error
@@ -114,11 +115,13 @@ func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error)
 		pubLn.Close()
 		return nil, err
 	}
+	handling := newInflight()
 	rh := &RunningHub{
 		Hub: hub, Identity: id, dir: dir, adminToken: token,
 		PublicAddr: pubLn.Addr().String(), AdminAddr: admLn.Addr().String(),
-		public:      newTLSServer(hub.PublicHandler(), id.Cert),
-		admin:       newTLSServer(hub.AdminHandler(token), id.Cert),
+		public:      newTLSServer(handling.wrap(hub.PublicHandler()), id.Cert),
+		admin:       newTLSServer(handling.wrap(hub.AdminHandler(token)), id.Cert),
+		handling:    handling,
 		publicErr:   make(chan error, 1),
 		adminClosed: make(chan error, 1),
 		webClosed:   make(chan error, 1),
@@ -175,7 +178,9 @@ func (rh *RunningHub) Done() <-chan error { return rh.publicErr }
 // Close shuts all listeners down and removes admin.json.
 // Long-polls and in-flight relays are cut immediately (children reconnect).
 // The hub's pending offline checks and trailing inventory events are
-// stopped first, so nothing is emitted after the hub went down.
+// stopped first, so nothing is emitted after the hub went down. It then waits
+// for the requests still being handled (at most closeHandlersWait), so nothing
+// is written to the parent folder afterwards.
 func (rh *RunningHub) Close() error {
 	rh.Hub.stopTimers()
 	// Remove admin.json only if it is still ours (another hub may have replaced it).
@@ -191,7 +196,9 @@ func (rh *RunningHub) Close() error {
 		_ = rh.web.Shutdown(ctx)
 	}
 	_ = rh.admin.Close()
-	return rh.public.Close()
+	err := rh.public.Close()
+	rh.handling.stop(closeHandlersWait)
+	return err
 }
 
 // startWebListener starts the admin panel HTTPS listener. It imports internal/web

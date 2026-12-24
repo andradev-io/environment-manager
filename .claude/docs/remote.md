@@ -84,7 +84,7 @@ Every successful `put`, `set` and `unset` from a parent (also when it creates th
    - Network errors reconnect with capped exponential backoff (1 s up to 60 s).
    - A 401 means revoked: the child pings again half a second later and stops, telling the user, only when that is refused too (a ping that passes keeps the loop going; an older parent on Windows could refuse a healthy child for a moment while it rewrote its state). So the hub sends 401 only when it has read its state and the credential is not in it. When it cannot read the state it denies with 503, which the child retries and which does not count towards the lockout.
    - A refused answer is posted once more: when the parent answers a result post with 401 and the confirming ping half a second later passes, the child posts the same answer again. A second 401 is checked the same way: a refused ping stops the loop as revoked, a passing one drops the answer with a log line that names only the operation. A 404 to either post means the parent stopped waiting, and the answer is dropped quietly. There is never a third post.
-   - Ctrl+C or SIGTERM (a systemd or launchd stop, a plain `kill`) stops it cleanly. SIGHUP is not handled, so `nohup` keeps working.
+   - Ctrl+C or SIGTERM (a systemd or launchd stop, a plain `kill`) stops it cleanly: it cuts the connections, then waits up to 5 s for the requests it is still handling (`internal/remote/hub_inflight.go`), so nothing writes to the `parent` folder afterwards. SIGHUP is not handled, so `nohup` keeps working.
 5. **Parent operations** go through the hub, which relays them to the child and waits about 15 s for its answer:
 
    ```text
