@@ -1147,7 +1147,7 @@ func needGit(t *testing.T) {
 }
 
 // gitDotWorld is a world whose repository is a clone of an upstream on this
-// machine (main, tracking origin/main), registered.
+// machine (main, tracking origin/main), registered and approved.
 func gitDotWorld(t *testing.T) (w dotWorld, upstream string) {
 	t.Helper()
 	needGit(t)
@@ -1161,6 +1161,7 @@ func gitDotWorld(t *testing.T) (w dotWorld, upstream string) {
 	gitRun(t, upstream, "commit", "-qm", "one")
 	gitRun(t, w.root, "clone", "-q", "--branch", "main", upstream, w.repo)
 	w.register(t)
+	w.approveAll(t)
 	return w, upstream
 }
 
