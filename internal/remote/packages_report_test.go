@@ -763,3 +763,55 @@ func TestF3NoChildTextLeaves(t *testing.T) {
 		t.Fatalf("planner error: %s/%s", r.State, r.Reason)
 	}
 }
+
+// A write by another process while a report is on its way (an approve, a
+// reject, a deny) is not taken as seen: the store differs from the pass's
+// stamp, so the next scan reports it.
+func TestF3WriteDuringAReportIsSeen(t *testing.T) {
+	h, x := f3Bound(t)
+	id := f3NewID()
+	x.add(t, f3Rec(id, x.bid(), pkgrequest.StateAwaitingApproval, "", time.Now()))
+	h.set(func(h *f3Hub) {
+		h.onReport = func(r pkgrequest.Report) {
+			if r.Rev == 2 {
+				_, _ = x.st.store.CancelOpen(pkgrequest.ReasonGrantRemoved)
+			}
+		}
+	})
+	if p := x.pass(t); p.stamp == stampOf(x.st.store) {
+		t.Fatal("a write made during the report was folded into the pass's stamp")
+	}
+	x.pass(t) // sends rev 3 and records it
+	if p := x.pass(t); p.pending || p.stamp != stampOf(x.st.store) {
+		t.Fatalf("an idle pass does not settle: %+v", p)
+	}
+}
+
+// A 204 the store cannot record leaves the report to be sent again: an
+// approval here waits for that record.
+func TestF3UnrecordedAcknowledgementIsRetried(t *testing.T) {
+	h, x := f3Bound(t)
+	id := f3NewID()
+	x.add(t, f3Rec(id, x.bid(), pkgrequest.StateAwaitingApproval, "", time.Now()))
+	good, err := os.ReadFile(filepath.Join(x.st.store.Dir, pkgrequest.StoreFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(b []byte) {
+		if err := os.WriteFile(filepath.Join(x.st.store.Dir, pkgrequest.StoreFile), b, 0o600); err != nil {
+			t.Error(err)
+		}
+	}
+	h.set(func(h *f3Hub) { h.onReport = func(pkgrequest.Report) { write([]byte("{not json")) } })
+	if p := x.pass(t); !p.pending || !p.retry {
+		t.Fatalf("pass %+v", p)
+	}
+	h.set(func(h *f3Hub) { h.onReport = nil })
+	write(good)
+	if p := x.pass(t); p.pending {
+		t.Fatalf("second pass %+v", p)
+	}
+	if r := x.rec(t, id); r.ReportedRev != 2 {
+		t.Fatalf("reportedRev %d", r.ReportedRev)
+	}
+}

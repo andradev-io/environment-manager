@@ -179,8 +179,9 @@ func (rh *RunningHub) Done() <-chan error { return rh.publicErr }
 // Long-polls and in-flight relays are cut immediately (children reconnect).
 // The hub's pending offline checks and trailing inventory events are
 // stopped first, so nothing is emitted after the hub went down. It then waits
-// for the requests still being handled (at most closeHandlersWait), so nothing
-// is written to the parent folder afterwards.
+// for the child and admin requests still being handled, at most
+// closeHandlersWait. A request that outlasts it, or a panel request that
+// outlasts the web listener's Shutdown, can still write to the parent folder.
 func (rh *RunningHub) Close() error {
 	rh.Hub.stopTimers()
 	// Remove admin.json only if it is still ours (another hub may have replaced it).

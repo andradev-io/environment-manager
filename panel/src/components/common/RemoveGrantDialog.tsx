@@ -57,10 +57,13 @@ export function RemoveGrantDialog({ open, machine, cap, role, caps, onClose, onR
     }
   }
 
+  // Removing a grant can take up to a minute (packages: the hub cancels the
+  // open request first). The dialog stays open until the answer: closed, the
+  // removal would still go on, and its answer would land in the next dialog.
   const handleClose = () => {
+    if (loading) return
     setTotpCode('')
     setError(null)
-    setLoading(false)
     onClose()
   }
 
@@ -86,7 +89,7 @@ export function RemoveGrantDialog({ open, machine, cap, role, caps, onClose, onR
         />
       </DialogContent>
       <DialogActions>
-        <Button onClick={handleClose} variant="outlined">
+        <Button onClick={handleClose} variant="outlined" disabled={loading}>
           {content.writes.cancelButton}
         </Button>
         <Button

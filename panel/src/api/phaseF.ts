@@ -18,10 +18,10 @@ import { compareVersions, isTotpCode } from './phaseE'
 // MIN_PACKAGES_VERSION is the first envmgr release that contains phase F: a
 // machine reporting an older envmgrVersion cannot run `envmgr agent allow
 // packages`, so the panel tells its user to update envmgr instead. It is the
-// tag after phase E's 1.0.0-beta.12 and provisional: the release step corrects
-// it when phase F ships under another tag
+// next tag after v1.0.0-beta.11, as phases E, F and G ship together; the
+// release step corrects it when they ship under another tag
 // (.claude/instructions/cut-a-release.md).
-export const MIN_PACKAGES_VERSION = '1.0.0-beta.13'
+export const MIN_PACKAGES_VERSION = '1.0.0-beta.12'
 
 // The limits of one request (pkgrequest.MaxRequestGroups and
 // MaxRequestNames).

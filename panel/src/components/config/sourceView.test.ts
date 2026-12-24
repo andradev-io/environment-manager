@@ -3,8 +3,8 @@ import { attachNotice, detachNotice, machineSnapshot, nextLastCode, nextRefusal,
 import type { SourceViewInput } from './sourceView'
 import type { AttachSourceResponse } from '../../api/types'
 
-const current = { envmgrVersion: '1.0.0-beta.14', os: 'linux', arch: 'amd64', hostname: 'laptop' }
-const old = { ...current, envmgrVersion: '1.0.0-beta.13' }
+const current = { envmgrVersion: '1.0.0-beta.12', os: 'linux', arch: 'amd64', hostname: 'laptop' }
+const old = { ...current, envmgrVersion: '1.0.0-beta.11' }
 
 function input(over: Partial<SourceViewInput> & { machine?: SourceViewInput['machine'] } = {}): SourceViewInput {
   return {
@@ -47,7 +47,7 @@ describe('sourceView', () => {
 
   it('reads the version given before the machine list', () => {
     const machine = { online: true, role: 'rw', caps: [], system: current }
-    expect(banner({ machine, version: '1.0.0-beta.12' })).toBe('update')
+    expect(banner({ machine, version: '1.0.0-beta.11' })).toBe('update')
     expect(banner({ machine: { ...machine, system: old }, version: '1.0.0-beta.15' })).toBe('notAllowed')
   })
 

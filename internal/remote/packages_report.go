@@ -120,7 +120,7 @@ func (a *Agent) runPackagesReports(ctx context.Context) {
 	)
 	pass := func() {
 		p := a.packagesReportPass(ctx, st)
-		stamp, running, pending = stampOf(st.store), p.running, p.pending
+		stamp, running, pending = p.stamp, p.running, p.pending
 		if p.failure != "" && p.failure != lastFail {
 			a.log.Printf("packages: %s", p.failure)
 		}
@@ -152,8 +152,11 @@ func (a *Agent) runPackagesReports(ctx context.Context) {
 }
 
 // reportPass is what one pass found: a running record, a report still to
-// send, whether to back off, and a store failure to log (a fixed text).
+// send, whether to back off, a store failure to log (a fixed text), and the
+// store file as the pass collected from it: a write after that, by another
+// process or by the pass itself, makes the next scan run a pass.
 type reportPass struct {
+	stamp                   storeStamp
 	running, pending, retry bool
 	failure                 string
 }
@@ -181,6 +184,7 @@ type reportPass struct {
 func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) reportPass {
 	var p reportPass
 	a.packagesAtStart(st)
+	p.stamp = stampOf(st.store)
 	if !packagesStoreExists(st.store) {
 		return p
 	}
@@ -200,6 +204,7 @@ func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) repor
 	var failed []string
 	lost := st.lostIDs()
 	err := swept.Update(func(recs []pkgrequest.Record, now time.Time) ([]pkgrequest.Record, error) {
+		p.stamp = stampOf(st.store) // under the store lock: nobody writes now
 		send = send[:0]
 		failed = failLost(recs, lost, a.packagesBindingID, now)
 		for i := range recs {
@@ -234,13 +239,17 @@ func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) repor
 			return p
 		}
 		if pkgrequest.ValidateReport(rep, nil) != nil {
-			a.packagesReportRefused(st, rep.RequestID, "not valid")
+			if !a.packagesReportRefused(st, rep.RequestID, "not valid") {
+				p.pending, p.retry = true, true
+			}
 			continue
 		}
 		code, err := doJSON(ctx, a.http, http.MethodPost, a.url(PathPackagesReport), a.b.Credential, rep, nil)
 		switch status := StatusOf(err); {
 		case err == nil && code == http.StatusNoContent:
-			a.packagesReported(st, rep)
+			if !a.packagesReported(st, rep) {
+				p.pending, p.retry = true, true
+			}
 		case err == nil:
 			// Another 2xx than the route's 204 (something else between this
 			// machine and its parent answered): not taken, sent again later.
@@ -248,7 +257,9 @@ func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) repor
 			p.pending, p.retry = true, true
 			return p
 		case status == http.StatusBadRequest, status == http.StatusNotFound, status == http.StatusConflict:
-			a.packagesReportRefused(st, rep.RequestID, http.StatusText(status))
+			if !a.packagesReportRefused(st, rep.RequestID, http.StatusText(status)) {
+				p.pending, p.retry = true, true
+			}
 		default:
 			p.pending, p.retry = true, true
 			return p
@@ -261,8 +272,10 @@ func (a *Agent) packagesReportPass(ctx context.Context, st *PackagesState) repor
 // raised to rep.Rev (never lowered); a final state after a run (approved)
 // marks the inventory dirty, so the parent's copy of this machine follows
 // what was installed. Nothing else (a reject, an expiry, a cancel, a changed
-// plan, a plan with no step, a job's answer) marks it.
-func (a *Agent) packagesReported(st *PackagesState, rep pkgrequest.Report) {
+// plan, a plan with no step, a job's answer) marks it. false means the store
+// did not record it: the report is sent again (the parent answers an exact
+// repeat 204), or an approval here would keep waiting for it.
+func (a *Agent) packagesReported(st *PackagesState, rep pkgrequest.Report) bool {
 	err := st.store.Update(func(recs []pkgrequest.Record, now time.Time) ([]pkgrequest.Record, error) {
 		if i := recordIndex(recs, rep.RequestID); i >= 0 && recs[i].ReportedRev < rep.Rev && rep.Rev <= recs[i].Rev {
 			recs[i].ReportedRev = rep.Rev
@@ -275,12 +288,14 @@ func (a *Agent) packagesReported(st *PackagesState, rep pkgrequest.Report) {
 	if pkgrequest.IsFinal(rep.State) && rep.Approved && HasCap(a.b.Caps, CapInventory) {
 		a.MarkInventoryDirty()
 	}
+	return err == nil
 }
 
 // packagesReportRefused marks the record id reportRefused: the parent
 // refused its report (why: a status text, or "not valid" when this machine
-// did not send it), so it is never sent again.
-func (a *Agent) packagesReportRefused(st *PackagesState, id, why string) {
+// did not send it), so it is never sent again. false means the store did not
+// record that.
+func (a *Agent) packagesReportRefused(st *PackagesState, id, why string) bool {
 	err := st.store.Update(func(recs []pkgrequest.Record, now time.Time) ([]pkgrequest.Record, error) {
 		if i := recordIndex(recs, id); i >= 0 {
 			recs[i].ReportRefused = true
@@ -291,6 +306,7 @@ func (a *Agent) packagesReportRefused(st *PackagesState, id, why string) {
 	if err != nil {
 		a.log.Printf("packages request=%s: the refusal was not recorded: %s", id[:8], storeTroubleText(err))
 	}
+	return err == nil
 }
 
 // packagesCancelOpen cancels, with reason (grant_removed or revoked), every

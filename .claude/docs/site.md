@@ -4,7 +4,7 @@ Single-page site in `site/`, published by `.github/workflows/pages.yml`. How to 
 
 ## Stack and look
 
-Vite 8 · React 19 · TypeScript 6 strict · MUI 9 + Emotion · Vitest. `src/theme.ts` and the pre-paint dark-mode script in `index.html` are copied from nvim-skill-arcade-challenges (andradev.io look: JetBrains Mono, olive accent, flat surfaces, pill buttons). Colors come from the theme, no hard-coded hex in components (the only exception is the dark frame behind terminal recordings, `Shot.tsx`). The admin panel (`panel/`) copies the site's dark tokens into its own `panel/src/theme.ts` (admin panel phase G, branch `phase-g`; no package or import crosses between the two), and `panel/src/theme.test.ts` reads `site/src/theme.ts` and fails when a copied value drifts: a change to the site's dark colors or radii must be copied into the panel's theme in the same change (`admin-panel.md`, "Panel UI").
+Vite 8 · React 19 · TypeScript 6 strict · MUI 9 + Emotion · Vitest. `src/theme.ts` and the pre-paint dark-mode script in `index.html` are copied from nvim-skill-arcade-challenges (andradev.io look: JetBrains Mono, olive accent, flat surfaces, pill buttons). Colors come from the theme, no hard-coded hex in components (the only exception is the dark frame behind terminal recordings, `Shot.tsx`). The admin panel (`panel/`) copies the site's dark tokens into its own `panel/src/theme.ts` (admin panel phase G; no package or import crosses between the two), and `panel/src/theme.test.ts` reads `site/src/theme.ts` and fails when a copied value drifts: a change to the site's dark colors or radii must be copied into the panel's theme in the same change (`admin-panel.md`, "Panel UI").
 
 ## Layout (`site/`)
 

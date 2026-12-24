@@ -207,6 +207,11 @@ func (c *commandDefinition) runAllow(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	if capName == remote.CapPackages {
+		if err := cancelLeftovers(stderr, dir, b.Credential); err != nil {
+			return err
+		}
+	}
 	actx, cancel := gocontext.WithTimeout(base, announceTimeout)
 	defer cancel()
 	al, err := remote.AllowLocalCap(actx, dir, b, capName)
@@ -381,6 +386,25 @@ func cancelPackageRequests(w io.Writer, dir string) error {
 				break
 			}
 		}
+	}
+	return nil
+}
+
+// cancelLeftovers cancels the package requests that still wait here although
+// the packages allowance is gone (the deny that removed it could not change
+// the store), before allow gives it back: a request once denied must not become
+// approvable again. While the allowance is there nothing is touched. A store
+// that cannot be changed refuses the allow.
+func cancelLeftovers(w io.Writer, dir, credential string) error {
+	if had, err := remote.AllowedNow(dir, credential, remote.CapPackages); err == nil && had {
+		return nil
+	}
+	n, err := remote.PackagesStore(dir).CancelOpen(pkgrequest.ReasonGrantRemoved)
+	if err != nil {
+		return fmt.Errorf("package requests from before may still wait here and could not be cancelled (%s); nothing was sent or changed, try again", prompt.Printable(err.Error()))
+	}
+	if n > 0 {
+		fmt.Fprintf(w, "Cancelled %d package request(s) left from before the allowance was removed (grant_removed).\n", n)
 	}
 	return nil
 }

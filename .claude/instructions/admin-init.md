@@ -2,7 +2,7 @@
 
 The web panel (`envmgr parent serve --web`) signs in one admin: a username, a password, a TOTP code (or one of ten one-time recovery codes). There are two ways to create that admin:
 
-- **The setup page** (admin panel phase G, branch `phase-g`): `parent serve --web` prints a one-time setup code; you open `https://<web-addr>/setup` and create the admin in the browser.
+- **The setup page** (admin panel phase G): `parent serve --web` prints a one-time setup code; you open `https://<web-addr>/setup` and create the admin in the browser.
 - **The command line**: `envmgr parent admin init` on the hub's machine.
 
 Both write `<ENVMGR_HOME>/parent/admin-creds.json` (0600) under the same lock, so exactly one admin is ever created. Nothing on the network can reset or replace an existing admin. Background: `.claude/docs/admin-panel.md`, "Admin account and first-run setup (phase G)".
@@ -80,6 +80,8 @@ envmgr parent admin init --force
 It asks for a new username, password and TOTP like a first init, and writes a new admin id: every session and API token of the earlier admin stops working at once. It then revokes the earlier admin's active tokens, removes every webhook subscription and prints `Earlier admin's API tokens revoked: <n>. Webhook subscriptions removed: <m>.` Create new tokens and add the subscriptions you need again.
 
 **If someone else created the admin** (setup was open to people who should not have it): stop the hub; run `envmgr parent admin init --force`; read the audit log for `admin.create` and for every entry by that username or its tokens; check each machine's profiles, hosts, dotfiles and config-server sources for changes made in that window and revoke children whose grants were used (`envmgr parent revoke <name>`); then add your webhook subscriptions again.
+
+Do not delete `admin-creds.json` instead: a new admin made that way keeps the earlier admin's webhook subscriptions (they go on receiving events) and lists its dead tokens.
 
 **Forgotten password only:** `envmgr parent admin init --force --keep-tokens-and-webhooks` keeps the admin id, the API tokens and the subscriptions. Never use it after a hijack. When the old file cannot be read, a new id is made anyway and the kept tokens stop working (the command says so).
 
