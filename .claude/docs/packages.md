@@ -286,6 +286,7 @@ Every script that can install anything calls `ci_guard` first (`lib.sh`): it ref
 - Links: reparse points `os.Readlink` cannot read, custom WSL mounts and a `subst` of a local folder still pass; rooted `\x` link targets are refused.
 - Unattended sudo: `sudo -n -l` runs detached and cannot see a ticket cached for the terminal, so such entries need a person even when sudo would not ask.
 - Windows: the temporary folder above an elevated working folder is the person's (they could rename it away before the program starts); state file owners are not checked.
+- winget's unzip (`GnuWin32.UnZip`) installs into `C:\Program Files (x86)\GnuWin32\bin` and its installer does not add that folder to `PATH`: envmgr reports it installed and says to open a new terminal, but `unzip` is found only after the folder is added to `PATH` by hand. The CI job adds it (the runner's Git for Windows stopped shipping its own `unzip` in December 2026, which had hidden this).
 - The phase 5 manual checklist (plan section 1.2: a real sudo prompt, UAC, winget agreements, scoop as a normal user, the TUI install, Ctrl-C during a real install, WSL, arm64, Intel macOS, flatpak polkit, Gpg4win after a new terminal) has not been run.
 - The first release `v1.0.0-beta.1` predates all of this; `v1.0.0-beta.2` is the first with it.
 
