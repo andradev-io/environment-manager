@@ -1,7 +1,9 @@
 import { Navigate, Route, Routes } from 'react-router-dom'
 import { Shell } from './components/layout/Shell'
 import { ProtectedRoute } from './components/layout/ProtectedRoute'
+import { SetupGate } from './components/setup/SetupGate'
 import { Login } from './pages/Login'
+import { Setup } from './pages/Setup'
 import { Machines } from './pages/Machines'
 import { MachineDetail } from './pages/MachineDetail'
 import { Profiles } from './pages/Profiles'
@@ -13,21 +15,24 @@ import { Webhooks } from './pages/Webhooks'
 
 export function App() {
   return (
-    <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route element={<ProtectedRoute />}>
-        <Route element={<Shell />}>
-          <Route path="/machines" element={<Machines />} />
-          <Route path="/machines/:name" element={<MachineDetail />} />
-          <Route path="/profiles" element={<Profiles />} />
-          <Route path="/profiles/:name" element={<ProfileDetail />} />
-          <Route path="/audit" element={<Audit />} />
-          <Route path="/templates" element={<Templates />} />
-          <Route path="/tokens" element={<Tokens />} />
-          <Route path="/webhooks" element={<Webhooks />} />
+    <SetupGate>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/setup" element={<Setup />} />
+        <Route element={<ProtectedRoute />}>
+          <Route element={<Shell />}>
+            <Route path="/machines" element={<Machines />} />
+            <Route path="/machines/:name" element={<MachineDetail />} />
+            <Route path="/profiles" element={<Profiles />} />
+            <Route path="/profiles/:name" element={<ProfileDetail />} />
+            <Route path="/audit" element={<Audit />} />
+            <Route path="/templates" element={<Templates />} />
+            <Route path="/tokens" element={<Tokens />} />
+            <Route path="/webhooks" element={<Webhooks />} />
+          </Route>
         </Route>
-      </Route>
-      <Route path="*" element={<Navigate to="/machines" replace />} />
-    </Routes>
+        <Route path="*" element={<Navigate to="/machines" replace />} />
+      </Routes>
+    </SetupGate>
   )
 }

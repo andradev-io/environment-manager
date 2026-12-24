@@ -23,6 +23,11 @@ Design and rules: `.claude/docs/config-server.md`.
 
    `ENVMGR_CONFIG_URL` can replace `--server`.
 
+   For a profile that already has its source (a new key, or a source a parent
+   set from the admin panel), `envmgr config login --profile dev` takes the
+   server, app and env from the profile and prints them before it asks for the
+   key; every hint envmgr prints uses this form.
+
 ## Use
 
 ```bash
@@ -58,7 +63,26 @@ envmgr config status dev --json # one profile, machine-readable
 It shows where the key comes from, whether the server is trusted for
 `ENVMGR_CONFIG_API_KEY`, the HTTP status, whether the key is accepted, the
 variable count, the skipped names and the cache age; never values or keys.
-Exit 1 when any profile has a problem. It writes nothing.
+Exit 1 when any profile has a problem. It never writes the offline cache; it
+records the key state and the result in the status files
+(`<ENVMGR_HOME>/cache/config/*.status.json`), so a parent's admin panel shows
+this machine's view of the source. For a source a parent set it also prints
+`set by: your parent (accepted)` or `(not accepted: run ...)`.
+
+## A source your parent set (admin panel phase G)
+
+When a parent attached the source from its panel (`envmgr profile show dev`
+says `set by your parent`), the profile fetches only after both of these:
+
+```bash
+envmgr profile show dev --reveal   # look at the values your parent chose
+envmgr config login --profile dev  # a key for exactly this server, app and env
+envmgr config accept dev           # asks again after every change your parent makes
+```
+
+`ENVMGR_CONFIG_API_KEY` and a server-wide key are never used for such a source.
+`envmgr config detach dev` removes the source (yours or your parent's) and keeps
+the local variables. Full steps: `config-source-from-panel.md`.
 
 ## Named servers, reading values and the prompt
 
@@ -86,11 +110,18 @@ envmgr prompt powershell | Out-String | Invoke-Expression
 
 ## Troubleshooting
 
-- `no API key ... run "envmgr config login"`: step 2 (or the env var) is missing.
-- `rejected the API key (HTTP 401/403)`: wrong, revoked or out-of-scope key; log in again.
+- `no API key ... run "envmgr config login --profile dev"`: step 2 (or the env var) is missing.
+- `rejected the API key (HTTP 401/403)`: wrong, revoked or out-of-scope key; log in again (`envmgr config login --profile dev`).
 - `not found on the config server`: the app or the env override does not exist
   (the server never falls back to defaults).
 - `plain http is only allowed for localhost`: use the https URL.
+- `config server <host> does not resolve to a loopback address; plain http is
+  only allowed on this machine`: a plain-http server is dialed on loopback
+  addresses only and never through a proxy, so a `*.localhost` name that
+  resolves elsewhere stops working; use https or `http://127.0.0.1:<port>`.
+- `... its config-server source and its values were set by your parent ...`
+  or `... such a source uses only a key stored for exactly <app>/<env> ...`:
+  see "A source your parent set".
 - `using the cached copy`: the server is unreachable/5xx; values may be stale.
 - `$ENVMGR_CONFIG_API_KEY is set but not sent to this server`: set
   `ENVMGR_CONFIG_URL` to the profile's server or list it in

@@ -5,7 +5,8 @@ import "net/http"
 // sessionResponse is the answer of GET /api/v1/session. It holds no CSRF
 // token: the panel reads the envmgr_csrf cookie the login set.
 type sessionResponse struct {
-	Authenticated bool `json:"authenticated"`
+	Authenticated bool   `json:"authenticated"`
+	Username      string `json:"username"`
 }
 
 // sessionProbe answers GET /api/v1/session, which the panel calls once when
@@ -20,7 +21,10 @@ type sessionResponse struct {
 // is never-for-tokens in apiRouteRules, so withAuth answers 403. The answer
 // is never stored by a browser or a proxy (no-store), and like every read it
 // writes no audit line.
-func (h *apiHandlers) sessionProbe(w http.ResponseWriter, _ *http.Request) {
+//
+// The answer names the session's username (phase G), so the panel's header
+// shows it after a reload.
+func (h *apiHandlers) sessionProbe(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true})
+	writeJSON(w, http.StatusOK, sessionResponse{Authenticated: true, Username: sessionUser(r)})
 }

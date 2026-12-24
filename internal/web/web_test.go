@@ -26,7 +26,7 @@ type testEnv struct {
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 	stateDir := t.TempDir()
-	if _, err := admin.InitCreds(stateDir, testPassword); err != nil {
+	if _, _, err := admin.InitCreds(stateDir, admin.DefaultUsername, testPassword); err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
 	state := remote.NewHubState(stateDir)
@@ -79,7 +79,7 @@ func (e *testEnv) login(t *testing.T) (sessionCookie, csrfCookie *http.Cookie, c
 		t.Fatalf("LoadCreds: %v", err)
 	}
 	code, _ := totpCode(t, creds.TOTPSecret)
-	rec := e.postJSON(t, "/api/v1/login", nil, map[string]string{"password": testPassword, "totpCode": code})
+	rec := e.postJSON(t, "/api/v1/login", nil, map[string]string{"username": "admin", "password": testPassword, "totpCode": code})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("login: got %d: %s", rec.Code, rec.Body.String())
 	}
@@ -125,13 +125,13 @@ func TestClientIPIgnoresForwardedFor(t *testing.T) {
 	// 5 failures with a rotating fake XFF from the same RemoteAddr must lock
 	// that peer address (httptest uses 192.0.2.1:1234 as RemoteAddr).
 	for i := 0; i < 5; i++ {
-		rec := e.postJSON(t, "/api/v1/login", map[string]string{"X-Forwarded-For": fmt.Sprintf("203.0.113.%d", i)}, map[string]string{"password": "wrong-password", "totpCode": "000000"})
+		rec := e.postJSON(t, "/api/v1/login", map[string]string{"X-Forwarded-For": fmt.Sprintf("203.0.113.%d", i)}, map[string]string{"username": "admin", "password": "wrong-password", "totpCode": "000000"})
 		if rec.Code != http.StatusUnauthorized {
 			t.Fatalf("attempt %d: got %d, want 401", i+1, rec.Code)
 		}
 	}
 	// The peer address is now locked out, regardless of any new fake XFF.
-	rec := e.postJSON(t, "/api/v1/login", map[string]string{"X-Forwarded-For": "198.51.100.7"}, map[string]string{"password": "wrong-password", "totpCode": "000000"})
+	rec := e.postJSON(t, "/api/v1/login", map[string]string{"X-Forwarded-For": "198.51.100.7"}, map[string]string{"username": "admin", "password": "wrong-password", "totpCode": "000000"})
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("expected 429 for the real peer address after 5 failures, got %d", rec.Code)
 	}
@@ -150,7 +150,7 @@ func TestMalformedLoginBodyDoesNotLock(t *testing.T) {
 		}
 	}
 	// Credentials are still evaluated: a wrong password gets 401, not 429.
-	rec := e.postJSON(t, "/api/v1/login", nil, map[string]string{"password": "wrong-password", "totpCode": "000000"})
+	rec := e.postJSON(t, "/api/v1/login", nil, map[string]string{"username": "admin", "password": "wrong-password", "totpCode": "000000"})
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("after 15 malformed bodies a real attempt got %d, want 401", rec.Code)
 	}

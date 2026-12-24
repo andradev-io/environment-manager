@@ -61,8 +61,13 @@ const maxExpiryDays = 366
 const lastUsedEvery = time.Minute
 
 // Scopes: read covers every GET; the write scopes map to the phase C writes
-// (profiles:write), hosts endpoints (hosts:write), phase E dotfiles (reserved),
-// phase F package requests (reserved) and webhook administration.
+// (profiles:write), hosts endpoints (hosts:write), the phase E dotfiles
+// routes (dotfiles:write: status, plan, pull and unlink; a real link is
+// session-only and never takes a token), the phase F package request routes
+// (packages:request: read a machine's options, create a request, which a
+// token only stores as a held draft that a session must send with a TOTP
+// re-check, and cancel one; send is session-only and never takes a token)
+// and webhook administration.
 var ValidScopes = map[string]bool{
 	"read":             true,
 	"profiles:write":   true,
@@ -96,6 +101,10 @@ type TokenRecord struct {
 	CreatedAt  time.Time  `json:"createdAt"`
 	ExpiresAt  time.Time  `json:"expiresAt"`
 	LastUsedAt *time.Time `json:"lastUsedAt"`
+	// AdminID is the admin id of the creds the token was made under
+	// (phase G); the hub refuses a token whose id differs from the current
+	// file's, and an unbound token ("") never works.
+	AdminID string `json:"adminId,omitempty"`
 }
 
 // tokenPrefixOf returns the first 12 characters of a plaintext token.
@@ -611,8 +620,14 @@ func CreateToken(parentDir, name string, scopes []string, expires time.Time) (st
 	if err != nil {
 		return "", TokenRecord{}, err
 	}
+	// The token is bound to the current admin (phase G); with no admin, or
+	// a creds file that cannot be read, it is stored unbound, and every
+	// production check refuses an unbound token. Only a read of the creds
+	// file: CreateToken never takes the creds lock (EnsureAdminID's lock
+	// order).
+	adminID, _ := CurrentAdminID(parentDir)
 	rec := TokenRecord{Name: name, Prefix: tokenPrefixOf(plain), Hash: hash,
-		Scopes: append([]string(nil), scopes...), CreatedAt: now.UTC(), ExpiresAt: expires.UTC()}
+		Scopes: append([]string(nil), scopes...), CreatedAt: now.UTC(), ExpiresAt: expires.UTC(), AdminID: adminID}
 	err = withTokensLock(parentDir, tokensLockWait, func(tx tokensTx) error {
 		list, err := tx.load()
 		if err != nil {
@@ -683,6 +698,33 @@ func ListTokens(parentDir string) ([]TokenRecord, error) {
 	active := filterActive(list, time.Now())
 	sort.Slice(active, func(i, j int) bool { return active[i].Name < active[j].Name })
 	return active, nil
+}
+
+// bindUnboundTokens binds every token record without an admin id to id,
+// under the token store's lock, and returns how many it bound. Only
+// EnsureAdminID calls it, once per home, after releasing the creds lock.
+func bindUnboundTokens(parentDir, id string) (int, error) {
+	n := 0
+	err := withTokensLock(parentDir, tokensLockWait, func(tx tokensTx) error {
+		list, err := tx.load()
+		if err != nil {
+			return err
+		}
+		for i := range list {
+			if list[i].AdminID == "" {
+				list[i].AdminID = id
+				n++
+			}
+		}
+		if n == 0 {
+			return nil
+		}
+		return tx.save(list)
+	})
+	if err != nil {
+		return 0, err
+	}
+	return n, nil
 }
 
 // RevokeToken removes a token by name. Unknown names wrap ErrTokenNotFound.

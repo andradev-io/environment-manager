@@ -11,10 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/hosts"
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
+	"github.com/andradev-io/environment-manager/internal/platform"
 	"github.com/andradev-io/environment-manager/internal/profile"
 )
 
@@ -86,11 +90,29 @@ type Binding struct {
 	Role        Role      `json:"role"`
 	Caps        []string  `json:"caps,omitempty"` // extra grants from the parent, e.g. CapHosts
 	EnrolledAt  time.Time `json:"enrolledAt"`
+	// Allowed are the child-local allowances (LocalCaps) the person at this
+	// machine gave with `envmgr agent allow` (allow.go). They belong to this
+	// binding: a leave or a new join drops them. An older envmgr ignores the
+	// field.
+	Allowed []LocalAllowance `json:"allowed,omitempty"`
+	// otherAllowed are the entries of "allowed" in parent.json for
+	// capabilities this envmgr does not know, as they were read; they are
+	// never evaluated and are written back unchanged (UnmarshalJSON,
+	// MarshalJSON in allow.go).
+	otherAllowed []json.RawMessage
 }
 
-// LoadBinding reads parent.json from dir.
+// LoadBinding reads parent.json from dir. Allowances for a capability this
+// envmgr does not know are ignored (a newer envmgr's), not refused, and kept
+// in the file when it is written again (Binding.UnmarshalJSON).
+//
+// The file is read as readStateFile reads the hub's state files: allow,
+// deny, join and the reconcile replace it (writeFileAtomic), and on Windows
+// a read at the instant of that rename is refused or told that the file does
+// not exist; both are asked again while the replace is under way, so only a
+// file that is really gone reads as ErrNotBound.
 func LoadBinding(dir string) (*Binding, error) {
-	b, err := os.ReadFile(filepath.Join(dir, bindingFile))
+	b, err := readStateFile(filepath.Join(dir, bindingFile))
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, ErrNotBound
 	}
@@ -110,18 +132,48 @@ func LoadBinding(dir string) (*Binding, error) {
 	return &bd, nil
 }
 
-// SaveBinding writes parent.json (0600, atomic).
+// SaveBinding writes parent.json (0600, atomic). A read-modify-write of the
+// file holds the binding lock (allow.go); Join takes it itself.
 func SaveBinding(dir string, b *Binding) error {
 	return writeJSONFile(filepath.Join(dir, bindingFile), b)
 }
 
-// RemoveBinding deletes parent.json.
+// RemoveBinding deletes parent.json, and with it the local allowances, under
+// the binding lock, then cancels the open package requests of that binding
+// that are not running (cancelled, left). It is the last step of a leave,
+// after the parent was told (or could not be): it waits for the lock longer
+// than allow or deny, and when the lock stays busy it removes nothing,
+// cancels nothing, and its error (matching ErrBindingBusy) says to run leave
+// again. The error says nothing about the parent; the caller knows whether it
+// was told and says so.
 func RemoveBinding(dir string) error {
-	err := os.Remove(filepath.Join(dir, bindingFile))
+	if _, err := os.Lstat(filepath.Join(dir, bindingFile)); errors.Is(err, os.ErrNotExist) {
+		return ErrNotBound
+	}
+	unlock, err := lockBinding(dir, bindingLockWaitLong, false)
+	if errors.Is(err, ErrBindingBusy) {
+		return &bindingBusyError{"another envmgr is changing this machine's parent binding, so the local binding was not removed; run `envmgr agent leave` again"}
+	}
+	if err != nil {
+		return err
+	}
+	// the binding that leaves (CurrentBindingID takes no lock); "" when it
+	// cannot be read, and its records end binding_changed at the next write
+	bid, _ := CurrentBindingID(dir)
+	err = os.Remove(filepath.Join(dir, bindingFile))
+	unlock()
 	if errors.Is(err, os.ErrNotExist) {
 		return ErrNotBound
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// The open package requests of the binding that left end now (left),
+	// under the request-store lock alone: the binding lock was released.
+	// Best effort: when this write fails, the next writer cancels them
+	// (binding_changed).
+	_, _ = cancelLeft(dir, bid)
+	return nil
 }
 
 // Join enrolls this machine with the parent described by code and saves the
@@ -162,11 +214,23 @@ func Join(ctx context.Context, dir, code, name string, force bool) (*Binding, er
 		return nil, errors.New("invalid enrollment response from parent")
 	}
 	if old != nil {
-		if a, err := NewAgent(old, nil, nil); err == nil {
+		if a, err := newLink(old); err == nil {
 			_ = a.Leave(ctx)
 		}
 	}
+	// A new binding starts without local allowances: they were consent for
+	// the old parent only.
 	b := &Binding{Parent: resp.Parent, Addr: jc.Addr, Fingerprint: jc.FP, Credential: resp.Credential, Name: resp.Name, Role: resp.Role, Caps: resp.Caps, EnrolledAt: time.Now().UTC()}
+	// The network part is done, so the lock is waited for longer than allow
+	// or deny do; only the final write runs under it.
+	unlock, err := lockBinding(dir, bindingLockWaitLong, true)
+	if errors.Is(err, ErrBindingBusy) {
+		return nil, &bindingBusyError{"the new parent already enrolled this machine; revoke it there and join again"}
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	if err := SaveBinding(dir, b); err != nil {
 		return nil, err
 	}
@@ -188,11 +252,55 @@ type Agent struct {
 	// (default: hosts.ResolvePath, i.e. $ENVMGR_HOSTS_FILE or the system file).
 	// It is never taken from the network.
 	HostsFile string
-	// HomeDir is the envmgr home directory for inventory collection.
+	// HomeDir is the envmgr home directory for inventory collection
+	// (NewAgent sets it to the store's folder).
 	HomeDir string
+	// BindingDir is the folder of parent.json (the agent folder), set by
+	// `envmgr agent run`. Every dotfiles job reads parent.json there again
+	// (waiting for an `agent allow` under way) and needs this agent's
+	// credential plus a dotfiles allowance in it; empty means every dotfiles
+	// job answers CodeNotGranted. The reconcile narrows the allowances there.
+	BindingDir string
+	// Privileged is true when the agent runs as root (Unix), elevated or as a
+	// service (Windows); every dotfiles job then answers CodePrivileged and
+	// the inventory carries no dotfiles detail. NewAgent sets it from
+	// DetectPrivileged.
+	Privileged bool
+	// ReconcileInterval is how often the agent checks, besides on connect,
+	// whether its parent still lists the local allowances (default 10
+	// minutes; only with a BindingDir).
+	ReconcileInterval time.Duration
 	// InventoryInterval is how often the agent uploads inventory when
 	// unchanged (default 10 minutes). Zero disables periodic uploads.
 	InventoryInterval time.Duration
+	// omitDetail is set when the parent took an inventory only without the
+	// dotfiles detail (a parent older than phase E decodes strictly): until
+	// the agent reconnects, uploads and inventory job results leave it out
+	// (rememberOmitted).
+	omitDetail atomic.Bool
+	// omitConfig is set when the parent took an inventory only without the
+	// config blocks (a parent older than phase G decodes strictly): until the
+	// agent reconnects, uploads and inventory job results leave every block
+	// out (rememberOmitted).
+	omitConfig atomic.Bool
+	// dotfiles overrides the dotfiles service of dotfiles jobs and the
+	// inventory detail (tests); nil is the one `envmgr dotfiles` builds.
+	dotfiles *dotfiles.Service
+	// reconcileHook is called between the steps of a reconcile (tests).
+	reconcileHook func(stage string)
+	// packages is the package request state of this agent's jobs (phase F):
+	// NewAgent gives it PackagesPlanner; its request store is the one of
+	// BindingDir (PackagesStore), attached at first use (packagesState),
+	// since BindingDir is set after NewAgent. Tests may set it before Run.
+	packages     *PackagesState
+	packagesOnce sync.Once
+	// packagesBindingID is the binding id (pkgrequest.BindingIDOf) of the
+	// credential this agent runs with: a request it stores records it, and
+	// the report loop sends only records that carry it.
+	packagesBindingID string
+	// packagesReportEvery is the report loop's scan (default
+	// pkgrequest.ReportEvery; tests shorten it).
+	packagesReportEvery time.Duration
 	// lastInventoryHash tracks the last uploaded hash so unchanged
 	// inventories can be skipped.
 	lastInventoryHash string
@@ -209,7 +317,9 @@ type Agent struct {
 	InventoryDirtyCh chan struct{}
 }
 
-// NewAgent returns the loop for binding b.
+// NewAgent returns the loop for binding b. HomeDir is the store's folder (the
+// envmgr home) and Privileged comes from DetectPrivileged; BindingDir is left
+// for the caller (`envmgr agent run`) to set.
 func NewAgent(b *Binding, store *profile.Store, logger *log.Logger) (*Agent, error) {
 	if logger == nil {
 		logger = discardLogger()
@@ -219,20 +329,72 @@ func NewAgent(b *Binding, store *profile.Store, logger *log.Logger) (*Agent, err
 		return nil, err
 	}
 	hostsFile, _ := hosts.ResolvePath("")
-	homeDir := ""
+	home := ""
 	if store != nil {
-		homeDir = store.Dir
+		home = store.Dir
 	}
 	return &Agent{
-		HomeDir:          homeDir,
-		b:                b,
-		store:            store,
-		log:              logger,
-		http:             c,
-		MaxBackoff:       60 * time.Second,
-		HostsFile:        hostsFile,
-		InventoryDirtyCh: make(chan struct{}, 1),
+		b:                 b,
+		store:             store,
+		log:               logger,
+		http:              c,
+		MaxBackoff:        60 * time.Second,
+		HostsFile:         hostsFile,
+		HomeDir:           home,
+		Privileged:        DetectPrivileged(),
+		InventoryDirtyCh:  make(chan struct{}, 1),
+		packages:          NewPackagesState(PackagesPlanner, nil),
+		packagesBindingID: pkgrequest.BindingIDOf(b.Credential),
 	}, nil
+}
+
+// packagesState is the agent's package request state, its request store
+// attached the first time: the store of BindingDir (PackagesStore), so the
+// records, their lock and the run lock live beside parent.json, where
+// `envmgr packages pending` finds them. Without a BindingDir it has no store,
+// and every packages job answers packages_unavailable. Its log is the
+// agent's.
+func (a *Agent) packagesState() *PackagesState {
+	a.packagesOnce.Do(func() {
+		st := a.packages
+		if st == nil {
+			return
+		}
+		if st.store == nil && a.BindingDir != "" {
+			st.store = PackagesStore(a.BindingDir)
+		}
+		if st.logf == nil && a.log != nil {
+			st.logf = a.log.Printf
+		}
+	})
+	return a.packages
+}
+
+// DetectPrivileged reports whether this process runs as root (Unix) or with
+// an elevated token (Windows, which includes a service running as
+// LocalSystem). Links made by such an agent would land in the wrong home
+// folder with the wrong owner, so it refuses every dotfiles job.
+func DetectPrivileged() bool {
+	p := platform.DetectSystem(context.Background(), os.Environ()).Privilege
+	return p.Root || p.Elevated
+}
+
+// target is what this agent's jobs run against. Its Allowance checks the
+// local capability it is asked about, in parent.json read again, for the
+// credential this agent runs with.
+func (a *Agent) target() Target {
+	dir, cred := a.BindingDir, a.b.Credential
+	return Target{
+		Store:      a.store,
+		Role:       a.b.Role,
+		Caps:       a.b.Caps,
+		HostsFile:  a.HostsFile,
+		Allowance:  func(c string) (bool, error) { return allowanceSettled(dir, cred, c) },
+		Privileged: a.Privileged,
+		Dotfiles:   a.dotfiles,
+		Packages:   a.packagesState(),
+		BindingID:  a.packagesBindingID,
+	}
 }
 
 // MarkInventoryDirty signals that local state changed and the next inventory
@@ -276,18 +438,27 @@ const revokeConfirmDelay = 500 * time.Millisecond
 // a rewrite of it on Windows): the loop goes on (nil). Any other outcome is
 // an ordinary error; the loop reconnects and checks again.
 func (a *Agent) confirmRevoked(ctx context.Context) error {
+	_, err := a.recheckCredential(ctx)
+	return err
+}
+
+// recheckCredential is confirmRevoked that also returns the answer of the
+// ping that passed (the parent's info, its caps list included); on an error
+// the info is empty.
+func (a *Agent) recheckCredential(ctx context.Context) (AgentInfo, error) {
 	t := time.NewTimer(revokeConfirmDelay)
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
-		return ctx.Err()
+		return AgentInfo{}, ctx.Err()
 	case <-t.C:
 	}
-	_, err := a.Ping(ctx)
-	if err == nil {
-		a.log.Printf("the parent refused this machine's credential once, then accepted it again; going on")
+	info, err := a.Ping(ctx)
+	if err != nil {
+		return AgentInfo{}, err
 	}
-	return err
+	a.log.Printf("the parent refused this machine's credential once, then accepted it again; going on")
+	return info, nil
 }
 
 // Run polls until ctx is cancelled (returns nil) or the parent revokes this
@@ -300,6 +471,23 @@ func (a *Agent) confirmRevoked(ctx context.Context) error {
 func (a *Agent) Run(ctx context.Context) error {
 	if a.store == nil {
 		return errors.New("remote: agent has no store")
+	}
+	// Package requests (phase F): the agent-start rule, then the report loop
+	// until Run returns; a planning goroutine is cancelled when it does.
+	if st := a.packagesState(); st != nil && st.store != nil {
+		a.packagesAtStart(st)
+		rctx, stopReports := context.WithCancel(ctx)
+		var reports sync.WaitGroup
+		reports.Add(1)
+		go func() {
+			defer reports.Done()
+			a.runPackagesReports(rctx)
+		}()
+		defer func() {
+			stopReports()
+			reports.Wait()
+			st.stop()
+		}()
 	}
 	backoff := time.Second
 	connected := false
@@ -322,6 +510,18 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 	}
 	defer stopTicker()
+	// The local allowances are narrowed to the parent's list on connect and
+	// then every ReconcileInterval (only with a binding folder to narrow).
+	var recC <-chan time.Time
+	if a.BindingDir != "" {
+		every := a.ReconcileInterval
+		if every <= 0 {
+			every = 10 * time.Minute
+		}
+		rec := time.NewTicker(every)
+		defer rec.Stop()
+		recC = rec.C
+	}
 	for {
 		if ctx.Err() != nil {
 			return nil
@@ -330,13 +530,28 @@ func (a *Agent) Run(ctx context.Context) error {
 		if !connected {
 			// Confirm the credential before the first long-poll so the user
 			// sees "connected" (or "revoked") right away.
-			if _, err = a.Ping(ctx); errors.Is(err, ErrRevoked) {
-				err = a.confirmRevoked(ctx)
+			start := time.Now()
+			var info AgentInfo
+			if info, err = a.Ping(ctx); errors.Is(err, ErrRevoked) {
+				// A refusal is checked again before it counts; when the
+				// second ping passes, its answer is the parent's list the
+				// reconcile below narrows the allowances to (the refused
+				// ping's info is empty and would drop every one).
+				info, err = a.recheckCredential(ctx)
 			}
 			if err == nil {
 				connected = true
 				backoff = time.Second
 				state("connected")
+				a.reconcileAllowances(start, info)
+				if st := a.packagesState(); st != nil {
+					st.signal() // report what the parent missed
+				}
+				// A parent refused the config blocks or the dotfiles
+				// detail of an earlier connection (rememberOmitted): this
+				// one may run a newer envmgr, so they are tried again.
+				a.omitConfig.Store(false)
+				a.omitDetail.Store(false)
 				// Upload full inventory on connect when granted.
 				if HasCap(a.b.Caps, CapInventory) {
 					a.uploadInventory(ctx, true)
@@ -350,8 +565,8 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 		}
 		if err == nil {
-			// Use select to also respond to inventory ticks and dirty
-			// signals while polling.
+			// Use select to also respond to inventory ticks, dirty signals
+			// and the reconcile timer while polling.
 			select {
 			case <-a.InventoryDirtyCh:
 				if HasCap(a.b.Caps, CapInventory) {
@@ -365,6 +580,9 @@ func (a *Agent) Run(ctx context.Context) error {
 					a.uploadInventory(ctx, false)
 				}
 				continue
+			case <-recC:
+				a.reconcileNow(ctx)
+				continue
 			default:
 			}
 			if err = a.once(ctx); err == nil {
@@ -375,6 +593,8 @@ func (a *Agent) Run(ctx context.Context) error {
 			return nil
 		}
 		if errors.Is(err, ErrRevoked) {
+			// Nothing may be approved for a parent that revoked this machine.
+			a.packagesCancelOpen(pkgrequest.ReasonRevoked)
 			return ErrRevoked
 		}
 		if errors.Is(err, ErrFingerprintMismatch) {
@@ -403,15 +623,41 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 	if a.store == nil {
 		return false
 	}
-	inv, err := CollectInventoryFor(ctx, a.store, a.HostsFile, a.HomeDir, a.b.Caps)
+	var detail func(context.Context) *InventoryDotfilesDetail
+	if !a.omitDetail.Load() {
+		detail = inventoryDetailFor(a.target())
+	}
+	inv, err := collectInventory(ctx, a.store, a.HostsFile, a.HomeDir, a.b.Caps, detail)
 	if err != nil {
 		a.log.Printf("inventory collect failed: %v", err)
 		return false
+	}
+	if a.omitConfig.Load() {
+		withoutConfig(&inv)
 	}
 	if !force && inv.Hash == a.lastInventoryHash && a.lastInventoryHash != "" {
 		return true // unchanged; not a failure
 	}
 	_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	// A parent older than phase G decodes strictly and refuses the config
+	// blocks (400): send it once more without them. A parent older than
+	// phase E then refuses the dotfiles detail too: once more without it. At
+	// most two retries. A current parent also answers 400 for other reasons
+	// (hosts groups that break the rules, a body it cannot read), so the
+	// parts are left out of later uploads only when a retry without them was
+	// taken (rememberOmitted).
+	droppedConfig, droppedDetail := false, false
+	if StatusOf(err) == http.StatusBadRequest && withoutConfig(&inv) {
+		droppedConfig = true
+		_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	}
+	if StatusOf(err) == http.StatusBadRequest && withoutDetail(&inv) {
+		droppedDetail = true
+		_, err = doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/inventory"), a.b.Credential, inv, nil)
+	}
+	if err == nil {
+		a.rememberOmitted(droppedConfig, droppedDetail, "the inventory")
+	}
 	if StatusOf(err) == http.StatusTooManyRequests {
 		// The parent limits uploads; the periodic one sends the state later.
 		a.log.Printf("inventory upload deferred: the parent limits how often it takes one")
@@ -425,11 +671,13 @@ func (a *Agent) uploadInventory(ctx context.Context, force bool) bool {
 	return true
 }
 
-// once performs one poll and, if a job arrived, executes it and posts the
-// result. A refusal of the credential is checked again before it counts as
-// a revocation (confirmRevoked). A result whose post was refused while the
-// check passes is posted once more: the job ran here, and the parent would
-// otherwise report it (a write this machine applied) as unanswered.
+// once performs one poll and, if a job arrived, executes it under ctx and
+// posts the result (also when ctx ended during the job: postResult). A
+// refusal of the credential is checked again before it
+// counts as a revocation (confirmRevoked). A result whose post was refused
+// while the check passes is posted once more: the job ran here, and the
+// parent would otherwise report it (a change this machine applied) as
+// unanswered.
 func (a *Agent) once(ctx context.Context) error {
 	var job Job
 	status, err := doJSON(ctx, a.http, http.MethodGet, a.url("/v1/agent/poll"), a.b.Credential, nil, &job)
@@ -442,18 +690,56 @@ func (a *Agent) once(ctx context.Context) error {
 	if status == http.StatusNoContent {
 		return nil
 	}
-	res := ExecuteJob(Target{Store: a.store, Role: a.b.Role, Caps: a.b.Caps, HostsFile: a.HostsFile}, job)
-	if job.IsHosts() {
+	t := a.target()
+	if job.Op == OpInventory && a.omitDetail.Load() {
+		t.Allowance = nil // no detail is sent, so none is collected
+	}
+	res := ExecuteJobContext(withDotfilesLog(ctx, a.log), t, job)
+	switch {
+	case job.IsHosts():
 		// Audit trail for hosts edits (security sensitive).
 		a.log.Printf("parent=%q op=%s profile=%q group=%q hostnames=%v dryRun=%v ok=%v%s", a.b.Parent, job.Op, job.Args.Profile, job.Args.Group, job.Args.Hostnames, job.Args.DryRun, res.OK, errSuffix(res))
-	} else {
+	case job.IsDotfiles():
+		// One line per dotfiles job: ids, counts and codes, never a path,
+		// an entry name or text the parent sent.
+		a.log.Print(dotfilesJobLine(job, res))
+	case job.IsPackages():
+		// One line per packages job: the op, the request id's prefix, ok, the
+		// state and the code; never a name, a path or text.
+		a.log.Print(packagesJobLine(job, res))
+	case job.IsConfig():
+		// One line per config job: the op, the profile, ok, changed and the
+		// code; never the server, the app or the env.
+		a.log.Print(configJobLine(job, res))
+	default:
 		a.log.Printf("parent op=%s profile=%q ok=%v", job.Op, job.Args.Profile, res.OK)
 	}
 	a.markDirtyAfter(job, res)
 	if !validJobID(job.ID) {
 		return nil
 	}
+	if job.Op == OpInventory && res.Inventory != nil && a.omitDetail.Load() {
+		withoutDetail(res.Inventory)
+	}
+	if job.Op == OpInventory && res.Inventory != nil && a.omitConfig.Load() {
+		withoutConfig(res.Inventory)
+	}
 	err = a.postResult(ctx, job.ID, res)
+	// The older-parent fallback of uploads (at most two retries, the parts
+	// left out of later answers only when a retry without them was taken),
+	// so a relayed inventory never makes the agent reconnect.
+	droppedConfig, droppedDetail := false, false
+	if StatusOf(err) == http.StatusBadRequest && job.Op == OpInventory && res.Inventory != nil && withoutConfig(res.Inventory) {
+		droppedConfig = true
+		err = a.postResult(ctx, job.ID, res)
+	}
+	if StatusOf(err) == http.StatusBadRequest && job.Op == OpInventory && res.Inventory != nil && withoutDetail(res.Inventory) {
+		droppedDetail = true
+		err = a.postResult(ctx, job.ID, res)
+	}
+	if err == nil {
+		a.rememberOmitted(droppedConfig, droppedDetail, "an inventory answer")
+	}
 	if StatusOf(err) == http.StatusUnauthorized {
 		// The parent refused the post before it looked at the answer.
 		if err := a.confirmRevoked(ctx); err != nil {
@@ -474,22 +760,82 @@ func (a *Agent) once(ctx context.Context) error {
 	return err
 }
 
-// postResult posts res as the answer to job id.
+// rememberOmitted leaves the config blocks (config) and the dotfiles detail
+// (detail) out of later uploads and inventory answers, after a post of what
+// (the inventory or an inventory answer) was taken only without them: the
+// parent runs an envmgr older than phase G (or E). It is called only when the
+// retry without them succeeded, which proves they caused the 400; a 400 the
+// retry gets as well (a current parent refusing for another reason) changes
+// nothing, and the next post carries them again. The marks hold until the
+// agent reconnects (Run clears them), so a parent updated in between gets
+// them again.
+func (a *Agent) rememberOmitted(config, detail bool, what string) {
+	if config && !a.omitConfig.Swap(true) {
+		a.log.Printf("the parent refused the config-server blocks of %s (an older envmgr); sending it without until this agent reconnects", what)
+	}
+	if detail && !a.omitDetail.Swap(true) {
+		a.log.Printf("the parent refused the dotfiles detail of %s (an older envmgr); sending it without until this agent reconnects", what)
+	}
+}
+
+// resultPostTimeout is how long the post of a job's answer may still take
+// once the loop's context has ended (a var for tests).
+var resultPostTimeout = 5 * time.Second
+
+// postResult posts res as the answer to job id. The post does not end with
+// ctx: when `agent run` stops during a job (a stop signal cancels the loop's
+// context), the job ends part-way and its answer still reaches the parent,
+// which would otherwise wait out its run timeout knowing nothing of what was
+// applied (a stopped link's entries). From the moment ctx ends the post has
+// resultPostTimeout left, so a stop never waits long; until then it has the
+// HTTP client's own bound (60 s), as every other call to the parent, so a
+// large answer on a slow uplink or a parent slow to take it is not cut short.
 func (a *Agent) postResult(ctx context.Context, id string, res Result) error {
-	_, err := doJSON(ctx, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
+	post, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() {
+		t := time.AfterFunc(resultPostTimeout, cancel)
+		context.AfterFunc(post, func() { t.Stop() })
+	})
+	defer stop()
+	_, err := doJSON(post, a.http, http.MethodPost, a.url("/v1/agent/result/"+id), a.b.Credential, res, nil)
 	return err
 }
 
 // markDirtyAfter marks the inventory dirty after a job that changed this
-// machine (a successful put, set, unset, delete or hosts edit; not a dry run),
-// so the hub's copy, which the panel shows, follows soon. The upload itself
-// goes through the usual dirty signal: the loop sends it before its next
-// poll, and signals of several jobs collapse into one upload. Nothing is
-// marked without the inventory grant (no upload would be sent).
+// machine (resultChangedChild: a successful put, set, unset, delete or hosts
+// edit, not a dry run; a dotfiles pull, link or unlink that changed
+// something, also one the deadline stopped, and a pull whose state after git
+// could not be read; never a dotfiles status, plan or dry run), so the hub's
+// copy, which the panel shows, follows soon. The upload itself goes through
+// the usual dirty signal: the loop sends it before its next poll, and
+// signals of several jobs collapse into one upload. Nothing is marked
+// without the inventory grant (no upload would be sent).
 func (a *Agent) markDirtyAfter(job Job, res Result) {
-	if res.OK && job.changesChild() && HasCap(a.b.Caps, CapInventory) {
+	if resultChangedChild(job, res) && HasCap(a.b.Caps, CapInventory) {
 		a.MarkInventoryDirty()
 	}
+}
+
+// withoutConfig removes the config block of every profile of inv (and sets
+// its hash again); it reports whether there was one. It mirrors
+// withoutDetail.
+func withoutConfig(inv *InventoryResult) bool {
+	if inv == nil {
+		return false
+	}
+	had := false
+	for i := range inv.Profiles {
+		if inv.Profiles[i].Config != nil || inv.Profiles[i].ConfigInvalid {
+			inv.Profiles[i].Config = nil
+			inv.Profiles[i].ConfigInvalid = false
+			had = true
+		}
+	}
+	if had {
+		inv.Hash = computeInventoryHash(*inv)
+	}
+	return had
 }
 
 func errSuffix(res Result) string {

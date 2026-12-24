@@ -99,7 +99,7 @@ type coreEnv struct {
 func coreNewEnv(t *testing.T) *coreEnv {
 	t.Helper()
 	dir := t.TempDir()
-	recovery, err := admin.InitCreds(dir, testPassword)
+	recovery, _, err := admin.InitCreds(dir, admin.DefaultUsername, testPassword)
 	if err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
@@ -329,15 +329,40 @@ func coreRunAgent(ctx context.Context, pub http.Handler, cred string, target rem
 // the package's non-test source with a HandleFunc or Handle call whose
 // pattern is a string literal. A call with a computed pattern would hide a
 // route from this list, so it fails the test; the recorder's own forwarding
-// call is the one exception.
+// call is the one exception. The first-run setup patterns (/api/v1/setup and
+// below, phase G) are left out: they live on the setup mux, outside
+// apiRouteRules; coreSetupSourceRoutes lists them.
 func coreSourceRoutes(t *testing.T) []string {
+	t.Helper()
+	api, _ := coreSourceRoutesSplit(t)
+	return api
+}
+
+// coreSetupSourceRoutes lists the "<METHOD> /api/v1/setup..." patterns of
+// the package's non-test source, found the way coreSourceRoutes finds the
+// others.
+func coreSetupSourceRoutes(t *testing.T) []string {
+	t.Helper()
+	_, setup := coreSourceRoutesSplit(t)
+	return setup
+}
+
+// coreIsSetupPattern reports whether the "<METHOD> /path" pattern is a
+// first-run setup route.
+func coreIsSetupPattern(p string) bool {
+	_, path, _ := strings.Cut(p, " ")
+	return path == "/api/v1/setup" || strings.HasPrefix(path, "/api/v1/setup/")
+}
+
+// coreSourceRoutesSplit returns the API and the setup patterns of the
+// package's non-test source.
+func coreSourceRoutesSplit(t *testing.T) (api, setup []string) {
 	t.Helper()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	fset := token.NewFileSet()
-	var out []string
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -352,17 +377,22 @@ func coreSourceRoutes(t *testing.T) []string {
 			}
 			ast.Inspect(decl, func(n ast.Node) bool {
 				if p, ok := coreRouteLiteral(t, fset, n); ok {
-					out = append(out, p)
+					if coreIsSetupPattern(p) {
+						setup = append(setup, p)
+					} else {
+						api = append(api, p)
+					}
 				}
 				return true
 			})
 		}
 	}
-	return out
+	return api, setup
 }
 
-// coreIsRecorderForward reports whether decl is routeRecorder.HandleFunc,
-// which forwards whatever pattern it was given.
+// coreIsRecorderForward reports whether decl is routeRecorder.HandleFunc or
+// setupRouteRecorder.HandleFunc, which forward whatever pattern they were
+// given.
 func coreIsRecorderForward(decl ast.Decl) bool {
 	fn, ok := decl.(*ast.FuncDecl)
 	if !ok || fn.Recv == nil || fn.Name.Name != "HandleFunc" || len(fn.Recv.List) != 1 {
@@ -373,7 +403,7 @@ func coreIsRecorderForward(decl ast.Decl) bool {
 		return false
 	}
 	id, ok := star.X.(*ast.Ident)
-	return ok && id.Name == "routeRecorder"
+	return ok && (id.Name == "routeRecorder" || id.Name == "setupRouteRecorder")
 }
 
 // coreRouteLiteral returns the API pattern registered by n, when n is a

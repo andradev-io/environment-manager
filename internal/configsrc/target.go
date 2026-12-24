@@ -5,6 +5,7 @@
 package configsrc
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/url"
@@ -38,7 +39,15 @@ func isLoopbackHost(h string) bool {
 // NormalizeServer validates a server base URL and returns it without a
 // trailing slash. HTTPS is required, except for loopback hosts. User info,
 // query and fragment are refused (they could carry secrets into the profile).
+//
+// A '|' is refused anywhere in the URL, raw or normalized: Account joins the
+// server and "app/env" with the first '|', so a server without one keeps
+// every account string unique (the status files and the exact-account gate
+// depend on it).
 func NormalizeServer(raw string) (string, error) {
+	if strings.Contains(raw, "|") {
+		return "", errServerPipe
+	}
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Host == "" {
 		return "", fmt.Errorf("invalid config server URL %q", raw)
@@ -56,5 +65,12 @@ func NormalizeServer(raw string) (string, error) {
 		return "", fmt.Errorf("config server URL must start with https:// (got %q)", raw)
 	}
 	u.Path = strings.TrimRight(u.Path, "/")
-	return u.String(), nil
+	norm := u.String()
+	if strings.Contains(norm, "|") {
+		return "", errServerPipe
+	}
+	return norm, nil
 }
+
+// errServerPipe is NormalizeServer's refusal of a '|'.
+var errServerPipe = errors.New("config server URL must not contain '|'")

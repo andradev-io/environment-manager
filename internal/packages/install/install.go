@@ -79,8 +79,12 @@ type Options struct {
 	// it; it replaces the confirmation, so the run is unreviewed.
 	ExpectPlan string
 
-	// PlanOnly (--plan, --print): Prepare takes no lock and Run runs
-	// nothing. The id does not depend on it.
+	// PlanOnly (--plan, --print, and the agent's plan of a package request):
+	// Prepare takes no lock, the Prepared is not runnable, its Run runs
+	// nothing and its RecordApproval records nothing. Prepare also wraps the
+	// runner it resolved in one that passes the read-only queries on and
+	// refuses every Attach (queryOnlyRunner), so no code after Prepare can
+	// start an installer through it. The id does not depend on it.
 	PlanOnly bool
 	// GroupsRemembered: the request's groups were read from the remembered
 	// groups file, not given by the person. Refused (ErrNeedsReview) for a

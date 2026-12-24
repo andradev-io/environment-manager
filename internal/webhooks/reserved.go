@@ -3,17 +3,15 @@ package webhooks
 import "strings"
 
 // reservedEvents are the events a subscription may list although nothing
-// emits them yet: they belong to later phases (remote dotfiles, package
-// requests). The change that starts emitting one removes it from here;
-// TestReservedEventsAreNotEmitted fails while an emitted event is still
-// listed, and TestEmittedEventsHaveAnEmitter while a listed one is not.
-var reservedEvents = map[string]bool{
-	"dotfiles.changed":   true,
-	"packages.requested": true,
-	"packages.approved":  true,
-	"packages.finished":  true,
-	"packages.failed":    true,
-}
+// emits them yet: they belong to a later phase. None is reserved today:
+// dotfiles.changed left this list when phase E began to emit it, and the
+// four packages.* events when phase F's hub began to emit them from the
+// machines' request reports (internal/remote, hub_packages.go). A change
+// that reserves an event for a later phase adds it here, and the change that
+// starts emitting it removes it; TestReservedEventsAreNotEmitted fails while
+// an emitted event is still listed, and TestEmittedEventsHaveAnEmitter while
+// a listed one is not.
+var reservedEvents = map[string]bool{}
 
 // Reserved reports whether event is accepted in subscriptions but not emitted
 // yet.

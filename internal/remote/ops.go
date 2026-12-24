@@ -6,11 +6,15 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"sort"
 	"strings"
 
+	"github.com/andradev-io/environment-manager/internal/configsrc"
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
@@ -55,7 +59,42 @@ const (
 	// no secret references. Reference profiles refuse entirely. The value is
 	// returned in Result.Value and must never be logged.
 	OpReveal = "reveal"
+
+	// Dotfiles operations (admin panel phase E) need the child-local
+	// CapDotfiles allowance. They act only on the child's registered
+	// repository: the protocol carries no path, URL, repository, branch or
+	// entry. Each mirrors one local command; the answer is Result.Dotfiles.
+	OpDotfilesStatus = "dotfiles.status" // envmgr dotfiles status
+	OpDotfilesPlan   = "dotfiles.plan"   // envmgr dotfiles link --dry-run [--copy]: the plan and its id
+	OpDotfilesPull   = "dotfiles.pull"   // envmgr dotfiles pull, without its link step
+	OpDotfilesLink   = "dotfiles.link"   // envmgr dotfiles link --expect-plan <id> [--copy]
+	OpDotfilesUnlink = "dotfiles.unlink" // envmgr dotfiles unlink [--dry-run]; never --force or --no-restore
+
+	// Package request operations (admin panel phase F) need the child-local
+	// CapPackages allowance, except cancel. They carry names only (groups of
+	// the child's own package file, or built-in catalog names), never a
+	// command, a manager, a package file, a catalog, a repository, a path or
+	// a URL. The agent only plans (the engine with PlanOnly); an install runs
+	// only in `envmgr packages pending approve`, in a terminal on the child.
+	// The answer is Result.Packages.
+	OpPackagesOptions = "packages.options" // the package file's groups and the built-in catalog's names
+	OpPackagesRequest = "packages.request" // store a request; the agent plans it in the background
+	OpPackagesCancel  = "packages.cancel"  // cancel a request that is not running (no grant needed)
+
+	// Config-server source operations (admin panel phase G, G3) need the
+	// child-local CapConfig allowance. config.attach carries the one URL any
+	// operation carries (JobArgs.Config, the master plan's URL exception);
+	// nothing is fetched when it arrives. The answer is Result.Config.
+	OpConfigAttach = "config.attach" // envmgr profile add <profile> --from-config <app>/<env> --server <url> --force --no-verify, marked as set by the parent
+	OpConfigDetach = "config.detach" // envmgr config detach <profile>
 )
+
+// PathPackagesReport is the route a child posts its package request reports
+// to (phase F, section 8): POST, one pkgrequest.Report per request, with the
+// child's credential. The agent's report loop (packages_report.go) posts
+// there; the hub serves it on the child listener only (PublicHandler, behind
+// withAgent, no cap check), and the web listener never serves it.
+const PathPackagesReport = "/v1/agent/packages/report"
 
 // CapHosts is the explicit, off-by-default grant (`parent invite
 // --allow-hosts`) that lets a parent edit the child's hosts file.
@@ -64,6 +103,33 @@ const CapHosts = "hosts"
 // CapInventory is the grant that allows a parent to request or receive
 // inventory from a child. It is on by default for new invites.
 const CapInventory = "inventory"
+
+// CapDotfiles lets a parent run the dotfiles operations. It is a child-local
+// allowance: only `envmgr agent allow dotfiles`, run by the person at the
+// child, gives it (the hub keeps a mirror). It is never in ValidCaps, so no
+// invite, enrollment answer or binding's caps can carry it.
+const CapDotfiles = "dotfiles"
+
+// CapPackages lets a parent ask for package installs (the packages.*
+// operations): a child-local allowance like CapDotfiles, given only by
+// `envmgr agent allow packages` on the child and never in ValidCaps. Every
+// install still needs a person at the child to approve it in a terminal.
+const CapPackages = "packages"
+
+// CapConfig lets a parent set and remove the config-server sources of the
+// child's profiles (the config.* operations): a child-local allowance like
+// CapDotfiles, given only by `envmgr agent allow config` on the child and
+// never in ValidCaps. A source a parent sets fetches only with a key the
+// person stored for exactly its server, app and env, in a profile the person
+// accepted.
+const CapConfig = "config"
+
+// LocalCaps are the capabilities only the child itself can allow (`envmgr
+// agent allow <cap>`); a hub, a panel or a token can never add them.
+var LocalCaps = []string{CapDotfiles, CapPackages, CapConfig}
+
+// IsLocalCap reports whether c is one of LocalCaps.
+func IsLocalCap(c string) bool { return HasCap(LocalCaps, c) }
 
 // Error codes carried in Result.Code.
 const (
@@ -75,6 +141,58 @@ const (
 	// CodeUnknownOperation marks a result from an older child that does not
 	// recognise the requested operation.
 	CodeUnknownOperation = "unknown_operation"
+	// CodeReadOnly is the child's role refusal: it is read-only for its
+	// parent (every operation that Mutates).
+	CodeReadOnly = "read_only"
+
+	// Dotfiles result codes (phase E). The child answers them; the hub
+	// replaces the child's error text with its own fixed text per code.
+	CodeNoRepository     = "no_repository"       // no repository is registered
+	CodeRepoRefused      = "repo_refused"        // the registered folder breaks a safety rule (CheckRepoDir)
+	CodeManifestInvalid  = "manifest_invalid"    // .dotfiles.config.json is missing or invalid
+	CodePlanChanged      = "plan_changed"        // dotfiles.link: the plan id no longer matches; the new plan is in the result
+	CodePlanTooLarge     = "plan_too_large"      // over the result limits (dotfiles_proto.go)
+	CodeLocked           = "locked"              // the dotfiles lock is held (dotfiles.ErrLocked)
+	CodePrivileged       = "privileged"          // the agent runs as root, elevated or as a service
+	CodeRepoDirty        = "repo_dirty"          // pull: tracked files have local changes
+	CodeNotGit           = "not_git"             // pull: the folder is not a git work tree
+	CodeNoUpstream       = "no_upstream"         // pull: the branch has no upstream
+	CodeGitMissing       = "git_missing"         // git is not installed
+	CodeGitFailed        = "git_failed"          // git failed (its output stays in the agent log)
+	CodeGitTimeout       = "git_timeout"         // git did not finish in time
+	CodeRemoteRefused    = "remote_refused"      // a remote uses a git remote helper ("<name>::")
+	CodeHooksDirNotEmpty = "hooks_dir_not_empty" // envmgr's empty no-hooks folder is not empty
+	CodeStopped          = "stopped"             // the deadline stopped a link or unlink part-way; partial entries in the result
+
+	// CodeInvalidAnswer is set by the hub, never by a child: a dotfiles
+	// answer failed ValidateDotfilesResult.
+	CodeInvalidAnswer = "invalid_answer"
+
+	// Package request result codes (phase F), defined in internal/pkgrequest,
+	// the leaf both sides share; the hub replaces the child's error text
+	// with pkgrequest.ErrorText of the code. A packages job also answers
+	// CodeNotGranted, CodeUnknownOperation, CodeReadOnly, CodePrivileged and
+	// CodePlanTooLarge (the same strings as pkgrequest's).
+	CodeRequestOpen         = pkgrequest.CodeRequestOpen
+	CodeRateLimited         = pkgrequest.CodeRateLimited
+	CodePlannerBusy         = pkgrequest.CodePlannerBusy
+	CodeUnknownGroup        = pkgrequest.CodeUnknownGroup
+	CodeUnknownPackage      = pkgrequest.CodeUnknownPackage
+	CodeNoPackageFile       = pkgrequest.CodeNoPackageFile
+	CodeFileInvalid         = pkgrequest.CodeFileInvalid
+	CodeNeedsReview         = pkgrequest.CodeNeedsReview
+	CodeUnknownRequest      = pkgrequest.CodeUnknownRequest
+	CodeRequestFinal        = pkgrequest.CodeRequestFinal
+	CodeRunning             = pkgrequest.CodeRunning
+	CodePackagesUnavailable = pkgrequest.CodePackagesUnavailable
+
+	// Config-server source result codes (phase G), answered by a child to a
+	// config.* job only; the hub replaces the child's error text with
+	// ConfigErrorText of the code. A config job also answers CodeNotGranted,
+	// CodeReadOnly, CodeSecretProfile and CodeUnknownOperation.
+	CodeSourceLocal    = "source_local"    // config.attach: the person set a different source on the machine
+	CodeInvalidRequest = "invalid_request" // the child's Validate refused the config job
+	CodeConfigFailed   = "config_failed"   // the profile store could not be read or written
 )
 
 // ValidCaps reports whether every capability is known.
@@ -124,8 +242,89 @@ type JobArgs struct {
 	Hostnames []string `json:"hostnames,omitempty"` // hosts.add (1-32), hosts.remove (exactly 1)
 	Group     string   `json:"group,omitempty"`     // hosts.add/remove (optional), hosts.group
 	Enable    *bool    `json:"enable,omitempty"`    // hosts.group
-	DryRun    bool     `json:"dryRun,omitempty"`    // hosts mutations: return the diff, write nothing
+	DryRun    bool     `json:"dryRun,omitempty"`    // hosts mutations and dotfiles.unlink: report, write nothing
 	// hosts.apply-profile uses only Profile (and DryRun).
+
+	// PlanID is the plan id dotfiles.link applies (64 lower-case hex, from a
+	// dotfiles.plan answer). Copy picks copy mode for dotfiles.plan and
+	// dotfiles.link. There is deliberately no path, URL, repository, branch
+	// or entry field: a child works only on its registered repository.
+	PlanID string `json:"planId,omitempty"`
+	Copy   bool   `json:"copy,omitempty"`
+
+	// Package requests (phase F). RequestID is the request's id (32
+	// lower-case hex, made by the hub) of packages.request and
+	// packages.cancel. PackageGroups or PackageNames (exactly one) are what
+	// packages.request asks for: names only, each pkgid.ValidName.
+	// RequestedBy is who asked ("admin", or "token:<name>" for a request an
+	// API token drafted), shown escaped to the person who approves. There is
+	// deliberately no manager, package file, catalog, repository, path, URL
+	// or command field: the child plans from its own file and catalog.
+	RequestID     string   `json:"requestId,omitempty"`
+	PackageGroups []string `json:"packageGroups,omitempty"`
+	PackageNames  []string `json:"packageNames,omitempty"`
+	RequestedBy   string   `json:"requestedBy,omitempty"`
+
+	// Config is the target of config.attach: a config-server URL in normalized form
+	// (configsrc.NormalizeServer), an app and an env. It is the only place a URL
+	// travels to a child; every other op refuses it, and nothing is fetched when it
+	// arrives (the child contacts that server only on an activation of the profile
+	// and only with a key the person stored for exactly that server, app and env:
+	// the exact-account gate). It is the master plan's one URL exception.
+	Config *ConfigTarget `json:"config,omitempty"`
+}
+
+// ConfigTarget is the config-server source config.attach sets. It has exactly
+// these three fields: no key, token, header or credential ever travels.
+type ConfigTarget struct {
+	Server string `json:"server"`
+	App    string `json:"app"`
+	Env    string `json:"env"`
+}
+
+// argNames lists the JSON names of the fields of a that carry a value, in
+// field order. It covers every field (a test checks it), so an op that takes
+// no argument can refuse every other one through onlyArgs.
+func (a JobArgs) argNames() []string {
+	var n []string
+	add := func(set bool, name string) {
+		if set {
+			n = append(n, name)
+		}
+	}
+	add(a.Profile != "", "profile")
+	add(a.Var != "", "var")
+	add(a.Value != nil, "value")
+	add(a.Vars != nil, "vars")
+	add(a.Hosts != nil, "hosts")
+	add(a.IP != "", "ip")
+	add(a.Hostnames != nil, "hostnames")
+	add(a.Group != "", "group")
+	add(a.Enable != nil, "enable")
+	add(a.DryRun, "dryRun")
+	add(a.PlanID != "", "planId")
+	add(a.Copy, "copy")
+	add(a.RequestID != "", "requestId")
+	add(a.PackageGroups != nil, "packageGroups")
+	add(a.PackageNames != nil, "packageNames")
+	add(a.RequestedBy != "", "requestedBy")
+	add(a.Config != nil, "config")
+	return n
+}
+
+// hasPackagesArgs reports whether a carries any package request argument.
+func (a JobArgs) hasPackagesArgs() bool {
+	return a.RequestID != "" || a.PackageGroups != nil || a.PackageNames != nil || a.RequestedBy != ""
+}
+
+// onlyArgs refuses every argument of op that allowed does not name.
+func (a JobArgs) onlyArgs(op string, allowed ...string) error {
+	for _, name := range a.argNames() {
+		if !slices.Contains(allowed, name) {
+			return fmt.Errorf("%s takes no %s", op, name)
+		}
+	}
+	return nil
 }
 
 // Result is a child's answer to a Job.
@@ -141,7 +340,40 @@ type Result struct {
 	// Value carries the plain text of a revealed variable (OpReveal only).
 	// It must never be logged or cached server-side.
 	Value string `json:"value,omitempty"`
+	// Dotfiles is the answer to a dotfiles.* operation (dotfiles_proto.go),
+	// also on a plan_changed or stopped refusal. The hub validates it
+	// (ValidateDotfilesResult) before anything else reads it.
+	Dotfiles *DotfilesResult `json:"dotfiles,omitempty"`
+	// Packages is the answer to a packages.* operation (phase F): the
+	// options, or the request's id and state, or, with the unknown_package
+	// refusal, the first requested name the catalog lacks. The hub drops it
+	// from the answer to any other job.
+	Packages *pkgrequest.Answer `json:"packages,omitempty"`
+	// Config is the answer to a config.* operation (phase G). The hub checks
+	// it (checkConfigAnswer) and drops it from the answer to any other job.
+	Config *ConfigResult `json:"config,omitempty"`
 }
+
+// ConfigResult is a child's answer to config.attach or config.detach.
+type ConfigResult struct {
+	// Changed: the profile was written.
+	Changed bool `json:"changed"`
+	// SetBy is "local" or "parent" on an attach answer ("local" only for an
+	// equal source the person set, left as it was), empty on detach.
+	SetBy string `json:"setBy,omitempty"`
+	// KeyState is "stored" or "missing" on an attach answer (from the login
+	// record, never the credential store), empty on detach.
+	KeyState string `json:"keyState,omitempty"`
+	// NeedsAccept: the profile is RemoteWritten after the attach, so its
+	// parent-set source fetches nothing until `envmgr config accept`.
+	NeedsAccept bool `json:"needsAccept,omitempty"`
+}
+
+// Config answer values of ConfigResult.SetBy.
+const (
+	ConfigSetByLocal  = "local"
+	ConfigSetByParent = "parent"
+)
 
 // HostsResult is the answer to a hosts.* operation.
 type HostsResult struct {
@@ -159,11 +391,29 @@ type HostsResult struct {
 // IsHosts reports whether the op is a hosts.* operation.
 func (j Job) IsHosts() bool { return strings.HasPrefix(j.Op, "hosts.") }
 
-// Mutates reports whether the op changes the child's store or hosts file.
-// A hosts dry run still counts: it needs the same rights as the real change.
+// IsDotfiles reports whether the op is a dotfiles.* operation.
+func (j Job) IsDotfiles() bool { return strings.HasPrefix(j.Op, "dotfiles.") }
+
+// IsPackages reports whether the op is a packages.* operation.
+func (j Job) IsPackages() bool { return strings.HasPrefix(j.Op, "packages.") }
+
+// IsConfig reports whether the op is a config.* operation.
+func (j Job) IsConfig() bool { return strings.HasPrefix(j.Op, "config.") }
+
+// Mutates reports whether the op needs the read-write role: it changes the
+// child's store, hosts file or dotfiles, or is the first step of such a
+// change. It is the role check only (hub ErrAgentReadOnly, child
+// CodeReadOnly); whether a run changed anything is changesChild and
+// resultChangedChild. A hosts dry run, an unlink dry run and dotfiles.plan
+// still count (the hosts dry-run precedent), and so does packages.request (it
+// stores a request that leads to an install); packages.options and
+// packages.cancel do not.
 func (j Job) Mutates() bool {
 	switch j.Op {
-	case OpPut, OpDelete, OpSet, OpUnset, OpHostsAdd, OpHostsRemove, OpHostsGroup, OpHostsApplyProfile, OpHostsUnapply:
+	case OpPut, OpDelete, OpSet, OpUnset, OpHostsAdd, OpHostsRemove, OpHostsGroup, OpHostsApplyProfile, OpHostsUnapply,
+		OpDotfilesPlan, OpDotfilesPull, OpDotfilesLink, OpDotfilesUnlink,
+		OpPackagesRequest,
+		OpConfigAttach, OpConfigDetach:
 		return true
 	}
 	return false
@@ -216,6 +466,18 @@ func (j Job) Validate() error {
 			return fmt.Errorf("invalid variable name %q", a.Var)
 		}
 		return nil
+	}
+	needRequestID := func() error {
+		if a.RequestID == "" {
+			return fmt.Errorf("%s needs a request id", j.Op)
+		}
+		if !pkgrequest.ValidRequestID(a.RequestID) {
+			return errors.New("invalid request id")
+		}
+		return nil
+	}
+	if a.Config != nil && takesNoConfig(j.Op) {
+		return fmt.Errorf("%s takes no config", j.Op)
 	}
 	switch j.Op {
 	case OpList:
@@ -294,13 +556,13 @@ func (j Job) Validate() error {
 		}
 		// Only the profile name travels: the child applies the entries of its
 		// own profile, never hosts data sent over the network.
-		if a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil {
+		if a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.PlanID != "" || a.Copy || a.hasPackagesArgs() {
 			return fmt.Errorf("%s takes only a profile name and dryRun (the child uses its own profile)", j.Op)
 		}
 		return nil
 	case OpInventory:
 		// Inventory takes no arguments; it is read-only.
-		if a.Profile != "" || a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.DryRun {
+		if a.Profile != "" || a.IP != "" || len(a.Hostnames) != 0 || a.Group != "" || a.Enable != nil || len(a.Hosts) != 0 || len(a.Vars) != 0 || a.Var != "" || a.Value != nil || a.DryRun || a.PlanID != "" || a.Copy || a.hasPackagesArgs() {
 			return fmt.Errorf("%s takes no arguments", j.Op)
 		}
 		return nil
@@ -309,8 +571,97 @@ func (j Job) Validate() error {
 			return err
 		}
 		return needVar()
+	// Dotfiles operations take only the arguments listed per op; nothing
+	// names a path, a URL, a repository, a branch or an entry.
+	case OpDotfilesStatus, OpDotfilesPull:
+		return a.onlyArgs(j.Op)
+	case OpDotfilesPlan:
+		return a.onlyArgs(j.Op, "copy")
+	case OpDotfilesLink:
+		if err := a.onlyArgs(j.Op, "planId", "copy"); err != nil {
+			return err
+		}
+		if a.PlanID == "" {
+			return fmt.Errorf("%s needs a plan id", j.Op)
+		}
+		if !dotfiles.ValidPlanID(a.PlanID) {
+			return errors.New("invalid plan id")
+		}
+		return nil
+	case OpDotfilesUnlink:
+		return a.onlyArgs(j.Op, "dryRun")
+	// Package request operations take only the arguments listed per op:
+	// names, a request id and who asked; nothing names a command, a manager,
+	// a package file, a catalog, a repository, a path or a URL.
+	case OpPackagesOptions:
+		return a.onlyArgs(j.Op)
+	case OpPackagesRequest:
+		if err := a.onlyArgs(j.Op, "requestId", "packageGroups", "packageNames", "requestedBy"); err != nil {
+			return err
+		}
+		if err := needRequestID(); err != nil {
+			return err
+		}
+		if err := (pkgrequest.Spec{Groups: a.PackageGroups, Names: a.PackageNames}).Validate(); err != nil {
+			return err
+		}
+		if a.RequestedBy == "" {
+			return fmt.Errorf("%s needs requestedBy", j.Op)
+		}
+		if !pkgrequest.ValidRequestedBy(a.RequestedBy) {
+			return errors.New("invalid requestedBy")
+		}
+		return nil
+	case OpPackagesCancel:
+		if err := a.onlyArgs(j.Op, "requestId"); err != nil {
+			return err
+		}
+		return needRequestID()
+	// Config-server source operations (phase G, section 4.7): attach takes a
+	// profile and the target, detach a profile only.
+	case OpConfigAttach:
+		if err := a.onlyArgs(j.Op, "profile", "config"); err != nil {
+			return err
+		}
+		if err := needProfile(); err != nil {
+			return err
+		}
+		return validateConfigTarget(a.Config)
+	case OpConfigDetach:
+		if err := a.onlyArgs(j.Op, "profile"); err != nil {
+			return err
+		}
+		return needProfile()
 	}
 	return fmt.Errorf("unknown operation %q", j.Op)
+}
+
+// takesNoConfig reports whether op is one of the ops that do not refuse
+// JobArgs.Config through onlyArgs: they refuse it by this check.
+func takesNoConfig(op string) bool {
+	switch op {
+	case OpList, OpGet, OpPut, OpDelete, OpSet, OpUnset, OpReveal, OpInventory,
+		OpHostsList, OpHostsAdd, OpHostsRemove, OpHostsGroup, OpHostsApplyProfile, OpHostsUnapply:
+		return true
+	}
+	return false
+}
+
+// validateConfigTarget is the attach rule for the target of config.attach:
+// the strict URL grammar (configsrc.ValidAttachServer), app and env by the
+// segment rule, and a valid profile.Source. These limits are the attach
+// input's only; a source the person sets keeps the CLI's rules.
+func validateConfigTarget(c *ConfigTarget) error {
+	if c == nil {
+		return errors.New("config.attach needs a config")
+	}
+	if err := configsrc.ValidAttachServer(c.Server); err != nil {
+		return err
+	}
+	if !configsrc.ValidSegment(c.App) || !configsrc.ValidSegment(c.Env) {
+		return errors.New("invalid config app or env")
+	}
+	return profile.Source{Type: profile.SourceConfigServer, Server: c.Server, App: c.App, Env: c.Env}.Validate()
 }
 
 // Target is what a child executes jobs against.
@@ -321,6 +672,30 @@ type Target struct {
 	// HostsFile is the child's own hosts file, resolved locally (never from
 	// the network).
 	HostsFile string
+
+	// Allowance reports whether the person at this machine allowed the
+	// child-local capability cap (one of LocalCaps) for the running binding:
+	// it re-reads agent/parent.json for every job that needs one (dotfiles
+	// jobs ask for CapDotfiles, packages jobs but cancel for CapPackages) and
+	// needs the running credential plus an entry for cap in its allowances,
+	// so an allowance for one cap never passes another. nil means not
+	// allowed: every such job answers CodeNotGranted.
+	Allowance func(cap string) (bool, error)
+	// Privileged is true when the agent runs as root (Unix), elevated or as a
+	// service (Windows): every dotfiles job, and packages.options and
+	// packages.request, then answer CodePrivileged.
+	Privileged bool
+	// Dotfiles overrides the dotfiles service (tests). nil means
+	// dotfiles.Service{Store: dotfiles.Store{Dir: Store.Dir}}, what `envmgr
+	// dotfiles` builds; its Env is nil, so it reads os.Getenv.
+	Dotfiles *dotfiles.Service
+	// Packages is the agent's package request state (phase F): the planner,
+	// the request store and the single planning slot. nil answers every
+	// packages job CodePackagesUnavailable.
+	Packages *PackagesState
+	// BindingID is the binding id (pkgrequest.BindingIDOf) of the credential
+	// the agent runs with; a stored request records it.
+	BindingID string
 }
 
 // Execute runs an allow-listed profile job against store. Mutations are
@@ -329,21 +704,47 @@ func Execute(store *profile.Store, role Role, j Job) Result {
 	return ExecuteJob(Target{Store: store, Role: role}, j)
 }
 
-// ExecuteJob runs an allow-listed job against t. Mutations are refused when
-// the role is not rw; hosts jobs also need the CapHosts grant. Every job that
-// names a profile with secret references (or one that exists but cannot be
-// read) is refused with CodeSecretProfile; list still lists its name. It
-// never touches anything but the profile store and t.HostsFile's managed
-// block.
+// ExecuteJob is ExecuteJobContext with context.Background().
 func ExecuteJob(t Target, j Job) Result {
+	return ExecuteJobContext(context.Background(), t, j)
+}
+
+// ExecuteJobContext runs an allow-listed job against t. Mutations are refused
+// when the role is not rw (CodeReadOnly); hosts jobs also need the CapHosts
+// grant. Every job that names a profile with secret references (or one that
+// exists but cannot be read) is refused with CodeSecretProfile; list still
+// lists its name. Dotfiles jobs go to executeDotfiles (dotfiles_exec.go),
+// which runs its own checks in order: the local allowance, the role, the
+// privilege, the registered repository, the limits, then a deadline under
+// ctx. Packages jobs go to executePackages (packages_exec.go), which plans
+// at most and never installs. It never touches anything but the profile
+// store, t.HostsFile's managed block, for a dotfiles job the registered
+// repository and the destinations of its manifest, and for a packages job
+// the request store.
+func ExecuteJobContext(ctx context.Context, t Target, j Job) Result {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if err := j.Validate(); err != nil {
+		if j.IsConfig() {
+			return Result{Code: CodeInvalidRequest, Error: ConfigErrorText(CodeInvalidRequest)}
+		}
 		return Result{Error: err.Error()}
+	}
+	if j.IsConfig() {
+		return executeConfig(ctx, t, j)
+	}
+	if j.IsDotfiles() {
+		return executeDotfiles(ctx, t, j)
+	}
+	if j.IsPackages() {
+		return executePackages(ctx, t, j)
 	}
 	if j.IsHosts() && !HasCap(t.Caps, CapHosts) {
 		return Result{Error: "hosts editing was not granted to this parent (it needs an invite made with --allow-hosts)", Code: CodeNotGranted}
 	}
 	if j.Mutates() && t.Role != RoleReadWrite {
-		return Result{Error: "this child is read-only for its parent"}
+		return readOnlyRefusal()
 	}
 	if j.Op == OpHostsApplyProfile || j.Op == OpHostsUnapply {
 		return executeApplyProfile(t, j)
@@ -356,7 +757,7 @@ func ExecuteJob(t Target, j Job) Result {
 		if t.Store != nil {
 			homeDir = t.Store.Dir
 		}
-		return executeInventory(context.Background(), t, homeDir)
+		return executeInventory(ctx, t, homeDir)
 	}
 	if j.Op == OpReveal {
 		return executeReveal(t, j.Args.Profile, j.Args.Var)
@@ -377,6 +778,11 @@ func ExecuteJob(t Target, j Job) Result {
 	return underSecretGuard(t.Store, j.Args.Profile, func(l profile.Locked) Result {
 		return executeProfileMutation(l, j)
 	})
+}
+
+// readOnlyRefusal is the child's role refusal, for every op that Mutates.
+func readOnlyRefusal() Result {
+	return Result{Error: "this child is read-only for its parent", Code: CodeReadOnly}
 }
 
 func profileFail(err error) Result {
@@ -451,6 +857,7 @@ func executeGet(store *profile.Store, name string) Result {
 	// (pull marks its own copy), and a hub older than it would refuse the
 	// unknown field.
 	p.RemoteWritten = false
+	p.SourceFromParent = false
 	return Result{OK: true, Profile: &p}
 }
 
@@ -481,13 +888,14 @@ func executeProfileMutation(l profile.Locked, j Job) Result {
 
 // putProfile replaces a profile's variables with the job's. The profile is
 // built here from the allowed fields, so a job cannot choose RemoteWritten
-// (always set) or a config-server source (the parent can never set one): an
+// (always set) or a config-server source (only config.attach sets one): an
 // existing profile keeps its own source, and keeps its hosts entries when the
 // job carries none (the panel and template push send variables only; the
 // protocol cannot tell an empty list from none). A job with hosts entries
 // replaces them, and a new profile is built from the job alone, as before.
 // It runs under the store lock after the secret guard, so the profile read
-// here has no secret references.
+// here has no secret references. The source keeps its SourceFromParent mark
+// (only config.attach and config.detach change a source from a parent).
 func putProfile(l profile.Locked, a JobArgs) error {
 	p := profile.Profile{Name: a.Profile, Vars: copyVars(a.Vars), Hosts: a.Hosts, RemoteWritten: true}
 	old, err := l.Get(a.Profile)
@@ -497,6 +905,7 @@ func putProfile(l profile.Locked, a JobArgs) error {
 		return err
 	default:
 		p.Source = old.Source
+		p.SourceFromParent = old.SourceFromParent
 		if len(a.Hosts) == 0 {
 			p.Hosts = old.Hosts
 		}

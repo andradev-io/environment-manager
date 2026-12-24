@@ -76,8 +76,17 @@ var (
 	errURLTooLong     = refinedError{fmt.Sprintf("webhooks: url is too long (at most %d bytes)", maxURLBytes), ErrBadURL}
 )
 
-// Events is the full event vocabulary. dotfiles.changed and packages.* are
-// reserved: subscriptions may list them, but nothing emits them yet.
+// Events is the full event vocabulary. dotfiles.changed (phase E) is emitted
+// when a remote pull, link or unlink changed the machine; its payload keys are
+// event, ts, machine and op. packages.* (phase F) are emitted by the hub from
+// the machines' package request reports (internal/remote, hub_packages.go):
+// requested when the machine has the plan waiting for approval, approved when
+// a person at the machine approved it, finished, and failed (failed,
+// rejected, expired, cancelled, plan_changed), each at most once per request,
+// with the payload keys event, ts, machine, request and state, plus error (a
+// fixed text) on packages.failed. admin.created (phase G) is emitted once,
+// when the first-run setup page created the admin; its payload keys are
+// event, ts, user and ip. No event is reserved today (reserved.go).
 var Events = []string{
 	"machine.online",
 	"machine.offline",
@@ -86,8 +95,9 @@ var Events = []string{
 	"hosts.changed",
 	"operation.failed",
 	"admin.login_failed",
-	// Reserved for later phases; accepted in subscriptions only.
+	"admin.created",
 	"dotfiles.changed",
+	// Phase F package requests, emitted from the machines' reports.
 	"packages.requested",
 	"packages.approved",
 	"packages.finished",

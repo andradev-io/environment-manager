@@ -318,8 +318,8 @@ func TestCoreMarkerRouteReplayHasNoSecret(t *testing.T) {
 // Tokens are made per scope (Authenticate compares every stored hash).
 func TestCoreTokenScopesOverEveryRoute(t *testing.T) {
 	e := coreNewEnv(t)
-	live := []string{"read", "profiles:write", "hosts:write", "webhooks:admin"}
-	allScopes := append(append([]string{}, live...), "dotfiles:write", "packages:request")
+	live := []string{"read", "profiles:write", "hosts:write", "webhooks:admin", "dotfiles:write", "packages:request"}
+	allScopes := append([]string{}, live...) // no reserved scope is left since phase F
 	byScope := map[string][]string{}
 	for pattern, rule := range apiRouteRules {
 		byScope[rule.scope] = append(byScope[rule.scope], pattern)

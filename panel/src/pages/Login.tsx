@@ -3,12 +3,21 @@ import { Alert, Box, Button, Card, CardContent, TextField, Typography } from '@m
 import { Navigate, useLocation } from 'react-router-dom'
 import { ApiError } from '../api/http'
 import { sessionContent } from '../api/session'
+import type { LoginRequest } from '../api/types'
 import type { LoginRedirectState } from '../components/layout/ProtectedRoute'
 import { SessionLoading } from '../components/layout/ProtectedRoute'
+import { WordmarkText } from '../components/layout/Shell'
 import { content } from '../content'
+import { contentPhaseG } from '../contentPhaseG'
 import { useAuth } from '../hooks/useAuth'
 
 const DEFAULT_PAGE = '/machines'
+
+// RECOVERY_CODE is a recovery code as the hub compares it: 16 characters of
+// the recovery alphabet (lower-case letters without i, l and o; digits 2-9).
+const RECOVERY_CODE = /^[a-hjkmnp-z2-9]{16}$/
+
+type SecondFactor = 'totp' | 'recovery'
 
 // landingPage is where a signed-in panel goes from /login: the page that
 // was asked for (handed over by ProtectedRoute), or the machine list. Only
@@ -21,9 +30,51 @@ function landingPage(state: unknown): string {
   return from
 }
 
+function adminJustCreated(state: unknown): boolean {
+  return (state as Partial<LoginRedirectState> | null)?.notice === 'admin_created'
+}
+
+// normalizeRecoveryCode takes a code as admin init prints it
+// (abcd-efgh-ijkl-mnop), with spaces or in upper case, and gives the 16
+// characters the hub compares exactly.
+function normalizeRecoveryCode(input: string): string {
+  return input.replace(/[-\s]/g, '').toLowerCase()
+}
+
+// loginFailureText names no part of the credentials: 429 (the account lock,
+// or the hub's credential checks all busy) is "try again later", anything
+// else the generic text.
+function loginFailureText(err: unknown): string {
+  return err instanceof ApiError && err.status === 429 ? content.login.errorLocked : content.login.errorGeneric
+}
+
+interface LoginFields {
+  username: string
+  password: string
+  factor: SecondFactor
+  totpCode: string
+  recoveryCode: string
+}
+
+function canSubmit(f: LoginFields): boolean {
+  if (!f.username || !f.password) {
+    return false
+  }
+  if (f.factor === 'totp') {
+    return /^\d{6}$/.test(f.totpCode)
+  }
+  return RECOVERY_CODE.test(normalizeRecoveryCode(f.recoveryCode))
+}
+
+function loginBody(f: LoginFields): LoginRequest {
+  if (f.factor === 'totp') {
+    return { username: f.username, password: f.password, totpCode: f.totpCode }
+  }
+  return { username: f.username, password: f.password, recoveryCode: normalizeRecoveryCode(f.recoveryCode) }
+}
+
 export function Login() {
-  const [password, setPassword] = useState('')
-  const [totpCode, setTotpCode] = useState('')
+  const [fields, setFields] = useState<LoginFields>({ username: '', password: '', factor: 'totp', totpCode: '', recoveryCode: '' })
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const { status, unreachable, login } = useAuth()
@@ -38,19 +89,21 @@ export function Login() {
     return <SessionLoading />
   }
 
+  const update = (patch: Partial<LoginFields>) => setFields((prev) => ({ ...prev, ...patch }))
+
+  // Switching the second factor clears both code fields.
+  const switchFactor = () => {
+    update({ factor: fields.factor === 'totp' ? 'recovery' : 'totp', totpCode: '', recoveryCode: '' })
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
     setError(null)
     setSubmitting(true)
-
     try {
-      await login({ password, totpCode })
+      await login(loginBody(fields))
     } catch (err) {
-      if (err instanceof ApiError && err.status === 429) {
-        setError(content.login.errorLocked)
-      } else {
-        setError(content.login.errorGeneric)
-      }
+      setError(loginFailureText(err))
     } finally {
       setSubmitting(false)
     }
@@ -61,17 +114,28 @@ export function Login() {
       sx={{
         minHeight: '100vh',
         display: 'flex',
+        flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
+        bgcolor: 'background.default',
         p: 2,
       }}
     >
-      <Card sx={{ width: '100%', maxWidth: 400 }}>
-        <CardContent sx={{ p: 4 }}>
-          <Typography variant="h5" align="center" gutterBottom sx={{ mb: 3 }}>
-            {content.login.title}
-          </Typography>
-
+      <Box sx={{ textAlign: 'center', mb: 3 }}>
+        <Typography component="h1" sx={{ fontSize: '1.75rem', fontWeight: 800, letterSpacing: '-0.01em' }}>
+          <WordmarkText />
+        </Typography>
+        <Typography variant="body2" color="text.secondary">
+          {contentPhaseG.login.subtitle}
+        </Typography>
+      </Box>
+      <Card sx={{ width: '100%', maxWidth: 400, bgcolor: 'background.paper' }}>
+        <CardContent sx={{ p: 4, '&:last-child': { pb: 4 } }}>
+          {adminJustCreated(location.state) && (
+            <Alert severity="success" sx={{ mb: 2 }}>
+              {contentPhaseG.login.adminCreated}
+            </Alert>
+          )}
           {unreachable && (
             <Alert severity="warning" sx={{ mb: 2 }}>
               {sessionContent.unreachable}
@@ -82,24 +146,52 @@ export function Login() {
             <TextField
               autoFocus
               fullWidth
-              type="password"
-              label={content.login.passwordLabel}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              label={contentPhaseG.login.usernameLabel}
+              autoComplete="username"
+              value={fields.username}
+              onChange={(e) => update({ username: e.target.value })}
               margin="normal"
               required
+              slotProps={{ htmlInput: { maxLength: 32, autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } }}
             />
             <TextField
               fullWidth
-              type="text"
-              inputMode="numeric"
-              label={content.login.totpLabel}
-              value={totpCode}
-              onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              type="password"
+              label={content.login.passwordLabel}
+              autoComplete="current-password"
+              value={fields.password}
+              onChange={(e) => update({ password: e.target.value })}
               margin="normal"
               required
-              slotProps={{ htmlInput: { maxLength: 6, pattern: '[0-9]{6}' } }}
             />
+            {fields.factor === 'totp' ? (
+              <TextField
+                fullWidth
+                type="text"
+                label={content.login.totpLabel}
+                autoComplete="one-time-code"
+                value={fields.totpCode}
+                onChange={(e) => update({ totpCode: e.target.value.replace(/\D/g, '').slice(0, 6) })}
+                margin="normal"
+                required
+                slotProps={{ htmlInput: { inputMode: 'numeric', maxLength: 6, pattern: '[0-9]{6}' } }}
+              />
+            ) : (
+              <TextField
+                fullWidth
+                type="text"
+                label={contentPhaseG.login.recoveryLabel}
+                autoComplete="off"
+                value={fields.recoveryCode}
+                onChange={(e) => update({ recoveryCode: e.target.value.slice(0, 19) })}
+                margin="normal"
+                required
+                slotProps={{ htmlInput: { maxLength: 19, spellCheck: false, autoCapitalize: 'none' } }}
+              />
+            )}
+            <Button variant="text" size="small" color="inherit" onClick={switchFactor} sx={{ mt: 0.5, opacity: 0.8 }}>
+              {fields.factor === 'totp' ? contentPhaseG.login.useRecovery : contentPhaseG.login.useTotp}
+            </Button>
 
             {error && (
               <Alert severity="error" sx={{ mt: 2 }}>
@@ -111,8 +203,9 @@ export function Login() {
               type="submit"
               fullWidth
               variant="contained"
+              color="primary"
               size="large"
-              disabled={submitting || !password || totpCode.length !== 6}
+              disabled={submitting || !canSubmit(fields)}
               sx={{ mt: 3 }}
             >
               {submitting ? content.common.loading : content.login.submitButton}

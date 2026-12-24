@@ -13,5 +13,7 @@ export default defineConfig({
     include: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
     globals: true,
     setupFiles: ['./src/test-setup.ts'],
+    // Above the 5 s a query may wait (test-setup.ts), for a busy machine.
+    testTimeout: 20_000,
   },
 })

@@ -14,7 +14,7 @@ import (
 func c10csLogin(t *testing.T, e *c10csEnv, code string) *httptest.ResponseRecorder {
 	t.Helper()
 	return hdlDo(t, e.handler, http.MethodPost, "/api/v1/login", nil, "",
-		map[string]any{"password": testPassword, "totpCode": code})
+		map[string]any{"username": "admin", "password": testPassword, "totpCode": code})
 }
 
 // C10 #12: the admin account accepts each TOTP step once, whatever session

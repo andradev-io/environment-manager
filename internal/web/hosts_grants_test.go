@@ -74,7 +74,7 @@ func newHostsEnv(t *testing.T, caps ...string) *hostsEnv {
 	})
 	waitOnline(t, hub, "kid")
 
-	if _, err := admin.InitCreds(state.Dir(), testPassword); err != nil {
+	if _, _, err := admin.InitCreds(state.Dir(), admin.DefaultUsername, testPassword); err != nil {
 		t.Fatal(err)
 	}
 	creds, err := admin.LoadCreds(state.Dir())
@@ -400,10 +400,10 @@ func TestGrantRemoval(t *testing.T) {
 	e.seedProfileHosts(t)
 	code := e.code(t)
 	// Removing an unknown cap answers 400 before the TOTP check.
-	rec := e.hostsReq(t, http.MethodDelete, "/api/v1/machines/kid/grants/packages", authFull,
+	rec := e.hostsReq(t, http.MethodDelete, "/api/v1/machines/kid/grants/printers", authFull,
 		map[string]any{"totpCode": code})
 	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("remove packages cap: got %d, want 400", rec.Code)
+		t.Fatalf("remove an unknown cap: got %d, want 400", rec.Code)
 	}
 	// Valid removal of the hosts grant.
 	rec = e.hostsReq(t, http.MethodDelete, "/api/v1/machines/kid/grants/hosts", authFull,

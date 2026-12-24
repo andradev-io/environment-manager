@@ -3,6 +3,7 @@ import { Alert, Box, Button, Card, CardContent, Chip, Typography } from '@mui/ma
 import { useNavigate, useParams } from 'react-router-dom'
 import { content } from '../content'
 import { useProfile } from '../hooks/useProfiles'
+import { useMachines } from '../hooks/useMachines'
 import { unsetProfileVariable, deleteProfile } from '../api/client'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
@@ -11,6 +12,11 @@ import { RevealDialog } from '../components/common/RevealDialog'
 import { ConfirmDialog } from '../components/common/ConfirmDialog'
 import { SetVariableDialog } from '../components/common/SetVariableDialog'
 import { statusColors } from '../theme'
+import { contentConfig } from '../contentConfig'
+import { SourceBadge } from '../components/config/SourceBadge'
+import { SourceCard } from '../components/config/SourceCard'
+import { RemoteNamesTable } from '../components/config/RemoteNamesTable'
+import type { Machine } from '../api/types'
 
 interface RevealTarget {
   machine: string
@@ -62,6 +68,9 @@ export function ProfileDetail() {
   // profile shows every write the hub confirmed at once (noteWrite), before
   // the machine's new inventory reaches the hub.
   const { profile, loading, error, refresh, noteWrite, forgetWrites } = useProfile(name)
+  // The machines' state (online, role, allowances, version) decides what
+  // each config-server source card offers.
+  const machines = useMachines()
   const [revealTarget, setRevealTarget] = useState<RevealTarget | null>(null)
   // Revealed values live only here, keyed by revealKey; they are dropped on
   // Hide, after any write and REVEAL_VISIBLE_MS after their own reveal.
@@ -98,6 +107,23 @@ export function ProfileDetail() {
 
   const instances = profile.instances ?? []
   const isLocked = instances.some((i) => i.locked)
+
+  // machineState is undefined while the machine list loads and null when it
+  // failed or does not name the machine: a source card then offers nothing.
+  const machineState = (machine: string): Machine | null | undefined => {
+    if (machines.loading) return undefined
+    if (machines.error) return null
+    return machines.machines.find((m) => m.name === machine) ?? null
+  }
+
+  // handleSourceChanged shows what an attach or detach said and reads the
+  // profile and the machines again.
+  const handleSourceChanged = (notice: string[]) => {
+    setWriteError(null)
+    setWriteNotice(notice.join(' '))
+    afterWrite()
+    machines.refresh()
+  }
 
   // afterWrite drops every revealed value (it may be stale now) and reloads
   // the profile from the hub.
@@ -235,7 +261,10 @@ export function ProfileDetail() {
           return (
             <Card key={instance.machine}>
               <CardContent>
-                <Typography variant="h6" gutterBottom>{instance.machine}</Typography>
+                <Box sx={{ display: 'flex', alignItems: 'center', gap: 1.5, flexWrap: 'wrap', mb: 1 }}>
+                  <Typography variant="h6">{instance.machine}</Typography>
+                  <SourceBadge config={instance.config} configInvalid={instance.configInvalid} />
+                </Box>
 
                 <Box sx={{ display: 'flex', gap: 1, mb: 2, flexWrap: 'wrap' }}>
                   <Chip label={content.profileDetail.hostsEntries(instance.hostsEntryCount)} size="small" variant="outlined" />
@@ -265,6 +294,19 @@ export function ProfileDetail() {
                   )}
                 </Box>
 
+                <SourceCard
+                  profile={profile.name}
+                  machine={instance.machine}
+                  config={instance.config}
+                  configInvalid={instance.configInvalid}
+                  locked={instance.locked}
+                  machineState={machineState(instance.machine)}
+                  onChanged={handleSourceChanged}
+                />
+
+                {instance.config && (
+                  <Typography variant="subtitle2" component="h3" gutterBottom>{contentConfig.variables.local}</Typography>
+                )}
                 {varNames.length > 0 ? (
                   <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr auto', gap: 1, alignItems: 'center' }}>
                     {varNames.map((varName) => {
@@ -326,6 +368,13 @@ export function ProfileDetail() {
                   </Box>
                 ) : (
                   <Typography variant="body2" color="text.secondary">{content.profileDetail.noVariables}</Typography>
+                )}
+
+                {instance.config && !instance.locked && (
+                  <Box sx={{ mt: 2 }}>
+                    <Typography variant="subtitle2" component="h3" gutterBottom>{contentConfig.variables.remote}</Typography>
+                    <RemoteNamesTable profile={profile.name} machine={instance.machine} config={instance.config} varNames={varNames} />
+                  </Box>
                 )}
               </CardContent>
             </Card>

@@ -9,7 +9,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
 
@@ -30,6 +32,11 @@ type Options struct {
 	// this environment. "" = the system hosts file.
 	HostsFile string
 }
+
+// AgentDirFor is the agent folder of the envmgr home (Options.Store.Dir): the
+// folder remote.AgentDir names for that home, whose package request store
+// the poll reads.
+func AgentDirFor(home string) string { return filepath.Join(home, "agent") }
 
 // AutostartValue is the registry value name under HKCU\...\Run.
 const AutostartValue = "envmgr-tray"
@@ -59,6 +66,56 @@ func PowerShellTUICommand(exe string) string {
 // (";" separates wt commands, so it is escaped).
 func WTArgs(exe string) []string {
 	return []string{"new-tab", "--title", "envmgr", strings.ReplaceAll(exe, ";", `\;`), "tui"}
+}
+
+// pendingArgs are the envmgr arguments that open the approval of request id:
+// `packages pending approve <id> --pause` (--pause keeps the console open
+// until Enter, so the person sees the result).
+func pendingArgs(id string) []string {
+	return []string{"packages", "pending", "approve", id, "--pause"}
+}
+
+// WTPendingArgs are the Windows Terminal arguments that open a tab running
+// the approval of request id (";" separates wt commands, so it is escaped in
+// the path as WTArgs does). The caller checks id (pkgrequest.ValidRequestID)
+// first; OpenPendingApproval does.
+func WTPendingArgs(exe, id string) []string {
+	return append([]string{"new-tab", "--title", "envmgr", strings.ReplaceAll(exe, ";", `\;`)}, pendingArgs(id)...)
+}
+
+// PowerShellPendingCommand is the -Command argument that runs the approval
+// of request id in a new PowerShell console. exe goes through
+// shell.PowerShellArg, as in PowerShellTUICommand; id is 32 lower-case hex
+// digits (checked by the caller), which PowerShell reads as a bare word.
+func PowerShellPendingCommand(exe, id string) string {
+	return "& " + shell.PowerShellArg(exe) + " " + strings.Join(pendingArgs(id), " ")
+}
+
+// ReadRequests reads into st what the poll shows of the package requests of
+// the agent folder agentDir: the store's records as stored, the current
+// binding's id, the parent's label, and now. It only reads (Store.List runs
+// no sweep and writes nothing) and is lenient: when the binding or the store
+// cannot be read (missing, damaged, written by a newer envmgr), st gets no
+// request and the error is returned for the debug log (a fixed text without
+// a path). With no binding there is nothing to show and no error.
+func ReadRequests(st *State, agentDir string, now time.Time) error {
+	st.Requests, st.BindingID, st.Parent, st.Now = nil, "", "", now
+	if agentDir == "" {
+		return nil
+	}
+	bid, err := remote.CurrentBindingID(agentDir)
+	if err != nil || bid == "" {
+		return err
+	}
+	recs, err := remote.PackagesStore(agentDir).List()
+	if err != nil {
+		return err
+	}
+	st.Requests, st.BindingID = recs, bid
+	if b, err := remote.LoadBinding(agentDir); err == nil && pkgrequest.BindingIDOf(b.Credential) == bid {
+		st.Parent = b.Parent
+	}
+	return nil
 }
 
 // ElevatedApplyArgs are the envmgr arguments of the elevated window that

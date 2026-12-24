@@ -1,4 +1,4 @@
-import { expect, freshCode, panelPassword, recoveryCodes, signIn, test } from '../helpers'
+import { expect, freshCode, panelPassword, panelUsername, recoveryCodes, signIn, test } from '../helpers'
 
 test('7.1 sign in survives a reload and a new tab', async ({ page, context }) => {
   await signIn(page)
@@ -15,6 +15,7 @@ test('7.1b a code cannot be used twice', async ({ page, browser }) => {
   const code = await freshCode()
   const login = async (p: typeof page) => {
     await p.goto('/login')
+    await p.getByLabel('Username').fill(panelUsername)
     await p.getByLabel('Password').fill(panelPassword())
     await p.getByLabel('TOTP Code').fill(code)
     await p.getByRole('button', { name: 'Sign in' }).click()
@@ -30,7 +31,7 @@ test('7.1b a code cannot be used twice', async ({ page, browser }) => {
 
 // The last codes first, so a second run on the same stack (--reuse) still finds an unused one.
 const signsIn = async (request: import('@playwright/test').APIRequestContext, recoveryCode: string) =>
-  (await request.post('/api/v1/login', { data: { password: panelPassword(), recoveryCode } })).status()
+  (await request.post('/api/v1/login', { data: { username: panelUsername, password: panelPassword(), recoveryCode } })).status()
 
 test('7.2 a recovery code works once', async ({ request }) => {
   const codes = recoveryCodes()

@@ -83,7 +83,7 @@ func (o getOptions) read(ctx stdcontext.Context, args []string) (string, error) 
 	}
 	kctx, cancel := stdcontext.WithTimeout(ctx, keyLookupTimeout)
 	defer cancel()
-	key, _, err := findKey(kctx, server, o.app, o.env)
+	key, _, _, err := findScopedKey(kctx, server, o.app, o.env)
 	if errors.Is(err, configsrc.ErrNoKey) {
 		return "", fmt.Errorf("no API key for %s/%s on %s; run \"envmgr config login %s/%s --server %s\" (or set $%s and $%s)",
 			o.app, o.env, server, o.app, o.env, server, configsrc.EnvAPIKey, configsrc.EnvServer)
@@ -96,6 +96,11 @@ func (o getOptions) read(ctx stdcontext.Context, args []string) (string, error) 
 		format = configsrc.FormatJSON
 	}
 	body, err := (&configsrc.Client{}).FetchRaw(ctx, server, o.app, o.env, key, format)
+	if errors.Is(err, configsrc.ErrAuth) {
+		// The client gives no command (it may work for a profile's source);
+		// here the server is the one the person chose for this command.
+		return "", fmt.Errorf("%w; run \"envmgr config login %s/%s --server %s\"", err, o.app, o.env, server)
+	}
 	if err != nil {
 		return "", err
 	}

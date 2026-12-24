@@ -1,6 +1,6 @@
 # Packages (plan, search, check, adopt, install)
 
-Installing packages with the machine's own package managers. Phase 4 (`.claude/plans/phase-4-package-plan.md`) built the formats, the catalog, detection, the planner and the report-only commands (`plan`, `search`, `check`, `adopt`, hidden `catalog validate|build`). Phase 5 (`.claude/plans/phase-5-package-install.md`) added `envmgr packages install`, the install engine, read-only manager queries, the process runner `internal/proc`, the setup wizard's Packages step (`setup.md`), `envmgr secrets install` and the Secrets tab's `i` key (`secrets.md`, `tui.md`). Released in `v1.0.0-beta.2`; `v1.0.0-beta.1` predates all of it. How to install step by step and how to run the safety-sensitive tests: `.claude/instructions/packages.md`.
+Installing packages with the machine's own package managers. Phase 4 (`.claude/plans/phase-4-package-plan.md`) built the formats, the catalog, detection, the planner and the report-only commands (`plan`, `search`, `check`, `adopt`, hidden `catalog validate|build`). Phase 5 (`.claude/plans/phase-5-package-install.md`) added `envmgr packages install`, the install engine, read-only manager queries, the process runner `internal/proc`, the setup wizard's Packages step (`setup.md`), `envmgr secrets install` and the Secrets tab's `i` key (`secrets.md`, `tui.md`). Released in `v1.0.0-beta.2`; `v1.0.0-beta.1` predates all of it. How to install step by step and how to run the safety-sensitive tests: `.claude/instructions/packages.md`. Admin panel phase F adds package requests from a parent, approved only by a person at the machine with `envmgr packages pending approve` ("Remote package requests", `.claude/instructions/remote-package-requests.md`).
 
 **Read "Known limits (phase 5)" before relying on any of it.** In short:the Go tests use fakes only; real installs have run only on throwaway machines: GitHub-hosted runners and CI containers (the packages workflow passed on 2026-11-30, "What has run") and local podman containers (linux/amd64, images pinned in `scripts/ci/packages/images.sh`) on 2026-11-29, where the jobs `apt-debian`, `apt-ubuntu`, `dnf` (Fedora only), `pacman`, `nix`, `sudo-allowed`, `sudo-password` and `gopass-debian` passed. The local runs proved the apt, dnf and pacman exact-name preflights, which are now proven in every build. The catalog sweep has never run, and no real install has been tried by a person on their own kind of machine.
 
@@ -26,6 +26,8 @@ YAML is read with `go.yaml.in/yaml/v3` v3.0.6 (the owner approved the dependency
 | `internal/packages/gopassinstall` | The gopass install shared by `secrets install`, the Secrets tab (`NewInstaller`) and the wizard (`secrets.md`) |
 | `internal/platform` (`trust.go`, `wsl.go`, `winlinks.go`, `security_*.go`) | `CheckChoco` (choco's folder ownership and access lists), `CheckDrive` (remote drives refused), `WSLLinkCheck`, `WindowsLinkCheck` (links judged before they are followed) |
 | `internal/platform` (`platform.go`) | `DetectSystem(ctx, env)`: `Detect` without the shell scan, reading variables only from `env` |
+| `internal/pkgrequest` | Phase F. Leaf (imports `internal/pkgid`, `internal/filelock` and the standard library): the package request types, states, reasons, codes and their fixed texts (`ErrorText`, `Message`), the limits, the transition table, `ValidateReport` and the child's request store (`Store`: `List`, `Get`, `Update` with the sweep, `CancelOpen`) with its own atomic write ("Remote package requests") |
+| `internal/packages/remoteplan` | Phase F: the agent's planner (`RequestFor`, `Options`, `Check`, `Plan` with `PlanOnly`, the plan summary) |
 | `internal/prompt` (`discard.go`) | `Reader.DiscardTypedAhead`: throws away what was typed before a question (bytes the reader kept, the tty queue or Windows console input buffer); `ErrStaleInput` when that fails or an earlier read is still waiting. Used by `adopt` |
 
 Tests: table and fuzz tests for `pkgid`, `strictyaml`, the index reader, `ParseSourceFile` and `pkgfile.Parse`; tests that pin what the YAML library does (`strictyaml/library_test.go`); golden command lines per manager (`manager/testdata/*.golden.json`); golden plans per machine (`plan/testdata/plans/*`: Ubuntu, Debian, Fedora, Silverblue, Arch, SteamOS, NixOS, macOS, Windows variants, WSL, Termux, FreeBSD and more); the built-in catalog planned on every machine fixture (`catalog/builtin_plan_test.go`); and import tests that fail when `manager` or `plan` imports `os`, `os/exec`, `syscall`, `time` or a network package (`plan` also not `execpath` or `path/filepath`), or calls `platform.Detect`, `DetectManagers` or `OSProbe`, and when `catalog` imports `os`, `os/exec`, `syscall` or `net` or reads the clock. `internal/packages/imports_test.go` fails when a file of `internal/packages` or `commands/envmgr/packages` imports `os/exec`, `syscall` (except `open_unix.go`, for `O_NONBLOCK`), a network package other than `net/url`, `plugin` or `unsafe`, or mentions a process start; it checks direct imports only (the command package reaches `os/exec` through `internal/dotfiles`). The same file checks that the remote packages do not depend on `internal/packages` or the commands. Command tests cover exit codes, output, `--target`, `--json`, check and search, adopt with a faked terminal, answers and typed-ahead input, that the read-only commands write nothing, and `catalog build` determinism and refusals (a real junction on Windows).
@@ -41,6 +43,7 @@ Reports go to stdout; warnings (`warning: ...`), the adopt review and its questi
 | `check [--file f] [--public] [--catalog index.json]` | Validates the package file. Without `--public` it is read as `Private` (an `origin` line still lowers it) and names neither in the catalog nor mapped by the file are listed as unknown. With `--public`: `CheckPublishable`'s reasons plus one problem per mapping, `binaries` list and non-catalog name. Exit 1 when anything is listed, or when there is no file (with the starter example). |
 | `adopt [--file f]` | Removes the `origin` line after a person read the file and said yes (below). |
 | `install [name...] [--group g]... [--all] [--file f] [--via m] ...` | Asks the managers read-only questions, shows every command, asks, then runs exactly those commands ("Install" below). |
+| `pending [--json]`, `pending show\|approve\|reject <id>` | Phase F: a parent's package requests on this machine; `approve` shows the full review and installs only after yes ("Remote package requests" below). |
 | `catalog validate <dir> [--retired file]` (hidden) | `catalog.Validate` on a folder; prints `<dir>: valid (N packages).` |
 | `catalog build <dir> -o index.json --id <id> --revision <n> --generated <RFC 3339> [--commit <sha>] [--retired file]` (hidden) | `catalog.Build`, written atomically (temporary file in the same folder, mode 0644, renamed). Reads no clock and no git. `-o`, `--id`, `--revision`, `--generated` are required (exit 2 without them); `--id` must be a valid name, `--revision` 1 or more, `--commit` 7-64 lower-case hex. |
 
@@ -266,7 +269,7 @@ Every script that can install anything calls `ci_guard` first (`lib.sh`): it ref
 
 ### Safety rules (summary)
 
-- Install only from a terminal command (`packages install`, `secrets install`), the wizard and the Secrets tab; never from the tray, the hook or a parent. `internal/remote` does not depend on the install packages (dependency test).
+- Install only from a terminal command (`packages install`, `secrets install`, and since phase F `packages pending approve`), the wizard and the Secrets tab; never from the tray, the hook or a parent. A parent can only ask (phase F, "Remote package requests"): its agent plans with `PlanOnly` and never starts an installer. `internal/remote` does not depend on the install packages (dependency test).
 - Nothing is removed, upgraded or downgraded (argv guard); no manager, bucket, tap, remote or repository is ever added.
 - Root commands: fixed executable paths, validated ids after `--`, a fixed environment, no password handling.
 - What a package does while it installs (maintainer scripts, installers, choco and scoop scripts, casks) runs with the manager's rights; envmgr cannot restrict it. The preview and the question are the control.
@@ -283,6 +286,7 @@ Every script that can install anything calls `ci_guard` first (`lib.sh`): it ref
 - Links: reparse points `os.Readlink` cannot read, custom WSL mounts and a `subst` of a local folder still pass; rooted `\x` link targets are refused.
 - Unattended sudo: `sudo -n -l` runs detached and cannot see a ticket cached for the terminal, so such entries need a person even when sudo would not ask.
 - Windows: the temporary folder above an elevated working folder is the person's (they could rename it away before the program starts); state file owners are not checked.
+- winget's unzip (`GnuWin32.UnZip`) installs into `C:\Program Files (x86)\GnuWin32\bin` and its installer does not add that folder to `PATH`: envmgr reports it installed and says to open a new terminal, but `unzip` is found only after the folder is added to `PATH` by hand. The CI job adds it (the runner's Git for Windows stopped shipping its own `unzip` in December 2026, which had hidden this).
 - The phase 5 manual checklist (plan section 1.2: a real sudo prompt, UAC, winget agreements, scoop as a normal user, the TUI install, Ctrl-C during a real install, WSL, arm64, Intel macOS, flatpak polkit, Gpg4win after a new terminal) has not been run.
 - The first release `v1.0.0-beta.1` predates all of this; `v1.0.0-beta.2` is the first with it.
 
@@ -299,6 +303,126 @@ All with fakes, in `go test -buildvcs=false ./...`: `internal/proc` (runner cont
 - Dotfiles state (`repo.go`): the registration and applied record are read from the envmgr home; on Windows a home that is not a plain drive path is not read (and no file is located without `--file`). A registration naming a relative folder is an error. `RepoFile` is true when the file (or its resolved path) is inside the registered repository or a recorded dotfiles destination; when anything cannot be read or resolved it is true, with a note saying why (the safe direction for phase 5).
 - `Request` also has `Content` (fetched bytes, phase 7), `BuiltinOnly`, `IgnoreFile` and `Via`; wrong combinations match `ErrRequest`. `install --via` sets `Via`; the gopass install sets `BuiltinOnly` and `IgnoreFile`. No command uses `Content` yet.
 - Presence (`presence.go`) since phase 5 also judges links before it follows them: in WSL every candidate is resolved link by link (`platform.WSLLinkCheck`) and nothing under a drive mount or `/proc` is touched; on Windows a drive the system reports as remote is refused before anything on it is looked at (`platform.CheckDrive`), and links and junctions on a candidate are read first (`platform.WindowsLinkCheck`).
+
+## Remote package requests (admin panel phase F)
+
+Admin panel phase F, merged through pull request 36, not released yet. A parent may **ask** a child for packages; nothing is installed until a person at the child reads the full review in a terminal and answers yes. Design: `../plans/admin-panel-phase-F.md`; the hub and the panel: `remote.md` ("Remote package requests") and `admin-panel.md` ("Package requests (phase F)"); step by step: `../instructions/remote-package-requests.md`.
+
+What crosses the network toward the child: group names of the child's own package file, or names of the built-in catalog (`pkgid.ValidName`, 1 to 16 groups or 1 to 32 names, no repeats), a request id made by the hub and who asked (`admin` or `token:<name>`). Never a command, manager, package file, catalog, repository file, path or URL. What leaves the child: names, statuses, manager keys, package ids, buckets, the sudo and elevated flags, step counts and the plan id. Never command lines, paths, environments, reasons, notes, the package file's path or hash, or any text the child wrote.
+
+### The flow on the child
+
+1. **The grant.** The person at the child runs `envmgr agent allow packages` (a terminal on stdin and stderr, default no, no `--yes`). It is a child-local allowance like `dotfiles` (`remote.md`, "Who can control whom"): announced to the parent first (`POST /v1/agent/caps`), then recorded in `agent/parent.json`. No invite, hub, panel or token can give it.
+2. **The request.** The panel sends `packages.request`. The agent checks the allowance, the role and its limits, runs a check that asks no package manager (`Planner.Check`), stores the record (`planning`) and answers at once. It refuses with a code and stores nothing when the check fails (below).
+3. **The plan.** In the background the agent runs the install engine with `install.Options{PlanOnly: true}`: the managers are asked read-only questions only, and the engine wraps whatever runner it resolved so that every `Attach` (an installer start) is refused with `this plan only asks the package managers read-only questions: it starts no installer`. This covers every `PlanOnly` user, `envmgr packages install --plan` and `--print` included. A plan takes no install lock, writes no file in the envmgr home or the person's folders, records no approval or remembered group, and its `Prepared` cannot run. It has 3 minutes. A plan with install steps makes the record `awaiting_approval`; a plan with none decides it at once (`finished` `nothing_to_install`, `finished` `needs_person`, or `failed` `check_failed`).
+4. **The approval.** Only `envmgr packages pending approve <id>`, in a terminal on the child, installs anything. It plans again locally, shows the same review `envmgr packages install` shows, and runs only after `y`. The TUI and the tray hand off to it.
+5. **The result.** The agent reports each record's current state to the parent (`POST /v1/agent/packages/report`), which the panel and the webhooks show.
+
+The planner (`internal/packages/remoteplan`, wired into the agent by `commands/envmgr/packages_planner.go` through `remote.PackagesPlanner`, so `internal/remote` never imports package code) builds a fresh `packages.Service` from the agent process's environment at each call (cleaned of active profiles). `agent run --home` sets `ENVMGR_HOME`, so plans use that home. `RequestFor` maps a request the same way for the agent and for `pending approve`:
+
+- groups plan from the machine's package file, located as for `envmgr packages install --group`;
+- names plan from the built-in catalog only: the package file and any `--catalog` are ignored;
+- every other request field stays zero: no file path, content, policy, origin, catalog path, `--via` or `--target`.
+
+### `packages.options` and the request checks
+
+`packages.options` answers the file's groups in file order with their item counts and `needsReview` (someone else's file), and the built-in catalog's id, revision and sorted names. It asks no package manager.
+
+- No package file: `file.found` is false.
+- A file that parses but does not plan as a whole (for example two groups that define one package differently) offers each group that plans alone. The file shows `invalid` with no groups only when it does not parse, has an invalid group name, or no group plans alone.
+- More than 100 groups, a group of more than 1000 items (`pkgrequest.MaxOptionItems`, the same as `pkgfile.MaxItems`, so every group of a valid file fits) or more than 500 catalog names is refused `plan_too_large`, never cut. The hub checks the same limits.
+
+A request is checked in this order (first match answers):
+
+| Code | When |
+| --- | --- |
+| (invalid spec) | names or sizes break the rules above |
+| `no_package_file` | groups asked, and the machine has no package file |
+| `file_invalid` | the file does not parse, or cannot be planned for these groups (conflicting groups asked together included) |
+| `unknown_group` | the file has no such group (`pkgfile.ErrUnknownGroup`) |
+| `unknown_package` | a name the built-in catalog lacks; the first one in request order is named. `manual` and `blocked` names are not refused: they plan as `needs_person` |
+| `needs_review` | the package file is someone else's (decision 9 of the note) |
+| `plan_too_large` | more than 500 entries |
+| `packages_unavailable` | a names request that fails for another reason |
+
+The agent's own refusals come first: `not_granted` (no allowance in `parent.json` for this binding's credential), `read_only` (a read-only binding; options and cancel are still allowed), `privileged` (the agent runs as root, or elevated on Windows: a plan made there is not the plan a person runs), `request_open` (one open request per machine: `planning`, `awaiting_approval` or `running`), `rate_limited` (20 stored in any 24 hours), `planner_busy` (an earlier plan is still stopping, the allowance or the store is busy for a moment, or the checks did not finish within about 4 s; nothing is stored), and `packages_unavailable` (no planner or store). A request whose id the machine already holds answers its current state and stores nothing.
+
+### The plan summary
+
+Statuses follow the engine's decisions, in plan order:
+
+- `install`: an entry with an install step; it names the step's manager, package id and bucket (scoop only). `sudo` and `elevated` are both true only for installs run through sudo (a non-root Unix machine with sudo).
+- `present`: already installed. It names the chosen manager, id and bucket only when that manager's query found it; found by another manager or by a binary on `PATH` (for example `jq` installed with brew on a Debian machine with apt and brew), it names nothing.
+- `needs_person`: the engine cannot run it unattended (no manager or source, manual, blocked, choco on a non-elevated Windows terminal, root needed without sudo). It names the chosen source when the plan had one, so a choco item names `choco`.
+- `failed`: it could not be checked or decided. `skipped`: the engine skipped it.
+- `manual`, `blocked` and `unknown` never appear.
+
+Plan errors make the record `failed`: `plan_failed` (`the machine could not make the plan`: an engine error, an empty or malformed plan id, a plan made as root or in an elevated Windows terminal, anything the summary cannot describe exactly), `plan_too_large` (over 500 items, 1000 steps or a 256-byte string), `needs_review` (the file became someone else's after the check), `plan_timeout`, `plan_interrupted` (a `planning` record found when the agent starts).
+
+On Windows the agent runs non-elevated, so the engine decides every choco entry `needs_person`; a remote request never installs with choco. The way out is `envmgr packages install` in an elevated terminal on that machine (decision 36).
+
+**The plan id.** With the same machine state, the agent's plan id equals the one the attended plan of `pending approve` makes for the same request. It changes when a package became present, a manager appeared or went, the package file changed (a comment included), or `PATH` differs so a binary is found elsewhere (the agent under a scheduled task may see another `PATH` than a terminal). The approval then ends `plan_changed` and runs nothing.
+
+### `envmgr packages pending`
+
+```
+envmgr packages pending [--json]
+envmgr packages pending show <id>
+envmgr packages pending approve <id> [--pause]
+envmgr packages pending reject <id>
+```
+
+- Only the list and its `--json` go to stdout. `show`, `approve` and `reject` write to stderr; the installers' own output stays on the terminal as in `packages install`.
+- The list runs the store sweep first (expiry, binding check, run-lock probe), so expired, binding-changed and stopped requests are stored and drop out. Columns: id (8 hex), state, requested by, received, expires, asks for. `--json` is `{"version":1,"requests":[{id, state, packageGroups, packageNames, requestedBy, receivedAt, expiresAt, planId, planAcknowledged}]}`, without the parent's label. Text from the parent (`requestedBy`, the parent label) is escaped with `prompt.Printable`.
+- An id is the full id or a unique prefix of 8 or more hex characters, any case. An ambiguous or malformed prefix exits 2, an unknown one 1.
+- `show <id>` prints the record and the plan summary the agent stored, and ends with `Note: the full review, with every command, is shown by envmgr packages pending approve <id> before it asks.`
+- `reject <id>` needs a terminal, asks `Reject this request?` (default no) and refuses a running or ended request. Yes makes it `rejected`.
+
+`pending approve <id>`, in order:
+
+1. It needs a terminal on stdin and stderr, else `... run this yourself in a terminal on this machine; nothing was changed` (exit 2).
+2. It is refused as root, under sudo (`SUDO_USER`) or in an elevated Windows terminal, before anything is planned (exit 2). Unix: `run this as yourself in a normal terminal, not as root or with sudo; envmgr asks for sudo itself where a step needs it`. Windows: `run this in a normal (not elevated) terminal. Package requests never run as administrator, so choco items, which need it, are left for you: run envmgr packages install in an elevated terminal for them`. The request still waits.
+3. It takes the run lock (`agent/package-run.lock`), retried for 2 s (a sweep probes it for an instant); another approval gives `another approval is running on this machine`.
+4. Under the store lock, after the sweep: the record must be `awaiting_approval` and not expired, the binding the same, the `packages` allowance present, and the parent must have received the plan (`the parent has not received this plan yet, so it cannot be approved: the agent (envmgr agent run) sends it while it is connected`).
+5. It plans again locally (the attended `Host.Prepare`, which takes the engine's install lock and applies the review rules of `packages install`).
+6. A different plan id ends `plan_changed`: nothing runs, the local plan is printed with `the plan changed since the parent's request; nothing was run. To install it yourself: envmgr packages install --group a --group b` (or `envmgr packages install x y`), exit 1.
+7. A header: `Package request from parent <label>, requested by <who> at <time>, according to the parent: <groups or packages>.` and `Nothing runs unless you answer yes here.`; then exactly the `packages install` preview.
+8. Typed-ahead input is discarded, then `Install these now?` (default no).
+9. On yes, the checks of step 4 run again under the store lock (a cancel, an expiry, `agent deny packages` or a `join --force` during the question wins, and nothing runs), the record becomes `running`, and only the shown steps run, as in `packages install` (sudo asks in this terminal on Unix; nothing elevates on Windows).
+10. The result is stored (`finished`, or `finished` `needs_person`, or `failed` `install_failed` or `interrupted`) and the summary printed: `Recorded: <text>. The parent sees it when the agent reports.`
+
+Answers and exit codes: `y` installs; `n` rejects (exit 0); `q` or end of input leave the request waiting (exit 1); Ctrl-C at the question leaves it waiting (130); Ctrl-C during the run ends `failed` `interrupted` (130). After a run the exit code is the report's: 0 finished, 1 an install failed, 3 finished but something needs you, 130 interrupted. Refusals before anything runs exit 2 and leave the request as it was (except what the sweep closed meanwhile). `approve` never records a package-file approval and never remembers groups, so a remote request never widens a later run. Its only flag is `--pause`.
+
+`--pause` (for the console the tray opens) prints the outcome or the error, then `Press Enter to close this window.` and waits, after any outcome, a mistyped line included (an unknown flag, a missing id, an extra argument); main does not print the error again and the exit code is kept. On a line that does not parse, `--pause` counts wherever it stands (before or after the bad flag, or as `--pause=true`), but not after `--`; the last `--pause` on the line wins. `--help` and `-h` print help on stdout and never wait. A missing or extra argument exits 2 (`accepts 1 arg(s), received N (see envmgr packages pending approve --help)`), like an unknown flag. Flag completion is off for `pending approve` (its line is parsed by envmgr itself).
+
+### The request store (`internal/pkgrequest`)
+
+- `<agent dir>/package-requests.json` (`<ENVMGR_HOME>/agent/`, beside `parent.json`): `{"version": 1, "requests": [...]}`, oldest first, 0600 on Unix, written atomically through a temporary `.package-requests.json-*.tmp` in the same folder and only when its content changed. A write also removes leftover temporary files of that name. A missing agent folder is an empty store; the folder is made (0700) only when a record is first written.
+- Locks, never removed: `package-requests.lock` (every read-modify-write; retried for 2 s, then `another envmgr is changing the package requests on this machine; try again` and nothing written) and `package-run.lock` (held by `pending approve` from step 3 to the end). The binding lock and the store lock are never held together, and the store lock never waits for the run lock.
+- Every write runs the sweep first: expiry at exactly `expiresAt` (`receivedAt` plus 24 hours; a running record never expires); `binding_changed` for a waiting record of another binding, or for every waiting record when there is no binding; and, only when a record is `running`, one non-blocking try of the run lock: a free lock makes it `failed` `stopped_unknown` (the approving terminal was closed without a result). Reads (`pending show`, the TUI, the tray) never sweep or write.
+- The binding id is the first 16 hex digits of the SHA-256 of the binding credential, read from `parent.json` on every call; `allow` and `deny` do not change it, `join --force` does. A `parent.json` that cannot be read or is malformed fails every store write with nothing written, and open requests stay open (they are not cancelled as `binding_changed`): `this machine's parent binding (parent.json in the agent folder) cannot be read`, or `... is malformed; run envmgr agent leave and join again`.
+- Retention: every open record, plus final records that ended at most 30 days ago, newest 50.
+- Strict: a version above 1 is refused (`this request store was written by a newer envmgr`); unknown keys, trailing data, a missing version, a record that breaks a rule or a repeated id give `this machine's package request store is damaged; remove package-requests.json from the agent folder to start over`, with the record index and the rule. Nothing reads or changes such a file; removing it loses the requests on the machine.
+- Every write is checked: only legal state moves, a higher `rev` when the reported content changes, fixed fields never change (binding id, spec, requester, received and expiry times, the plan, the approval time), a final record changes only its report marks, and `reportRefused` never goes back. An expiry or a cancel that lands while the person reads the question wins.
+
+### Taking it back
+
+- `envmgr agent allow packages`, when the allowance was gone, first cancels any request a failed `deny` left waiting (`cancelLeftovers`), and refuses to go on when the store cannot be changed: a denied request never becomes approvable again. With the allowance still there it touches nothing.
+- `envmgr agent deny packages` removes the allowance first, then cancels every `planning` or `awaiting_approval` request (`grant_removed`) and prints `Cancelled N waiting package request(s) (grant_removed).` or `No package request was waiting on this machine.`. A running install is not stopped: a note says Ctrl-C in its terminal stops it. If the requests cannot be cancelled, the error comes after the removal stands (`the packages allowance was removed, but the waiting package requests could not be cancelled (...)`); none can be approved without the allowance. Against a parent that revoked this machine (401) the error names both the revocation and that text.
+- The panel's grant removal, the agent's narrowing reconcile and a revocation cancel the same way. On the parent the panel's grant removal also ends the held drafts: it first closes the ones the lazy rules close anyway (a gone token's draft `token_revoked`, a draft held 24 hours `expired`, records of an earlier enrollment dropped), which it neither counts nor audits, then cancels the rest `grant_removed` (`admin-panel.md`, "Package requests (phase F)"). `agent leave` cancels the waiting requests (`left`) after it removed `parent.json` (a busy binding lock removes and cancels nothing).
+- An `allow` against a phase E parent (400 on the caps route) says `the parent runs an older envmgr; update it first` and records nothing.
+
+### Dependency rules (tests)
+
+`internal/remote` does not depend on `internal/packages` (`TestRemoteDoesNotDependOnPackages`); `internal/tui`, `internal/tray` and `internal/pkgrequest` cannot reach `installcmd`, `remoteplan` or the engine, and `commands/envmgr/tui` imports neither `installcmd` nor `remoteplan` directly (`TestTrayHookAndParentCannotReachTheInstaller`). `remoteplan`'s source holds no `.Run(`, `RecordApproval(`, unattended flags or `proc.OS()`. A test in `commands/envmgr` that starts an agent calls `useFakePackagesPlanner(t)`; `remoteplan`'s tests are the reference fakes (a recording runner whose `Attach` fails the test, isolated folders, a Windows fake environment without `PATH`).
+
+### Known limits (phase F)
+
+- Nothing was run against a real package manager: every test uses fakes. No person has approved a request on a real machine, in a real Windows console from the tray, or through the TUI hand-off.
+- choco items of a remote request always end `needs_person` (decision 36).
+- An agent whose environment differs from the person's terminal (a scheduled task's `PATH`) plans differently, so the approval ends `plan_changed`; install locally with the hint it prints.
+- On a platform where `internal/filelock` does not lock, the run-lock probe always finds the lock free; envmgr does not ship there.
+- A `join --force` between the store's binding read and its lock makes that one sweep use the old binding id; the next write corrects it. Nothing installs either way.
 
 ## Strict YAML (`strictyaml.Parse`)
 
@@ -432,7 +556,7 @@ groups:
 - **No process, no write.** It never starts a manager (not even for its version). Files are opened without blocking and their type is checked on the open file (a FIFO or device is never read); at most 64 KiB per file and 256 directory entries.
 - **Clean environment.** The environment is cleaned of the active envmgr profile first (`shell.CleanEnviron`), so a profile cannot choose which manager runs. The package service also describes the machine with `platform.DetectSystem` on that cleaned list (no shell scan); the setup wizard still uses `platform.Detect`.
 - **Native managers only at fixed paths.** apt (`/usr/bin/apt-get`), dnf (`/usr/bin/dnf`) and pacman (`/usr/bin/pacman`) run as root, so `PATH` is never searched for them, and they count only when the distribution family matches (`ID` or `ID_LIKE`: debian/ubuntu, fedora/rhel/centos, arch). Not usable, with the reason: NixOS (nix only), unknown distribution (no os-release), an immutable system (`/run/ostree-booted`), SteamOS pacman. zypper and apk are reported as found but not usable.
-- **Bootstrap: nix first, with apt (decision 8 changed 2026-12-11).** `packages plan`, `packages install` and the setup wizard (`Request.Bootstrap`) may add two apt entries, `nix-bin` and `nix-setup-systemd`, ahead of the rest when a package would use nix, nix is not installed and apt is usable (Debian and Ubuntu family). They are ordinary entries (source `bootstrap`): shown, asked, run as root or through sudo like any apt install, never from a parent, the tray or the hook, and `--yes` approves them like any other step. nix is then listed as "installed first" (`ManagerInfo.Pending`, path `/usr/bin/nix`); packages through it are not asked about before it exists, and a failed bootstrap makes their presence check fail so nothing runs. Nothing is downloaded: no installer script, no pinned hash. `secrets install` and `gopassinstall` do not bootstrap. brew is never bootstrapped (its installer is a downloaded script, and it cannot run as root). nix programs live in `~/.nix-profile/bin`: add it to `PATH` (not done by envmgr).
+- **Bootstrap: nix first, with apt (decision 8 changed 2026-12-11).** `packages plan`, `packages install` and the setup wizard (`Request.Bootstrap`) may add two apt entries, `nix-bin` and `nix-setup-systemd`, ahead of the rest when a package would use nix, nix is not installed and apt is usable (Debian and Ubuntu family). They are ordinary entries (source `bootstrap`): shown, asked, run as root or through sudo like any apt install, never from a parent (a package request from a parent leaves `Bootstrap` off in `remoteplan.RequestFor`, also at its approval), the tray or the hook, and `--yes` approves them like any other step. nix is then listed as "installed first" (`ManagerInfo.Pending`, path `/usr/bin/nix`); packages through it are not asked about before it exists, and a failed bootstrap makes their presence check fail so nothing runs. Nothing is downloaded: no installer script, no pinned hash. `secrets install` and `gopassinstall` do not bootstrap. brew is never bootstrapped (its installer is a downloaded script, and it cannot run as root). nix programs live in `~/.nix-profile/bin`: add it to `PATH` (not done by envmgr).
 - **No Homebrew as root.** brew refuses to run as root, so with root rights it is reported as not usable (linux and darwin). Inside a Docker or Podman container (`/.dockerenv`, `/run/.containerenv`) brew itself allows root, and so does envmgr. An LXC container is not one of these.
 - **choco only at `C:\ProgramData\chocolatey\bin\choco.exe`.** choco needs an elevated terminal, and a user can set `ChocolateyInstall`, `ProgramData` and `PATH`, so none of them is used. A choco found elsewhere is reported as not usable (`envmgr runs choco elevated and only from ...`). Since phase 5 the fixed path is also judged by `platform.CheckChoco` (owners and access lists, "Install" above) before choco is reported usable.
 - **Others:** known locations first, then `PATH` (absolute entries only; on Windows only `.com`/`.exe`, never a `.cmd` or `.bat`). winget: its app execution alias at the fixed path under `LOCALAPPDATA` (the one exception to "regular files only"), else `winget.exe` on `PATH`. scoop: only its own `scoop.ps1` under `SCOOP` or `%USERPROFILE%\scoop` (never the shims); its buckets are the folders in `buckets` with valid names. flatpak: usable only with a `flathub` remote already configured (user installation first, then system); envmgr never adds one.

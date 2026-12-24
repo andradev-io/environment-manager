@@ -1,4 +1,4 @@
-package dotfiles
+package filelock
 
 import (
 	"errors"

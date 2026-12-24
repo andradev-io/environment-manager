@@ -51,7 +51,7 @@ func TestParentServiceInstallPassesHome(t *testing.T) {
 	if cfg.Home != home {
 		t.Errorf("Home %q, want ENVMGR_HOME %q", cfg.Home, home)
 	}
-	if want := []string{"parent", "serve"}; !slices.Equal(cfg.Args, want) {
+	if want := []string{"parent", "serve", "--no-setup"}; !slices.Equal(cfg.Args, want) {
 		t.Errorf("Args %q, want %q", cfg.Args, want)
 	}
 	if want := filepath.Join(home, "parent", "service.log"); cfg.LogFile != want {
@@ -101,7 +101,7 @@ func TestServiceInstallLogsInTheRoleFolder(t *testing.T) {
 		args []string
 	}{
 		{service.RoleAgent, "agent", []string{"agent", "run"}},
-		{service.RoleParent, "parent", []string{"parent", "serve"}},
+		{service.RoleParent, "parent", []string{"parent", "serve", "--no-setup"}},
 	} {
 		cmd := newServiceInstallCmd(tc.role)
 		var errOut bytes.Buffer

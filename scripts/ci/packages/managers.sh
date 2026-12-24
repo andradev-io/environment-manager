@@ -98,6 +98,10 @@ mgr_windows_path() {
   PATH=$PATH:$(cygpath -u "$USERPROFILE")/scoop/shims
   PATH=$PATH:$(cygpath -u "$LOCALAPPDATA")/Microsoft/WinGet/Links
   PATH=$PATH:/c/ProgramData/chocolatey/bin
+  if [ "$MGR" = winget ]; then
+    # winget's unzip (GnuWin32.UnZip): its installer adds nothing to PATH
+    PATH=$PATH:"/c/Program Files (x86)/GnuWin32/bin"
+  fi
   export PATH
 }
 

@@ -124,6 +124,14 @@ func TestGetErrorsLeaveStdoutEmpty(t *testing.T) {
 			}
 		})
 	}
+	t.Run("rejected API key", func(t *testing.T) {
+		const wrong = "cfs_get_test_key_wrong"
+		t.Setenv(configsrc.EnvAPIKey, wrong)
+		out, _, err := runGet("--app", "billing", "--env", "dev")
+		if !errors.Is(err, configsrc.ErrAuth) || out != "" || !strings.Contains(err.Error(), "envmgr config login billing/dev --server ") || strings.Contains(err.Error(), wrong) {
+			t.Fatalf("out %q, err %v", out, err)
+		}
+	})
 	t.Run("no API key", func(t *testing.T) {
 		t.Setenv(configsrc.EnvAPIKey, "")
 		out, _, err := runGet("--app", "billing", "--env", "dev")

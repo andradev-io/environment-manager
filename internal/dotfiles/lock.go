@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"github.com/andradev-io/environment-manager/internal/filelock"
 )
 
 // ErrLocked is returned by Store.Lock when another process holds the dotfiles
@@ -17,10 +19,11 @@ const LockFile = "dotfiles.lock"
 // Lock takes the dotfiles lock, <Dir>/dotfiles.lock, without waiting: it
 // returns ErrLocked (wrapped, with the path) when another process holds it.
 // The lock is an operating system lock on the open file (flock on Unix-like
-// systems, LockFileEx on Windows), so it is released when the process ends,
-// however it ends; the file itself stays and is never removed (removing it
-// would let two processes lock two different files). The lock is not
-// reentrant: a second Lock in the same process, before unlock, fails too.
+// systems, LockFileEx on Windows; internal/filelock), so it is released when
+// the process ends, however it ends; the file itself stays and is never
+// removed (removing it would let two processes lock two different files). The
+// lock is not reentrant: a second Lock in the same process, before unlock,
+// fails too.
 func (s Store) Lock() (unlock func(), err error) {
 	if s.Dir == "" {
 		return nil, errors.New("dotfiles: no envmgr home folder to keep the lock in")
@@ -29,25 +32,18 @@ func (s Store) Lock() (unlock func(), err error) {
 		return nil, err
 	}
 	p := filepath.Join(s.Dir, LockFile)
-	f, err := os.OpenFile(p, os.O_RDWR|os.O_CREATE, 0o600)
-	if err != nil {
-		return nil, fmt.Errorf("opening the dotfiles lock: %w", err)
+	unlock, err = filelock.TryLock(p)
+	if err == nil {
+		return unlock, nil
 	}
-	busy, err := lockFile(f)
-	if err != nil || busy {
-		f.Close()
-		if busy {
-			return nil, fmt.Errorf("%w (%s)", ErrLocked, p)
-		}
-		return nil, fmt.Errorf("taking the dotfiles lock %s: %w", p, err)
+	var fe *filelock.Error
+	switch {
+	case errors.Is(err, filelock.ErrBusy):
+		return nil, fmt.Errorf("%w (%s)", ErrLocked, p)
+	case errors.As(err, &fe) && fe.Op == filelock.OpOpen:
+		return nil, fmt.Errorf("opening the dotfiles lock: %w", fe.Err)
+	case errors.As(err, &fe):
+		return nil, fmt.Errorf("taking the dotfiles lock %s: %w", p, fe.Err)
 	}
-	done := false
-	return func() {
-		if done {
-			return
-		}
-		done = true
-		unlockFile(f)
-		f.Close()
-	}, nil
+	return nil, err
 }

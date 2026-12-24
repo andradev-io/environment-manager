@@ -40,6 +40,11 @@ type WebConfig struct {
 	Addr     string // e.g. "127.0.0.1:7780"
 	CertFile string // optional; when empty, reuse hub identity cert
 	KeyFile  string // required when CertFile is set
+	// Setup offers the first-run admin setup page while no admin exists
+	// (phase G, G4); false with `parent serve --no-setup`.
+	//
+	// C0 contract: the web starter does not read it yet (wp-setup).
+	Setup bool
 }
 
 // ReadAdminInfo reads admin.json from dir.
@@ -72,6 +77,7 @@ type RunningHub struct {
 	admin       *http.Server
 	web         *http.Server
 	webHandle   *WebServerHandle
+	handling    *inflight // the public and admin listeners' requests
 	publicErr   chan error
 	adminClosed chan error
 	webClosed   chan error
@@ -109,11 +115,13 @@ func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error)
 		pubLn.Close()
 		return nil, err
 	}
+	handling := newInflight()
 	rh := &RunningHub{
 		Hub: hub, Identity: id, dir: dir, adminToken: token,
 		PublicAddr: pubLn.Addr().String(), AdminAddr: admLn.Addr().String(),
-		public:      newTLSServer(hub.PublicHandler(), id.Cert),
-		admin:       newTLSServer(hub.AdminHandler(token), id.Cert),
+		public:      newTLSServer(handling.wrap(hub.PublicHandler()), id.Cert),
+		admin:       newTLSServer(handling.wrap(hub.AdminHandler(token)), id.Cert),
+		handling:    handling,
 		publicErr:   make(chan error, 1),
 		adminClosed: make(chan error, 1),
 		webClosed:   make(chan error, 1),
@@ -134,11 +142,34 @@ func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error)
 	if err := writeJSONFile(filepath.Join(dir, adminFile), info); err != nil {
 		pubLn.Close()
 		admLn.Close()
+		// The web listener already serves: close it too, so a hub that
+		// failed to start leaves nothing listening.
+		rh.stopWebListener()
 		return nil, err
+	}
+	// No relay survives a restart: a package request the hub was relaying is
+	// unconfirmed until its machine reports (section 3, "Hub start"). Only
+	// once every listener is bound and admin.json is written: a second serve
+	// on the same home that fails to start (another hub holds the address,
+	// admin.json cannot be written) changes nothing of the requests.
+	if err := cfg.State.packagesHubStart(); err != nil {
+		hub.log.Printf("package requests: the mirror (%s) could not be read or written, so the requests in relay are not marked unconfirmed", packagesMirrorFile)
 	}
 	go func() { rh.publicErr <- rh.public.ServeTLS(pubLn, "", "") }()
 	go func() { rh.adminClosed <- rh.admin.ServeTLS(admLn, "", "") }()
 	return rh, nil
+}
+
+// stopWebListener closes the web listener of a hub that did not start, at
+// once (its connections too) and with the resources its Stop releases. It
+// does nothing when the web listener is not enabled.
+func (rh *RunningHub) stopWebListener() {
+	if rh.webHandle != nil && rh.webHandle.Stop != nil {
+		rh.webHandle.Stop()
+	}
+	if rh.web != nil {
+		_ = rh.web.Close()
+	}
 }
 
 // Done returns a channel that receives the public listener's terminal error.
@@ -147,7 +178,10 @@ func (rh *RunningHub) Done() <-chan error { return rh.publicErr }
 // Close shuts all listeners down and removes admin.json.
 // Long-polls and in-flight relays are cut immediately (children reconnect).
 // The hub's pending offline checks and trailing inventory events are
-// stopped first, so nothing is emitted after the hub went down.
+// stopped first, so nothing is emitted after the hub went down. It then waits
+// for the child and admin requests still being handled, at most
+// closeHandlersWait. A request that outlasts it, or a panel request that
+// outlasts the web listener's Shutdown, can still write to the parent folder.
 func (rh *RunningHub) Close() error {
 	rh.Hub.stopTimers()
 	// Remove admin.json only if it is still ours (another hub may have replaced it).
@@ -163,7 +197,9 @@ func (rh *RunningHub) Close() error {
 		_ = rh.web.Shutdown(ctx)
 	}
 	_ = rh.admin.Close()
-	return rh.public.Close()
+	err := rh.public.Close()
+	rh.handling.stop(closeHandlersWait)
+	return err
 }
 
 // startWebListener starts the admin panel HTTPS listener. It imports internal/web
@@ -192,6 +228,9 @@ type WebServerHandle struct {
 	// Stop, when set, releases resources tied to the listener that outlive
 	// Shutdown (e.g. the admin session cleanup goroutine).
 	Stop func()
+	// Setup is the web listener's first-run setup state (phase G, G4); nil
+	// when the starter made none.
+	Setup SetupHandle
 }
 
 // Addr returns the resolved listen address.

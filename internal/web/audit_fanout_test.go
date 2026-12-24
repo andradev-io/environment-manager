@@ -38,7 +38,7 @@ type phaseCEnv struct {
 func newPhaseCEnv(t *testing.T, names ...string) *phaseCEnv {
 	t.Helper()
 	parent := t.TempDir()
-	if _, err := admin.InitCreds(parent, testPassword); err != nil {
+	if _, _, err := admin.InitCreds(parent, admin.DefaultUsername, testPassword); err != nil {
 		t.Fatalf("InitCreds: %v", err)
 	}
 	state := remote.NewHubState(parent)

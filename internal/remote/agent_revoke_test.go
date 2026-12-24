@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -26,12 +27,15 @@ type scriptedParent struct {
 	srv *httptest.Server
 	// job is what a poll answered 200 hands out: the JSON members of a job
 	// besides its id. Set before the server starts, never changed.
-	job    string
-	mu     sync.Mutex
-	script map[string][]int
-	seen   []string
-	handed []string       // ids of the jobs handed out, in order
-	posted []postedResult // every result post, in order
+	job string
+	mu  sync.Mutex
+	// pingBody is what a ping answered 200 carries ("" for the default,
+	// which lists no caps); setPing changes it.
+	pingBody string
+	script   map[string][]int
+	seen     []string
+	handed   []string       // ids of the jobs handed out, in order
+	posted   []postedResult // every result post, in order
 }
 
 // postedResult is one result post a scriptedParent received: the job id of
@@ -71,6 +75,10 @@ func newScriptedParentJob(t *testing.T, script map[string][]int, job string) *sc
 			post.status = status
 			sp.posted = append(sp.posted, *post)
 		}
+		pingBody := sp.pingBody
+		if pingBody == "" {
+			pingBody = `{"name":"kid","role":"rw","parent":"scripted"}`
+		}
 		sp.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch {
@@ -81,7 +89,7 @@ func newScriptedParentJob(t *testing.T, script map[string][]int, job string) *sc
 			time.Sleep(20 * time.Millisecond) // a short long-poll
 			w.WriteHeader(status)
 		case route == "ping":
-			_, _ = io.WriteString(w, `{"name":"kid","role":"rw","parent":"scripted"}`)
+			_, _ = io.WriteString(w, pingBody)
 		case route == "poll":
 			_, _ = io.WriteString(w, `{"id":"`+id+`",`+sp.job+`}`)
 		default:
@@ -98,6 +106,13 @@ func newScriptedParentJob(t *testing.T, script map[string][]int, job string) *sc
 	sp.srv = httptest.NewTLSServer(mux)
 	t.Cleanup(sp.srv.Close)
 	return sp
+}
+
+// setPing sets the body a ping answered 200 carries.
+func (sp *scriptedParent) setPing(body string) {
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	sp.pingBody = body
 }
 
 // requests returns the requests seen so far.
@@ -316,5 +331,62 @@ func TestChildSurvivesOneRefusalOnConnect(t *testing.T) {
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatalf("loop ended with %v after cancel", err)
+	}
+}
+
+// TestRefusedConnectPingKeepsTheAllowance: when the ping that opens a
+// connection is refused once and passes on the re-check, the local
+// allowances are narrowed to the caps of the ping that passed. A dotfiles
+// allowance the parent still lists stays; the refused ping's answer is empty
+// and, taken instead, would drop it. A re-check whose caps lack dotfiles
+// still drops it (the parent took the mirror away).
+func TestRefusedConnectPingKeepsTheAllowance(t *testing.T) {
+	for _, tc := range []struct {
+		name, caps string
+		keep       bool
+	}{
+		{name: "the parent still lists dotfiles", caps: `["inventory","dotfiles"]`, keep: true},
+		{name: "the parent no longer lists dotfiles", caps: `["inventory"]`, keep: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sp := newScriptedParent(t, map[string][]int{
+				"ping": {http.StatusUnauthorized, http.StatusOK},
+				"poll": {http.StatusNoContent},
+			})
+			sp.setPing(`{"name":"kid","role":"rw","parent":"scripted","caps":` + tc.caps + `}`)
+			sum := sha256.Sum256(sp.srv.Certificate().Raw)
+			b := &Binding{Parent: "scripted", Addr: sp.srv.Listener.Addr().String(), Fingerprint: hex.EncodeToString(sum[:]),
+				Credential: strings.Repeat("a", 64), Name: "kid", Role: RoleReadWrite,
+				Allowed: []LocalAllowance{{Cap: CapDotfiles, Since: time.Now().Add(-time.Hour).UTC()}}}
+			dir := filepath.Join(t.TempDir(), "agent")
+			if err := SaveBinding(dir, b); err != nil {
+				t.Fatal(err)
+			}
+			a, err := NewAgent(b, &profile.Store{Dir: t.TempDir()}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a.BindingDir = dir
+			a.MaxBackoff = 100 * time.Millisecond
+			ctx, cancel := context.WithCancel(context.Background())
+			t.Cleanup(cancel)
+			done := make(chan error, 1)
+			go func() { done <- a.Run(ctx) }()
+			waitFor(t, func() bool { return sp.count("poll 204") >= 1 })
+			cancel()
+			if err := <-done; err != nil {
+				t.Fatalf("loop ended with %v after cancel", err)
+			}
+			if got, want := sp.requests()[:2], []string{"ping 401", "ping 200"}; !reflect.DeepEqual(got, want) {
+				t.Fatalf("requests %v, want %v first", got, want)
+			}
+			cur, err := LoadBinding(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cur.Allows(CapDotfiles); got != tc.keep {
+				t.Fatalf("dotfiles allowance kept %v, want %v (allowed %+v)", got, tc.keep, cur.Allowed)
+			}
+		})
 	}
 }

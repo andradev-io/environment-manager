@@ -135,3 +135,20 @@ func TestLookupJSON(t *testing.T) {
 		t.Errorf("scalar document: %v", err)
 	}
 }
+
+// FetchRaw shares Fetch's plain-http rule: a name that does not resolve to a
+// loopback address is refused before a request, and no proxy is asked.
+func TestFetchRawPlainHTTPStaysOnThisMachine(t *testing.T) {
+	proxy, plain, connect := recordingProxy(t)
+	t.Setenv("HTTP_PROXY", proxy.URL)
+	t.Setenv("http_proxy", proxy.URL)
+	replaceLookup(t, map[string]string{"cfg.localhost": "192.0.2.7"})
+	_, err := (&Client{}).FetchRaw(context.Background(), "http://cfg.localhost:9", "a", "b", testKey, FormatJSON)
+	var un *Unavailable
+	if !errors.As(err, &un) || !strings.Contains(err.Error(), "does not resolve to a loopback address") {
+		t.Fatalf("err = %v", err)
+	}
+	if plain.Load()+connect.Load() != 0 {
+		t.Fatal("the request went to the proxy")
+	}
+}

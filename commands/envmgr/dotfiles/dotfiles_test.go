@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -50,11 +51,92 @@ func repo(t *testing.T) string {
 	return d
 }
 
-// sandbox points ENVMGR_HOME and LOCALAPPDATA (the Windows tools folder) at temp folders.
+// sandbox points ENVMGR_HOME, LOCALAPPDATA (the Windows tools folder), the
+// home and XDG folders and git's configuration at temp folders: status and
+// link --dry-run run git, which then reads no file of the user's or the
+// system's (the temp configuration trusts the throwaway repositories and
+// names a committer for the tests' own git commands).
 func sandbox(t *testing.T) {
 	t.Helper()
 	t.Setenv("ENVMGR_HOME", t.TempDir())
 	t.Setenv("LOCALAPPDATA", t.TempDir())
+	h := t.TempDir()
+	cfg := filepath.Join(h, "gitconfig")
+	if err := os.WriteFile(cfg, []byte("[safe]\n\tdirectory = *\n[user]\n\tname = t\n\temail = t@t\n[init]\n\tdefaultBranch = main\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for k, v := range map[string]string{
+		"HOME": h, "USERPROFILE": h, "APPDATA": filepath.Join(h, "AppData"),
+		"XDG_CONFIG_HOME": filepath.Join(h, ".config"), "XDG_DATA_HOME": filepath.Join(h, ".local", "share"),
+		"XDG_STATE_HOME":      filepath.Join(h, ".local", "state"),
+		"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": cfg,
+	} {
+		t.Setenv(k, v)
+	}
+	for _, k := range []string{"GIT_DIR", "GIT_WORK_TREE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"} {
+		t.Setenv(k, "")
+		os.Unsetenv(k)
+	}
+}
+
+// gitT runs the test's own git command (in dir unless it is "").
+func gitT(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	if dir != "" {
+		args = append([]string{"-C", dir}, args...)
+	}
+	out, err := exec.Command("git", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v\n%s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// planIDOf is the id on the "plan id: " line of out ("" when there is none).
+func planIDOf(out string) string {
+	id := ""
+	for _, line := range strings.Split(out, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimRight(line, "\r"), "plan id: "); ok {
+			id = v
+		}
+	}
+	return id
+}
+
+// tree lists a folder without following links: path -> kind and content.
+func tree(t *testing.T, root string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	filepath.WalkDir(root, func(p string, d os.DirEntry, err error) error {
+		rel, _ := filepath.Rel(root, p)
+		switch {
+		case err != nil:
+			out[rel] = "error"
+		case d.Type()&os.ModeSymlink != 0:
+			l, _ := os.Readlink(p)
+			out[rel] = "link " + l
+		case d.IsDir():
+			out[rel] = "dir"
+		default:
+			b, _ := os.ReadFile(p)
+			out[rel] = "file " + string(b)
+		}
+		return nil
+	})
+	return out
+}
+
+func sameTree(t *testing.T, what string, before, after map[string]string) {
+	t.Helper()
+	if len(before) != len(after) {
+		t.Errorf("%s changed: %v -> %v", what, before, after)
+		return
+	}
+	for k, v := range before {
+		if after[k] != v {
+			t.Errorf("%s changed at %s: %q -> %q", what, k, v, after[k])
+		}
+	}
 }
 
 func TestRegisterStatusLinkUnlink(t *testing.T) {
@@ -270,5 +352,173 @@ func TestHomeFlagGovernsHomeVariables(t *testing.T) {
 		if fi, err := os.Stat(home); err != nil || !fi.IsDir() {
 			t.Fatal("--home was moved")
 		}
+	}
+}
+
+// Phase E decision 23: status shows the repository's git state; it never
+// fails because of git.
+func TestStatusShowsRepositoryState(t *testing.T) {
+	sandbox(t)
+	home := t.TempDir()
+
+	// not a work tree
+	must(t, "register", repo(t))
+	if out := must(t, "status", "--home", home); !strings.Contains(out, "\ngit:        not a git work tree\n") {
+		t.Fatalf("plain folder:\n%s", out)
+	}
+
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	origin := filepath.Join(t.TempDir(), "origin.git")
+	gitT(t, "", "init", "-q", "--bare", origin)
+	seed := repo(t)
+	gitT(t, seed, "init", "-q")
+	gitT(t, seed, "add", "-A")
+	gitT(t, seed, "commit", "-qm", "one")
+	gitT(t, seed, "push", "-q", origin, "HEAD:refs/heads/main")
+	clone := filepath.Join(t.TempDir(), "dots")
+	gitT(t, "", "clone", "-q", "-b", "main", origin, clone)
+	must(t, "register", clone)
+
+	head := gitT(t, clone, "rev-parse", "HEAD")[:12]
+	out := must(t, "status", "--home", home)
+	for _, want := range []string{
+		"\nbranch:     main at " + head + "\n",
+		"\nupstream:   origin/main, up to date as of the last fetch\n",
+		"\nchanges:    none to tracked files\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("clean clone: no %q in\n%s", want, out)
+		}
+	}
+
+	// one commit ahead, one behind once fetched, one tracked file changed;
+	// an untracked file does not count
+	os.WriteFile(filepath.Join(clone, "local"), []byte("x"), 0o644)
+	gitT(t, clone, "add", "local")
+	gitT(t, clone, "commit", "-qm", "local")
+	os.WriteFile(filepath.Join(seed, "remote"), []byte("x"), 0o644)
+	gitT(t, seed, "add", "remote")
+	gitT(t, seed, "commit", "-qm", "remote")
+	gitT(t, seed, "push", "-q", origin, "HEAD:refs/heads/main")
+	gitT(t, clone, "fetch", "-q")
+	os.WriteFile(filepath.Join(clone, ".zshrc"), []byte("# edited"), 0o644)
+	os.WriteFile(filepath.Join(clone, "untracked"), []byte("x"), 0o644)
+	out = must(t, "status", "--home", home)
+	for _, want := range []string{
+		"\nupstream:   origin/main, 1 ahead and 1 behind since the last fetch\n",
+		"\nchanges:    1 tracked file changed\n",
+	} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("changed clone: no %q in\n%s", want, out)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(clone, ".git", "index.lock")); err == nil {
+		t.Fatal("status left an index.lock")
+	}
+
+	// no upstream
+	gitT(t, clone, "checkout", "-q", "-b", "topic")
+	if out = must(t, "status", "--home", home); !strings.Contains(out, "\nbranch:     topic at ") || !strings.Contains(out, "\nupstream:   none\n") {
+		t.Fatalf("topic branch:\n%s", out)
+	}
+
+	// git missing: status still lists the entries
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir())
+	out, errOut, err := run(t, "status", "--home", home)
+	os.Setenv("PATH", path)
+	if err != nil || !strings.Contains(out, "\ngit:        not installed or not in PATH") || !strings.Contains(out, ".zshrc") {
+		t.Fatalf("git missing: %v\n%s%s", err, out, errOut)
+	}
+
+	// a hooks folder that is not empty: status says why and goes on
+	hook := filepath.Join(os.Getenv("ENVMGR_HOME"), "dotfiles", "no-hooks", "post-checkout")
+	os.WriteFile(hook, []byte("#!/bin/sh\n"), 0o755)
+	if out, _, err = run(t, "status", "--home", home); err != nil || !strings.Contains(out, "\ngit:        could not read the repository state: ") || !strings.Contains(out, ".zshrc") {
+		t.Fatalf("hooks folder not empty: %v\n%s", err, out)
+	}
+}
+
+// Phase E decision 23: link --dry-run prints the plan id; link --expect-plan
+// applies only that plan; a stale id prints the new plan and its id and
+// fails, nothing written; --expect-plan is refused with --dry-run and when
+// it is not an id.
+func TestLinkPlanIDFlags(t *testing.T) {
+	sandbox(t)
+	r, home := repo(t), t.TempDir()
+	em := os.Getenv("ENVMGR_HOME")
+	os.WriteFile(filepath.Join(home, ".zshrc"), []byte("# mine"), 0o644)
+	must(t, "register", r)
+
+	dry := must(t, "link", "--home", home, "--dry-run", "--copy")
+	id := planIDOf(dry)
+	if len(id) != 64 || strings.Trim(id, "0123456789abcdef") != "" || !strings.HasSuffix(dry, "plan id: "+id+"\n") {
+		t.Fatalf("dry run:\n%s", dry)
+	}
+	if again := planIDOf(must(t, "link", "--home", home, "--dry-run", "--copy")); again != id {
+		t.Fatalf("a second dry run: %s, want %s", again, id)
+	}
+	if other := planIDOf(must(t, "link", "--home", home, "--dry-run")); other == id || other == "" {
+		t.Fatalf("link mode gave id %q (copy mode %s)", other, id)
+	}
+
+	homeBefore, emBefore := tree(t, home), tree(t, em)
+	for _, args := range [][]string{
+		{"--dry-run", "--expect-plan", id},
+		{"--expect-plan", ""},
+		{"--expect-plan", "abc"},
+		{"--expect-plan", strings.ToUpper(id)},
+		{"--expect-plan", id + "0"},
+		{"--expect-plan", " " + id},
+	} {
+		out, _, err := run(t, append([]string{"link", "--home", home, "--copy"}, args...)...)
+		if err == nil || !strings.Contains(err.Error(), "--expect-plan") || out != "" {
+			t.Fatalf("%q: %v\n%s", args, err, out)
+		}
+	}
+	sameTree(t, "home after the refused flags", homeBefore, tree(t, home))
+	sameTree(t, "ENVMGR_HOME after the refused flags", emBefore, tree(t, em))
+
+	// the file in the way changes: the id is stale
+	when := time.Now().Add(-time.Hour)
+	os.Chtimes(filepath.Join(home, ".zshrc"), when, when)
+	homeBefore = tree(t, home)
+	record := filepath.Join(em, "dotfiles-applied.json")
+	_, recErr := os.Stat(record)
+	out, _, err := run(t, "link", "--home", home, "--copy", "--expect-plan", id)
+	if err == nil || err.Error() != "the plan changed; review the new plan" {
+		t.Fatalf("stale id: %v\n%s", err, out)
+	}
+	fresh := planIDOf(out)
+	if fresh == "" || fresh == id || !strings.Contains(out, "would-copied") || !strings.HasSuffix(out, "plan id: "+fresh+"\n") {
+		t.Fatalf("stale id output:\n%s", out)
+	}
+	sameTree(t, "home after a stale id", homeBefore, tree(t, home))
+	if _, err := os.Stat(record); (err == nil) != (recErr == nil) {
+		t.Fatalf("the record appeared or went: %v", err)
+	}
+
+	// the copy-mode id does not apply in link mode
+	if _, _, err := run(t, "link", "--home", home, "--expect-plan", fresh); err == nil || err.Error() != "the plan changed; review the new plan" {
+		t.Fatalf("copy-mode id in link mode: %v", err)
+	}
+
+	// the id shown applies, once
+	out = must(t, "link", "--home", home, "--copy", "--expect-plan", fresh)
+	if planIDOf(out) != "" || !strings.Contains(out, "copied") {
+		t.Fatalf("apply:\n%s", out)
+	}
+	if b, _ := os.ReadFile(filepath.Join(home, ".config", "nvim", "init.lua")); string(b) != "-- nvim" {
+		t.Fatalf("not applied: %q", b)
+	}
+	if _, _, err := run(t, "link", "--home", home, "--copy", "--expect-plan", fresh); err == nil || err.Error() != "the plan changed; review the new plan" {
+		t.Fatalf("replay: %v", err)
+	}
+
+	// a plain link prints no id
+	if out := must(t, "link", "--home", home, "--copy"); planIDOf(out) != "" {
+		t.Fatalf("plain link printed an id:\n%s", out)
 	}
 }

@@ -30,6 +30,7 @@ async function openLogin(page: Page) {
 
 async function signIn(page: Page, code: string) {
   await pause(page, 800)
+  await page.getByLabel('Username').fill('admin')
   await page.getByLabel('Password').fill(panelPassword())
   await page.getByLabel('TOTP Code').fill(code)
   await page.getByRole('button', { name: 'Sign in' }).click()

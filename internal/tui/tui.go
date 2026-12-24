@@ -9,7 +9,8 @@
 // how to wrap the command instead of exiting with code.
 //
 // The App is a frame (header, tabs, status, help bar, help overlay) around a
-// list of Screen values: Profiles and Secrets.
+// list of Screen values: Profiles, Secrets and, when Options.AgentDir names
+// the agent folder, Requests (package requests from a parent, phase F).
 package tui
 
 import (
@@ -104,6 +105,16 @@ type Options struct {
 	// Installer installs gopass. Declared for phase 5; nothing uses it yet
 	// (no key offers an install while it is nil).
 	Installer secretcheck.Installer
+	// AgentDir is the agent folder (remote.AgentDir) whose package request
+	// store the Requests tab reads, read-only. "": no Requests tab.
+	AgentDir string
+	// Executable is envmgr's own executable, which the Requests tab hands
+	// the terminal to (`packages pending approve|reject <id>`); "":
+	// os.Executable().
+	Executable string
+	// Now is the clock the Requests tab tells expired requests by (nil:
+	// time.Now).
+	Now func() time.Time
 }
 
 // KeyLookup finds the API key for app/env on a config server (key, where it
@@ -146,6 +157,18 @@ type env struct {
 	frame uint64
 	// exec hands the terminal to a program (tea.Exec; tests capture it).
 	exec func(tea.ExecCommand, tea.ExecCallback) tea.Cmd
+	// executable is envmgr's own path (the Requests tab's hand-offs).
+	executable string
+	// now is the Requests tab's clock.
+	now func() time.Time
+}
+
+// clock is the time now on the env's clock.
+func (e *env) clock() time.Time {
+	if e.now != nil {
+		return e.now()
+	}
+	return time.Now()
 }
 
 // holdEsc makes the next esc presses (until another key) not quit; call it
@@ -186,21 +209,26 @@ type App struct {
 // frame (and tests) see the profiles immediately.
 func New(o Options) *App {
 	e := &env{
-		store:     o.Store,
-		kind:      o.Shell,
-		lookup:    o.Lookup,
-		stdoutTTY: o.StdoutIsTerminal,
-		copy:      o.Copy,
-		command:   o.Command,
-		hostsFile: o.HostsFile,
-		secrets:   o.Secrets,
-		tick:      o.Tick,
-		keyLookup: o.KeyLookup,
-		jobs:      newJobs(),
-		checker:   secretcheck.Env{Gopass: o.Checker, Environ: o.Environ},
-		terminal:  o.Terminal,
-		installer: o.Installer,
-		exec:      tea.Exec,
+		store:      o.Store,
+		kind:       o.Shell,
+		lookup:     o.Lookup,
+		stdoutTTY:  o.StdoutIsTerminal,
+		copy:       o.Copy,
+		command:    o.Command,
+		hostsFile:  o.HostsFile,
+		secrets:    o.Secrets,
+		tick:       o.Tick,
+		keyLookup:  o.KeyLookup,
+		jobs:       newJobs(),
+		checker:    secretcheck.Env{Gopass: o.Checker, Environ: o.Environ},
+		terminal:   o.Terminal,
+		installer:  o.Installer,
+		exec:       tea.Exec,
+		executable: o.Executable,
+		now:        o.Now,
+	}
+	if e.executable == "" {
+		e.executable, _ = os.Executable()
 	}
 	if e.hostsFile == "" {
 		e.hostsFile, _ = hosts.ResolvePath("")
@@ -221,10 +249,14 @@ func New(o Options) *App {
 	}
 	e.activeState = shell.ReadState(e.lookup)
 	e.activeName = e.activeState.Profile
+	screens := []Screen{newProfilesScreen(e), newSecretsScreen(e)}
+	if o.AgentDir != "" {
+		screens = append(screens, newRequestsScreen(e, o.AgentDir))
+	}
 	return &App{
 		env: e,
 		// Extension point: append further screens (remotes, parents) here.
-		screens: []Screen{newProfilesScreen(e), newSecretsScreen(e)},
+		screens: screens,
 	}
 }
 

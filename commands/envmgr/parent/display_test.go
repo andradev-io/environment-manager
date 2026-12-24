@@ -295,6 +295,7 @@ func holdsSecret(text string) bool {
 // the secret anywhere else.
 func TestCreateReportsAFailedSecretWrite(t *testing.T) {
 	t.Setenv("ENVMGR_HOME", t.TempDir())
+	seedTokenAdmin(t)
 
 	stderr, err := runFailingStdout(t, "parent", "token", "create", "--name", "ci", "--scope", "read", "--expires", "30d")
 	if err == nil || !strings.Contains(err.Error(), "could not be written to stdout") || !strings.Contains(err.Error(), "envmgr parent token revoke ci") {

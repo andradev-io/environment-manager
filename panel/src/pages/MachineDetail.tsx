@@ -23,6 +23,10 @@ import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { RemoveGrantDialog } from '../components/common/RemoveGrantDialog'
+import { DotfilesTab } from '../components/dotfiles/DotfilesTab'
+import { PackagesTab } from '../components/packages/PackagesTab'
+import { contentPhaseF, packagesRemovalText } from '../contentPhaseF'
+import type { GrantRemoval } from '../contentPhaseF'
 import {
   applyProfileHosts,
   hostsAdd,
@@ -32,6 +36,9 @@ import {
 } from '../api/client'
 import type { HostsResult, InventoryHostsGroup, InventoryProfile, InventoryResult, MachineSystem } from '../api/types'
 import { statusColors } from '../theme'
+import { contentConfig } from '../contentConfig'
+import { SourceBadge } from '../components/config/SourceBadge'
+import { MachineSourceAttach } from '../components/config/MachineSourceAttach'
 
 function SystemTab({ system }: { system: MachineSystem }) {
   // Only Linux reports a distro; Windows and macOS leave both fields out.
@@ -57,7 +64,9 @@ function SystemTab({ system }: { system: MachineSystem }) {
 }
 
 // ProfilesTab lists the machine's profiles from its inventory. The arrays
-// come from the child as uploaded, so a null list is read as empty.
+// come from the child as uploaded, so a null list is read as empty. A
+// profile's config-server source shows as a badge (phase G); a profile with
+// secret references stays locked whatever its source.
 function ProfilesTab({ machine, profiles }: { machine: string; profiles: InventoryProfile[] }) {
   if (profiles.length === 0) {
     return <EmptyState message={content.machineDetail.noProfiles} />
@@ -71,6 +80,7 @@ function ProfilesTab({ machine, profiles }: { machine: string; profiles: Invento
           <TableCell>Hosts</TableCell>
           <TableCell>Remote</TableCell>
           <TableCell>Refs</TableCell>
+          <TableCell>{contentConfig.columns.columnSource}</TableCell>
         </TableRow>
       </TableHead>
       <TableBody>
@@ -87,6 +97,9 @@ function ProfilesTab({ machine, profiles }: { machine: string; profiles: Invento
             <TableCell>{p.hostsEntryCount}</TableCell>
             <TableCell>{p.remoteWritten ? '✓' : ''}</TableCell>
             <TableCell>{p.hasReferences ? '🔒' : ''}</TableCell>
+            <TableCell>
+              <SourceBadge config={p.config} configInvalid={p.configInvalid} />
+            </TableCell>
           </TableRow>
         ))}
       </TableBody>
@@ -306,12 +319,32 @@ function HostsSummary({ inventory }: { inventory: InventoryResult | null }) {
   )
 }
 
+// The grants the panel can remove (the hub's removableCaps). Dotfiles
+// control, package requests and config-server sources are allowed by the
+// person at the machine (`envmgr agent allow dotfiles|packages|config`); the
+// panel can take them away, never give them.
+const REMOVABLE_CAPS: readonly string[] = ['hosts', 'inventory', 'dotfiles', 'packages', 'config']
+
 // GrantsTab: a Remove grant action per granted cap (phase C7, remove-only).
 function GrantsTab({ machine, role, caps, onChanged }: { machine: string; role: string; caps: readonly string[]; onChanged: () => void }) {
   const [dialogCap, setDialogCap] = useState<string | null>(null)
-  const removable = caps.filter((c) => c === 'hosts' || c === 'inventory')
+  // The hub's answer to the last packages grant removal: whether the open
+  // request was cancelled, is running, or was not reached.
+  const [packagesRemoval, setPackagesRemoval] = useState<GrantRemoval | null>(null)
+  const removable = caps.filter((c) => REMOVABLE_CAPS.includes(c))
   return (
     <Box sx={{ py: 2 }}>
+      {packagesRemoval && (
+        <Alert
+          severity={packagesRemoval.warn ? 'warning' : 'success'}
+          sx={{ mb: 2 }}
+          action={<Button color="inherit" size="small" onClick={() => setPackagesRemoval(null)}>{contentPhaseF.grants.dismiss}</Button>}
+        >
+          {packagesRemoval.lines.map((line) => (
+            <Typography key={line} variant="body2">{line}</Typography>
+          ))}
+        </Alert>
+      )}
       {removable.length === 0 ? (
         <EmptyState message={content.machineDetail.noRemovableGrants} />
       ) : (
@@ -342,6 +375,11 @@ function GrantsTab({ machine, role, caps, onChanged }: { machine: string; role: 
           </TableBody>
         </Table>
       )}
+      {removable.includes('packages') && (
+        <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+          {contentPhaseF.grants.packagesNote}
+        </Typography>
+      )}
       <RemoveGrantDialog
         open={dialogCap !== null}
         machine={machine}
@@ -349,7 +387,12 @@ function GrantsTab({ machine, role, caps, onChanged }: { machine: string; role: 
         role={role}
         caps={caps}
         onClose={() => setDialogCap(null)}
-        onRemoved={onChanged}
+        onRemoved={(answer) => {
+          if (dialogCap === 'packages') {
+            setPackagesRemoval(packagesRemovalText(answer))
+          }
+          onChanged()
+        }}
       />
     </Box>
   )
@@ -366,12 +409,15 @@ export function MachineDetail() {
   const [tab, setTab] = useState(0)
 
   if (loading) return <LoadingState />
-  if (error) return <ErrorState message={error} onRetry={refresh} />
-  if (!machine) return <EmptyState message="Machine not found" />
+  // Only a first read that failed replaces the page. A later read that failed
+  // (a reload after a write, or one of the Dotfiles tab's follow-ups) keeps
+  // the machine as last read and the open tab with its dialogs, and says so.
+  if (!machine) return error ? <ErrorState message={error} onRetry={refresh} /> : <EmptyState message="Machine not found" />
 
   // Both may be missing: caps from an older hub when the machine holds no
   // grant, the inventory until the machine uploads one (or without the
-  // inventory grant). Hosts and Grants work without an inventory.
+  // inventory grant). Hosts, Dotfiles, Packages and Grants work without an
+  // inventory.
   const caps = machine.caps ?? []
   const inventory = machine.inventory ?? null
 
@@ -395,6 +441,16 @@ export function MachineDetail() {
         </Box>
       </Box>
 
+      {error && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={<Button color="inherit" size="small" onClick={refresh}>{content.common.retry}</Button>}
+        >
+          {content.machineDetail.reloadFailed(error)}
+        </Alert>
+      )}
+
       <Tabs value={tab} onChange={(_, v: number) => setTab(v)} sx={{ mb: 2 }}>
         <Tab label={content.machineDetail.tabSystem} />
         <Tab label={content.machineDetail.tabProfiles} />
@@ -406,7 +462,18 @@ export function MachineDetail() {
 
       {tab === 0 && (inventory ? <SystemTab system={inventory.system} /> : <NoInventory />)}
 
-      {tab === 1 && (inventory ? <ProfilesTab machine={machine.name} profiles={inventory.profiles ?? []} /> : <NoInventory />)}
+      {tab === 1 && (
+        <Box>
+          {inventory ? <ProfilesTab machine={machine.name} profiles={inventory.profiles ?? []} /> : <NoInventory />}
+          <MachineSourceAttach
+            key={machine.name}
+            machine={machine.name}
+            machineState={machine}
+            version={inventory?.system?.envmgrVersion}
+            onChanged={refresh}
+          />
+        </Box>
+      )}
 
       {tab === 2 && (
         <Box>
@@ -415,37 +482,32 @@ export function MachineDetail() {
         </Box>
       )}
 
+      {/* Keyed by machine: another machine's page starts with a clean tab. */}
       {tab === 3 && (
-        !inventory ? (
-          <NoInventory />
-        ) : inventory.dotfiles ? (
-          <Box sx={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 1, py: 2 }}>
-            <Typography variant="body2" color="text.secondary">Registered</Typography>
-            <Typography variant="body2">{inventory.dotfiles.registered ? '✓' : ''}</Typography>
-            <Typography variant="body2" color="text.secondary">Links OK</Typography>
-            <Typography variant="body2">{inventory.dotfiles.linksOk}</Typography>
-            <Typography variant="body2" color="text.secondary">Links broken</Typography>
-            <Typography variant="body2">{inventory.dotfiles.linksBroken}</Typography>
-          </Box>
-        ) : (
-          <EmptyState message={content.machineDetail.notConfigured} />
-        )
+        <DotfilesTab
+          key={machine.name}
+          machine={machine.name}
+          online={machine.online}
+          role={machine.role}
+          caps={caps}
+          inventory={inventory}
+          onChanged={refresh}
+        />
       )}
 
       {tab === 4 && (
-        !inventory ? (
-          <NoInventory />
-        ) : inventory.packages ? (
-          <Box sx={{ py: 2 }}>
-            <Typography variant="body2" color="text.secondary" gutterBottom>Package file</Typography>
-            <Typography variant="body2">{inventory.packages.packageFileExists ? 'present' : 'not found'}</Typography>
-          </Box>
-        ) : (
-          <EmptyState message={content.machineDetail.notConfigured} />
-        )
+        <PackagesTab
+          key={machine.name}
+          machine={machine.name}
+          online={machine.online}
+          role={machine.role}
+          caps={caps}
+          inventory={inventory}
+          onChanged={refresh}
+        />
       )}
 
-      {tab === 5 && <GrantsTab machine={machine.name} role={machine.role} caps={caps} onChanged={refresh} />}
+      {tab === 5 && <GrantsTab key={machine.name} machine={machine.name} role={machine.role} caps={caps} onChanged={refresh} />}
     </Box>
   )
 }

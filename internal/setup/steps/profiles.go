@@ -69,10 +69,39 @@ func fetched(env *setup.Env, src profile.Source) bool {
 	return ok
 }
 
-// loginCommand is the command that stores src's API key, quoted for this
-// machine's shell (the server URL is credentials-redacted by FormatCommand).
-func loginCommand(src profile.Source) string {
+// parentKey is the key state of a source a parent set: the login record of
+// exactly its account (configsrc.LoginRecorded), never d.findKey, which
+// consults $ENVMGR_CONFIG_API_KEY and the server-wide key that such a source
+// never uses. A file read only.
+func parentKey(env *setup.Env, src profile.Source) keyState {
+	if configsrc.LoginRecorded(env.Store.Dir, src.Server, src.App, src.Env) {
+		return keyFound
+	}
+	return keyMissing
+}
+
+// loginCommand is the command that stores the API key of the source profile
+// name holds, quoted for this machine's shell. It names the profile, never
+// the server (decision G3-17), so it is used only where the profile already
+// holds that source.
+func loginCommand(name string) string {
+	return setup.FormatCommand(runtime.GOOS, []string{"envmgr", "config", "login", "--profile", name})
+}
+
+// typedLoginCommand stores src's API key: the full form, for a source the
+// person typed in this run that the profile does not hold yet (`--profile`
+// would refuse it). Quoted for this machine's shell, the server URL
+// credentials-redacted by FormatCommand.
+func typedLoginCommand(src profile.Source) string {
 	return setup.FormatCommand(runtime.GOOS, []string{"envmgr", "config", "login", src.App + "/" + src.Env, "--server", src.Server})
+}
+
+// parentSourceHint is printed when the person names a profile whose equal
+// source a parent set: the wizard asks no key and fetches nothing for it,
+// and offers no adoption (G3-17, G3-20).
+func parentSourceHint(name string, src profile.Source) string {
+	return fmt.Sprintf("the source of %s was set by your parent; it uses only a key stored for exactly %s/%s on its server; let it fetch with `envmgr config login --profile %s` and `envmgr config accept %s`",
+		name, src.App, src.Env, name, name)
 }
 
 // activationLine is the line that activates name in this machine's usual
@@ -94,7 +123,7 @@ func (s *Profiles) Detect(ctx context.Context, env *setup.Env) (setup.Status, er
 		return setup.Status{State: setup.StateUnknown, Summary: "the profiles cannot be listed: " + err.Error()}, nil
 	}
 	st := setup.Status{}
-	readable, broken, noKey, unknownKey, notFetched := 0, 0, 0, 0, 0
+	readable, broken, noKey, unknownKey, notFetched, notAccepted := 0, 0, 0, 0, 0, 0
 	first := ""
 	for _, name := range names {
 		if ctx.Err() != nil {
@@ -122,7 +151,10 @@ func (s *Profiles) Detect(ctx context.Context, env *setup.Env) (setup.Status, er
 		if len(p.Hosts) > 0 {
 			parts = append(parts, plural(len(p.Hosts), "hosts entry", "hosts entries"))
 		}
-		if src := p.Source; src != nil {
+		if src := p.Source; src != nil && p.SourceFromParent {
+			parts = append(parts, "from "+redact(src.Server)+" "+src.App+"/"+src.Env)
+			parts = append(parts, s.parentFinding(env, &f, name, *src, p.RemoteWritten, &noKey, &notAccepted))
+		} else if src != nil {
 			parts = append(parts, "from "+redact(src.Server)+" "+src.App+"/"+src.Env)
 			state, from, kerr := s.d.lookupKey(ctx, *src)
 			switch state {
@@ -138,21 +170,21 @@ func (s *Profiles) Detect(ctx context.Context, env *setup.Env) (setup.Status, er
 				noKey++
 				f.State = setup.StatePartial
 				parts = append(parts, "no API key")
-				f.Fix = loginCommand(*src)
+				f.Fix = loginCommand(name)
 			default:
 				unknownKey++
 				f.State = setup.StateUnknown
 				parts = append(parts, "API key: unknown ("+kerr.Error()+")")
 			}
 		}
-		if p.RemoteWritten {
+		if p.RemoteWritten && !p.SourceFromParent {
 			parts = append(parts, "written by a parent machine: review it with envmgr profile show "+name)
 		}
 		f.Detail = strings.Join(parts, ", ")
 		st.Findings = append(st.Findings, f)
 	}
 	switch {
-	case broken > 0 || noKey > 0:
+	case broken > 0 || noKey > 0 || notAccepted > 0:
 		st.State = setup.StatePartial
 		var p []string
 		if broken > 0 {
@@ -160,6 +192,9 @@ func (s *Profiles) Detect(ctx context.Context, env *setup.Env) (setup.Status, er
 		}
 		if noKey > 0 {
 			p = append(p, plural(noKey, "profile has", "profiles have")+" no API key")
+		}
+		if notAccepted > 0 {
+			p = append(p, plural(notAccepted, "profile waits", "profiles wait")+" for envmgr config accept")
 		}
 		st.Summary = strings.Join(p, "; ")
 	case unknownKey > 0:
@@ -176,6 +211,27 @@ func (s *Profiles) Detect(ctx context.Context, env *setup.Env) (setup.Status, er
 			Detail: "setup cannot change this shell; to use a profile here: " + activationLine(env, first)})
 	}
 	return st, ctx.Err()
+}
+
+// parentFinding is the finding of a source a parent set: "set by your
+// parent; key for exactly <app>/<env>: stored|missing; accepted|not
+// accepted". The key state is the login record only; the wizard never
+// fetches such a source.
+func (s *Profiles) parentFinding(env *setup.Env, f *setup.Finding, name string, src profile.Source, marked bool, noKey, notAccepted *int) string {
+	key, accepted := "stored", "accepted"
+	if parentKey(env, src) == keyMissing {
+		key = "missing"
+		*noKey++
+		f.State, f.Fix = setup.StatePartial, loginCommand(name)
+	}
+	if marked {
+		accepted = "not accepted (`envmgr config accept " + name + "`)"
+		if f.Fix == "" {
+			*notAccepted++
+			f.State, f.Fix = setup.StatePartial, "envmgr config accept "+name
+		}
+	}
+	return "set by your parent; key for exactly " + src.App + "/" + src.Env + ": " + key + "; " + accepted
 }
 
 // Prepare: under --yes and --plan nothing is asked and nothing is written
@@ -234,7 +290,8 @@ func (s *Profiles) resumable(ctx context.Context, env *setup.Env) []resumeItem {
 	var out []resumeItem
 	for _, name := range names {
 		p, err := env.Store.Get(name)
-		if err != nil || p.Source == nil {
+		if err != nil || p.Source == nil || p.SourceFromParent {
+			// The wizard never fetches a source a parent set.
 			continue
 		}
 		switch state, _, _ := s.d.lookupKey(ctx, *p.Source); state {
@@ -457,7 +514,14 @@ func (s *Profiles) askReference(ctx context.Context, env *setup.Env, v *profileV
 	}
 	if found && p.RemoteWritten {
 		// The wizard never offers to accept such a profile: a parent chose
-		// its values, which could send the secret elsewhere.
+		// its values, which could send the secret elsewhere. A source the
+		// parent set refuses --accept-parent-values too (G3-21): there the
+		// way is `envmgr config accept`.
+		if p.Source != nil && p.SourceFromParent {
+			note(ask, "Profile %s was written by another machine (a parent): setup adds no secret reference to it. %s", name, (&profileops.ParentSourceError{Profile: name}).Error())
+			op.refused = append(op.refused, setup.Leftover{Text: "profile " + name + " has a config-server source set by your parent: review and accept its values before adding a secret reference", Command: "envmgr config accept " + name})
+			return nil, nil
+		}
 		note(ask, "Profile %s was written by another machine (a parent): setup adds no secret reference to it. Review it with envmgr profile show %s --reveal; to add one after that: envmgr secrets ref %s <VAR> <path> --accept-parent-values", name, name, name)
 		op.refused = append(op.refused, setup.Leftover{Text: "profile " + name + " was written by another machine: review it before adding a secret reference", Command: "envmgr profile show " + name + " --reveal"})
 		return nil, nil
@@ -557,6 +621,22 @@ func (s *Profiles) askConfig(ctx context.Context, env *setup.Env, v *profileView
 		app, envName, _ := configsrc.ParseTarget(target)
 		c.profile = name
 		c.src = profile.Source{Type: profile.SourceConfigServer, Server: norm, App: app, Env: envName}
+		// A source a parent set, as the profile is on disk (SetSource sees
+		// that): an equal one plans nothing (KeepSame keeps the mark: no key
+		// question, no verify, no record); another one waits while the
+		// profile is marked (ParentValuesError, decision G3-20).
+		if stored, err := env.Store.Get(name); err == nil && stored.Source != nil && stored.SourceFromParent {
+			switch {
+			case *stored.Source == c.src:
+				note(ask, "%s", parentSourceHint(name, c.src))
+				op.dropConfig(name, v)
+				return nil, nil
+			case stored.RemoteWritten:
+				note(ask, "%s", (&profileops.ParentValuesError{Profile: name}).Error())
+				op.dropConfig(name, v)
+				return nil, nil
+			}
+		}
 		if cur != nil {
 			was := *cur
 			c.before = &was
@@ -581,7 +661,12 @@ func (s *Profiles) askConfig(ctx context.Context, env *setup.Env, v *profileView
 		}
 	}
 
-	login := loginCommand(c.src)
+	// The leftovers are built before anything is written: `--profile` only
+	// where the profile already holds exactly this source.
+	login := typedLoginCommand(c.src)
+	if c.before != nil && *c.before == c.src {
+		login = loginCommand(c.profile)
+	}
 	switch state, _, kerr := s.d.lookupKey(ctx, c.src); state {
 	case keyFound:
 		c.verify = c.setSource || !fetched(env, c.src)

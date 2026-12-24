@@ -38,7 +38,9 @@ type accountState struct {
 }
 
 // LoginLimiter tracks per-IP and per-account login failures with exponential
-// backoff and fixed-duration locks respectively.
+// backoff and fixed-duration locks respectively. The web login keys the one
+// admin account by AccountKey, never by the username typed (phase G): every
+// failure counts against that account, whatever username was sent.
 type LoginLimiter struct {
 	mu       sync.Mutex
 	ips      map[string]*ipState

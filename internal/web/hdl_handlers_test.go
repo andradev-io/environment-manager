@@ -171,7 +171,7 @@ type hdlHookEnv struct {
 func hdlNewHookEnv(t *testing.T, n webhooks.Notifier) *hdlHookEnv {
 	t.Helper()
 	parent := t.TempDir()
-	if _, err := admin.InitCreds(parent, testPassword); err != nil {
+	if _, _, err := admin.InitCreds(parent, admin.DefaultUsername, testPassword); err != nil {
 		t.Fatal(err)
 	}
 	state := remote.NewHubState(parent)

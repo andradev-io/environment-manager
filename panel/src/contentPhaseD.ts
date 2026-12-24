@@ -2,6 +2,11 @@ export const TOKEN_SCOPES = ['read', 'profiles:write', 'hosts:write', 'dotfiles:
 
 export type TokenScope = (typeof TOKEN_SCOPES)[number]
 
+// WEBHOOK_EVENTS are the events the hub emits, in the order of Events in
+// internal/webhooks; the packages events (phase F) come from the request
+// reports of a machine. TestPanelOffersTheEmittedEvents (internal/webhooks)
+// reads the list between its brackets as quoted strings: keep one quoted
+// event per entry there, and no comment and no quote character inside them.
 export const WEBHOOK_EVENTS = [
   'machine.online',
   'machine.offline',
@@ -10,6 +15,12 @@ export const WEBHOOK_EVENTS = [
   'hosts.changed',
   'operation.failed',
   'admin.login_failed',
+  'admin.created',
+  'dotfiles.changed',
+  'packages.requested',
+  'packages.approved',
+  'packages.finished',
+  'packages.failed',
 ] as const
 
 export type WebhookEvent = (typeof WEBHOOK_EVENTS)[number]

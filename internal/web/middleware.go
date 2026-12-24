@@ -131,8 +131,16 @@ const (
 // CSRF because the header is never ambient: a browser does not attach it on
 // its own. Every other request takes the session path: withSessionAndCSRF,
 // then the idempotency layer with the validated session as requester.
-func withAuth(api *http.ServeMux, sessMgr *admin.SessionManager, idem *idempotencyCache, guard *bearerGuard) http.Handler {
-	sessionPath := withSessionAndCSRF(idem.layer(sessionRequester, api), sessMgr)
+//
+// adminID, when set, returns the current admin id (phase G, G4), read from
+// the creds file on every request: a token or a session whose admin id
+// differs from it, or any of them while there is no current id (the error),
+// is refused before scopes, idempotency and the route (fail closed), so a new
+// admin never revives an earlier admin's tokens or sessions. A mismatched
+// token is refused like a revoked one (401, not counted as a guess); a
+// mismatched session is destroyed and answered 401. nil means no check.
+func withAuth(api *http.ServeMux, sessMgr *admin.SessionManager, idem *idempotencyCache, guard *bearerGuard, adminID func() (string, error)) http.Handler {
+	sessionPath := withSessionAndCSRF(sessionAdminCheck(idem.layer(sessionRequester, api), sessMgr, adminID, guard.log), sessMgr)
 	tokenPath := idem.layer(tokenRequester, api)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		presented, isBearer := bearerCredential(r)
@@ -142,6 +150,11 @@ func withAuth(api *http.ServeMux, sessMgr *admin.SessionManager, idem *idempoten
 		}
 		rec, ok := guard.authenticate(w, r, presented)
 		if !ok {
+			return
+		}
+		if !sameAdmin(adminID, rec.AdminID) {
+			guard.log.Printf("web: token from %s belongs to another admin, or no admin is current (token prefix %q)", clientIP(r), tokenLogPrefix(presented))
+			writeJSONError(w, http.StatusUnauthorized, "unauthenticated")
 			return
 		}
 		rule, found := routeRuleFor(api, r)
@@ -154,6 +167,38 @@ func withAuth(api *http.ServeMux, sessMgr *admin.SessionManager, idem *idempoten
 			return
 		}
 		tokenPath.ServeHTTP(w, setTokenContext(r, rec))
+	})
+}
+
+// sameAdmin reports whether id is the current admin id. A nil adminID means
+// no check (true); no current id, or an empty id, never matches.
+func sameAdmin(adminID func() (string, error), id string) bool {
+	if adminID == nil {
+		return true
+	}
+	cur, err := adminID()
+	return err == nil && cur != "" && id == cur
+}
+
+// sessionAdminCheck runs inside withSessionAndCSRF, after the session was
+// validated and before the idempotency layer: a session made under another
+// admin id (or any session while no admin id is current) is destroyed and
+// answered 401 "unauthenticated" with its cookies cleared. The login, which
+// has no session yet, passes.
+func sessionAdminCheck(next http.Handler, sessMgr *admin.SessionManager, adminID func() (string, error), logger *log.Logger) http.Handler {
+	if adminID == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		sess, ok := r.Context().Value(sessionContextKey).(*admin.Session)
+		if ok && sess != nil && !sameAdmin(adminID, sess.AdminID) {
+			sessMgr.Destroy(sess.ID)
+			logger.Printf("web: a panel session from %s belongs to another admin, or no admin is current; it was ended", clientIP(r))
+			clearSessionCookies(w)
+			writeJSONError(w, http.StatusUnauthorized, "unauthenticated")
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

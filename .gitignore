@@ -423,6 +423,8 @@ internal/web/dist/assets/
 # The NuGet rule above must not hide the package install checks either
 !scripts/ci/packages/
 !scripts/ci/packages/**
+!panel/src/components/packages/
+!panel/src/components/packages/**
 
 # Agent worktrees (local only)
 .claude/worktrees/

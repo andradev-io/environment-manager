@@ -181,3 +181,38 @@ func TestAgentRunHomeFlagPicksTheHome(t *testing.T) {
 		t.Errorf("agent run --home wrote %v into ENVMGR_HOME", entries)
 	}
 }
+
+// With --home the agent's BindingDir is <home>/agent as well: the folder
+// every dotfiles job reads parent.json from again (credential and local
+// allowance) and where the reconcile narrows the allowances. It is never the
+// environment's home. The loop is stubbed (stubLoop): no network.
+func TestAgentRunHomeFlagSetsBindingDir(t *testing.T) {
+	envHome := t.TempDir()
+	t.Setenv("ENVMGR_HOME", envHome)
+	t.Setenv(hosts.EnvFile, filepath.Join(t.TempDir(), "hosts"))
+	flagHome := filepath.Join(t.TempDir(), "env mgr")
+	got := stubLoop(t, false)
+	p := newFakeParent(t)
+	dir := filepath.Join(flagHome, "agent")
+	if err := remote.SaveBinding(dir, p.binding("hub")); err != nil {
+		t.Fatal(err)
+	}
+	fakeSystemSignals(t)
+	root := newRoot()
+	root.SetOut(io.Discard)
+	var errOut syncBuffer
+	root.SetErr(&errOut)
+	root.SetArgs([]string{"agent", "run", "--home", flagHome})
+	if err := root.Execute(); err != nil {
+		t.Fatalf("agent run --home: %v\n%s", err, errOut.String())
+	}
+	if len(*got) != 1 {
+		t.Fatalf("the agent ran %d times\n%s", len(*got), errOut.String())
+	}
+	if a := (*got)[0]; a.BindingDir != dir {
+		t.Fatalf("BindingDir %q, want %q", a.BindingDir, dir)
+	}
+	if entries, _ := os.ReadDir(envHome); len(entries) != 0 {
+		t.Errorf("agent run --home wrote %v into ENVMGR_HOME", entries)
+	}
+}

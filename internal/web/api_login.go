@@ -1,6 +1,8 @@
 package web
 
 import (
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"io"
@@ -11,11 +13,31 @@ import (
 	"github.com/andradev-io/environment-manager/internal/admin"
 )
 
-// adminUser is the one panel account: the account key of the login limiter
-// and the user field of admin.login_failed.
-const adminUser = "admin"
+// unknownLoginUser is the user field of admin.login_failed when the typed
+// username did not match the stored one (or was missing). It breaks the
+// username rule, so it can never be a real account; the typed text itself is
+// never recorded anywhere (people type passwords into username fields).
+const unknownLoginUser = "(unknown)"
+
+// loginSlotsBusyText is the answer when no credential-check slot frees up in
+// time (decision G1-9).
+const loginSlotsBusyText = "too many login attempts in progress; try again shortly"
+
+// loginSlotWait bounds the wait for a credential-check slot; a variable so
+// tests can shorten it.
+var loginSlotWait = 2 * time.Second
+
+// Credential checks of the login; seams so tests can count the argon2id
+// verifications and the recovery-code scans, or hold requests inside the
+// check. Production code never changes them.
+var (
+	loginVerifyPassword  = admin.VerifyPassword
+	loginScanRecovery    = admin.ScanRecoveryCodes
+	loginConsumeRecovery = admin.ConsumeRecoveryCode
+)
 
 type loginRequest struct {
+	Username     string `json:"username"`
 	Password     string `json:"password"`
 	TOTPCode     string `json:"totpCode,omitempty"`
 	RecoveryCode string `json:"recoveryCode,omitempty"`
@@ -23,8 +45,17 @@ type loginRequest struct {
 
 type loginResponse struct {
 	CSRFToken string `json:"csrfToken"`
+	Username  string `json:"username"`
 }
 
+// login answers POST /api/v1/login (phase G: username, password and a TOTP
+// code or a recovery code). Every wrong part (a wrong, empty or missing
+// username, a wrong password, a wrong or replayed TOTP code, a wrong
+// recovery code) answers exactly the same 401 and counts once against the IP
+// and once against the one admin account. The argon2id verification runs for
+// every complete request, and a request with a recovery code that fails
+// before the second factor scans every stored hash, so the time does not
+// tell which part was wrong.
 func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	ip := clientIP(r)
 	if !h.loginAllowed(w, ip) {
@@ -41,8 +72,16 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadRequest, "provide either totpCode or recoveryCode, not both")
 		return
 	}
-	if req.Password == "" || (req.TOTPCode == "" && req.RecoveryCode == "") {
-		h.failLogin(w, ip)
+	release, ok := h.takeLoginSlot(w)
+	if !ok {
+		return
+	}
+	defer release()
+	// The wait for a slot can outlast the checks above: failures that landed
+	// meanwhile may have locked the IP or the account. Checked again here, a
+	// queued request never evaluates credentials past a lock (the same 429,
+	// not counted, no event; the deferred release frees the slot).
+	if !h.checkLoginLocks(w, ip, false) {
 		return
 	}
 	creds, err := h.credsLoader()
@@ -51,9 +90,22 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return
 	}
-	ok, err := admin.VerifyPassword(creds.PasswordHash, req.Password)
-	if err != nil || !ok {
-		h.failLogin(w, ip)
+	userOK := sameUsername(req.Username, creds.Username)
+	// Always run, also for a wrong or empty username or password, so the
+	// argon2id cost does not tell a wrong username from a wrong password.
+	pwOK, err := loginVerifyPassword(creds.PasswordHash, req.Password)
+	pwOK = pwOK && err == nil
+	failUser := unknownLoginUser
+	if userOK {
+		failUser = creds.Username
+	}
+	if req.Username == "" || req.Password == "" || (req.TOTPCode == "" && req.RecoveryCode == "") || !userOK || !pwOK {
+		if req.RecoveryCode != "" {
+			// The same bcrypt work as a request whose username and password
+			// were right (decision G1-8).
+			loginScanRecovery(creds, req.RecoveryCode)
+		}
+		h.failLogin(w, ip, failUser)
 		return
 	}
 	step, ok := h.checkSecondFactor(w, ip, creds, req)
@@ -63,15 +115,16 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 	// A TOTP login claims its step for the admin account as the session is
 	// made: a code already accepted, by a login or a re-check in any
 	// session, is refused like a wrong one, and the new session's first
-	// re-check (reveal, hosts apply) cannot take the code just typed.
+	// re-check (reveal, hosts apply) cannot take the code just typed. The
+	// session carries the creds' username and admin id.
 	var sess *admin.Session
 	if step != 0 {
-		sess, err = h.sessMgr.CreateWithTOTPStep(step)
+		sess, err = h.sessMgr.CreateWithTOTPStepFor(creds.Username, creds.AdminID, step)
 	} else {
-		sess, err = h.sessMgr.Create()
+		sess, err = h.sessMgr.CreateFor(creds.Username, creds.AdminID)
 	}
 	if errors.Is(err, admin.ErrTOTPStepUsed) {
-		h.failLogin(w, ip)
+		h.failLogin(w, ip, creds.Username)
 		return
 	}
 	if err != nil {
@@ -80,32 +133,63 @@ func (h *apiHandlers) login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.limiter.SuccessIP(ip)
-	h.limiter.SuccessAccount(adminUser)
+	h.limiter.SuccessAccount(admin.AccountKey)
 	setSessionCookie(w, sess.ID)
 	setCSRFCookie(w, sess.CSRFToken)
-	writeJSON(w, http.StatusOK, loginResponse{CSRFToken: sess.CSRFToken})
+	writeJSON(w, http.StatusOK, loginResponse{CSRFToken: sess.CSRFToken, Username: sess.User})
+}
+
+// sameUsername compares the typed username with the stored one through
+// their SHA-256 digests in constant time, so the comparison does not depend
+// on the lengths or on how much matched. An empty typed name never matches.
+func sameUsername(typed, stored string) bool {
+	a := sha256.Sum256([]byte(typed))
+	b := sha256.Sum256([]byte(stored))
+	return subtle.ConstantTimeCompare(a[:], b[:]) == 1 && typed != ""
+}
+
+// takeLoginSlot takes one of the loginSlots credential-check slots, waiting
+// at most loginSlotWait (decision G1-9). Without a free slot it answers 429
+// with Retry-After: 1 and reports false; that refusal is not counted against
+// the IP or the account and fires no event. A handler built without slots
+// (a nil channel) runs unbounded.
+func (h *apiHandlers) takeLoginSlot(w http.ResponseWriter) (func(), bool) {
+	if h.loginSlots == nil {
+		return func() {}, true
+	}
+	timer := time.NewTimer(loginSlotWait)
+	defer timer.Stop()
+	select {
+	case h.loginSlots <- struct{}{}:
+		return func() { <-h.loginSlots }, true
+	case <-timer.C:
+		w.Header().Set("Retry-After", "1")
+		writeJSONError(w, http.StatusTooManyRequests, loginSlotsBusyText)
+		return nil, false
+	}
 }
 
 // checkSecondFactor verifies the recovery code or the TOTP code after a
-// correct password. It returns the matched TOTP step (0 for a recovery
-// code); on a refusal it has written the response and returns false.
+// correct username and password. It returns the matched TOTP step (0 for a
+// recovery code); on a refusal it has written the response and returns
+// false.
 func (h *apiHandlers) checkSecondFactor(w http.ResponseWriter, ip string, creds *admin.AdminCreds, req loginRequest) (int64, bool) {
 	if req.RecoveryCode == "" {
 		step, err := admin.VerifyCodeAt(creds.TOTPSecret, req.TOTPCode, totpNow())
 		if err != nil {
-			h.failLogin(w, ip)
+			h.failLogin(w, ip, creds.Username)
 			return 0, false
 		}
 		return step, true
 	}
-	consumed, err := admin.ConsumeRecoveryCode(h.parentDir, req.RecoveryCode)
+	consumed, err := loginConsumeRecovery(h.parentDir, req.RecoveryCode)
 	if err != nil {
 		h.log.Printf("login: recovery code check error: %v", err)
 		writeJSONError(w, http.StatusInternalServerError, "internal error")
 		return 0, false
 	}
 	if !consumed {
-		h.failLogin(w, ip)
+		h.failLogin(w, ip, creds.Username)
 		return 0, false
 	}
 	// Reload to get the remaining count after consumption.
@@ -117,27 +201,36 @@ func (h *apiHandlers) checkSecondFactor(w http.ResponseWriter, ip string, creds 
 	return 0, true
 }
 
-// failLogin records one counted login failure (missing credentials, wrong
-// password, wrong TOTP code, wrong recovery code): both limiters, the
-// admin.login_failed event, and a 401 that does not say which part was wrong.
-func (h *apiHandlers) failLogin(w http.ResponseWriter, ip string) {
+// failLogin records one counted login failure (a wrong or missing username,
+// a missing password or second factor, a wrong password, a wrong or replayed
+// TOTP code, a wrong recovery code): both limiters, the admin.login_failed
+// event naming user (the stored username, or "(unknown)" when the typed one
+// did not match), and a 401 that does not say which part was wrong.
+func (h *apiHandlers) failLogin(w http.ResponseWriter, ip, user string) {
 	h.limiter.FailIP(ip)
-	h.limiter.FailAccount(adminUser)
-	h.emitLoginFailed(ip)
+	h.limiter.FailAccount(admin.AccountKey)
+	h.emitLoginFailed(ip, user)
 	writeJSONError(w, http.StatusUnauthorized, "invalid credentials")
 }
 
 // loginAllowed refuses an attempt while the client IP or the admin account
 // is locked: 429 with Retry-After. The first refused attempt of each lock is
-// reported as admin.login_failed; later refusals of the same lock are not,
-// so a client hammering a locked login cannot flood the webhook queue and
-// push other events out.
+// reported as admin.login_failed, naming the stored username (a refused
+// login to that account; "(unknown)" when the creds cannot be read); later
+// refusals of the same lock are not, so a client hammering a locked login
+// cannot flood the webhook queue and push other events out.
 func (h *apiHandlers) loginAllowed(w http.ResponseWriter, ip string) bool {
+	return h.checkLoginLocks(w, ip, true)
+}
+
+// checkLoginLocks is loginAllowed; with notify false a refusal is never
+// reported (the re-check after the credential-check slot).
+func (h *apiHandlers) checkLoginLocks(w http.ResponseWriter, ip string, notify bool) bool {
 	lockKey := "ip:" + ip
 	err := h.limiter.CheckIP(ip)
 	if err == nil {
-		lockKey = "account:" + adminUser
-		err = h.limiter.CheckAccount(adminUser)
+		lockKey = "account:" + admin.AccountKey
+		err = h.limiter.CheckAccount(admin.AccountKey)
 	}
 	if err == nil {
 		return true
@@ -145,12 +238,22 @@ func (h *apiHandlers) loginAllowed(w http.ResponseWriter, ip string) bool {
 	var locked *admin.ErrLockedOut
 	if errors.As(err, &locked) {
 		setRetryAfter(w, locked.RetryAfter)
-		if h.loginLocks.firstRefusal(lockKey, locked.Until, time.Now()) {
-			h.emitLoginFailed(ip)
+		if notify && h.loginLocks.firstRefusal(lockKey, locked.Until, time.Now()) {
+			h.emitLoginFailed(ip, h.storedUsername())
 		}
 	}
 	writeJSONError(w, http.StatusTooManyRequests, err.Error())
 	return false
+}
+
+// storedUsername is the admin username from the creds, "(unknown)" when they
+// cannot be read.
+func (h *apiHandlers) storedUsername() string {
+	creds, err := h.credsLoader()
+	if err != nil || creds == nil {
+		return unknownLoginUser
+	}
+	return creds.Username
 }
 
 // loginLockNoticeMax bounds the remembered locks (one per locked IP).
@@ -199,9 +302,10 @@ func (n *loginLockNotices) forgetLocked(now time.Time) {
 
 // emitLoginFailed reports one login failure through the hub's webhook
 // notifier (phase D admin.login_failed). Nil-safe: a nil hub or notifier
-// drops it. Fields carry the account name and source IP only.
-func (h *apiHandlers) emitLoginFailed(ip string) {
-	h.hub.Emit("admin.login_failed", map[string]string{"user": adminUser, "ip": ip})
+// drops it. Fields carry the account name (the stored username or
+// "(unknown)", never the typed text) and source IP only.
+func (h *apiHandlers) emitLoginFailed(ip, user string) {
+	h.hub.Emit("admin.login_failed", map[string]string{"user": user, "ip": ip})
 }
 
 // errTrailingData marks a request body with more after its JSON value.
