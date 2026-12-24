@@ -6,7 +6,7 @@ const ready: DotfilesTabInput = {
 	online: true,
 	role: 'rw',
 	granted: true,
-	version: '1.0.0-beta.10',
+	version: '1.0.0-beta.11',
 	registered: true,
 	lastCode: null,
 }
@@ -18,7 +18,7 @@ describe('dotfilesTabView', () => {
 
 	it('offers nothing without the grant: the allow hint, or update for an older envmgr', () => {
 		expect(dotfilesTabView({ ...ready, granted: false })).toMatchObject({ banner: 'notGranted', actions: 'none' })
-		expect(dotfilesTabView({ ...ready, granted: false, version: '1.0.0-beta.9' })).toMatchObject({ banner: 'update', actions: 'none' })
+		expect(dotfilesTabView({ ...ready, granted: false, version: '1.0.0-beta.10' })).toMatchObject({ banner: 'update', actions: 'none' })
 		expect(dotfilesTabView({ ...ready, granted: false, version: 'dev' })).toMatchObject({ banner: 'notGranted', versionSupport: 'supported' })
 		expect(dotfilesTabView({ ...ready, granted: false, version: undefined })).toMatchObject({ banner: 'notGranted', versionSupport: 'unknown' })
 		// Even offline, read-only or busy: no grant, no action.
@@ -26,7 +26,7 @@ describe('dotfilesTabView', () => {
 	})
 
 	it('does not lock a granted machine on a stale inventory version', () => {
-		expect(dotfilesTabView({ ...ready, version: '1.0.0-beta.9' })).toMatchObject({ banner: null, actions: 'all' })
+		expect(dotfilesTabView({ ...ready, version: '1.0.0-beta.10' })).toMatchObject({ banner: null, actions: 'all' })
 	})
 
 	it('disables the actions while the machine is offline', () => {

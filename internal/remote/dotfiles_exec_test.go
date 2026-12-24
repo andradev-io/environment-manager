@@ -330,6 +330,9 @@ func (r *recBackend) Link(ctx context.Context, opt dotfiles.LinkOptions) (dotfil
 	if opt.Dir != "" || opt.Only != nil {
 		r.t.Errorf("Link with Dir %q or Only", opt.Dir)
 	}
+	if !opt.HoldSensitive || opt.Approve {
+		r.t.Errorf("a parent's link must hold sensitive entries and never approve: %+v", opt)
+	}
 	switch {
 	case opt.ExpectPlan != "":
 		r.note("link:expect")
@@ -586,8 +589,95 @@ func TestDotfilesExecRepositoryRefusals(t *testing.T) {
 // plan writes nothing and issues an id; link applies only that plan (also
 // its mode); a plan that changed meanwhile is refused with the new plan and
 // nothing written. Copy mode, so it runs everywhere.
+// approveAll approves the manifest as the person at the machine would, with
+// `envmgr dotfiles link`, then takes the links away again: only the approval
+// stays.
+func (w dotWorld) approveAll(t *testing.T) {
+	t.Helper()
+	p, err := w.svc.Plan("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.svc.Link(context.Background(), dotfiles.LinkOptions{Copy: true, Approve: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, it := range p.Items {
+		if err := os.Remove(it.Dest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := w.svc.Store.SaveApplied(p.Applied); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A parent never links a sensitive destination nobody approved on this
+// machine: the plan says so, the link leaves it alone, and the plan id covers
+// it. Other entries are linked, but nothing a parent does approves an entry.
+func TestDotfilesExecHoldsUnapprovedSensitive(t *testing.T) {
+	const links = `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/notes.txt"}`
+	w := newDotWorld(t, links)
+	recordBackend(t)
+	tg := w.target(RoleReadWrite)
+	plan := func() *DotfilesResult {
+		t.Helper()
+		res := ExecuteJobContext(context.Background(), tg, Job{Op: OpDotfilesPlan, Args: JobArgs{Copy: true}})
+		if !res.OK || res.Dotfiles == nil || len(res.Dotfiles.Entries) != 2 {
+			t.Fatalf("plan: %+v", res)
+		}
+		accepted(t, Job{Op: OpDotfilesPlan, Args: JobArgs{Copy: true}}, res)
+		return res.Dotfiles
+	}
+
+	d := plan()
+	if e := d.Entries[0]; e.Op != "failed" || !e.Failed || e.Reason != dotfiles.ReasonNeedsApproval {
+		t.Fatalf("sensitive entry in the plan: %+v", e)
+	}
+	if e := d.Entries[1]; e.Op != "would-copied" || e.Failed {
+		t.Fatalf("ordinary entry in the plan: %+v", e)
+	}
+	held := d.PlanID
+	link := func(id string) *DotfilesResult {
+		t.Helper()
+		job := Job{Op: OpDotfilesLink, Args: JobArgs{PlanID: id, Copy: true}}
+		res := ExecuteJobContext(context.Background(), tg, job)
+		if res.Dotfiles == nil || len(res.Dotfiles.Entries) != 2 {
+			t.Fatalf("link: %+v", res)
+		}
+		accepted(t, job, res)
+		return res.Dotfiles
+	}
+	d = link(held)
+	if e := d.Entries[0]; e.Op != "failed" || e.Reason != dotfiles.ReasonNeedsApproval {
+		t.Fatalf("sensitive entry in the link: %+v", e)
+	}
+	if _, err := os.Lstat(filepath.Join(w.home, ".zshrc")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("the sensitive destination was written (%v)", err)
+	}
+	if got := readTestFile(t, filepath.Join(w.home, "notes.txt")); got != zshV1 {
+		t.Fatalf("the ordinary entry was not linked: %q", got)
+	}
+	if _, ok, err := w.svc.Store.LoadApproval(); ok || err != nil {
+		t.Fatalf("a parent's link recorded an approval (%v)", err)
+	}
+
+	// approved on the machine: a new plan with a new id, which links it
+	w2 := newDotWorld(t, links)
+	w2.approveAll(t)
+	tg = w2.target(RoleReadWrite)
+	d = plan()
+	if d.Entries[0].Op != "would-copied" || d.Entries[0].Failed || d.PlanID == held {
+		t.Fatalf("approved entry in the plan: %+v", d)
+	}
+	if e := link(d.PlanID).Entries[0]; e.Op != "copied" || e.Failed {
+		t.Fatalf("approved entry in the link: %+v", e)
+	}
+}
+
+// The plan and link flow of an approved manifest.
 func TestDotfilesExecPlanThenLinkCopy(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	w.approveAll(t)
 	writeTestFile(t, filepath.Join(w.home, ".zshrc"), "mine\n")
 	rb := recordBackend(t)
 	tg := w.target(RoleReadWrite)
@@ -701,6 +791,7 @@ func lastIndexOf(list []string, s string) int {
 func TestDotfilesExecLinkUnlinkSymlinks(t *testing.T) {
 	canSymlinkHere(t)
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	w.approveAll(t)
 	writeTestFile(t, filepath.Join(w.home, ".zshrc"), "mine\n")
 	tg := w.target(RoleReadWrite)
 	res := ExecuteJobContext(context.Background(), tg, Job{Op: OpDotfilesPlan})
@@ -797,6 +888,7 @@ func TestDotfilesExecPlanTooLarge(t *testing.T) {
 // it counts as a change when one of them changed the child.
 func TestDotfilesExecStopped(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+	w.approveAll(t)
 	rb := recordBackend(t)
 	tg := w.target(RoleReadWrite)
 	res := ExecuteJobContext(context.Background(), tg, Job{Op: OpDotfilesPlan, Args: JobArgs{Copy: true}})
@@ -913,6 +1005,7 @@ func TestDotfilesJobLine(t *testing.T) {
 // inventory dirty, a status, plan or dry run does not; one log line per job.
 func TestDotfilesAgentLoop(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
+	w.approveAll(t)
 	h := newFakeHub(t)
 	b := h.binding(CapInventory)
 	dir := bound(t, b)

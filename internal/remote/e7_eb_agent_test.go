@@ -84,6 +84,7 @@ func TestAnswerPostBoundAfterStop(t *testing.T) {
 
 func TestStoppedAnswerReachesTheParent(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+	w.approveAll(t)
 	h := newFakeHub(t)
 	a, _ := dotfilesAgent(t, h, w)
 	res := ExecuteJobContext(context.Background(), a.target(), Job{Op: OpDotfilesPlan, Args: JobArgs{Copy: true}})

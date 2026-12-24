@@ -71,7 +71,7 @@ function withDetail(detail: Record<string, unknown>): Inventory {
 function windowsInventory() {
 	return {
 		...grantedMachine.inventory,
-		system: { os: 'windows', arch: 'amd64', hostname: 'WINBOX', envmgrVersion: '1.0.0-beta.10', shells: null },
+		system: { os: 'windows', arch: 'amd64', hostname: 'WINBOX', envmgrVersion: '1.0.0-beta.11', shells: null },
 	}
 }
 
@@ -151,10 +151,10 @@ describe('DotfilesTab banners', () => {
 
 	it('says to update envmgr instead of the allow command for a version below MIN_DOTFILES_VERSION', () => {
 		routeFetch({})
-		const old = { ...grantedMachine.inventory, system: { ...grantedMachine.inventory.system, envmgrVersion: '1.0.0-beta.9' } }
+		const old = { ...grantedMachine.inventory, system: { ...grantedMachine.inventory.system, envmgrVersion: '1.0.0-beta.10' } }
 		renderTab({ caps: ['inventory'], inventory: old })
 
-		expect(screen.getByText(/Update envmgr on this machine: it reports envmgr 1\.0\.0-beta\.9/)).toBeInTheDocument()
+		expect(screen.getByText(/Update envmgr on this machine: it reports envmgr 1\.0\.0-beta\.10/)).toBeInTheDocument()
 		expect(screen.queryByText('envmgr agent allow dotfiles')).not.toBeInTheDocument()
 		expect(screen.queryByRole('button', { name: 'Check status' })).not.toBeInTheDocument()
 	})

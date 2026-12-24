@@ -21,6 +21,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/andradev-io/environment-manager/internal/configsrc"
+	"github.com/andradev-io/environment-manager/internal/dotfiles"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/internal/hook"
 	"github.com/andradev-io/environment-manager/internal/platform"
@@ -498,6 +499,11 @@ func TestPlanWritesNothing(t *testing.T) {
 func TestYesHappyPathThenRerunChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	src := f.bareRepo()
+	// ~/.gitconfig is a sensitive destination: --yes links it only when approved
+	approved := []dotfiles.ApprovedLink{{Dest: "~/.gitconfig", Src: "gitconfig"}, {Dest: "~/.vimrc", Src: "vimrc"}}
+	if err := (dotfiles.Store{Dir: f.em}).SaveApproval(dotfiles.Approval{Repo: filepath.Join(f.home, "dotfiles"), Links: approved}); err != nil {
+		t.Fatal(err)
+	}
 	args := []string{"--yes", "--dotfiles", src, linkFlag(t), "--hook", "bash", "--home", f.home}
 	res := f.run(nil, args...)
 	res.want(t, exitcode.OK)

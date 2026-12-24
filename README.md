@@ -10,7 +10,7 @@ If you support my work and want to keep me motivated to continue developing usef
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-> **Beta.** The current release is `1.0.0-beta.9`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+> **Beta.** The current release is `1.0.0-beta.10`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
 
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
@@ -191,6 +191,16 @@ Since `1.0.0-beta.6`: `envmgr parent serve --web` adds a web admin panel and HTT
 
 On development branches, not merged yet: with `envmgr agent allow dotfiles` on the child the panel can check, pull and link its dotfiles; with `envmgr agent allow packages` the panel can ask the child for packages, which a person at the child reviews and installs with `envmgr packages pending approve` (the parent never installs anything itself); the panel signs in an admin with a username and, on a fresh hub, creates that admin from a first-run setup page with a one-time code that `parent serve --web` prints; with `envmgr agent allow config` on the child the panel can attach a config-server source to a profile, which the child fetches only after `envmgr config login --profile <p>` and `envmgr config accept <p>` there (`envmgr config detach <p>` removes it). See [`.claude/instructions/remote-dotfiles.md`](.claude/instructions/remote-dotfiles.md), [`.claude/instructions/remote-package-requests.md`](.claude/instructions/remote-package-requests.md) and [`.claude/instructions/config-source-from-panel.md`](.claude/instructions/config-source-from-panel.md).
 
+### AI agents (MCP)
+
+`envmgr mcp` lets an AI agent such as Claude Code or Claude Desktop look at envmgr on this machine over the Model Context Protocol (stdio). It is read-only and gives names, counts and flags, never values: profiles and their variable names, what `envmgr use` would set or unset, the selected profile, config-server cache age, the hosts block, dotfiles and packages status.
+
+```bash
+claude mcp add --transport stdio envmgr -- envmgr mcp
+```
+
+An MCP server cannot change your shell, so the agent can preview a profile switch but you still run `envmgr use` yourself. See [`.claude/docs/mcp.md`](.claude/docs/mcp.md) and [`.claude/instructions/mcp-server.md`](.claude/instructions/mcp-server.md) (Claude Desktop setup, trying it with a temp home).
+
 ### Dotfiles
 
 Keep your dotfiles in a Git repository and describe where each file goes in its `.dotfiles.config.json` (comments allowed; other keys are ignored):
@@ -267,6 +277,7 @@ envmgr update              # download it and replace this binary
 - The hosts file is only changed inside the envmgr block, with a backup; envmgr never elevates itself.
 - Config-server profiles: the API key lives only in the OS credential store (or `ENVMGR_CONFIG_API_KEY`, sent only to `ENVMGR_CONFIG_URL` or a server in `ENVMGR_CONFIG_TRUSTED_SERVERS`), a server cannot set `PATH`, `LD_PRELOAD`, shell start-up or similar variables, the server must be `https` (plain `http` only for localhost), redirects are not followed, and a rejected key or a missing env never falls back to the cache.
 - Dotfiles never delete a file envmgr did not create; what is in the way is backed up first.
+- The MCP server (`envmgr mcp`) never returns values, secrets, reference paths or API keys; it only reads envmgr's files, starts no process and opens no network connection, and returns text from files or servers only under an `untrusted` field.
 - Secret references store a gopass path, never the value; a parent machine has no access to a profile that has them.
 - Profile files are stored with mode `0600` in `$ENVMGR_HOME` (default: your user config directory, `envmgr/`). Literal values are plain text: use a gopass reference for secrets you would not keep in a file readable by your account.
 

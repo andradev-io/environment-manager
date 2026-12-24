@@ -186,7 +186,7 @@ func TestPlanIDChanges(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		dry, id, err := s.dryRunID(context.Background(), p, true)
+		dry, id, err := s.dryRunID(context.Background(), p, LinkOptions{Copy: true})
 		if err != nil {
 			t.Fatal(err)
 		}

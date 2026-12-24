@@ -68,6 +68,8 @@ func fillHooksFolder(args []string) {
 const fakeOID = "0123456789abcdef0123456789abcdef01234567"
 
 func TestMain(m *testing.M) {
+	// git gets a fixed list of variables; the fake git's own must reach it
+	gitKeptVars = append(gitKeptVars, fakeGitRecordEnv, fakeGitModeEnv, fakeGitVersionEnv, fakeGitHoldEnv, fakeGitHoldDirEnv, fakeGitHoldExitEnv)
 	if os.Getenv(fakeGitChildEnv) != "" {
 		time.Sleep(time.Minute) // a process the fake git started, holding its output open
 		os.Exit(0)
@@ -399,7 +401,7 @@ var (
 	wantConfigQuery = []string{"config", "-z", "--get-regexp", `^(remote\..*\.(url|pushurl|uploadpack)|branch\..*\.remote|hook\..*\.(command|event))$`}
 	wantSSHQuery    = []string{"config", "--get", "core.sshCommand"}
 	wantVersion     = []string{"version"}
-	wantPull        = []string{"pull", "--ff-only", "--no-rebase"}
+	wantPull        = []string{"pull", "--ff-only", "--no-recurse-submodules", "--no-rebase"}
 )
 
 // checkHardenedCall fails unless call is exactly git <overrides> -C repo

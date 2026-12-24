@@ -331,7 +331,7 @@ func (x *dotfilesRun) plan() Result {
 		return *refusal
 	}
 	copyMode := x.job.Args.Copy
-	res, err := x.b.Link(x.ctx, dotfiles.LinkOptions{DryRun: true, Copy: copyMode, WantPlanID: true})
+	res, err := x.b.Link(x.ctx, dotfiles.LinkOptions{DryRun: true, Copy: copyMode, WantPlanID: true, HoldSensitive: true})
 	if err != nil {
 		return failWith(err)
 	}
@@ -389,7 +389,7 @@ func (x *dotfilesRun) link() Result {
 		return *refusal
 	}
 	copyMode := x.job.Args.Copy
-	dry, err := x.b.Link(x.ctx, dotfiles.LinkOptions{DryRun: true, Copy: copyMode})
+	dry, err := x.b.Link(x.ctx, dotfiles.LinkOptions{DryRun: true, Copy: copyMode, HoldSensitive: true})
 	if err != nil {
 		return failWith(err)
 	}
@@ -397,7 +397,7 @@ func (x *dotfilesRun) link() Result {
 	if err := worstCase(sh.actions(dry.Actions)).CheckLimits(); err != nil {
 		return failWith(err)
 	}
-	res, err := x.b.Link(x.ctx, dotfiles.LinkOptions{ExpectPlan: x.job.Args.PlanID, Copy: copyMode})
+	res, err := x.b.Link(x.ctx, dotfiles.LinkOptions{ExpectPlan: x.job.Args.PlanID, Copy: copyMode, HoldSensitive: true})
 	if res.Plan.Home != "" {
 		sh.home = res.Plan.Home
 	}

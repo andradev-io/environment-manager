@@ -78,6 +78,7 @@ func TestExecutorAnswersPassHubCheck(t *testing.T) {
 	// on unlink), and where symlinks can be made a symlink link whose
 	// unlink restores the file it moved aside.
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+	w.approveAll(t)
 	writeTestFile(t, filepath.Join(w.home, ".zshrc"), "mine\n")
 	tg := w.target(RoleReadWrite)
 	c.run("status", bg, tg, status, okAnswer)
@@ -98,6 +99,7 @@ func TestExecutorAnswersPassHubCheck(t *testing.T) {
 		// copies), so a link there leaves ~/.zshrc to its copy record and
 		// moves nothing aside, and the unlink would have nothing to restore.
 		sw := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+		sw.approveAll(t)
 		writeTestFile(t, filepath.Join(sw.home, ".zshrc"), "mine\n")
 		stg := sw.target(RoleReadWrite)
 		c.run("symlink link", bg, stg, linkJob(c.plan(stg, false), false), okAnswer)
@@ -128,6 +130,7 @@ func TestExecutorAnswersPassHubCheck(t *testing.T) {
 	// entries is placed (the two dry runs of two entries each ask for the
 	// time first)
 	s := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+	s.approveAll(t)
 	stg := s.target(RoleReadWrite)
 	id = c.plan(stg, true)
 	ctx, cancel := context.WithCancel(bg)

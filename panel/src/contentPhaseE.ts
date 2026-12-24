@@ -54,6 +54,7 @@ const reasons: Record<DotfilesReason, string> = {
   changed_since_checked: 'It changed between the check and the write; nothing was overwritten.',
   parent_changed: 'A parent folder now leads somewhere else; left alone.',
   refused: 'A safety rule refused the destination or the source.',
+  needs_approval: 'A sensitive destination (it can run code or hold credentials). Someone at the machine must approve it with `envmgr dotfiles link`.',
   not_in_repository: 'The source is not in the repository.',
   not_made_by_envmgr: 'What is there was not made by envmgr; left alone.',
   changed_since_linked: 'It is no longer the link or copy envmgr made; left alone.',

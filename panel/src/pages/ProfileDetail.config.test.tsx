@@ -31,7 +31,7 @@ const profileBody = {
 const machines = {
   machines: [
     onlineMachine,
-    { ...onlineMachine, name: 'old-box', caps: ['inventory'], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.10' } },
+    { ...onlineMachine, name: 'old-box', caps: ['inventory'], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.11' } },
     { ...onlineMachine, name: 'vault-box' },
   ],
 }

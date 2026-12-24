@@ -17,7 +17,7 @@ const machine = {
   enrolledAt: '2026-12-01T10:00:00Z',
   online: true,
   inventory: {
-    system: { os: 'linux', arch: 'amd64', hostname: 'laptop', envmgrVersion: '1.0.0-beta.12', shells: null },
+    system: { os: 'linux', arch: 'amd64', hostname: 'laptop', envmgrVersion: '1.0.0-beta.13', shells: null },
     profiles: [
       { name: 'dev', varNames: ['TOKEN'], hostsEntryCount: 0, remoteWritten: false, hasReferences: false, config: localConfig },
       { name: 'shop', varNames: null, hostsEntryCount: 0, remoteWritten: true, hasReferences: false, config: parentMissingConfig },
@@ -95,7 +95,7 @@ describe('MachineDetail with config-server sources', () => {
   })
 
   it('says to update an older machine, never the allow command', async () => {
-    renderDetail({ ...machine, caps: ['inventory'], inventory: { ...machine.inventory, system: { ...machine.inventory.system, envmgrVersion: '1.0.0-beta.11' } } })
+    renderDetail({ ...machine, caps: ['inventory'], inventory: { ...machine.inventory, system: { ...machine.inventory.system, envmgrVersion: '1.0.0-beta.12' } } })
     await openProfilesTab()
     expect(screen.getByRole('note')).toHaveTextContent('This machine runs an older envmgr; update envmgr on this machine to attach config-server sources')
     expect(screen.queryByText(/agent allow config/)).not.toBeInTheDocument()

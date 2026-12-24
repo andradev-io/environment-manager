@@ -207,6 +207,7 @@ var dotfilesReasons = []string{
 	dotfiles.ReasonChangedSinceChecked,
 	dotfiles.ReasonParentChanged,
 	dotfiles.ReasonRefused,
+	dotfiles.ReasonNeedsApproval,
 	dotfiles.ReasonNotInRepository,
 	dotfiles.ReasonNotMadeByEnvmgr,
 	dotfiles.ReasonChangedSinceLinked,

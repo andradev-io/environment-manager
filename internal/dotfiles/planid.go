@@ -265,7 +265,7 @@ func (s Service) planHead(ctx context.Context, repo string) (string, error) {
 	}
 	args := append(hardenArgs(hooks), "-C", repo)
 	cmd := exec.CommandContext(ctx, "git", append(args, revParseArgs...)...)
-	cmd.Env = hardenEnv(os.Environ(), repo)
+	cmd.Env = hardenEnv(gitEnviron(GitOptions{}), repo)
 	out := &limitedBuffer{max: 256}
 	errOut := &limitedBuffer{max: 512}
 	cmd.Stdout = out

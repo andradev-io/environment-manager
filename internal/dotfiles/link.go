@@ -45,6 +45,12 @@ type Item struct {
 	Real   string // where dest really is (its parent folders resolved); shown when it differs
 	State  State
 	Detail string
+	// Sensitive and Approved are set by Service.Plan (not BuildPlan): the
+	// destination is on the sensitive list (it can run code or hold
+	// credentials), and the entry is approved exactly as the manifest writes
+	// it (dotfiles-approved.json, or linked by envmgr before there was one).
+	Sensitive bool
+	Approved  bool
 
 	loc     spot // Real, split
 	located bool
@@ -200,6 +206,8 @@ type Options struct {
 	Now    func() time.Time
 	Guard  Guard               // required: every write is checked against it again
 	Save   func(Applied) error // persists the record; Apply calls it before and after each entry
+	// HoldSensitive is LinkOptions.HoldSensitive (Link only).
+	HoldSensitive bool
 
 	ctx   context.Context          // Service: once done, no further entry is started (the current one finishes or is undone)
 	fault func(stage string) error // tests: fail (or, with errStop, stop dead) at a stage
@@ -243,6 +251,7 @@ const (
 	ReasonChangedSinceChecked = "changed_since_checked" // the entry changed between the plan and the write
 	ReasonParentChanged       = "parent_changed"        // a parent folder now leads somewhere else
 	ReasonRefused             = "refused"               // a safety rule refused the destination or the source
+	ReasonNeedsApproval       = "needs_approval"        // a sensitive destination nobody approved on this machine (LinkOptions.HoldSensitive)
 	ReasonNotInRepository     = "not_in_repository"     // the source is not in the repository
 	ReasonNotMadeByEnvmgr     = "not_made_by_envmgr"    // what is at the destination is not something envmgr made
 	ReasonChangedSinceLinked  = "changed_since_linked"  // no longer the link or copy envmgr made
@@ -317,6 +326,9 @@ func symlinkReasonOn(goos string, err error) string {
 // symlink made without the right.
 const errPrivilegeNotHeld = syscall.Errno(1314)
 
+// errHeldSensitive is the error of an entry HoldSensitive left alone.
+var errHeldSensitive = errors.New("a sensitive destination (it can run code or hold credentials) not approved on this machine; run `envmgr dotfiles link` here to approve it")
+
 // Apply makes every applicable entry point at the repository. Whatever is in
 // the way is moved to a timestamped backup first. Errors are per entry; the
 // rest go on. Each entry is checked again right before it is written, and the
@@ -352,6 +364,10 @@ func Apply(items []Item, applied *Applied, opt Options) []Action {
 		case StateOK, StateCopied:
 			a.Op = "ok"
 		default:
+			if opt.HoldSensitive && it.Sensitive && !it.Approved {
+				a.Op, a.Err, a.Reason = "failed", errHeldSensitive, ReasonNeedsApproval
+				break
+			}
 			a = (&linker{opt: opt, applied: applied, now: now()}).place(it)
 			if opt.DryRun {
 				a.Item = it // as planned: an interrupted entry stays shown as interrupted

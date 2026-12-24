@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andradev-io/environment-manager/internal/shell"
 	"golang.org/x/term"
 )
 
@@ -23,7 +24,10 @@ import (
 type GitOptions struct {
 	// Stdin is git's standard input; nil gives it the null device.
 	Stdin io.Reader
-	// Env is git's environment; nil means os.Environ().
+	// Env is the environment git's is made from; nil means os.Environ().
+	// Either way it is cleaned first (gitEnviron): a variable the active
+	// profile set is put back as it was, and only a fixed list of variables
+	// is kept (no GIT_* variable, no SSH_ASKPASS).
 	Env []string
 	// NoPrompt is for unattended runs: git may not ask for anything. It sets
 	// GIT_TERMINAL_PROMPT=0 and, unless the environment (GIT_SSH_COMMAND,
@@ -43,7 +47,7 @@ type GitOptions struct {
 	//     which have the highest precedence on every git version;
 	//   - runs only with a fixed argument list (status, rev-parse, the two
 	//     config queries, version when a hook is defined in configuration,
-	//     pull --ff-only --no-rebase; never --progress);
+	//     pull --ff-only --no-recurse-submodules --no-rebase; never --progress);
 	//   - gets RemoteGitEnv of Env (applied here as well, so a caller cannot
 	//     forget it), GIT_TERMINAL_PROMPT=0 and GIT_CEILING_DIRECTORIES set to
 	//     the repository's parent folder (git finds only a repository at the
@@ -304,11 +308,12 @@ func insidePath(p, dir string) bool {
 	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
 }
 
-// gitPrefix is what opt puts before git's own arguments: the hardening
-// overrides, or nothing.
+// gitPrefix is what opt puts before git's own arguments: the overrides of
+// every git command envmgr runs (hardening), or the longer ones of a run a
+// parent starts (hardenArgs).
 func gitPrefix(opt GitOptions) []string {
 	if !opt.Hardened {
-		return nil
+		return hardening()
 	}
 	return hardenArgs(opt.hooksDir)
 }
@@ -414,7 +419,7 @@ func Clone(ctx context.Context, source, dest string, out io.Writer, opt GitOptio
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	args := []string{"clone"}
+	args := []string{"clone", "--no-recurse-submodules"}
 	if isTerminal(out) {
 		args = append(args, "--progress")
 	}
@@ -468,7 +473,7 @@ const hardenedConfigKeys = `^(remote\..*\.(url|pushurl|uploadpack)|branch\..*\.r
 // <overrides> -C dir config -z --get-regexp <hardenedConfigKeys>`, `...
 // version` (only when a hook is defined in configuration), `... config --get
 // core.sshCommand` (unless the environment names an ssh command) and `...
-// pull --ff-only --no-rebase` (--no-rebase: before git 2.34 --ff-only alone
+// pull --ff-only --no-recurse-submodules --no-rebase` (--no-rebase: before git 2.34 --ff-only alone
 // still rebased when pull.rebase or branch.<name>.rebase asked for it). It
 // refuses when that configuration cannot be read, a remote names an
 // upload-pack program, or a hook defined in configuration could run.
@@ -488,7 +493,7 @@ func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, source
 		env = hardenEnv(env, dir)
 		keys = hardenedConfigKeys
 	}
-	entries, err := configEntries(ctx, env, dir, gitPrefix(opt), keys)
+	entries, err := configEntries(ctx, env, dir, opt, keys)
 	if err != nil && opt.Hardened {
 		return err // unread remotes are never pulled from unattended
 	}
@@ -510,7 +515,7 @@ func pull(ctx context.Context, dir string, out io.Writer, opt GitOptions, source
 			return err
 		}
 	}
-	args := []string{"-C", dir, "pull", "--ff-only"}
+	args := []string{"-C", dir, "pull", "--ff-only", "--no-recurse-submodules"}
 	switch {
 	case opt.Hardened:
 		args = append(args, "--no-rebase")
@@ -602,23 +607,22 @@ func gitVersionAtLeast(v string, major, minor int) bool {
 type configEntry struct{ key, value string }
 
 // configEntries reads the configuration entries of the repository at dir
-// whose keys match the regular expression keys, with prefix (the hardening
-// overrides of a hardened run, which then runs as a process tree: runTree;
-// nil for any other run) before git's arguments; an error when git is
-// missing, fails or cannot be read. "No such entry" (exit status 1) is no
-// error.
-func configEntries(ctx context.Context, env []string, dir string, prefix []string, keys string) ([]configEntry, error) {
+// whose keys match the regular expression keys, with the overrides of opt
+// before git's arguments (a hardened run runs as a process tree: runTree); an
+// error when git is missing, fails or cannot be read. "No such entry" (exit
+// status 1) is no error.
+func configEntries(ctx context.Context, env []string, dir string, opt GitOptions, keys string) ([]configEntry, error) {
 	if _, err := exec.LookPath("git"); err != nil {
 		return nil, ErrGitMissing
 	}
 	// -z: "key\nvalue\0" per entry, so a value holding a newline stays whole
-	args := append(append([]string(nil), prefix...), "-C", dir, "config", "-z", "--get-regexp", keys)
+	args := append(gitPrefix(opt), "-C", dir, "config", "-z", "--get-regexp", keys)
 	q := exec.CommandContext(ctx, "git", args...)
 	q.Env = env
 	q.WaitDelay = gitWaitDelay
 	var stdout bytes.Buffer
 	q.Stdout = &stdout
-	err := gitRun(ctx, q, prefix != nil)
+	err := gitRun(ctx, q, opt.Hardened)
 	b := stdout.Bytes()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 && len(b) == 0 && ctx.Err() == nil {
@@ -644,11 +648,75 @@ func isTerminal(out io.Writer) bool {
 	return ok && term.IsTerminal(int(f.Fd()))
 }
 
+// gitEnviron is the environment git runs with: opt.Env (else os.Environ())
+// with the active profile's variables put back as they were
+// (shell.CleanEnviron), then only the variables of keepGitVar, then the
+// hardening variables: git-lfs downloads nothing on checkout
+// (GIT_LFS_SKIP_SMUDGE) and git may use only the file, git, http, https and
+// ssh transports (GIT_ALLOW_PROTOCOL; ext, fd and other helpers are never
+// allowed). So a variable from the parent environment (GIT_SSH_COMMAND,
+// GIT_CONFIG_*, GIT_EXEC_PATH, GIT_ASKPASS, SSH_ASKPASS...) cannot make git
+// run a program or read another configuration.
 func gitEnviron(opt GitOptions) []string {
-	if opt.Env != nil {
-		return opt.Env
+	base := opt.Env
+	if base == nil {
+		base = os.Environ()
 	}
-	return os.Environ()
+	var env []string
+	for _, kv := range shell.CleanEnviron(base) {
+		if k, _, ok := strings.Cut(kv, "="); ok && keepGitVar(k) {
+			env = append(env, kv)
+		}
+	}
+	env = setEnv(env, "GIT_LFS_SKIP_SMUDGE", "1")
+	return setEnv(env, "GIT_ALLOW_PROTOCOL", gitAllowedProtocols)
+}
+
+// gitAllowedProtocols are the transports git may use (GIT_ALLOW_PROTOCOL);
+// "file" covers local paths too.
+const gitAllowedProtocols = "file:git:http:https:ssh"
+
+// gitKeptVars are the variables git and the programs it starts (ssh, a
+// credential helper) are given; any case matches.
+var gitKeptVars = []string{
+	"PATH", "HOME", "USERPROFILE", "HOMEDRIVE", "HOMEPATH", "USER", "USERNAME", "LOGNAME", "SHELL",
+	"TMPDIR", "TMP", "TEMP", "TZ", "TERM", "LANG", "LANGUAGE",
+	"XDG_CONFIG_HOME", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS",
+	"SSH_AUTH_SOCK", "SSH_AGENT_PID",
+	"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY",
+	"SSL_CERT_FILE", "SSL_CERT_DIR", "CURL_CA_BUNDLE",
+	// Windows
+	"SYSTEMROOT", "WINDIR", "SYSTEMDRIVE", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA",
+	"PROGRAMFILES", "PROGRAMFILES(X86)", "PROGRAMW6432", "COMMONPROGRAMFILES", "COMMONPROGRAMFILES(X86)",
+	"COMMONPROGRAMW6432", "ALLUSERSPROFILE", "PUBLIC", "USERDOMAIN", "COMPUTERNAME",
+	"NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS",
+}
+
+// keepGitVar reports whether git is given the variable k: one of gitKeptVars
+// or a locale variable (LC_*).
+func keepGitVar(k string) bool {
+	if strings.HasPrefix(k, "LC_") {
+		return true
+	}
+	for _, v := range gitKeptVars {
+		if strings.EqualFold(k, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// hardening are the options every git command envmgr runs starts with: no
+// hooks (the repository's .git/hooks or a hooksPath from its configuration
+// would run with pull), no fsmonitor program, no ext:: transport and no
+// submodule recursion, whatever git's configuration says.
+func hardening() []string {
+	return []string{
+		"-c", "core.hooksPath=" + os.DevNull,
+		"-c", "core.fsmonitor=false",
+		"-c", "protocol.ext.allow=never",
+		"-c", "submodule.recurse=false",
+	}
 }
 
 // git runs git with args; repo is the repository whose configuration may name
@@ -678,15 +746,14 @@ func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, source
 			return err
 		}
 		env = hardenEnv(env, repo)
-		args = append(gitPrefix(opt), args...)
 		stdin = nil // the null device
 		opt.NoPrompt = true
 	}
 	if opt.NoPrompt {
-		env = noPromptEnvWith(ctx, env, repo, gitPrefix(opt))
+		env = noPromptEnvWith(ctx, env, repo, opt)
 	}
 	w := newRedactWriter(out, sources...)
-	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd := exec.CommandContext(ctx, "git", append(gitPrefix(opt), args...)...)
 	cmd.Env = env
 	cmd.Stdin = stdin
 	cmd.Stdout = w
@@ -704,14 +771,13 @@ func git(ctx context.Context, out io.Writer, opt GitOptions, repo string, source
 
 // noPromptEnvWith returns env with git's terminal prompt off and, when
 // nothing else says how to run ssh, ssh in batch mode. Its configuration
-// query (sshConfigured) starts with prefix: the hardening overrides of a
-// hardened run, nil for any other.
-func noPromptEnvWith(ctx context.Context, env []string, repo string, prefix []string) []string {
+// query (sshConfigured) starts with the overrides of opt.
+func noPromptEnvWith(ctx context.Context, env []string, repo string, opt GitOptions) []string {
 	out := setEnv(env, "GIT_TERMINAL_PROMPT", "0")
 	if lookupEnv(env, "GIT_SSH_COMMAND") != "" || lookupEnv(env, "GIT_SSH") != "" {
 		return out
 	}
-	if sshConfigured(ctx, env, repo, prefix) {
+	if sshConfigured(ctx, env, repo, opt) {
 		return out // the user's own ssh command stays
 	}
 	return setEnv(out, "GIT_SSH_COMMAND", "ssh -o BatchMode=yes")
@@ -721,15 +787,14 @@ func noPromptEnvWith(ctx context.Context, env []string, repo string, prefix []st
 // a command in repo: its own configuration included, or for a clone (repo "")
 // only the system, global and command-line ones. The clone query runs in a
 // new empty folder that git may not search above, so a repository around the
-// current folder is not read. Reading configuration runs no program. prefix
-// (the hardening overrides of a hardened run, which then runs as a process
-// tree: runTree; nil for any other run) goes before git's arguments.
-func sshConfigured(ctx context.Context, env []string, repo string, prefix []string) bool {
-	args := []string{"config", "--get", "core.sshCommand"}
+// current folder is not read. Reading configuration runs no program. The
+// overrides of opt go before git's arguments, and a hardened run runs as a
+// process tree (runTree).
+func sshConfigured(ctx context.Context, env []string, repo string, opt GitOptions) bool {
+	args := gitPrefix(opt)
 	q := exec.CommandContext(ctx, "git")
-	q.Args = append(q.Args, prefix...)
 	if repo != "" {
-		args = append([]string{"-C", repo}, args...)
+		args = append(args, "-C", repo)
 		q.Env = env
 	} else {
 		dir, err := os.MkdirTemp("", "envmgr-git-")
@@ -740,11 +805,11 @@ func sshConfigured(ctx context.Context, env []string, repo string, prefix []stri
 		q.Dir = dir
 		q.Env = setEnv(env, "GIT_CEILING_DIRECTORIES", filepath.Dir(dir))
 	}
-	q.Args = append(q.Args, args...)
+	q.Args = append(append(q.Args, args...), "config", "--get", "core.sshCommand")
 	q.WaitDelay = gitWaitDelay
 	var out bytes.Buffer
 	q.Stdout = &out
-	err := gitRun(ctx, q, prefix != nil)
+	err := gitRun(ctx, q, opt.Hardened)
 	return err == nil && strings.TrimSpace(out.String()) != ""
 }
 

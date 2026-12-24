@@ -15,8 +15,9 @@ import (
 // Link links (or copies) the entries of the registered repository's manifest
 // into place through dotfiles.Service.Link, whose guard and lock protect
 // every write (plan section 5, "link"). Under --yes it links only entries in
-// state missing whose real destination is inside home, and only with
-// --link or --copy.
+// state missing whose real destination is inside home and that are not a
+// sensitive destination never approved (dotfiles.Item.Sensitive, Approved),
+// and only with --link or --copy. What it links is recorded as approved.
 type Link struct{ d *deps }
 
 func (s *Link) ID() setup.ID      { return setup.IDLink }
@@ -235,6 +236,12 @@ func (s *Link) Prepare(ctx context.Context, env *setup.Env, st setup.Status, ask
 			leftovers = append(leftovers, setup.Leftover{Text: homeShort(it.Dest, p.Home) + ": " + why + "; --yes links only missing entries inside your home", Command: "envmgr dotfiles link"})
 			continue
 		}
+		if env.Unattended && it.Sensitive && !it.Approved {
+			// a destination that can run code or hold credentials, never
+			// approved: --yes does not link it (see dotfiles.Item.Sensitive)
+			leftovers = append(leftovers, setup.Leftover{Text: homeShort(it.Dest, p.Home) + ": a sensitive destination (it can run code or hold credentials) not approved yet; --yes does not link it", Command: "envmgr dotfiles link"})
+			continue
+		}
 		sel[destKey(it.Dest)] = linkSeen{item: it, srcReal: resolvedSrc(p.Guard, it.Src), intent: intentMode(p.Applied, it.Dest)}
 	}
 	if len(sel) == 0 {
@@ -406,7 +413,10 @@ func (o *linkOp) Run(ctx context.Context, term setup.IO) setup.Result {
 	first := true
 	var repoChanged error
 	var applied dotfiles.Applied
-	res, err := svc.Link(ctx, dotfiles.LinkOptions{Dir: o.repo, Copy: o.copy, Only: func(it dotfiles.Item) bool {
+	// Approve: what is linked here was previewed and confirmed (or, under
+	// --yes, is not sensitive or was approved before), so `dotfiles pull`
+	// does not ask about it again.
+	res, err := svc.Link(ctx, dotfiles.LinkOptions{Dir: o.repo, Copy: o.copy, Approve: true, Only: func(it dotfiles.Item) bool {
 		if first {
 			first = false
 			repoChanged = o.registeredStill(svc)

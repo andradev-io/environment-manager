@@ -87,6 +87,7 @@ func shortLinkDeadline(t *testing.T, d time.Duration) {
 // (an unlink can take it back) and the second destination was never made.
 func TestDotfilesLinkDeadlineMidway(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}, {"src": ".zshrc", "dest": "~/.second"}`)
+	w.approveAll(t)
 	recordBackend(t)
 	const deadline = time.Second
 	shortLinkDeadline(t, deadline)

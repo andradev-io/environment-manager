@@ -535,8 +535,8 @@ or Keychain was not tried on a real machine.
 
 ## Not done / limits
 
-- Not verified against the real demo (it needs a per-visitor workspace key);
-  verified against a local fake server speaking the same contract.
+- The hosted demo was not tried (it needs a per-visitor workspace key). The contract is checked against the pinned
+  server image in the `config-server-contract` CI job and in the lab (cases 3.x).
 - Write-back to the server, JSON/YAML formats, parent-side resolution for
   children, per-profile server defaults beyond the stored URL.
 - Server-side changes reach an open shell only through `envmgr refresh`:

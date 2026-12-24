@@ -30,7 +30,8 @@ type Guard struct {
 }
 
 // NewGuard protects home and realHome, the repository, envmgrHome
-// (ENVMGR_HOME) and the tools folder of each home. Empty values are left out.
+// (ENVMGR_HOME), the tools folder of each home and the trust anchors of each
+// home (TrustAnchors). Empty values are left out.
 func NewGuard(repo, home, realHome, envmgrHome, goos string, env func(string) string) Guard {
 	g := Guard{Repo: repo, Home: home, RealHome: realHome}
 	roots := []Root{
@@ -43,12 +44,59 @@ func NewGuard(repo, home, realHome, envmgrHome, goos string, env func(string) st
 			roots = append(roots, Root{"the envmgr tools folder of your real home", t})
 		}
 	}
+	roots = append(roots, TrustAnchors(home, goos, env)...)
+	if realHome != "" && !samePath(realHome, home) {
+		roots = append(roots, TrustAnchors(realHome, goos, env)...)
+	}
 	for _, r := range roots {
-		if r.Path != "" {
+		if r.Path != "" && !hasRoot(g.Protected, r.Path) {
 			g.Protected = append(g.Protected, r)
 		}
 	}
 	return g
+}
+
+func hasRoot(roots []Root, p string) bool {
+	for _, r := range roots {
+		if samePath(r.Path, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// TrustAnchors are folders that secure the user's secrets: gopass's
+// configuration (~/.config/gopass, $XDG_CONFIG_HOME/gopass, and on Windows
+// %APPDATA%\gopass), the password store (~/.password-store) and GnuPG's home
+// (~/.gnupg, and on Windows %APPDATA%\gnupg). Nothing may be linked at, above
+// or inside them, and no repository may be cloned or registered there. They
+// are protected before they exist. GNUPGHOME and PASSWORD_STORE_DIR are not
+// read. A variable that is not an absolute path is ignored.
+func TrustAnchors(home, goos string, env func(string) string) []Root {
+	if home == "" {
+		return nil
+	}
+	if env == nil {
+		env = os.Getenv
+	}
+	roots := []Root{
+		{"gopass's configuration", filepath.Join(home, ".config", "gopass")},
+		{"the password store", filepath.Join(home, ".password-store")},
+		{"GnuPG's home", filepath.Join(home, ".gnupg")},
+	}
+	if x := env("XDG_CONFIG_HOME"); filepath.IsAbs(x) {
+		roots = append(roots, Root{"gopass's configuration", filepath.Join(x, "gopass")})
+	}
+	if goos == "windows" {
+		appData := env("APPDATA")
+		if !filepath.IsAbs(appData) {
+			appData = filepath.Join(home, "AppData", "Roaming")
+		}
+		roots = append(roots,
+			Root{"gopass's configuration", filepath.Join(appData, "gopass")},
+			Root{"GnuPG's home", filepath.Join(appData, "gnupg")})
+	}
+	return roots
 }
 
 // ToolsDir is the folder the planned tool installs will use (roadmap phase 8):
@@ -79,7 +127,48 @@ func (s spot) String() string { return filepath.Join(append([]string{s.real}, s.
 
 // resolve finds where p really is. An existing ancestor that is a link to
 // nothing, or that is not a folder while names follow it, is an error.
-func resolve(p string) (spot, error) {
+func resolve(p string) (spot, error) { return newLooks().resolve(p) }
+
+// looks remembers what one check looked up, so that a check against many
+// protected roots reads each folder once and not once per root. It is made
+// for one check and dropped with it: the next check (the one right before a
+// write above all) reads the disk again.
+type looks struct {
+	infos map[string]look
+	reals map[string]realLook
+}
+
+type look struct {
+	fi  os.FileInfo
+	err error
+}
+
+type realLook struct {
+	path string
+	err  error
+}
+
+func newLooks() *looks { return &looks{infos: map[string]look{}, reals: map[string]realLook{}} }
+
+func (l *looks) stat(p string) (os.FileInfo, error) {
+	r, ok := l.infos[p]
+	if !ok {
+		r.fi, r.err = stat(p)
+		l.infos[p] = r
+	}
+	return r.fi, r.err
+}
+
+func (l *looks) finalPath(p string) (string, error) {
+	r, ok := l.reals[p]
+	if !ok {
+		r.path, r.err = finalPath(p)
+		l.reals[p] = r
+	}
+	return r.path, r.err
+}
+
+func (l *looks) resolve(p string) (spot, error) {
 	if !filepath.IsAbs(p) {
 		return spot{}, fmt.Errorf("%s is not absolute", p)
 	}
@@ -100,12 +189,12 @@ func resolve(p string) (spot, error) {
 		rest = append([]string{filepath.Base(cur)}, rest...)
 		cur = up
 	}
-	real, err := finalPath(cur)
+	real, err := l.finalPath(cur)
 	if err != nil {
 		return spot{}, fmt.Errorf("%s is a link that leads nowhere", cur)
 	}
 	if len(rest) > 0 {
-		fi, err := stat(real)
+		fi, err := l.stat(real)
 		if err != nil {
 			return spot{}, err
 		}
@@ -136,17 +225,19 @@ func locate(dest string) (spot, error) {
 // are compared by identity (os.SameFile), so links, Windows junctions, case and
 // short names do not hide a match; missing names are compared the way the OS
 // compares them. A plain comparison of the resolved strings is done as well.
-func within(child, parent spot) bool {
+func within(child, parent spot) bool { return newLooks().within(child, parent) }
+
+func (l *looks) within(child, parent spot) bool {
 	if hasPrefix(split(child.String()), split(parent.String())) {
 		return true
 	}
-	pfi, err := stat(parent.real)
+	pfi, err := l.stat(parent.real)
 	if err != nil {
 		return false
 	}
 	var between []string
 	for a := child.real; ; {
-		if fi, err := stat(a); err == nil && os.SameFile(fi, pfi) {
+		if fi, err := l.stat(a); err == nil && os.SameFile(fi, pfi) {
 			names := append(append([]string(nil), between...), child.rest...)
 			return hasPrefix(names, parent.rest)
 		}
@@ -201,32 +292,33 @@ func (g Guard) checkDest(d spot) error {
 	if g.Home == "" {
 		return errors.New("no home folder to check against")
 	}
+	l := newLooks()
 	for _, h := range []string{g.Home, g.RealHome} {
 		if h == "" {
 			continue
 		}
-		home, err := resolve(h)
+		home, err := l.resolve(h)
 		if err != nil {
 			return fmt.Errorf("home %s: %w", h, err)
 		}
-		if within(home, d) {
-			if within(d, home) {
+		if l.within(home, d) {
+			if l.within(d, home) {
 				return fmt.Errorf("is your home folder (%s)", h)
 			}
 			return fmt.Errorf("contains your home folder (%s)", h)
 		}
 	}
 	for _, r := range g.Protected {
-		rs, err := resolve(r.Path)
+		rs, err := l.resolve(r.Path)
 		if err != nil {
 			return fmt.Errorf("%s (%s): %w", r.Name, r.Path, err)
 		}
 		switch {
-		case within(d, rs) && within(rs, d):
+		case l.within(d, rs) && l.within(rs, d):
 			return fmt.Errorf("is %s", r.Name)
-		case within(d, rs):
+		case l.within(d, rs):
 			return fmt.Errorf("is inside %s (%s)", r.Name, r.Path)
-		case within(rs, d):
+		case l.within(rs, d):
 			return fmt.Errorf("contains %s (%s)", r.Name, r.Path)
 		}
 	}

@@ -33,7 +33,26 @@ func gitEnv(t *testing.T, globalConfig string) []string {
 		globalConfig = filepath.Join(t.TempDir(), "gitconfig")
 		write(t, globalConfig, "")
 	}
-	return append(env, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+globalConfig)
+	// git commands run by envmgr keep only some variables (gitEnviron), not
+	// GIT_CONFIG_GLOBAL: a temp HOME holding the same file keeps them away
+	// from the user's own configuration too.
+	home := t.TempDir()
+	b, err := os.ReadFile(globalConfig)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// safe.directory: a runner's temp folders may be owned by another user
+	write(t, filepath.Join(home, ".gitconfig"), string(b)+"\n[safe]\n\tdirectory = *\n")
+	var kept []string
+	for _, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		switch strings.ToUpper(k) {
+		case "HOME", "USERPROFILE", "XDG_CONFIG_HOME":
+			continue
+		}
+		kept = append(kept, kv)
+	}
+	return append(kept, "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL="+globalConfig, "HOME="+home, "USERPROFILE="+home)
 }
 
 // localRepo commits the files of a world's repository into a new local git
@@ -110,10 +129,10 @@ func TestCloneExtSourceRunsNothing(t *testing.T) {
 	}
 }
 
-// noPromptEnv is noPromptEnvWith for a run that is not hardened (no
-// prefix): what an unattended local clone or pull gets.
+// noPromptEnv is noPromptEnvWith for a run that is not hardened (the
+// overrides of every run): what an unattended local clone or pull gets.
 func noPromptEnv(ctx context.Context, env []string, repo string) []string {
-	return noPromptEnvWith(ctx, env, repo, nil)
+	return noPromptEnvWith(ctx, env, repo, GitOptions{})
 }
 
 func TestNoPromptEnv(t *testing.T) {

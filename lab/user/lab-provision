@@ -103,7 +103,7 @@ setup_dotfiles() {
     envmgr dotfiles register "$LAB_DOTFILES"
     envmgr dotfiles link
   else
-    quiet envmgr dotfiles clone "$LAB_DOTFILES" "$dest" --link
+    quiet envmgr dotfiles clone "$LAB_DOTFILES" "$dest" --link --yes
   fi
   say "dotfiles linked"
 }

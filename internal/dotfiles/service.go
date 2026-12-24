@@ -82,6 +82,13 @@ type Plan struct {
 	Guard   Guard
 	Items   []Item
 	Applied Applied // the record the plan was made against
+	// Manifest is the manifest the plan was made from, and Hash its
+	// ManifestHash (what an approval covers).
+	Manifest Manifest
+	Hash     string
+
+	approved         []ApprovedLink // the approved entries (approvalOf)
+	approvalRecorded bool           // approved comes from dotfiles-approved.json for this repository
 
 	// manifestSum is the sha256 (hex) of the manifest bytes the plan was
 	// made from; the plan id covers it (the file is not read again).
@@ -95,8 +102,9 @@ type Plan struct {
 var ErrManifestInvalid = errors.New("the dotfiles manifest is missing or invalid")
 
 // Plan loads the manifest of the repository (dir, else the registered one)
-// and resolves every entry. It writes nothing. A manifest error also matches
-// ErrManifestInvalid.
+// and resolves every entry, marking the sensitive ones (Item.Sensitive) and
+// the approved ones (Item.Approved). It writes nothing. A manifest error also
+// matches ErrManifestInvalid.
 func (s Service) Plan(dir string) (Plan, error) {
 	repo, err := s.RepoDir(dir)
 	if err != nil {
@@ -112,13 +120,21 @@ func (s Service) Plan(dir string) (Plan, error) {
 		return p, &kindError{ErrManifestInvalid, err}
 	}
 	p.manifestSum = sum
+	p.Manifest, p.Hash = m, ManifestHash(m)
 	if p.Applied, err = s.Store.LoadApplied(); err != nil {
+		return p, err
+	}
+	rec, ok, err := s.Store.LoadApproval()
+	if err != nil {
 		return p, err
 	}
 	p.Items, err = BuildPlan(m, runtime.GOOS, p.Guard, s.Env, p.Applied)
 	if err != nil {
 		return p, &kindError{ErrManifestInvalid, err}
 	}
+	markSensitive(p.Items, p.Guard.Home, p.Guard.RealHome, runtime.GOOS, s.Env)
+	p.approved, p.approvalRecorded = approvalOf(rec, ok, repo, p.Items, p.Applied)
+	markApproved(p.Items, p.approved)
 	return p, nil
 }
 
@@ -317,6 +333,20 @@ type LinkOptions struct {
 	// plain Link computes no id and runs no git. It cannot be used with Only
 	// (an id covers every entry).
 	WantPlanID bool
+	// HoldSensitive leaves every entry alone whose destination is sensitive
+	// (Item.Sensitive) and not approved on this machine (Item.Approved): it
+	// fails with ReasonNeedsApproval, in the dry run and the plan id too. It
+	// is set for a link a parent asks for: a reviewed plan stands for --yes
+	// there, and nothing a parent sends stands for --allow-sensitive.
+	HoldSensitive bool
+	// ExpectHash, when set, is the ManifestHash the caller reviewed: under
+	// the lock, a manifest with another hash links nothing
+	// (ErrManifestChanged).
+	ExpectHash string
+	// Approve records the entries acted on without an error as approved
+	// (dotfiles-approved.json) once the run completes (not on DryRun, not
+	// when it stopped early).
+	Approve bool
 }
 
 // LinkResult is the plan Link made and what it did.
@@ -375,6 +405,9 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 	if err != nil {
 		return res, err
 	}
+	if opt.ExpectHash != "" && p.Hash != opt.ExpectHash {
+		return res, ErrManifestChanged
+	}
 	items := p.Items
 	if opt.Only != nil {
 		items = nil
@@ -385,7 +418,7 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 		}
 	}
 	if wantID {
-		dry, id, err := s.dryRunID(ctx, p, opt.Copy)
+		dry, id, err := s.dryRunID(ctx, p, opt)
 		if err != nil {
 			if opt.DryRun {
 				res.Actions = dry
@@ -403,7 +436,7 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 		}
 	}
 	applied := p.Applied
-	o := Options{DryRun: opt.DryRun, Copy: opt.Copy, Now: s.Now, Guard: p.Guard, ctx: ctx}
+	o := Options{DryRun: opt.DryRun, Copy: opt.Copy, HoldSensitive: opt.HoldSensitive, Now: s.Now, Guard: p.Guard, ctx: ctx}
 	if !opt.DryRun {
 		o.Save = s.Store.SaveApplied
 	}
@@ -417,15 +450,20 @@ func (s Service) Link(ctx context.Context, opt LinkOptions) (LinkResult, error) 
 	if err := ctx.Err(); err != nil && len(res.Actions) < len(items) {
 		return res, fmt.Errorf("stopped after %d of %d entries: %w", len(res.Actions), len(items), err)
 	}
+	if opt.Approve && !opt.DryRun {
+		if err := s.approve(p, res.Actions); err != nil {
+			return res, fmt.Errorf("the links were made, but their approval could not be saved: %w", err)
+		}
+	}
 	return res, nil
 }
 
 // dryRunID makes the dry-run pass over every entry of p, on a copy of its
 // record, and computes the plan id of p for it. A pass that ctx stopped
 // before the last entry gives no id.
-func (s Service) dryRunID(ctx context.Context, p Plan, copyMode bool) ([]Action, string, error) {
+func (s Service) dryRunID(ctx context.Context, p Plan, opt LinkOptions) ([]Action, string, error) {
 	rec := p.Applied.clone()
-	dry := Apply(p.Items, &rec, Options{DryRun: true, Copy: copyMode, Now: s.Now, Guard: p.Guard, ctx: ctx})
+	dry := Apply(p.Items, &rec, Options{DryRun: true, Copy: opt.Copy, HoldSensitive: opt.HoldSensitive, Now: s.Now, Guard: p.Guard, ctx: ctx})
 	if len(dry) < len(p.Items) {
 		err := ctx.Err()
 		if err == nil {
@@ -433,7 +471,7 @@ func (s Service) dryRunID(ctx context.Context, p Plan, copyMode bool) ([]Action,
 		}
 		return dry, "", fmt.Errorf("stopped after %d of %d entries, before anything was written: %w", len(dry), len(p.Items), err)
 	}
-	id, err := s.planID(ctx, p, dry, copyMode, runtime.GOOS)
+	id, err := s.planID(ctx, p, dry, opt.Copy, runtime.GOOS)
 	if err != nil {
 		return dry, "", &PlanIDError{Err: err}
 	}

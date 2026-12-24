@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strings"
 	"time"
 
 	"github.com/andradev-io/environment-manager/helpers"
 	idot "github.com/andradev-io/environment-manager/internal/dotfiles"
+	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/types"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -61,10 +64,21 @@ changed (the manifest, the commit, what is at a destination, the record, in
 --copy mode the sources) it writes nothing, prints the new plan and its id,
 and fails with "the plan changed; review the new plan".
 
+pull and clone --link link only links you approved: when the manifest's links
+changed since you last approved them (or none were approved yet), they print
+what was added, changed or removed (destinations and sources, never file
+contents) and ask, or need --yes without a terminal. A destination that can
+run code or hold credentials (shell start files, ~/.ssh, ~/.gitconfig,
+PowerShell profiles, ~/.npmrc, ~/.aws, ...) is marked [sensitive] and also
+needs --allow-sensitive. Refused, nothing is linked (exit 2). link approves
+what it links. git runs without hooks, fsmonitor, submodule recursion or the
+ext transport, with a fixed environment (no GIT_* variables).
+
 A file already at a destination is never deleted: it is moved to
 <dest>.envmgr-bak-<timestamp>, and unlink puts it back. A destination that is
 a filesystem root, your home or a folder above it, or at, above or inside the
-repository, ENVMGR_HOME or the envmgr tools folder is refused, and so is a
+repository, ENVMGR_HOME, the envmgr tools folder, gopass's configuration, the
+password store or GnuPG's home is refused, and so is a
 source that leads outside the repository, a network (UNC) or device path,
 and a destination using a variable other than $HOME, $USERPROFILE,
 $XDG_CONFIG_HOME, $XDG_DATA_HOME, $XDG_STATE_HOME, $XDG_CACHE_HOME, $APPDATA
@@ -109,7 +123,7 @@ func ctx(cmd *cobra.Command) gocontext.Context {
 }
 
 func (c *commandDefinition) defineSubCommands() {
-	var cloneLink bool
+	var cloneLink, cloneYes, cloneSensitive bool
 	clone := leaf(c.cmd, "clone <source> [dest]", "git clone a dotfiles repository and register it", cobra.RangeArgs(1, 2), func(cmd *cobra.Command, args []string) error {
 		svc, err := c.service()
 		if err != nil {
@@ -126,12 +140,14 @@ func (c *commandDefinition) defineSubCommands() {
 		fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: cloned into %s and registered\n", cfg.Dir)
 		if cloneLink {
 			c.dir = ""
-			return c.link(cmd, false, false)
+			return c.reviewedLink(cmd, cloneYes, cloneSensitive)
 		}
 		fmt.Fprintln(cmd.ErrOrStderr(), "envmgr: next: `envmgr dotfiles status`, then `envmgr dotfiles link`")
 		return nil
 	})
-	clone.Flags().BoolVar(&cloneLink, "link", false, "link right after cloning")
+	clone.Flags().BoolVar(&cloneLink, "link", false, "link right after cloning (asks first; see --yes)")
+	clone.Flags().BoolVar(&cloneYes, "yes", false, "with --link: approve the manifest's links without asking")
+	clone.Flags().BoolVar(&cloneSensitive, "allow-sensitive", false, "with --link: allow sensitive destinations (shell start files, ~/.ssh, ~/.gitconfig...)")
 
 	leaf(c.cmd, "register <dir>", "use an existing dotfiles repository", cobra.ExactArgs(1), func(cmd *cobra.Command, args []string) error {
 		svc, err := c.service()
@@ -204,7 +220,8 @@ func (c *commandDefinition) defineSubCommands() {
 	unlink.Flags().BoolVar(&noRestore, "no-restore", false, "do not put the backups back")
 	unlink.Flags().BoolVar(&force, "force", false, "also remove copies made with --copy")
 
-	leaf(c.cmd, "pull", "git pull --ff-only the repository, then link", cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
+	var pullYes, pullSensitive bool
+	pull := leaf(c.cmd, "pull", "git pull --ff-only the repository, then link (asks when the links changed)", cobra.NoArgs, func(cmd *cobra.Command, args []string) error {
 		svc, err := c.service()
 		if err != nil {
 			return err
@@ -212,13 +229,61 @@ func (c *commandDefinition) defineSubCommands() {
 		if _, err := svc.Pull(ctx(cmd), c.dir, cmd.ErrOrStderr(), idot.GitOptions{}); err != nil {
 			return err
 		}
-		return c.link(cmd, false, false)
+		return c.reviewedLink(cmd, pullYes, pullSensitive)
 	})
+	pull.Flags().BoolVar(&pullYes, "yes", false, "approve changed links without asking")
+	pull.Flags().BoolVar(&pullSensitive, "allow-sensitive", false, "allow sensitive destinations (shell start files, ~/.ssh, ~/.gitconfig...)")
+}
+
+// Test hooks: whether a person can be asked, and how.
+var (
+	interactive = func() bool { return prompt.IsTerminal(os.Stdin) && prompt.IsTerminal(os.Stderr) }
+	confirm     = terminalConfirm
+)
+
+// terminalConfirm asks on the terminal whether to link the reviewed links;
+// what was typed before the question is thrown away first.
+func terminalConfirm(cmd *cobra.Command, _ idot.Review) (bool, error) {
+	r := prompt.NewReader(os.Stdin)
+	if _, err := r.DiscardTypedAhead(); err != nil {
+		return false, err
+	}
+	p := prompt.Prompter{In: r, Out: cmd.ErrOrStderr()}
+	return p.Confirm(ctx(cmd), "Approve these links and link them?")
+}
+
+// reviewedLink links the repository behind the manifest gate
+// (Service.LinkReviewed). A refusal links nothing: exit 2 when approval is
+// missing (no terminal and no --yes, a sensitive destination without
+// --allow-sensitive, the manifest changed meanwhile), exit 0 when the person
+// said no, 130 when interrupted.
+func (c *commandDefinition) reviewedLink(cmd *cobra.Command, yes, allowSensitive bool) error {
+	svc, err := c.service()
+	if err != nil {
+		return err
+	}
+	consent := idot.Consent{Yes: yes, AllowSensitive: allowSensitive}
+	if !yes && interactive() {
+		consent.Confirm = func(r idot.Review) (bool, error) { return confirm(cmd, r) }
+	}
+	res, _, err := svc.LinkReviewed(ctx(cmd), idot.LinkOptions{Dir: c.dir}, consent, cmd.ErrOrStderr())
+	switch {
+	case errors.Is(err, idot.ErrDeclined), errors.Is(err, prompt.ErrQuit), errors.Is(err, prompt.ErrEndOfInput):
+		fmt.Fprintln(cmd.ErrOrStderr(), "envmgr: not approved; nothing was linked")
+		return nil
+	case errors.Is(err, gocontext.Canceled):
+		return exitcode.New(exitcode.Interrupted, errors.New("interrupted; nothing more was linked"))
+	case errors.Is(err, idot.ErrApprovalNeeded), errors.Is(err, idot.ErrSensitiveNotAllowed),
+		errors.Is(err, idot.ErrManifestChanged), errors.Is(err, prompt.ErrStaleInput):
+		return exitcode.New(exitcode.Refused, err)
+	}
+	return report(cmd, res.Actions, err)
 }
 
 // link links the repository; the service saves the record before and after
 // each entry, so an interrupted run can be completed by the next link or
-// undone by unlink, and holds the dotfiles lock while it writes.
+// undone by unlink, and holds the dotfiles lock while it writes. An explicit
+// link approves what it links (pull then does not ask about it).
 func (c *commandDefinition) link(cmd *cobra.Command, dryRun, copyMode bool) error {
 	return c.linkWith(cmd, idot.LinkOptions{DryRun: dryRun, Copy: copyMode})
 }
@@ -234,7 +299,7 @@ func (c *commandDefinition) linkWith(cmd *cobra.Command, opt idot.LinkOptions) e
 	if err != nil {
 		return err
 	}
-	opt.Dir = c.dir
+	opt.Dir, opt.Approve = c.dir, true
 	res, err := svc.Link(ctx(cmd), opt)
 	var noID *idot.PlanIDError
 	if opt.DryRun && errors.As(err, &noID) && ctx(cmd).Err() == nil {

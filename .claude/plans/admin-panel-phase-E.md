@@ -754,7 +754,7 @@ Skipped in the leftovers round, with the reason:
 - The Windows job object assigned after the start (`internal/proc`): a known limit, outside the round's files.
 - The deleted `contracts_test.go`: accepted earlier; its coverage moved to `dotfiles_contracts_test.go`.
 - `UNKNOWN_OUTCOME_CODES` in the panel has no test of its own: every one of its codes comes with a 5xx, which the status rule covers, so a test would need an answer the hub never sends.
-- `MIN_DOTFILES_VERSION` (`1.0.0-beta.10` since 2026-12-22: `v1.0.0-beta.6` to `v1.0.0-beta.9` shipped from `main` without phase E) and the rebuild of `internal/web/dist`: release steps.
+- `MIN_DOTFILES_VERSION` (`1.0.0-beta.11` since 2026-12-24: `v1.0.0-beta.6` to `v1.0.0-beta.10` shipped from `main` without phase E) and the rebuild of `internal/web/dist`: release steps.
 
 Known limits found by the round's checkers: every 429 on `POST /v1/agent/caps` reads as the allowance budget, the per-IP lockout after failed credentials included; a link to a machine busy with a dotfiles job spends the code before its 409 `busy`; the hub's fixed `stopped` text names the time limit also when the state read failed for another reason; an inventory collected after the change that lands while the action runs leaves the summary marked until the stopped notice; after a write or grant removal whose reload failed the page shows the older read until Retry; no test pins `useMachine`'s per-name guard; some failure messages in `git_remote_test.go` still print `err %v`. The E7 #16 allow race stays narrowed, not closed; `sudo -E` still hands `parent.json` to root.
 

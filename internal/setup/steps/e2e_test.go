@@ -23,6 +23,8 @@ func TestUnattendedHappyPathAndSecondRunChangesNothing(t *testing.T) {
 	f := newFixture(t)
 	src := f.bareRepo()
 	mode := f.linkModeHere()
+	// ~/.gitconfig is a sensitive destination: --yes links it only when approved
+	f.approveLinks(filepath.Join(f.home, "dotfiles"))
 	r := f.run(yesRun, yesAnswers(src, mode), "")
 	if r.code != 0 {
 		t.Fatalf("exit %d\nstderr:\n%s", r.code, r.stderr)
@@ -195,6 +197,8 @@ func TestYesLinkLeavesConflictsToAPerson(t *testing.T) {
 	f := newFixture(t)
 	repo := f.localRepo("repo")
 	f.register(repo, "")
+	// ~/.gitconfig is a sensitive destination: --yes links it only when approved
+	f.approveLinks(repo)
 	mine := f.write(".vimrc", "my own vimrc\n")
 	r := f.run(yesRun, map[string]string{AnswerLinkMode: f.linkModeHere()}, "")
 	if r.code != 3 {
