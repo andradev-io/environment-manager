@@ -8,7 +8,9 @@ How to serve the panel at `https://<name>` on the default ports, with the proxy 
    envmgr parent serve --addr <lan-ip>:7777 --web --web-addr <lan-ip>:80 --web-behind-proxy <proxy-ip>
    ```
 
-   Use `127.0.0.1:80` and `--web-behind-proxy 127.0.0.1` when the proxy runs on the same machine. Name only the proxy's own address: a machine inside a trusted range can claim to be any visitor.
+   On the same machine as the proxy, port 80 is the proxy's: use a free loopback port, `--web-addr 127.0.0.1:8081 --web-behind-proxy 127.0.0.1`. A proxy in a container with its own network does not reach that `127.0.0.1`: use an address of the host it can reach, and the address the container connects from (step 5 shows whether it is right).
+
+   Name only the proxy's own address. A machine inside a trusted range can connect directly and claim to be any visitor. The admin must exist first, or finish the setup page right away (`admin-init.md`).
 
 2. Port 80 needs a permission on Linux when the hub does not run as root. In its systemd unit:
 
@@ -18,9 +20,9 @@ How to serve the panel at `https://<name>` on the default ports, with the proxy 
    CapabilityBoundingSet=CAP_NET_BIND_SERVICE
    ```
 
-   A user unit (`systemctl --user`, what `envmgr parent service install` makes) cannot get it: use a port above 1023 there. Only the proxy sees that port.
+   A user unit (`systemctl --user`) cannot get it: use a port above 1023 there; only the proxy sees it. `envmgr parent service install` writes a unit without the panel (`parent serve --no-setup`) and has no option for it: write the unit yourself.
 
-3. Route the name to `http://<lan-ip>:80` in the proxy. It must redirect http to https, pass `Host` on unchanged, and set `X-Forwarded-Proto` and `X-Forwarded-For` itself (Traefik does all but the redirect by default). Traefik:
+3. Route the name to `http://<lan-ip>:80` in the proxy. It must redirect http to https, pass `Host` on unchanged, and set `X-Forwarded-Proto` and `X-Forwarded-For` itself (Traefik does all but the redirect by default). nginx: `proxy_set_header Host $host;`, `X-Forwarded-Proto $scheme` and `X-Forwarded-For $remote_addr` (not `$proxy_add_x_forwarded_for`, which keeps what the visitor sent), and a `proxy_read_timeout` well above 60s: a change sent to several slow machines can take longer, and a 504 then does not mean nothing changed. Traefik:
 
    ```yaml
    http:
@@ -48,4 +50,5 @@ Between the proxy and the hub, passwords and codes travel unencrypted. Keep both
 | 403 `this address answers only the reverse proxy` | The request came from another address than `--web-behind-proxy`: opened directly, or the proxy uses another of its addresses. |
 | 403 `the panel is only served over https` | The proxy got the visitor over http (no redirect), or does not send `X-Forwarded-Proto`. |
 | 400 `the proxy must send the visitor's address` | No usable `X-Forwarded-For`. |
+| 429 for everyone after one person's wrong logins | All visitors have one address: another proxy, a CDN or Docker's NAT stands in front of the proxy. Make the proxy see the real address; naming the outer proxy in `--web-behind-proxy` works too, but also lets it connect directly. |
 | 403 on `/setup` only | The proxy changes `Host`. |

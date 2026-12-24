@@ -146,6 +146,9 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 				Setup:    !noSetup,
 			}
 			webNonLoopback := false
+			if !webEnabled && cmd.Flags().Changed("web-behind-proxy") {
+				return fmt.Errorf("--web-behind-proxy needs --web")
+			}
 			if webCfg.Enabled {
 				if _, _, err := net.SplitHostPort(webCfg.Addr); err != nil {
 					return fmt.Errorf("invalid --web-addr %q: %w", webCfg.Addr, err)
@@ -161,7 +164,7 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 						return fmt.Errorf("--web-behind-proxy serves plain http and uses no certificate; drop --web-cert and --web-key")
 					}
 					if !cmd.Flags().Changed("web-addr") {
-						return fmt.Errorf("--web-behind-proxy needs --web-addr: the address the proxy connects to, for example <lan-ip>:80 (127.0.0.1:80 when the proxy runs on this machine)")
+						return fmt.Errorf("--web-behind-proxy needs --web-addr: the address the proxy connects to, for example <lan-ip>:80, or a free port such as 127.0.0.1:8081 when the proxy runs on this machine")
 					}
 					if webCfg.Proxies, err = remote.ParseWebProxies(webProxies); err != nil {
 						return fmt.Errorf("invalid --web-behind-proxy: %w", err)
@@ -174,7 +177,11 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 				// Behind a proxy the panel is reachable from wherever the
 				// proxy is, so the rules of a non-loopback address hold.
 				webNonLoopback = behindProxy || !serveIsLoopback(webCfg.Addr)
-				if err := webBindRule(st.Dir(), webCfg.Addr, webNonLoopback, noSetup); err != nil {
+				where := "non-loopback address " + webCfg.Addr
+				if behindProxy {
+					where = webCfg.Addr + " for a reverse proxy"
+				}
+				if err := webBindRule(st.Dir(), where, webNonLoopback, noSetup); err != nil {
 					return err
 				}
 				if behindProxy && !serveIsLoopback(webCfg.Addr) {
@@ -292,20 +299,21 @@ func prepareAdminID(dir string) error {
 // webBindRule is the bind rule of section 15.8 for a non-loopback web
 // address: refused when the admin file is present but cannot be used, and
 // when no admin exists and --no-setup is set. With no admin and setup on,
-// the hub starts with setup open (serve prints the warning).
-func webBindRule(dir, addr string, nonLoopback, noSetup bool) error {
+// the hub starts with setup open (serve prints the warning). A proxied
+// address counts as non-loopback; where names the address in the refusals.
+func webBindRule(dir, where string, nonLoopback, noSetup bool) error {
 	if !nonLoopback {
 		return nil
 	}
 	if agent.CredsPresent(dir) {
 		creds, err := agent.LoadCreds(dir)
 		if err != nil || creds.TOTPSecret == "" {
-			return fmt.Errorf("refusing to bind web listener to non-loopback address %s: admin-creds.json cannot be used (run 'envmgr parent admin init --force')", addr)
+			return fmt.Errorf("refusing to bind web listener to %s: admin-creds.json cannot be used (run 'envmgr parent admin init --force')", where)
 		}
 		return nil
 	}
 	if noSetup {
-		return fmt.Errorf("refusing to bind web listener to non-loopback address %s: no admin exists and --no-setup is set (run 'envmgr parent admin init' first)", addr)
+		return fmt.Errorf("refusing to bind web listener to %s: no admin exists and --no-setup is set (run 'envmgr parent admin init' first)", where)
 	}
 	return nil
 }

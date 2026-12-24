@@ -4,6 +4,7 @@ import (
 	ctx "context"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -61,22 +62,24 @@ func TestServeBehindProxy(t *testing.T) {
 
 func TestServeBehindProxyRefusals(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		args []string
-		want string
+		name  string
+		args  []string
+		want  string
+		noWeb bool
 	}{
-		{"with a certificate", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", "10.0.0.7", "--web-cert", "c", "--web-key", "k"}, "uses no certificate"},
-		{"without an address", []string{"--web-behind-proxy", "10.0.0.7"}, "needs --web-addr"},
-		{"a name", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", "proxy.lan"}, "not an IP address"},
-		{"everyone", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", "0.0.0.0/0"}, "every address"},
-		{"empty", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", ""}, "needs the proxy's address"},
-		{"no admin and --no-setup, on loopback too", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", "127.0.0.1", "--no-setup"}, "no admin exists and --no-setup is set"},
+		{"with a certificate", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", "10.0.0.7", "--web-cert", "c", "--web-key", "k"}, "uses no certificate", false},
+		{"without the panel", []string{"--web-behind-proxy", "10.0.0.7"}, "needs --web", true},
+		{"without an address", []string{"--web-behind-proxy", "10.0.0.7"}, "needs --web-addr", false},
+		{"a name", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", "proxy.lan"}, "not an IP address", false},
+		{"everyone", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", "0.0.0.0/0"}, "every address", false},
+		{"empty", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", ""}, "needs the proxy's address", false},
+		{"no admin and --no-setup, on loopback too", []string{"--web-addr", "127.0.0.1:0", "--web-behind-proxy", "127.0.0.1", "--no-setup"}, "refusing to bind web listener to 127.0.0.1:0 for a reverse proxy: no admin exists and --no-setup is set", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("ENVMGR_HOME", t.TempDir())
 			fakeSystemSignals(t)
 			var out syncBuffer
-			err := runContext(ctx.Background(), &out, append([]string{"parent", "serve", "--addr", "127.0.0.1:0", "--web"}, tc.args...)...)
+			err := runContext(ctx.Background(), &out, append([]string{"parent", "serve", "--addr", "127.0.0.1:0", "--web=" + strconv.FormatBool(!tc.noWeb)}, tc.args...)...)
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("serve: %v, want %q\n%s", err, tc.want, out.String())
 			}

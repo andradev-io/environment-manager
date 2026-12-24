@@ -51,8 +51,10 @@ func behindProxy(proxies []netip.Prefix, next http.Handler) http.Handler {
 
 // forwardedFor is the visitor's address in X-Forwarded-For: read from the
 // right, where the proxies append, the first address that is not a proxy's
-// own. What stands left of it came from the visitor and is never believed. A
-// visitor on a proxy's own address is the leftmost one.
+// own. What stands left of it came from the visitor and is not believed. A
+// visitor who is on a trusted address is skipped like a proxy, so such a
+// visitor could forge the hop left of it when the proxy appends to a header it
+// was sent: trust only the proxy's own address.
 func forwardedFor(proxies []netip.Prefix, values []string) (netip.Addr, error) {
 	hops := strings.Split(strings.Join(values, ","), ",")
 	var last netip.Addr
