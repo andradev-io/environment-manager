@@ -1,6 +1,6 @@
 # Ask a child for packages from the parent (admin panel phase F)
 
-How to let a parent ask a child machine for packages, how to send a request from the panel or the API, how to approve it on the child, what each state and refusal means, and how to take the grant back. The parent can only ask: nothing is installed until a person at the child reads the full review in a terminal and answers yes. This is built on branch `phase-f` (`2e7149a`, after its gate review; CI and the merge pending; not released). What exists and why: `.claude/docs/packages.md` ("Remote package requests"), `.claude/docs/remote.md` ("Remote package requests") and `.claude/docs/admin-panel.md` ("Package requests (phase F)").
+How to let a parent ask a child machine for packages, how to send a request from the panel or the API, how to approve it on the child, what each state and refusal means, and how to take the grant back. The parent can only ask: nothing is installed until a person at the child reads the full review in a terminal and answers yes. This is admin panel phase F, merged through pull request 36, not released yet. What exists and why: `.claude/docs/packages.md` ("Remote package requests"), `.claude/docs/remote.md` ("Remote package requests") and `.claude/docs/admin-panel.md` ("Package requests (phase F)").
 
 ## Before you start
 
@@ -48,7 +48,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   https://<parent>:7780/api/v1/machines/<machine>/packages/requests
 ```
 
-A token's create answers 202 with state `held`: a draft that reaches no machine. Do not send `totpCode` from a token (400). Open the draft in the panel (the Packages tab names held requests) and press **Send** with a fresh code. A draft whose token was revoked or expired can no longer be sent (`request_final`, the draft shows `cancelled`, `token_revoked`); a draft not sent within 24 hours expires. `GET .../packages/requests` and `.../requests/<id>` need `read`.
+A token's create answers 202 with state `held`: a draft that reaches no machine. Do not send `totpCode` from a token (400). Open the draft in the panel (the Packages tab names held requests) and press **Send** with a fresh code. A draft whose token was revoked or expired can no longer be sent (`request_final`, the draft shows `cancelled`, `token_revoked`); a draft not sent within 24 hours expires. A send the machine did not take (offline, busy, `not_delivered`, any refusal) leaves the draft `held`: send it again later, or cancel it. `GET .../packages/requests` and `.../requests/<id>` need `read`.
 
 ## 3. Approve on the child
 

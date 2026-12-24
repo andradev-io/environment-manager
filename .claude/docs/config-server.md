@@ -273,7 +273,8 @@ adds `"setByParent": true` and `"parentValuesAccepted": true|false`.
   variables (the proxy sees a TLS tunnel to the stored host).
 - Timeout 5s (`$ENVMGR_CONFIG_TIMEOUT`, a Go duration). Redirects are never
   followed (the key must only reach the configured host). Body capped at 1 MiB.
-- Server default: `--server` or `$ENVMGR_CONFIG_URL`.
+- Server default: `--server`, `$ENVMGR_CONFIG_SERVER`, `$ENVMGR_CONFIG_URL`, then
+  the current named server (see "Named servers" below).
 - Transport errors read the same on every OS: `config server <url> refused
   the connection (is it running?)`, `config server <url> did not answer in
   time`, `request to config server <url> was cancelled`; others keep Go's
@@ -341,7 +342,7 @@ Design and next steps: `.claude/plans/config-servers.md`.
 
 ## Sources set by a parent (admin panel phase G)
 
-Built on branch `phase-g`, not merged. A parent's admin can attach a source
+Admin panel phase G, merged through pull request 36, not released yet. A parent's admin can attach a source
 to a profile from the panel (`config.attach`; `admin-panel.md`, "Config-server
 sources (phase G)") once the person at the machine ran `envmgr agent allow
 config` (`remote.md`, "Config-server sources"). The URL is profile content:
@@ -521,7 +522,7 @@ silently serve stale values. The cache holds plain-text values like profiles do.
 `internal/configsrc` (URL rules, `Client.Fetch`, `ParseEnv`, `Cache`, key store),
 `internal/profile.Source`, `internal/resolve`, `commands/envmgr/profile/add`,
 `commands/envmgr/config` (`login`, `logout`, `status`, `accept`, `detach`),
-`commands/envmgr/refresh`. Phase G (branch `phase-g`): `internal/configsrc`
+`commands/envmgr/refresh`. Phase G: `internal/configsrc`
 `attach.go` (`ValidAttachServer`), `status.go` (status files, login record,
 `LoginRecorded`), `errcode.go` (error codes), `keys.go` (`FindKeyScopedContext`,
 `FindAppKeyContext`), `client.go` (`TransportFor`, loopback-only plain http);
@@ -553,7 +554,7 @@ names, the `--json` shape, the cache seam; no key or value in any output) and
 `commands/envmgr/refresh/refresh_test.go` (a changed value applied in bash and
 PowerShell with the pin kept either way, the hook's sync finding the shell up
 to date afterwards, no source, no active profile, no cache on 4xx, cache on
-5xx, an inactive profile only fetched). Phase G (branch `phase-g`):
+5xx, an inactive profile only fetched). Phase G:
 `internal/configsrc` `attach_test.go`, `status_test.go`, `errcode_test.go`,
 `keys_scoped_test.go`, `client_guard_test.go` (plain http dialed on loopback
 only, no proxy); `internal/resolve` `parent_test.go` and `lookup_test.go`

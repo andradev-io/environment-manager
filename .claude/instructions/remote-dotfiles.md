@@ -1,6 +1,6 @@
 # Control a child's dotfiles from the parent (admin panel phase E)
 
-How to let a parent check, pull, plan, link and unlink a child's dotfiles repository, how to read each refusal, and how to take the grant back. This is built on branch `phase-e` (complete at `bec72c4`, its review gate's re-report pending; not merged, not released). What exists and why: `.claude/docs/dotfiles.md` ("Remote control"), `.claude/docs/remote.md` ("Remote dotfiles") and `.claude/docs/admin-panel.md` ("Dotfiles (phase E)").
+How to let a parent check, pull, plan, link and unlink a child's dotfiles repository, how to read each refusal, and how to take the grant back. This is admin panel phase E, merged through pull request 36, not released yet. What exists and why: `.claude/docs/dotfiles.md` ("Remote control"), `.claude/docs/remote.md` ("Remote dotfiles") and `.claude/docs/admin-panel.md` ("Dotfiles (phase E)").
 
 ## Before you start
 
