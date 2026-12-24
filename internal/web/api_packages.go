@@ -301,17 +301,24 @@ func tokenStoreID(rec admin.TokenRecord) string {
 }
 
 // packagesTokenAlive returns the hub's check of drafting tokens: a token id
-// is alive while its token exists and has not expired (admin.ListTokens
-// drops the expired ones). The token list is read once, here, so the check
+// is alive while its token exists, has not expired (admin.ListTokens drops
+// the expired ones) and belongs to the current admin (withAuth refuses the
+// others, so their drafts must not be sent either). Both are read once, here, so the check
 // the hub runs under its state lock reads no file.
 func (h *apiHandlers) packagesTokenAlive() (remote.TokenAlive, error) {
 	list, err := admin.ListTokens(h.parentDir)
 	if err != nil {
 		return nil, err
 	}
+	adminID, err := admin.CurrentAdminID(h.parentDir)
+	if err != nil {
+		return nil, err
+	}
 	alive := make(map[string]bool, len(list))
 	for _, t := range list {
-		alive[tokenStoreID(t)] = true
+		if t.AdminID == adminID {
+			alive[tokenStoreID(t)] = true
+		}
 	}
 	return func(id string) bool { return alive[id] }, nil
 }

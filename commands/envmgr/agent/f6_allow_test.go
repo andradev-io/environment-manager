@@ -438,3 +438,49 @@ func TestAllowDenyHelpNamesBothGrants(t *testing.T) {
 		t.Errorf("deny help:\n%s", deny.Long)
 	}
 }
+
+// A request that a deny could not cancel (the store was busy) must not become
+// approvable when the allowance comes back: allow cancels it first. While the
+// allowance is there, allowing again leaves the waiting requests alone.
+func TestAllowPackagesCancelsLeftovers(t *testing.T) {
+	for _, had := range []bool{false, true} {
+		p := newFakeParent(t)
+		b := p.binding("hub")
+		if had {
+			b.Allowed = []remote.LocalAllowance{{Cap: remote.CapPackages, Since: time.Now().Add(-time.Hour).UTC()}}
+		}
+		dir := bound(t, b)
+		reqs := storeRequests(t, dir, b, pkgrequest.StateAwaitingApproval)
+		_, errOut, err := run(t, (&fakeTTY{terminal: true, answer: true}).deps(dir), "agent", "allow", "packages")
+		if err != nil {
+			t.Fatalf("had %v: allow: %v (%s)", had, err, errOut)
+		}
+		got := reqs.state(pkgrequest.StateAwaitingApproval)
+		said := strings.Contains(errOut, "Cancelled 1 package request(s) left from before the allowance was removed (grant_removed).")
+		if had && (got.State != pkgrequest.StateAwaitingApproval || said) {
+			t.Errorf("allowing again changed a waiting request: %s/%s\n%s", got.State, got.Reason, errOut)
+		}
+		if !had && (got.State != pkgrequest.StateCancelled || got.Reason != pkgrequest.ReasonGrantRemoved || !said) {
+			t.Errorf("the left request is %s/%s\n%s", got.State, got.Reason, errOut)
+		}
+		if !loadBound(t, dir).Allows(remote.CapPackages) {
+			t.Errorf("had %v: not allowed", had)
+		}
+	}
+}
+
+// Leftovers that cannot be cancelled refuse the allow before anything is sent.
+func TestAllowPackagesStoreBroken(t *testing.T) {
+	p := newFakeParent(t)
+	dir := bound(t, p.binding("hub"))
+	if err := os.WriteFile(filepath.Join(dir, pkgrequest.StoreFile), []byte("{not json"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := run(t, (&fakeTTY{terminal: true, answer: true}).deps(dir), "agent", "allow", "packages")
+	if err == nil || !strings.Contains(err.Error(), "could not be cancelled") {
+		t.Fatalf("allow: %v", err)
+	}
+	if loadBound(t, dir).Allows(remote.CapPackages) || len(p.announced()) != 0 {
+		t.Fatal("something was sent or allowed")
+	}
+}

@@ -1,6 +1,7 @@
 package remote
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -151,8 +152,8 @@ func TestF4SendDraft(t *testing.T) {
 	}
 }
 
-// A draft whose send never reaches the machine is deleted with its send
-// taken back, like a session's request.
+// A draft whose send never reaches the machine is held again with its send
+// taken back (a session's request is deleted), and can be sent again.
 func TestF4SendDraftNotDelivered(t *testing.T) {
 	d := newPkgHub(t, dfOpts{})
 	v, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "tok1", nil)
@@ -170,8 +171,92 @@ func TestF4SendDraftNotDelivered(t *testing.T) {
 	if s := gotSent(t, ch); !errors.Is(s.err, ErrNotDelivered) {
 		t.Fatalf("send: %v", s.err)
 	}
-	if len(d.mirrorRecords(t)) != 0 || d.mirrorSends(t) != 0 {
-		t.Fatal("an undelivered draft send stayed")
+	f4WantHeldAgain(t, d, v, 0)
+	if err := d.h.CheckPackagesDraftSend("kid", v.ID, nil); err != nil {
+		t.Fatalf("a second send: %v", err)
+	}
+}
+
+// f4WantHeldAgain checks that draft v is held as it was made, with sends
+// counted sends of its machine.
+func f4WantHeldAgain(t *testing.T, d *dfHub, v PackagesRequest, sends int) {
+	t.Helper()
+	got := d.view(t, v.ID)
+	if got.State != pkgrequest.StateHeld || got.Unconfirmed || !got.LastHeardAt.IsZero() || !got.CreatedAt.Equal(v.CreatedAt) || got.DraftedBy != v.DraftedBy {
+		t.Fatalf("draft after the send: %+v", got)
+	}
+	recs := d.mirrorRecords(t)
+	if len(recs) != 1 || !recs[0].SentAt.IsZero() || d.mirrorSends(t) != sends {
+		t.Fatalf("records %+v, sends %d, want %d", recs, d.mirrorSends(t), sends)
+	}
+	if _, ok := recs[0].StateTimes[pkgrequest.StateRequested]; ok {
+		t.Fatal("the undone send kept its time")
+	}
+}
+
+// f4SendDraft sends draft v and answers its job with res.
+func f4SendDraft(t *testing.T, d *dfHub, v PackagesRequest, res Result) sentRequest {
+	t.Helper()
+	n0 := d.timerCount()
+	ch := make(chan sentRequest, 1)
+	go func() {
+		view, res, err := d.h.SendPackagesDraft(f4Ctx(t), "kid", v.ID, nil)
+		ch <- sentRequest{view, res, err}
+	}()
+	d.waitTimer(t, n0, dotfilesQueueWait)
+	d.answer(d.take(t).job.ID, res)
+	return gotSent(t, ch)
+}
+
+// A draft sent while a dotfiles job runs on the machine (409 busy, "try again
+// in a moment") is held again and not counted; so is one whose machine
+// lost the grant, but as cancelled (grant_removed).
+func TestF4SendDraftBusy(t *testing.T) {
+	d := newPkgHub(t, dfOpts{mirror: true})
+	v, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "tok1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dch, _, _ := d.queued(t, context.Background(), dfJob(OpDotfilesStatus))
+	dpj := d.take(t)
+	if _, _, err := d.h.SendPackagesDraft(f4Ctx(t), "kid", v.ID, nil); !errors.Is(err, ErrDotfilesBusy) {
+		t.Fatalf("send: %v", err)
+	}
+	f4WantHeldAgain(t, d, v, 0)
+	d.answer(dpj.job.ID, goodAnswer(OpDotfilesStatus))
+	<-dch
+}
+
+// A machine's refusal holds the draft again (the send still counts), except
+// request_final: the machine knows the id as ended.
+func TestF4SendDraftRefused(t *testing.T) {
+	d := newPkgHub(t, dfOpts{})
+	v, err := d.h.CreatePackagesDraft("kid", groups("base"), "ci", "tok1", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := f4SendDraft(t, d, v, Result{Code: CodePlannerBusy}); s.err != nil || s.res.Code != CodePlannerBusy || s.view.State != pkgrequest.StateHeld {
+		t.Fatalf("send: %+v", s)
+	}
+	f4WantHeldAgain(t, d, v, 1)
+	final := Result{Code: CodeRequestFinal, Packages: &pkgrequest.Answer{RequestID: v.ID, State: pkgrequest.StateExpired}}
+	if s := f4SendDraft(t, d, v, final); s.err != nil || s.res.Code != CodeRequestFinal || s.view.ID != "" {
+		t.Fatalf("second send: %+v", s)
+	}
+	if len(d.mirrorRecords(t)) != 0 || d.mirrorSends(t) != 2 {
+		t.Fatal("a draft the machine knows as ended stayed")
+	}
+}
+
+// A draft in relay when its machine loses the packages grant is not held
+// again: nothing could close it with the others.
+func TestF4NotTakenWithoutTheGrant(t *testing.T) {
+	now := time.Now().UTC()
+	r := &pkgRecord{ID: strings.Repeat("a", 32), DraftToken: "tok1", State: pkgrequest.StateRequested, SentAt: now, LastHeardAt: now}
+	pm := &pkgMachine{Records: []*pkgRecord{r}, Sends: []pkgSend{{Request: r.ID, At: now}}}
+	pm.notTaken(AgentRecord{Name: "kid"}, r, true, now)
+	if r.State != pkgrequest.StateCancelled || r.Reason != pkgrequest.ReasonGrantRemoved || len(pm.Records) != 1 || len(pm.Sends) != 0 {
+		t.Fatalf("record %+v, sends %v", r, pm.Sends)
 	}
 }
 

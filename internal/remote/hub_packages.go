@@ -213,6 +213,30 @@ func (pm *pkgMachine) remove(id string, refund bool) {
 	}
 }
 
+// notTaken settles r, a request of rec's machine that the machine did not
+// take: a session's request is dropped, but a draft an API token made goes
+// back to held, so its send can be tried again and the token still finds it
+// (its 24 hours run on from CreatedAt). A draft whose machine lost the
+// packages grant meanwhile becomes cancelled (grant_removed), as the grant's
+// removal does with the held ones. refund takes the send back too (nothing
+// reached the machine).
+func (pm *pkgMachine) notTaken(rec AgentRecord, r *pkgRecord, refund bool, now time.Time) {
+	if r.DraftToken == "" {
+		pm.remove(r.ID, refund)
+		return
+	}
+	if refund {
+		pm.Sends = slices.DeleteFunc(pm.Sends, func(s pkgSend) bool { return s.Request == r.ID })
+	}
+	r.SentAt, r.LastHeardAt, r.Unconfirmed = time.Time{}, time.Time{}, false
+	delete(r.StateTimes, pkgrequest.StateRequested)
+	if !HasCap(rec.Caps, CapPackages) {
+		r.setState(pkgrequest.StateCancelled, pkgrequest.ReasonGrantRemoved, now)
+		return
+	}
+	r.setState(pkgrequest.StateHeld, "", now)
+}
+
 // sweep applies the hub's lazy rules to name's records at now, and reports
 // whether it changed anything: a held draft whose drafting token is gone
 // (alive) becomes cancelled (token_revoked), one held for pkgrequest.Expiry
@@ -597,7 +621,9 @@ func (h *Hub) CheckPackagesDraftSend(machine, id string, alive TokenAlive) error
 // the checks of CheckPackagesDraftSend, then the draft becomes requested and
 // counts once in the machine's rate, now; then the relay with requestedBy
 // the drafting token ("token:<name>") and the outcomes of
-// SendPackagesRequest. Its overdue clock starts at the send.
+// SendPackagesRequest, except that a draft the machine did not take (a
+// refusal, or nothing reached it) is held again instead of deleted
+// (notTaken). Its overdue clock starts at the send.
 func (h *Hub) SendPackagesDraft(ctx context.Context, machine, id string, alive TokenAlive) (PackagesRequest, Result, error) {
 	now := h.now().UTC()
 	var spec pkgrequest.Spec
@@ -652,8 +678,9 @@ func (h *Hub) relayPackagesRequest(ctx context.Context, machine, id string, spec
 }
 
 // settlePackagesRequest settles a record still requested after its relay
-// ended without an answer: deleted with its send taken back when nothing
-// reached the machine (remove), else marked unconfirmed. A record the
+// ended without an answer: when nothing reached the machine (remove), its
+// send is taken back and it is deleted, or a draft held again (notTaken);
+// else it is marked unconfirmed. A record the
 // machine moved meanwhile (an answer or a report) is left alone.
 func (h *Hub) settlePackagesRequest(machine, id string, remove bool) {
 	now := h.now().UTC()
@@ -668,7 +695,7 @@ func (h *Hub) settlePackagesRequest(machine, id string, remove bool) {
 			return false, nil, nil
 		}
 		if remove {
-			pm.remove(id, true)
+			pm.notTaken(rec, r, true, now)
 			return true, nil, nil
 		}
 		if r.Unconfirmed {
@@ -1047,8 +1074,9 @@ func checkPackagesOptions(o pkgrequest.Options) (pkgrequest.Options, error) {
 //   - packages.request: a record still requested (a report that came first
 //     wins: an answer never moves a record back) moves to planning when the
 //     machine took it and answered planning, or only counts as heard for
-//     another state (a repeated delivery); a refusal deletes it (the machine
-//     stored nothing; the send still counts); an invalid answer leaves it
+//     another state (a repeated delivery); a refusal deletes it, or holds a
+//     draft again (notTaken; the machine stored nothing; the send still
+//     counts); an invalid answer leaves it
 //     requested and unconfirmed.
 //   - packages.cancel answered unknown_request: the machine does not have the
 //     request, so a requested, planning or awaiting_approval record becomes
@@ -1066,7 +1094,8 @@ func (h *Hub) applyPackagesAnswer(a AgentRecord, job Job, res Result, invalid bo
 	}
 	now := h.now().UTC()
 	err := h.updatePackages(func(agents []AgentRecord, m *pkgMirror) (bool, []pkgEvent, error) {
-		if _, ok := sameEnrollment(agents, a); !ok {
+		rec, ok := sameEnrollment(agents, a)
+		if !ok {
 			return false, nil, nil
 		}
 		pm := m.Machines[a.Name]
@@ -1094,8 +1123,11 @@ func (h *Hub) applyPackagesAnswer(a AgentRecord, job Job, res Result, invalid bo
 			if res.Packages.State == pkgrequest.StatePlanning {
 				r.setState(pkgrequest.StatePlanning, "", now)
 			}
-		default:
+		case res.Code == CodeRequestFinal:
+			// The machine knows this id as ended: it can never take it again.
 			pm.remove(id, false)
+		default:
+			pm.notTaken(rec, r, false, now)
 		}
 		return true, nil, nil
 	})

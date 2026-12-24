@@ -44,6 +44,36 @@ func f5DeleteToken(t *testing.T, dir, name string) {
 	}
 }
 
+// f5OtherAdminToken makes tok one of an admin that is gone (admin-creds.json
+// was removed and a new admin made without --force).
+func f5OtherAdminToken(t *testing.T, dir, tok string) {
+	t.Helper()
+	path := filepath.Join(dir, "tokens.json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list []map[string]any
+	if err := json.Unmarshal(b, &list); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, r := range list {
+		if r["name"] == tok {
+			r["adminId"], found = strings.Repeat("0", 32), true
+		}
+	}
+	if !found {
+		t.Fatalf("no token %s", tok)
+	}
+	if b, err = json.Marshal(list); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // Group 5 and section 6 (decision 3, tokens only draft): a held draft whose
 // drafting token was revoked, expired or deleted answers 409 request_final
 // on send, with no list or get in between to close it first: the send's
@@ -62,6 +92,7 @@ func TestF5SendDraftOfAGoneToken(t *testing.T) {
 		}},
 		{"expired", func(t *testing.T, e *pkgEnv, tok string) { bearerExpireToken(t, e.dir, tok) }},
 		{"deleted", func(t *testing.T, e *pkgEnv, tok string) { f5DeleteToken(t, e.dir, tok) }},
+		{"earlier admin's", func(t *testing.T, e *pkgEnv, tok string) { f5OtherAdminToken(t, e.dir, tok) }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			e := newPkgEnv(t, remote.RoleReadWrite, true)
