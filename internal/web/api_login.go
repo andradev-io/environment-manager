@@ -353,10 +353,10 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 	_ = enc.Encode(v)
 }
 
-// clientIP returns the TCP peer address host. The web listener terminates TLS
-// itself and there is no trusted proxy, so X-Forwarded-For is deliberately
-// ignored: trusting it would let an attacker rotate a fake header per request
-// and defeat the per-IP lockout.
+// clientIP returns the TCP peer address host. X-Forwarded-For is deliberately
+// ignored here: trusting it would let an attacker rotate a fake header per
+// request and defeat the per-IP lockout. Only behindProxy reads it, from the
+// proxy named at start, and puts the visitor's address in RemoteAddr.
 func clientIP(r *http.Request) string {
 	host, _, _ := splitHostPort(r.RemoteAddr)
 	return host

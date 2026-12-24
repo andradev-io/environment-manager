@@ -26,7 +26,7 @@ func init() {
 		// The first-run admin setup (phase G, G4): a code is made only when
 		// no admin exists and --no-setup was not given; serve takes it once
 		// through the handle and prints it.
-		setup, err := admin.NewSetup(admin.SetupOptions{Dir: dir, Enabled: cfg.Setup, Loopback: remote.IsLoopbackAddr(cfg.Addr)})
+		setup, err := admin.NewSetup(admin.SetupOptions{Dir: dir, Enabled: cfg.Setup, Loopback: remote.IsLoopbackAddr(cfg.Addr) && len(cfg.Proxies) == 0})
 		if err != nil {
 			return nil, err
 		}
@@ -60,7 +60,9 @@ func init() {
 			ErrorLog:       logger,
 		}
 		var cert tls.Certificate
-		if cfg.CertFile != "" && cfg.KeyFile != "" {
+		if len(cfg.Proxies) > 0 {
+			srv.Handler = behindProxy(cfg.Proxies, handler)
+		} else if cfg.CertFile != "" && cfg.KeyFile != "" {
 			c, err := tls.LoadX509KeyPair(cfg.CertFile, cfg.KeyFile)
 			if err != nil {
 				return nil, fmt.Errorf("loading web TLS cert: %w", err)
@@ -71,16 +73,20 @@ func init() {
 		} else {
 			return nil, errors.New("web listener requires a TLS certificate (--web-cert/--web-key or hub identity)")
 		}
-		srv.TLSConfig = &tls.Config{
-			Certificates: []tls.Certificate{cert},
-			MinVersion:   tls.VersionTLS12,
+		serve := srv.Serve // plain HTTP, for the proxy only
+		if len(cfg.Proxies) == 0 {
+			srv.TLSConfig = &tls.Config{
+				Certificates: []tls.Certificate{cert},
+				MinVersion:   tls.VersionTLS12,
+			}
+			serve = func(ln net.Listener) error { return srv.ServeTLS(ln, "", "") }
 		}
 		ln, err := net.Listen("tcp", cfg.Addr)
 		if err != nil {
 			return nil, fmt.Errorf("web listener: %w", err)
 		}
 		go func() {
-			if err := srv.ServeTLS(ln, "", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			if err := serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Printf("web listener error: %v", err)
 			}
 		}()
