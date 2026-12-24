@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -83,6 +84,10 @@ func StripComments(b []byte) []byte {
 	return out
 }
 
+// maxManifestBytes bounds the manifest file: a repository is data, and a
+// parent can have the agent read it unattended.
+const maxManifestBytes = 1 << 20
+
 // ErrNoLinks is the manifest error (wrapped) of a manifest without links.
 var ErrNoLinks = errors.New(`no "links" in the manifest`)
 
@@ -109,12 +114,12 @@ func LoadManifest(dir string) (Manifest, error) {
 // bytes it read and parsed (the plan id covers them; they are read once).
 func loadManifest(dir string) (Manifest, string, error) {
 	p := filepath.Join(dir, ManifestFile)
-	b, err := os.ReadFile(p)
+	b, err := readManifest(dir)
 	if errors.Is(err, os.ErrNotExist) {
 		return Manifest{}, "", &missingManifest{p}
 	}
 	if err != nil {
-		return Manifest{}, "", err
+		return Manifest{}, "", fmt.Errorf("%s: %w", p, err)
 	}
 	var m Manifest
 	stripped := StripComments(b)
@@ -134,6 +139,58 @@ func loadManifest(dir string) (Manifest, string, error) {
 	}
 	sum := sha256.Sum256(b)
 	return m, hex.EncodeToString(sum[:]), nil
+}
+
+// readManifest reads the manifest of the repository dir. The repository
+// decides what the file is, so a commit can make it a link: one that leads out
+// of the repository (to a device, or on Windows to a network path, which
+// opening alone would contact) is refused before anything follows it, and so
+// is anything but a regular file of at most maxManifestBytes. dir itself is the
+// user's own choice and may be a link or on a share. A missing file, or a link
+// that leads nowhere, matches fs.ErrNotExist.
+func readManifest(dir string) ([]byte, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return nil, err
+	}
+	root, err := RealPath(abs, func(string) bool { return true })
+	if err != nil {
+		return nil, err
+	}
+	real, err := RealPath(filepath.Join(root, ManifestFile), AllowInside(root))
+	if err != nil {
+		return nil, err
+	}
+	if rel, err := filepath.Rel(root, real); err != nil || !filepath.IsLocal(rel) {
+		return nil, errors.New("it is a link that leads out of the repository")
+	}
+	before, err := stat(real)
+	if err != nil {
+		return nil, err
+	}
+	if !before.Mode().IsRegular() {
+		return nil, errors.New("not a regular file")
+	}
+	f, err := openNoBlock(real)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	now, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !now.Mode().IsRegular() || !os.SameFile(before, now) {
+		return nil, errors.New("it changed while it was opened; try again")
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxManifestBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(b) > maxManifestBytes {
+		return nil, fmt.Errorf("larger than the limit of %d bytes", maxManifestBytes)
+	}
+	return b, nil
 }
 
 // lineAt is the 1-based line of byte offset off in b (StripComments keeps
