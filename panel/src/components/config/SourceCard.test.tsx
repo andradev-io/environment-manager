@@ -99,7 +99,7 @@ describe('SourceCard', () => {
 
   it.each([
     ['offline', { ...onlineMachine, online: false }, 'This machine is offline'],
-    ['update', { ...onlineMachine, caps: [], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.13' } }, 'This machine runs an older envmgr'],
+    ['update', { ...onlineMachine, caps: [], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.11' } }, 'This machine runs an older envmgr'],
     ['not allowed', { ...onlineMachine, caps: ['inventory'] }, 'On that machine, run `envmgr agent allow config`'],
     ['read-only', { ...onlineMachine, role: 'ro' }, 'This machine is read-only'],
     ['unknown', null, "The parent could not read this machine's state"],

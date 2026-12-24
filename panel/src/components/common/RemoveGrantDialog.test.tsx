@@ -135,6 +135,24 @@ describe('RemoveGrantDialog', () => {
 		expect(defaultProps.onClose).toHaveBeenCalled()
 	})
 
+	it('stays open while the removal runs: Cancel and Escape do nothing until the answer', async () => {
+		let answer: (v: { ok: true }) => void = () => {}
+		vi.mocked(client.removeGrant).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+
+		render(<RemoveGrantDialog {...defaultProps} />)
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: /remove grant/i }))
+
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDisabled()
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+		expect(defaultProps.onClose).not.toHaveBeenCalled()
+
+		answer({ ok: true })
+		await waitFor(() => {
+			expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+		})
+	})
+
 	it('clears the spent code after a wrong one and explains it', async () => {
 		vi.mocked(client.removeGrant).mockRejectedValueOnce(new ApiError(401, 'invalid TOTP code'))
 

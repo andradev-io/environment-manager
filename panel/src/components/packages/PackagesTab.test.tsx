@@ -177,7 +177,7 @@ describe('PackagesTab banners', () => {
 
 	it('shows only the offline banner first, whatever else holds', async () => {
 		routes({ [LIST]: () => jsonResponse(listAnswer(request(), heldRequest)) })
-		renderTab({ online: false, caps: ['inventory'], role: 'ro', inventory: withVersion('1.0.0-beta.12') })
+		renderTab({ online: false, caps: ['inventory'], role: 'ro', inventory: withVersion('1.0.0-beta.11') })
 		await listShown()
 
 		expect(screen.getByText(/This machine is offline/)).toBeInTheDocument()
@@ -228,10 +228,10 @@ describe('PackagesTab banners', () => {
 
 	it('asks for an update instead of the allow command below MIN_PACKAGES_VERSION', async () => {
 		routes()
-		renderTab({ caps: ['inventory'], inventory: withVersion('1.0.0-beta.12') })
+		renderTab({ caps: ['inventory'], inventory: withVersion('1.0.0-beta.11') })
 		await listShown()
 
-		expect(screen.getByText('Update envmgr on this machine: it reports envmgr 1.0.0-beta.12, and package requests need 1.0.0-beta.13 or newer.')).toBeInTheDocument()
+		expect(screen.getByText('Update envmgr on this machine: it reports envmgr 1.0.0-beta.11, and package requests need 1.0.0-beta.12 or newer.')).toBeInTheDocument()
 		expect(screen.queryByText('envmgr agent allow packages')).not.toBeInTheDocument()
 		expect(button('New request')).toBeDisabled()
 	})
@@ -647,7 +647,7 @@ describe('PackagesTab request details', () => {
 		const blocked: [string, TabOptions, Record<string, unknown>[]][] = [
 			['offline', { online: false }, [heldRequest]],
 			['no grant', { caps: ['inventory'] }, [heldRequest]],
-			['an older envmgr', { inventory: withVersion('1.0.0-beta.12') }, [heldRequest]],
+			['an older envmgr', { inventory: withVersion('1.0.0-beta.11') }, [heldRequest]],
 			['a read-only binding', { role: 'ro' }, [heldRequest]],
 			['a request open', {}, [heldRequest, request()]],
 		]
