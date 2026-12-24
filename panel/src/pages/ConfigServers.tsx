@@ -25,7 +25,7 @@ function FirstRunStep({ added }: { added: boolean }) {
       severity="success"
       sx={{ mb: 3 }}
       action={
-        <Button component={RouterLink} to="/machines" color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }}>
+        <Button component={RouterLink} to="/machines" replace color="inherit" size="small" sx={{ whiteSpace: 'nowrap' }}>
           {added ? t.done : t.skip}
         </Button>
       }
@@ -61,12 +61,14 @@ function ServerCard({ server, busy, onEdit, onDelete }: ServerCardProps) {
             {server.url}
           </Typography>
         </Box>
-        <Button size="small" variant="outlined" aria-label={t.editLabel(server.name)} onClick={onEdit} disabled={busy}>
-          {t.editButton}
-        </Button>
-        <Button size="small" variant="outlined" color="error" aria-label={t.deleteLabel(server.name)} onClick={onDelete} disabled={busy}>
-          {t.deleteButton}
-        </Button>
+        <Box sx={{ display: 'flex', gap: 1 }}>
+          <Button size="small" variant="outlined" aria-label={t.editLabel(server.name)} onClick={onEdit} disabled={busy}>
+            {t.editButton}
+          </Button>
+          <Button size="small" variant="outlined" color="error" aria-label={t.deleteLabel(server.name)} onClick={onDelete} disabled={busy}>
+            {t.deleteButton}
+          </Button>
+        </Box>
       </CardContent>
     </Card>
   )
@@ -149,7 +151,7 @@ export function ConfigServers() {
       {editing && (
         <SaveServerDialog
           server={editing === 'new' ? null : editing}
-          makeDefault={servers.length === 0}
+          makeDefault={!error && servers.length === 0}
           onClose={() => setEditing(null)}
           onSaved={(name) => {
             setEditing(null)

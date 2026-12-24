@@ -113,6 +113,23 @@ describe('Config servers page', () => {
     expect(callsTo(PUT)).toEqual([{ url: 'https://w2.example', default: true }])
   })
 
+  it('leaves the default alone when only the URL of a server changes', async () => {
+    const PUT = 'PUT /api/v1/config-servers/home'
+    renderPage([home, work], { [PUT]: () => jsonResponse({ ok: true }) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit config server home' }))
+    type('URL', 'https://h2.example')
+    fireEvent.click(button('Save'))
+    await waitFor(() => expect(callsTo(PUT)).toEqual([{ url: 'https://h2.example' }]))
+  })
+
+  it('does not offer a new server as the default while the list cannot be read', async () => {
+    renderPage([], { [LIST]: () => jsonResponse({ error: 'internal error' }, 500) })
+    expect(await screen.findByText('internal error')).toBeInTheDocument()
+    expect(screen.queryByText('No config servers saved yet.')).not.toBeInTheDocument()
+    fireEvent.click(button('Add a config server'))
+    expect(screen.getByRole('checkbox')).not.toBeChecked()
+  })
+
   it('deletes after a confirmation that says what stays', async () => {
     const DELETE = 'DELETE /api/v1/config-servers/work'
     const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValue(true)
@@ -129,7 +146,7 @@ describe('Config servers page', () => {
     await waitFor(() => expect(screen.queryByText('https://work.example')).not.toBeInTheDocument())
   })
 
-  it('shows a failed delete and a list that cannot be read', async () => {
+  it('shows a failed delete', async () => {
     vi.spyOn(window, 'confirm').mockReturnValue(true)
     renderPage([work], { 'DELETE /api/v1/config-servers/work': () => jsonResponse({ error: 'config server not found' }, 404) })
     fireEvent.click(await screen.findByRole('button', { name: 'Delete config server work' }))

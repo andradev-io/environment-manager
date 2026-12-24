@@ -29,7 +29,8 @@ interface AttachSourceDialogProps {
   // profile is the profile to attach to; null asks for a profile name (the
   // machine page's attach for a new profile, which the attach creates).
   profile: string | null
-  // prefill is the current source, for Change source.
+  // prefill is the current source, for Change source; its server is empty
+  // when the hub hides it.
   prefill?: AttachPrefill
   versionSupport: ConfigVersionSupport
   onClose: () => void

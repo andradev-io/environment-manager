@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { AttachSourceDialog } from './AttachSourceDialog'
 import { attachAnswer } from './configFixtures'
 import { callsTo, deferred, jsonResponse, routeFetch } from '../../test-utils/fetchRoutes'
@@ -216,6 +216,21 @@ describe('AttachSourceDialog', () => {
     expect(screen.getByLabelText('Server')).toHaveValue('https://typed.example')
     fill({ server: '' })
     expect(screen.getByLabelText('Server')).toHaveValue('')
+  })
+
+  it('keeps the URL field the admin is in when the list arrives late', async () => {
+    const list = deferred()
+    renderDialog({ routes: { [SAVED]: list.handler } })
+    const field = screen.getByLabelText('Server')
+    act(() => field.focus())
+    list.answer(jsonResponse(saved))
+    expect(await picker()).toHaveTextContent('Another server')
+    expect(screen.getByLabelText('Server')).toHaveFocus()
+  })
+
+  it('chooses no saved server for a source whose server is hidden', async () => {
+    renderDialog({ prefill: { server: '', app: '', env: '' }, routes: { [SAVED]: () => jsonResponse(saved) } })
+    expect(await picker()).toHaveTextContent('Another server')
   })
 
   it('for a change of source shows its own server, never the default', async () => {

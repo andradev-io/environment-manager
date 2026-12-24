@@ -17,13 +17,15 @@ export interface ServerChoice {
   typed: string
   pick: (name: string) => void
   type: (server: string) => void
+  // stay keeps the URL field the admin is in when the list arrives late.
+  stay: () => void
 }
 
 // useServerChoice holds the server of the attach dialog: one saved on the
 // parent, or one typed in. current is the server of a source being changed.
 // Until the admin picks or types, the saved server of that source is chosen,
-// or for a new source the default one; typing keeps "Another server" even
-// when the list arrives later.
+// or for a new source (current undefined) the default one; being in the URL
+// field keeps "Another server" even when the list arrives later.
 export function useServerChoice(current: string | undefined): ServerChoice {
   const { servers, loading, error } = useConfigServers()
   const [typed, setTyped] = useState(current ?? '')
@@ -42,5 +44,6 @@ export function useServerChoice(current: string | undefined): ServerChoice {
       setChoice(OTHER)
       setTyped(server)
     },
+    stay: () => setChoice(OTHER),
   }
 }

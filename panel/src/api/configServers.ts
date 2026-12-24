@@ -17,7 +17,8 @@ export interface SavedServersResponse {
 
 export interface SaveServerRequest {
   url: string
-  default: boolean
+  // Left out, the hub keeps the default as it is.
+  default?: boolean
 }
 
 function serverPath(name: string): string {

@@ -96,7 +96,7 @@ export function SourceCard({ profile, machine, config, configInvalid, locked, ma
         <AttachSourceDialog
           machine={machine}
           profile={profile}
-          prefill={config && !config.serverHidden ? { server: config.server, app: config.app, env: config.env } : undefined}
+          prefill={config ? currentSource(config) : undefined}
           versionSupport={view.versionSupport}
           onClose={() => setDialog(null)}
           onAttached={(name, answer) => succeeded(attachNotice(name, machine, answer))}
@@ -115,6 +115,12 @@ export function SourceCard({ profile, machine, config, configInvalid, locked, ma
       )}
     </Paper>
   )
+}
+
+// currentSource is what Change source starts with: nothing of a source whose
+// server is hidden, but still a change, so no saved server is chosen for it.
+function currentSource(config: InventoryConfig): { server: string; app: string; env: string } {
+  return config.serverHidden ? { server: '', app: '', env: '' } : { server: config.server, app: config.app, env: config.env }
 }
 
 // SourceBody is the card's text: nothing but the invalid line for a block

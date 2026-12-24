@@ -47,9 +47,12 @@ export function SaveServerDialog({ server, makeDefault, onClose, onSaved }: Save
     if (refusal !== null) {
       return
     }
+    // An edit that leaves the box alone leaves the default alone: the list
+    // this page shows may be older than the hub's.
+    const body = server?.default === isDefault ? { url: address } : { url: address, default: isDefault }
     setSaving(true)
     try {
-      await saveConfigServer(target, { url: address, default: isDefault }, server === null)
+      await saveConfigServer(target, body, server === null)
     } catch (err) {
       setError(errorText(err))
       setSaving(false)
