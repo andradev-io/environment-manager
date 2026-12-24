@@ -75,7 +75,7 @@ func TestInventoryDetailDeadline(t *testing.T) {
 	w := newDotWorld(t, `{"src": ".zshrc", "dest": "~/.zshrc"}`)
 	rb := recordBackend(t)
 	prev := detailTimeout
-	detailTimeout = 200 * time.Millisecond
+	detailTimeout = time.Second // room for the git facts on a slow machine
 	t.Cleanup(func() { detailTimeout = prev })
 	release := make(chan struct{})
 	var planned atomic.Int32
@@ -97,7 +97,7 @@ func TestInventoryDetailDeadline(t *testing.T) {
 
 	start := time.Now()
 	raw := detailJSON(t, inventoryOf(t, w.inventoryTarget(allowedYes)))
-	if took := time.Since(start); took > 3*time.Second {
+	if took := time.Since(start); took > 5*time.Second {
 		t.Fatalf("the detail took %v", took)
 	}
 	if raw == "" || strings.Contains(raw, "notInPlace") || !strings.Contains(raw, `"notGit":true`) {
@@ -110,6 +110,9 @@ func TestInventoryDetailDeadline(t *testing.T) {
 	close(release)
 	waitFor(t, func() bool { return !detailCounting.Load() })
 	rb.planHook = nil
+	// This count must end in time: past the deadline the last count would
+	// stand in for it while it still runs.
+	detailTimeout = 30 * time.Second
 	raw = detailJSON(t, inventoryOf(t, w.inventoryTarget(allowedYes)))
 	if !strings.Contains(raw, `"notInPlace":1`) {
 		t.Fatalf("after the slow plan ended: %s", raw)

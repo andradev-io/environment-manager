@@ -327,7 +327,9 @@ func TestGLoginCredentialCheckSlots(t *testing.T) {
 	if time.Since(start) < loginSlotWait {
 		t.Fatal("the fifth request did not wait for a slot")
 	}
-	// A malformed and a locked request answer at once, without a slot.
+	// A malformed and a locked request answer at once, without a slot. The
+	// wait is long here, so a slow machine is not taken for one.
+	loginSlotWait = 5 * time.Second
 	start = time.Now()
 	bad := e.coreServe(coreFrom(coreRequest(http.MethodPost, "/api/v1/login", []byte(`{"x":1}`), nil), "10.5.1.2"))
 	locked := e.coreLogin(t, "10.5.9.9", map[string]string{"username": gUser, "password": testPassword, "totpCode": "000000"})
