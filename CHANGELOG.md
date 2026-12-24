@@ -2,7 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.11
+
+Config servers can be named and read directly, and the shell prompt can show which one is current. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
+
+**Tested before release:** automated tests on Windows, Linux and macOS in CI. The prompt snippet was not tried in PowerShell 7, on macOS bash or with prompt themes.
+
+### Changes
 
 - **New:** `envmgr config server add|list|use|remove|current` names config servers; `--server` takes a name or a URL.
 - **New:** `envmgr config get --app <app> --env <env> [KEY]` prints one value or a whole config (env, json, yaml) without a profile.
