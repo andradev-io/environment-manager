@@ -188,7 +188,10 @@ func TestResultClaimedOnce(t *testing.T) {
 }
 
 // muteChild takes every job it polls and never answers. It sends the jobs it
-// took on the returned channel; cancel stops it.
+// took on the returned channel; the returned stop ends it. stop lets the poll
+// in flight end by itself (at most PollTimeout) instead of cancelling it: the
+// hub may see a cancelled request only after stop returned, and that dead
+// poll could still take the test's next job.
 func muteChild(t *testing.T, e *hubEnv, c *child) (<-chan Job, context.CancelFunc) {
 	t.Helper()
 	cl, err := pinnedClient(e.rh.Identity.Fingerprint, 10*time.Second)
@@ -199,9 +202,18 @@ func muteChild(t *testing.T, e *hubEnv, c *child) (<-chan Job, context.CancelFun
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	stopped := make(chan struct{})
+	quit := make(chan struct{})
+	quitting := func() bool {
+		select {
+		case <-quit:
+			return true
+		default:
+			return ctx.Err() != nil
+		}
+	}
 	go func() {
 		defer close(stopped)
-		for ctx.Err() == nil {
+		for !quitting() {
 			var job Job
 			status, err := doJSON(ctx, cl, http.MethodGet, "https://"+e.rh.PublicAddr+"/v1/agent/poll", c.binding.Credential, nil, &job)
 			if err == nil && status == http.StatusOK {
@@ -213,7 +225,8 @@ func muteChild(t *testing.T, e *hubEnv, c *child) (<-chan Job, context.CancelFun
 		st, _ := e.admin.Agents()
 		return len(st) == 1 && st[0].Online
 	})
-	return taken, func() { cancel(); <-stopped }
+	var once sync.Once
+	return taken, func() { once.Do(func() { close(quit) }); <-stopped }
 }
 
 // TestRelayTimeoutEvent (HUB-07): a write the child was handed and never
