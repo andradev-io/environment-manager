@@ -99,7 +99,7 @@ describe('SourceCard', () => {
 
   it.each([
     ['offline', { ...onlineMachine, online: false }, 'This machine is offline'],
-    ['update', { ...onlineMachine, caps: [], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.12' } }, 'This machine runs an older envmgr'],
+    ['update', { ...onlineMachine, caps: [], system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.13' } }, 'This machine runs an older envmgr'],
     ['not allowed', { ...onlineMachine, caps: ['inventory'] }, 'On that machine, run `envmgr agent allow config`'],
     ['read-only', { ...onlineMachine, role: 'ro' }, 'This machine is read-only'],
     ['unknown', null, "The parent could not read this machine's state"],
@@ -187,8 +187,8 @@ describe('SourceCard', () => {
 
     it.each<[string, string, Machine]>([
       ['not_granted', 'the allowance listed again', { ...onlineMachine, caps: ['config', 'inventory', 'hosts'] }],
-      ['not_granted', 'a new envmgr', { ...onlineMachine, system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.14' } }],
-      ['unknown_operation', 'a new envmgr', { ...onlineMachine, system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.14' } }],
+      ['not_granted', 'a new envmgr', { ...onlineMachine, system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.15' } }],
+      ['unknown_operation', 'a new envmgr', { ...onlineMachine, system: { ...onlineMachine.system!, envmgrVersion: '1.0.0-beta.15' } }],
       ['read_only', 'its grants listed anew', { ...onlineMachine, caps: ['config'] }],
     ])('goes away after %s once the machine shows %s', async (code, _, refreshed) => {
       const view = refuseDetach(code)

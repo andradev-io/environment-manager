@@ -7,7 +7,7 @@ const ready: PackagesTabInput = {
 	online: true,
 	role: 'rw',
 	granted: true,
-	version: '1.0.0-beta.12',
+	version: '1.0.0-beta.13',
 	lastCode: null,
 	openRequest: false,
 	heldCount: 0,
@@ -20,7 +20,7 @@ const everything: PackagesTabInput = {
 	online: false,
 	role: 'ro',
 	granted: false,
-	version: '1.0.0-beta.12',
+	version: '1.0.0-beta.13',
 	lastCode: 'privileged',
 	openRequest: true,
 	heldCount: 2,
@@ -36,7 +36,7 @@ describe('packagesTabView', () => {
 		const steps: [Partial<PackagesTabInput>, string | null][] = [
 			[{}, 'offline'],
 			[{ online: true }, 'notGranted'],
-			[{ online: true, version: '1.0.0-beta.11' }, 'update'],
+			[{ online: true, version: '1.0.0-beta.12' }, 'update'],
 			[{ online: true, granted: true }, 'readOnly'],
 			[{ online: true, granted: true, role: 'rw' }, 'privileged'],
 			[{ online: true, granted: true, role: 'rw', lastCode: null }, 'requestOpen'],
@@ -50,8 +50,8 @@ describe('packagesTabView', () => {
 
 	it('lets the version decide between the allow command and the update text without the grant', () => {
 		const off = { ...ready, granted: false }
-		expect(packagesTabView({ ...off, version: '1.0.0-beta.11' })).toMatchObject({ banner: 'update', versionSupport: 'too_old' })
-		expect(packagesTabView({ ...off, version: '1.0.0-beta.12' })).toMatchObject({ banner: 'notGranted', versionSupport: 'supported' })
+		expect(packagesTabView({ ...off, version: '1.0.0-beta.12' })).toMatchObject({ banner: 'update', versionSupport: 'too_old' })
+		expect(packagesTabView({ ...off, version: '1.0.0-beta.13' })).toMatchObject({ banner: 'notGranted', versionSupport: 'supported' })
 		expect(packagesTabView({ ...off, version: '1.0.0' })).toMatchObject({ banner: 'notGranted' })
 		expect(packagesTabView({ ...off, version: 'dev' })).toMatchObject({ banner: 'notGranted', versionSupport: 'supported' })
 		expect(packagesTabView({ ...off, version: undefined })).toMatchObject({ banner: 'notGranted', versionSupport: 'unknown' })
@@ -75,7 +75,7 @@ describe('packagesTabView', () => {
 		const blocked: Partial<PackagesTabInput>[] = [
 			{ online: false },
 			{ granted: false },
-			{ version: '1.0.0-beta.11' },
+			{ version: '1.0.0-beta.12' },
 			{ role: 'ro' },
 			{ openRequest: true },
 			{ listLoaded: false },

@@ -10,9 +10,9 @@ import { ApiError, request } from './http'
 // MIN_DOTFILES_VERSION is the first envmgr release that contains phase E:
 // a machine reporting an older envmgrVersion cannot run `envmgr agent allow
 // dotfiles`, so the panel tells its user to update envmgr instead. It is the
-// next tag after v1.0.0-beta.10; the release step corrects it when phase E
+// next tag after v1.0.0-beta.11; the release step corrects it when phase E
 // ships under another tag (.claude/instructions/cut-a-release.md).
-export const MIN_DOTFILES_VERSION = '1.0.0-beta.11'
+export const MIN_DOTFILES_VERSION = '1.0.0-beta.12'
 
 export const DOTFILES_MODES = ['link', 'copy'] as const
 export type DotfilesMode = (typeof DOTFILES_MODES)[number]

@@ -42,15 +42,15 @@ const KEY_SHAPE = /^panel-[0-9a-f]{32}$/
 
 describe('api/phaseF versions', () => {
 	it('is provisionally the tag after phase E', () => {
-		expect(MIN_PACKAGES_VERSION).toBe('1.0.0-beta.12')
+		expect(MIN_PACKAGES_VERSION).toBe('1.0.0-beta.13')
 	})
 
 	it('decides by MIN_PACKAGES_VERSION, with SemVer precedence', () => {
-		expect(packagesVersionSupport('1.0.0-beta.11')).toBe('too_old')
+		expect(packagesVersionSupport('1.0.0-beta.12')).toBe('too_old')
 		expect(packagesVersionSupport('1.0.0-beta.10')).toBe('too_old')
 		expect(packagesVersionSupport('0.9.9')).toBe('too_old')
-		expect(packagesVersionSupport('1.0.0-beta.12')).toBe('supported')
-		expect(packagesVersionSupport('v1.0.0-beta.12')).toBe('supported')
+		expect(packagesVersionSupport('1.0.0-beta.13')).toBe('supported')
+		expect(packagesVersionSupport('v1.0.0-beta.13')).toBe('supported')
 		expect(packagesVersionSupport('1.0.0-beta.100')).toBe('supported') // numeric: 100 > 11
 		expect(packagesVersionSupport('1.0.0-rc.1')).toBe('supported')
 		expect(packagesVersionSupport('1.0.0')).toBe('supported')

@@ -3,8 +3,8 @@ import { attachNotice, detachNotice, machineSnapshot, nextLastCode, nextRefusal,
 import type { SourceViewInput } from './sourceView'
 import type { AttachSourceResponse } from '../../api/types'
 
-const current = { envmgrVersion: '1.0.0-beta.13', os: 'linux', arch: 'amd64', hostname: 'laptop' }
-const old = { ...current, envmgrVersion: '1.0.0-beta.12' }
+const current = { envmgrVersion: '1.0.0-beta.14', os: 'linux', arch: 'amd64', hostname: 'laptop' }
+const old = { ...current, envmgrVersion: '1.0.0-beta.13' }
 
 function input(over: Partial<SourceViewInput> & { machine?: SourceViewInput['machine'] } = {}): SourceViewInput {
   return {
@@ -47,8 +47,8 @@ describe('sourceView', () => {
 
   it('reads the version given before the machine list', () => {
     const machine = { online: true, role: 'rw', caps: [], system: current }
-    expect(banner({ machine, version: '1.0.0-beta.11' })).toBe('update')
-    expect(banner({ machine: { ...machine, system: old }, version: '1.0.0-beta.14' })).toBe('notAllowed')
+    expect(banner({ machine, version: '1.0.0-beta.12' })).toBe('update')
+    expect(banner({ machine: { ...machine, system: old }, version: '1.0.0-beta.15' })).toBe('notAllowed')
   })
 
   it('does not lock a machine holding config for an old version in a stale inventory', () => {
@@ -86,7 +86,7 @@ describe('machineSnapshot and refusals', () => {
     expect(snap({ machine: { online: true, role: 'rw', caps: ['inventory'], system: current } })).not.toBe(base)
     expect(snap({ machine: { online: true, role: 'ro', caps: ['inventory', 'config'], system: current } })).not.toBe(base)
     expect(snap({ machine: { online: true, role: 'rw', caps: ['inventory', 'config'], system: old } })).not.toBe(base)
-    expect(snap({ version: '1.0.0-beta.14' })).not.toBe(base)
+    expect(snap({ version: '1.0.0-beta.15' })).not.toBe(base)
     expect(snap({ locked: true })).not.toBe(base)
   })
 
@@ -94,7 +94,7 @@ describe('machineSnapshot and refusals', () => {
     const base = snap()
     const refusal = nextRefusal(null, 'not_granted', base)
     expect(refusalCode(refusal, base)).toBe('not_granted')
-    expect(refusalCode(refusal, snap({ version: '1.0.0-beta.14' }))).toBeNull()
+    expect(refusalCode(refusal, snap({ version: '1.0.0-beta.15' }))).toBeNull()
     expect(nextRefusal(refusal, 'busy', base)).toEqual(refusal)
     expect(nextRefusal(refusal, 'busy', snap({ locked: true }))).toBeNull()
     expect(nextRefusal(refusal, undefined, base)).toBeNull()

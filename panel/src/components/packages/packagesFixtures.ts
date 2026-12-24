@@ -27,7 +27,7 @@ export const grantedInventory = {
     distroId: 'debian',
     distroVersion: '12',
     hostname: 'devbox',
-    envmgrVersion: '1.0.0-beta.12',
+    envmgrVersion: '1.0.0-beta.13',
     shells: null,
   },
   profiles: null,

@@ -71,7 +71,7 @@ function withDetail(detail: Record<string, unknown>): Inventory {
 function windowsInventory() {
 	return {
 		...grantedMachine.inventory,
-		system: { os: 'windows', arch: 'amd64', hostname: 'WINBOX', envmgrVersion: '1.0.0-beta.11', shells: null },
+		system: { os: 'windows', arch: 'amd64', hostname: 'WINBOX', envmgrVersion: '1.0.0-beta.12', shells: null },
 	}
 }
 
