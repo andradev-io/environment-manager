@@ -1233,7 +1233,7 @@ Security review (revise): stale sessions after a removed file plus `admin init` 
 
 ## 16. Deviations and decisions taken while building
 
-Recorded from the build on branch `phase-g` (checked at `4e3fa02`) for the owner to confirm with the decisions of section 11. The accepted sections above are left as they were, except that every mention of `config check` now says it was folded into `config status` (G-M1). The docs describe the code (`.claude/docs/admin-panel.md`, `config-server.md`, `remote.md`).
+Recorded from the build on branch `phase-g` (checked at `268720c`) for the owner to confirm with the decisions of section 11. The accepted sections above are left as they were, except that every mention of `config check` now says it was folded into `config status` (G-M1). The docs describe the code (`.claude/docs/admin-panel.md`, `config-server.md`, `remote.md`).
 
 ### Config-server sources (G3)
 
@@ -1269,6 +1269,12 @@ Recorded from the build on branch `phase-g` (checked at `4e3fa02`) for the owner
 
 - Provisional minimum versions: `MIN_DOTFILES_VERSION` `1.0.0-beta.11`, `MIN_PACKAGES_VERSION` `1.0.0-beta.12`, `MIN_CONFIG_VERSION` `1.0.0-beta.13` (`v1.0.0-beta.6` to `-beta.10` shipped from `main` without phases E to G); the release that ships each phase sets its value.
 - The remove-grant warnings treat `config` as a machine-local allowance like `dotfiles` and `packages`: removing it says only the person at the machine gives it back, and the revoke-and-invite steps for another grant say the new join starts without it.
+
+### Merge of `main` with `v1.0.0-beta.10` (2026-12-24)
+
+- **A parent never links an unapproved sensitive destination.** `main` made the local `dotfiles pull` ask before it links changed entries (`--yes`), with `--allow-sensitive` for destinations that run code or hold credentials. For phase E's remote link the reviewed plan plus the TOTP code stand for `--yes`; nothing a parent sends stands for `--allow-sensitive`. Such an entry fails with the new reason `needs_approval` in the plan and in the link (`LinkOptions.HoldSensitive`, enforced on the child), and a parent's link never writes `dotfiles-approved.json`. Rejected: refusing the whole plan (one shell file would block every other entry), and letting the TOTP code approve it (a taken-over hub could then link `~/.zshrc`). Details: `.claude/docs/dotfiles.md`, "A parent never approves a link".
+- **git:** every run gets `main`'s overrides and fixed environment; a run a parent starts keeps phase E's longer overrides, checked empty hooks folder and process tree. A `GIT_SSH_COMMAND` or `GIT_SSH` in the agent's environment is therefore no longer used (use `core.sshCommand`).
+- **One check of a destination reads each folder once** (`looks` in `guard.go`): `main` added about ten protected roots, and each was walked separately. Nothing is kept between checks, so the check before each write still reads the disk.
 
 ### Carried from phase F
 
