@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+- **New:** `envmgr config server add|list|use|remove|current` names config servers; `--server` takes a name or a URL.
+- **New:** `envmgr config get --app <app> --env <env> [KEY]` prints one value or a whole config (env, json, yaml) without a profile.
+- **New:** `envmgr prompt <zsh|bash|powershell>` shows the active profile and config server in the shell prompt.
+
 ## 1.0.0-beta.10
 
 Safer config-server and dotfiles handling, new `refresh` and `config status` commands and an MCP server for AI agents. From `1.0.0-beta.4` or later use `envmgr update`.

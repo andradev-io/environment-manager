@@ -72,46 +72,9 @@ func (c *Client) http() *http.Client {
 // Fetch reads GET {server}/config/{app}/{env}?format=env with the API key in
 // the X-Api-Key header. server must already be normalized (NormalizeServer).
 func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Result, error) {
-	if !ValidSegment(app) || !ValidSegment(env) {
-		return Result{}, fmt.Errorf("invalid config target %s/%s", app, env)
-	}
-	u := server + "/config/" + url.PathEscape(app) + "/" + url.PathEscape(env) + "?format=env"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	body, err := c.get(ctx, server, app, env, key, FormatEnv, "text/plain")
 	if err != nil {
 		return Result{}, err
-	}
-	req.Header.Set("X-Api-Key", key)
-	req.Header.Set("Accept", "text/plain")
-	req.Header.Set("User-Agent", "envmgr")
-	resp, err := c.http().Do(req)
-	if err != nil {
-		// The key travels in a header, but a client that follows redirects
-		// names the redirect URL (server-controlled) in err: redact it.
-		withheld := fmt.Sprintf("config server %s unreachable (details withheld: they contained the API key)", server)
-		return Result{}, &Unavailable{Err: redactErr(transportError(server, err), key, u, withheld)}
-	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
-	if err != nil {
-		return Result{}, &Unavailable{Err: fmt.Errorf("reading config server response: %w", err)}
-	}
-	switch {
-	case resp.StatusCode == http.StatusOK:
-	case resp.StatusCode == http.StatusNotFound:
-		return Result{}, fmt.Errorf("%s/%s: %w (the app or the %q environment override does not exist; there is no fallback)", app, env, ErrNotFound, env)
-	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return Result{}, fmt.Errorf("%s/%s: %w (HTTP %d: the key is wrong, revoked or not allowed for this app/env; run \"envmgr config login %s/%s --server %s\")", app, env, ErrAuth, resp.StatusCode, app, env, server)
-	case resp.StatusCode >= 500:
-		return Result{}, &Unavailable{Err: fmt.Errorf("config server %s answered HTTP %d", server, resp.StatusCode)}
-	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return Result{}, fmt.Errorf("config server answered a redirect (HTTP %d) which envmgr does not follow; use the final https URL as the server", resp.StatusCode)
-	default:
-		// The server may echo the key (`invalid key <key>`): safeBody
-		// redacts it before sanitising and capping.
-		return Result{}, fmt.Errorf("config server answered HTTP %d: %s", resp.StatusCode, safeBody(body, key))
-	}
-	if len(body) > maxBody {
-		return Result{}, fmt.Errorf("config server response is larger than %d bytes", maxBody)
 	}
 	vars, skipped, err := ParseEnv(string(body))
 	if err != nil {
@@ -127,6 +90,54 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 		skipped[i] = redactText(name, key, Redacted)
 	}
 	return Result{Vars: vars, Skipped: skipped}, nil
+}
+
+// get makes the one request of this client and returns the body of a 200
+// answer of at most maxBody bytes. Every error it returns is free of the key,
+// and no redirect is followed. server must already be normalized.
+func (c *Client) get(ctx context.Context, server, app, env, key, format, accept string) ([]byte, error) {
+	if !ValidSegment(app) || !ValidSegment(env) {
+		return nil, fmt.Errorf("invalid config target %s/%s", app, env)
+	}
+	u := server + "/config/" + url.PathEscape(app) + "/" + url.PathEscape(env) + "?format=" + url.QueryEscape(format)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("X-Api-Key", key)
+	req.Header.Set("Accept", accept)
+	req.Header.Set("User-Agent", "envmgr")
+	resp, err := c.http().Do(req)
+	if err != nil {
+		// The key travels in a header, but a client that follows redirects
+		// names the redirect URL (server-controlled) in err: redact it.
+		withheld := fmt.Sprintf("config server %s unreachable (details withheld: they contained the API key)", server)
+		return nil, &Unavailable{Err: redactErr(transportError(server, err), key, u, withheld)}
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return nil, &Unavailable{Err: fmt.Errorf("reading config server response: %w", err)}
+	}
+	switch {
+	case resp.StatusCode == http.StatusOK:
+	case resp.StatusCode == http.StatusNotFound:
+		return nil, fmt.Errorf("%s/%s: %w (the app or the %q environment override does not exist; there is no fallback)", app, env, ErrNotFound, env)
+	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
+		return nil, fmt.Errorf("%s/%s: %w (HTTP %d: the key is wrong, revoked or not allowed for this app/env; run \"envmgr config login %s/%s --server %s\")", app, env, ErrAuth, resp.StatusCode, app, env, server)
+	case resp.StatusCode >= 500:
+		return nil, &Unavailable{Err: fmt.Errorf("config server %s answered HTTP %d", server, resp.StatusCode)}
+	case resp.StatusCode >= 300 && resp.StatusCode < 400:
+		return nil, fmt.Errorf("config server answered a redirect (HTTP %d) which envmgr does not follow; use the final https URL as the server", resp.StatusCode)
+	default:
+		// The server may echo the key (`invalid key <key>`): safeBody
+		// redacts it before sanitising and capping.
+		return nil, fmt.Errorf("config server answered HTTP %d: %s", resp.StatusCode, safeBody(body, key))
+	}
+	if len(body) > maxBody {
+		return nil, fmt.Errorf("config server response is larger than %d bytes", maxBody)
+	}
+	return body, nil
 }
 
 // worded is an error with a fixed text that still unwraps to its cause

@@ -1,5 +1,5 @@
-// Package config holds "envmgr config": the API keys used to pull profiles
-// from the config server.
+// Package config holds "envmgr config": the named config servers and the API
+// keys used to pull profiles from them.
 package config
 
 import (
@@ -13,6 +13,7 @@ import (
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
+	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/profileops"
 	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/types"
@@ -35,7 +36,11 @@ func (c *commandDefinition) showHelp(cmd *cobra.Command, args []string) {
 
 // target resolves the <app>/<env> argument (empty with --server-wide).
 func (c *commandDefinition) target(args []string) (server, app, env string, err error) {
-	server, err = configsrc.ServerFromFlag(c.server)
+	dir, err := profile.DefaultDir()
+	if err != nil {
+		return "", "", "", err
+	}
+	server, _, _, err = configsrc.ResolveServer(dir, c.server)
 	if err != nil {
 		return "", "", "", err
 	}
@@ -117,15 +122,20 @@ func describe(server, app, env string) string {
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:   "config",
-		Short: "Manage the API keys used to pull profiles from the config server, and check those profiles",
-		Long: `Manage the API keys used by profiles created with
+		Short: "Manage the config servers and API keys used to pull profiles, and check those profiles",
+		Long: `Manage the config servers and the API keys used by profiles created with
 "envmgr profile add <name> --from-config <app>/<env>". Keys live in the OS
 credential store (Windows Credential Manager, macOS Keychain, Linux Secret
 Service), never in a profile or in the dotfiles repo; $ENVMGR_CONFIG_API_KEY
 overrides the store (CI, containers). "envmgr config status" checks the
-profiles that use them.`,
-		Args: cobra.NoArgs,
-		Run:  c.showHelp,
+profiles that use them.
+
+"envmgr config server" gives servers a name. --server takes a name or a URL;
+without it the server is $ENVMGR_CONFIG_SERVER, then $ENVMGR_CONFIG_URL, then
+the current server ("envmgr config server use <name>").`,
+		Example: "  envmgr config server add demo --url https://config.demo.andradev.io\n  envmgr config login billing-service/dev --server demo\n  envmgr config status",
+		Args:    cobra.NoArgs,
+		Run:     c.showHelp,
 	}
 	c.cmd = command
 	c.defineFlags()
@@ -141,7 +151,7 @@ func (c *commandDefinition) defineSubCommands() {
 		Long: `Store the API key for <app>/<env> in the OS credential store. The key is read
 from a hidden prompt, or from one line of stdin when piped (never from a flag,
 which would end up in the shell history). A read-only key is enough.`,
-		Example:       "  envmgr config login billing-service/dev --server https://config.demo.andradev.io",
+		Example:       "  envmgr config login billing-service/dev --server demo\n  envmgr config login billing-service/dev --server https://config.demo.andradev.io",
 		SilenceErrors: true,
 		RunE:          c.login,
 	}
@@ -152,7 +162,7 @@ which would end up in the shell history). A read-only key is enough.`,
 		RunE:          c.logout,
 	}
 	for _, sub := range []*cobra.Command{login, logout} {
-		sub.Flags().StringVar(&c.server, "server", "", "config server base URL (default: $"+configsrc.EnvServer+")")
+		sub.Flags().StringVar(&c.server, "server", "", "config server name or URL (default: $"+configsrc.EnvServerName+", $"+configsrc.EnvServer+", then the current server)")
 		sub.Flags().BoolVar(&c.allEnvs, "server-wide", false, "one key for every app/env on the server (instead of <app>/<env>)")
 		helpers.CobraHelper.AddCommandToParent(sub, c.cmd)
 	}
@@ -182,6 +192,8 @@ machine-readable report with the same fields.`,
 	}
 	status.Flags().BoolVar(&c.statusJSON, "json", false, "print the report as JSON")
 	helpers.CobraHelper.AddCommandToParent(status, c.cmd)
+	helpers.CobraHelper.AddCommandToParent(c.serverCommand(), c.cmd)
+	helpers.CobraHelper.AddCommandToParent(c.getCommand(), c.cmd)
 }
 
 func (c *commandDefinition) defineFlags() {}
