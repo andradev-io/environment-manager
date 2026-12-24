@@ -869,9 +869,6 @@ func TestServeSetupWarningAndCloseLine(t *testing.T) {
 	s := startServe(t, "--web", "--web-addr", "127.0.0.1:0")
 	warning := setupWarning(s.webAddr(t))
 	s.waitFor(t, warning)
-	if *period != 5*time.Minute {
-		t.Errorf("ticker period %s, want 5m", *period)
-	}
 	tick <- time.Now()
 	deadline := time.Now().Add(onlineDeadline)
 	for strings.Count(s.out.String(), warning) < 2 {
@@ -879,6 +876,10 @@ func TestServeSetupWarningAndCloseLine(t *testing.T) {
 			t.Fatalf("no warning on the tick:\n%s", s.out.String())
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+	// read only now: the hub sets it before it takes the tick
+	if *period != 5*time.Minute {
+		t.Errorf("ticker period %s, want 5m", *period)
 	}
 	writeTestAdmin(t, s.dir)
 	tick <- time.Now()
