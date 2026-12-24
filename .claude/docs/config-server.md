@@ -308,6 +308,8 @@ adds `"setByParent": true` and `"parentValuesAccepted": true|false`.
 
 ## Named servers: `envmgr config server`
 
+The admin panel has its own list of saved servers on the parent, separate from this one: `admin-panel.md`, "Saved config servers".
+
 - `add <name> --url <https://host> [--force]`, `list`, `use <name>`, `remove <name>`, `current`.
 - Stored in `<envmgr home>/config-servers.json` (name, URL, access). The first one added is current; removing the
   current one leaves none current. `remove` does not delete API keys.

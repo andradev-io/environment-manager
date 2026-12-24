@@ -1,0 +1,45 @@
+// Every text of the Config servers page, its first-run step and the saved
+// server list of the attach dialog.
+export const contentConfigServers = {
+  nav: 'Config servers',
+  title: 'Config servers',
+  intro:
+    'Save a config server once, then pick it from a list when you attach it to a profile. API keys are not kept here: each machine stores its own.',
+  empty: 'No config servers saved yet.',
+  addButton: 'Add a config server',
+  defaultChip: 'default',
+  editButton: 'Edit',
+  editLabel: (name: string) => `Edit config server ${name}`,
+  deleteButton: 'Delete',
+  deleteLabel: (name: string) => `Delete config server ${name}`,
+  deleteConfirm: (name: string) => `Delete the saved config server ${name}? Profiles that already use it keep it.`,
+  closeNotice: 'Close saved message',
+  closeError: 'Close delete error',
+  saved: (name: string) => `${name} was saved. You can now pick it when you attach a config-server source to a profile.`,
+  form: {
+    titleNew: 'Add a config server',
+    titleEdit: (name: string) => `Edit config server ${name}`,
+    nameLabel: 'Name',
+    nameHelper: 'Short and easy to recognise, such as home or work.',
+    urlLabel: 'URL',
+    urlPlaceholder: 'https://config.example.com',
+    defaultLabel: 'Choose this server first when attaching',
+    save: 'Save',
+    cancel: 'Cancel',
+    badName: "The name must be 1-64 letters, digits, '_' or '-', starting with a letter or digit",
+    urlRequired: 'url is required',
+  },
+  firstRun: {
+    title: 'Your admin is ready',
+    text: 'One optional step is left: if you use a config server, add it now. You can also do this later on this page.',
+    skip: 'Skip for now',
+    done: 'Go to machines',
+  },
+  picker: {
+    label: 'Config server',
+    option: (name: string, url: string) => `${name} (${url})`,
+    other: 'Another server',
+    saveTip: 'To pick it from a list next time, save it on the Config servers page.',
+    loadFailed: 'The saved config servers could not be loaded; type the server instead.',
+  },
+} as const

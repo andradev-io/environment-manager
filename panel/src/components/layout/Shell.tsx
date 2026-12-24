@@ -4,17 +4,19 @@ import { Link as RouterLink, Outlet, useLocation, useNavigate } from 'react-rout
 import { content } from '../../content'
 import { contentPhaseC } from '../../contentPhaseC'
 import { contentPhaseD } from '../../contentPhaseD'
+import { contentConfigServers } from '../../contentConfigServers'
 import { contentPhaseG } from '../../contentPhaseG'
 import { useAuth } from '../../hooks/useAuth'
 import { layout } from '../../theme'
 import { RouteErrorBoundary } from './RouteErrorBoundary'
 
-// NAV_ITEMS are the six pages of the header, in this order.
+// NAV_ITEMS are the seven pages of the header, in this order.
 const NAV_ITEMS: ReadonlyArray<{ to: string; label: string }> = [
   { to: '/machines', label: contentPhaseG.nav.machines },
   { to: '/profiles', label: contentPhaseG.nav.profiles },
   { to: '/audit', label: contentPhaseC.nav.audit },
   { to: '/templates', label: contentPhaseC.nav.templates },
+  { to: '/config-servers', label: contentConfigServers.nav },
   { to: '/tokens', label: contentPhaseD.nav.tokens },
   { to: '/webhooks', label: contentPhaseD.nav.webhooks },
 ]

@@ -163,6 +163,15 @@ describe('Audit', () => {
 		expect(detailsOf('grants.remove')).toHaveTextContent(/^Target: hosts$/)
 	})
 
+	it('shows the name and the URL of a saved config server', () => {
+		const entry: AuditEntry = { ts: '2026-12-24T10:00:00Z', who: 'vini', machine: '', op: 'config-servers.create', target: 'home', server: 'https://home.example', result: 'ok' }
+		expect(HUB_AUDIT_OPS).toContain(entry.op)
+		mockUseAudit({ entries: [entry] })
+		render(<Audit />)
+
+		expect(detailsOf('config-servers.create')).toHaveTextContent(/^Target: homeServer: https:\/\/home\.example$/)
+	})
+
 	it('leaves the Details cell empty for an entry with no target, group or tags', () => {
 		mockUseAudit()
 		render(<Audit />)

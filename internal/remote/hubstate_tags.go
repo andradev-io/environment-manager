@@ -134,13 +134,7 @@ const templatesFile = "templates.json"
 // ReadTemplatesFile returns the content of templates.json, nil when there is
 // none. It is read like the other state files (readStateFile), through the
 // moment a replace makes it unreadable on Windows.
-func (h *HubState) ReadTemplatesFile() ([]byte, error) {
-	b, err := readStateFile(filepath.Join(h.dir, templatesFile))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	return b, err
-}
+func (h *HubState) ReadTemplatesFile() ([]byte, error) { return h.readPanelFile(templatesFile) }
 
 // UpdateTemplatesFile changes templates.json under the hub state lock, like
 // the other state files. Only the panel writes it, but two hubs can serve the
@@ -154,8 +148,40 @@ func (h *HubState) ReadTemplatesFile() ([]byte, error) {
 // a 0600 temp file renamed over the old one, the rename retried for a moment
 // while Windows refuses to replace a file another process has open.
 func (h *HubState) UpdateTemplatesFile(update func(old []byte) ([]byte, error)) error {
+	return h.updatePanelFile(templatesFile, update)
+}
+
+// configServersFile holds the config servers saved in the panel (names and
+// URLs). Its format belongs to internal/web, like that of templates.json. It
+// is not the CLI's config-servers.json, which is one folder up.
+const configServersFile = "config-servers.json"
+
+// ReadConfigServersFile returns the content of the panel's
+// config-servers.json, nil when there is none (see ReadTemplatesFile).
+func (h *HubState) ReadConfigServersFile() ([]byte, error) {
+	return h.readPanelFile(configServersFile)
+}
+
+// UpdateConfigServersFile changes the panel's config-servers.json under the
+// hub state lock (see UpdateTemplatesFile).
+func (h *HubState) UpdateConfigServersFile(update func(old []byte) ([]byte, error)) error {
+	return h.updatePanelFile(configServersFile, update)
+}
+
+// readPanelFile reads one of the panel's state files, nil when there is none.
+func (h *HubState) readPanelFile(name string) ([]byte, error) {
+	b, err := readStateFile(filepath.Join(h.dir, name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
+
+// updatePanelFile replaces one of the panel's state files with what update
+// makes of it, under the hub state lock.
+func (h *HubState) updatePanelFile(name string, update func(old []byte) ([]byte, error)) error {
 	return h.withLock(func() error {
-		old, err := h.ReadTemplatesFile()
+		old, err := h.readPanelFile(name)
 		if err != nil {
 			return err
 		}
@@ -163,6 +189,6 @@ func (h *HubState) UpdateTemplatesFile(update func(old []byte) ([]byte, error)) 
 		if err != nil || next == nil {
 			return err
 		}
-		return writeFileAtomic(filepath.Join(h.dir, templatesFile), next)
+		return writeFileAtomic(filepath.Join(h.dir, name), next)
 	})
 }

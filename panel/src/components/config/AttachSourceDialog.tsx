@@ -14,15 +14,9 @@ import { useConfigSource } from '../../hooks/useConfigSource'
 import type { ConfigFailure, ConfigVersionSupport } from '../../api/phaseG'
 import type { AttachSourceResponse } from '../../api/types'
 import { attachInputError, attachServerToSend, isProfileName } from './attachRules'
-
-// The fields of a URL or name the admin types: no spell checker, autofill,
-// autocorrect or capitalisation may change them.
-const PLAIN_FIELD = {
-  spellCheck: false,
-  autoComplete: 'off',
-  autoCorrect: 'off',
-  autoCapitalize: 'none',
-}
+import { PLAIN_FIELD } from './plainField'
+import { useServerChoice } from './serverChoice'
+import { ServerField } from './ServerField'
 
 export interface AttachPrefill {
   server: string
@@ -47,14 +41,15 @@ interface AttachSourceDialogProps {
 }
 
 // AttachSourceDialog points a profile on one machine at a config-server
-// source: server, app and env, checked here first in the hub's order with
+// source: server (saved on the parent, or typed), app and env, checked here first in the hub's order with
 // the hub's texts (a convenience; the hub decides), then sent with a TOTP
 // code. Nothing is fetched now. A failed attempt keeps the dialog and the
 // typed source; the code is cleared, since the hub claims its time step.
 export function AttachSourceDialog({ machine, profile, prefill, versionSupport, onClose, onAttached, onFailed }: AttachSourceDialogProps) {
   const t = contentConfig.attach
   const [name, setName] = useState(profile ?? '')
-  const [server, setServer] = useState(prefill?.server ?? '')
+  const choice = useServerChoice(prefill?.server)
+  const server = choice.server
   const [app, setApp] = useState(prefill?.app ?? '')
   const [env, setEnv] = useState(prefill?.env ?? '')
   const [totpCode, setTotpCode] = useState('')
@@ -106,16 +101,7 @@ export function AttachSourceDialog({ machine, profile, prefill, versionSupport, 
             slotProps={{ htmlInput: PLAIN_FIELD }}
           />
         )}
-        <TextField
-          margin="dense"
-          fullWidth
-          label={t.serverLabel}
-          placeholder={t.serverPlaceholder}
-          value={server}
-          onChange={(e) => setServer(e.target.value)}
-          disabled={pending}
-          slotProps={{ htmlInput: { ...PLAIN_FIELD, inputMode: 'url' } }}
-        />
+        <ServerField choice={choice} disabled={pending} />
         <TextField
           margin="dense"
           fullWidth

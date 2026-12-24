@@ -27,6 +27,7 @@ Both write `<ENVMGR_HOME>/parent/admin-creds.json` (0600) under the same lock, s
 4. Pick a username (1 to 32 characters: a lower-case letter, then lower-case letters, digits, `.`, `_` or `-`) and a password (at least 12 characters).
 5. Scan the QR code with your authenticator app, or type the secret shown under it (Copy button), then enter the app's current code.
 6. Save the ten recovery codes (Copy, or New codes for a new set), tick the box that you saved them, and finish. The panel opens signed in; if it shows the login page with `The admin was created. Sign in.`, sign in with the new account.
+7. Optional: the panel opens on Config servers. If you use a config server, add it with a name and its URL, so you can pick it from a list later; otherwise choose `Skip for now`.
 
 Rules to know:
 

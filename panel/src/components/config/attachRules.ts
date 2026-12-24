@@ -10,6 +10,8 @@ const MAX_LABEL = 63
 
 // profile.ValidName and configsrc.ValidSegment.
 const PROFILE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
+// configsrc.ValidServerName.
+const SERVER_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/
 
 export function isProfileName(s: unknown): s is string {
@@ -18,6 +20,11 @@ export function isProfileName(s: unknown): s is string {
 
 export function isConfigSegment(s: unknown): s is string {
   return typeof s === 'string' && SEGMENT.test(s)
+}
+
+// isServerName checks the name of a config server saved on the parent.
+export function isServerName(s: string): boolean {
+  return SERVER_NAME.test(s)
 }
 
 // byteLength is the UTF-8 length the hub measures.
@@ -226,6 +233,22 @@ export interface AttachInput {
   env: string
 }
 
+// serverInputError returns the text of the first rule the server URL breaks
+// (the hub's attachServerError), or null.
+export function serverInputError(server: string): string | null {
+  const t = contentConfig.body
+  if (byteLength(server) > MAX_ATTACH_SERVER) {
+    return t.tooLong
+  }
+  if (!printableAscii(server)) {
+    return t.notAscii
+  }
+  if (normalizeServer(server) === null) {
+    return t.notHttps
+  }
+  return validAttachServer(server) ? null : t.grammar
+}
+
 // attachInputError checks an attach body in the hub's order (section 4.10,
 // step 2 (a)-(f)) and returns the first failing fixed text, or null. The
 // hub checks server exactly as it arrives (it trims nothing and refuses a
@@ -239,17 +262,9 @@ export function attachInputError(input: AttachInput): string | null {
   if (server === '' || input.app === '' || input.env === '') {
     return t.required
   }
-  if (byteLength(server) > MAX_ATTACH_SERVER) {
-    return t.tooLong
-  }
-  if (!printableAscii(server)) {
-    return t.notAscii
-  }
-  if (normalizeServer(server) === null) {
-    return t.notHttps
-  }
-  if (!validAttachServer(server)) {
-    return t.grammar
+  const refusal = serverInputError(server)
+  if (refusal !== null) {
+    return refusal
   }
   if (!isConfigSegment(input.app) || !isConfigSegment(input.env)) {
     return t.segment

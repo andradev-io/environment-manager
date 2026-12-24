@@ -16,7 +16,7 @@ It needs a terminal, shows what the parent may then do, and asks (default no, no
 
 1. Open the profile page (or the machine page, `Attach a config-server source`, for a profile that does not exist yet; it is created).
 2. On the machine's "Config-server source" card, choose Attach (or Change source).
-3. Enter the server, app and env, and your current TOTP code.
+3. Choose the server, enter app and env, and your current TOTP code. Servers saved on the panel's Config servers page are in the list; choose `Another server` to type a URL. Saving one there takes a name and the URL, and marking it as the default chooses it first.
    - Server: `https://<lower-case host>[:<port>][/<path>]`, or plain `http://127.x.x.x[:<port>]` / `http://[::1][:<port>]` for a server on that machine. No upper case in the host, no trailing `/`, no `localhost` name over plain http, no user, query or fragment. The panel refuses anything else with the rule.
    - App and env: 1 to 128 letters, digits, `.`, `_` or `-`, starting with a letter or digit.
 4. The answer says whether the profile changed, and two things about the machine: whether it holds a key for exactly this app/env, and that it fetches nothing until someone there accepts the profile.
