@@ -144,29 +144,32 @@ func TestF3ReportBackoff(t *testing.T) {
 		defer close(done)
 		x.a.runPackagesReports(ctx)
 	}()
-	time.Sleep(1200 * time.Millisecond)
+	// Each retry waits its whole backoff after the last answer, so a gap is
+	// never shorter than 20, 40, 80, then 160 ms, however slow the machine
+	// is. Ten reports take about 1.1 s; gaps that kept doubling past
+	// MaxBackoff would take over 10 s.
+	const want, limit = 10, 8 * time.Second
+	count := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(at)
+	}
+	for end := time.Now().Add(limit); count() < want && time.Now().Before(end); {
+		time.Sleep(5 * time.Millisecond)
+	}
 	cancel()
 	<-done
 	mu.Lock()
 	defer mu.Unlock()
-	// with backoff: about 0, 20, 60, 140, 300, 460, ... ms (each rounded up
-	// to a scan): about 10 in 1.2 s; at every scan it would be about 60
-	if len(at) < 5 || len(at) > 14 {
-		t.Fatalf("%d reports in 1.2 s with a parent answering 503", len(at))
+	if len(at) < want {
+		t.Fatalf("%d reports in %v with a parent answering 503, want %d: the backoff passed MaxBackoff", len(at), limit, want)
 	}
-	var gaps []time.Duration
+	backoff := every
 	for i := 1; i < len(at); i++ {
-		gaps = append(gaps, at[i].Sub(at[i-1]))
-	}
-	// the gaps grow, and the last ones are MaxBackoff (a scan's jitter allowed)
-	for i := 1; i < 4; i++ {
-		if gaps[i] < gaps[i-1]-every/2 {
-			t.Fatalf("the gaps do not grow: %v", gaps)
+		// 1 ms for the clock's resolution
+		if gap := at[i].Sub(at[i-1]); gap < backoff-time.Millisecond {
+			t.Fatalf("report %d came %v after the one before, want at least %v", i+1, gap, backoff)
 		}
-	}
-	for _, g := range gaps[len(gaps)-2:] {
-		if g < maxBackoff-every/2 || g > maxBackoff+3*every {
-			t.Fatalf("the last gaps are not MaxBackoff (%v): %v", maxBackoff, gaps)
-		}
+		backoff = min(2*backoff, maxBackoff)
 	}
 }
