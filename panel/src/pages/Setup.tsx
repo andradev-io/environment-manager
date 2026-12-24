@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import type { ReactNode, RefObject } from 'react'
 import { Box, Button, Card, CardContent, CircularProgress, Typography } from '@mui/material'
 import { content } from '../content'
@@ -57,8 +57,10 @@ function focusesItself(kind: SetupFlow['view']['kind']): boolean {
 // useStageFocus moves the focus to the card heading when the page shows a
 // stage that does not take it itself, so a stage change never leaves it
 // on <body> (where the pressed button was before it went away).
+// A layout effect: the focus moves in the same commit that shows the stage,
+// not some time after it.
 function useStageFocus(kind: SetupFlow['view']['kind'], heading: RefObject<HTMLHeadingElement | null>) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!focusesItself(kind)) {
       heading.current?.focus()
     }
