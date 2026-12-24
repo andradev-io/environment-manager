@@ -84,6 +84,30 @@ envmgr config accept dev           # asks again after every change your parent m
 `envmgr config detach dev` removes the source (yours or your parent's) and keeps
 the local variables. Full steps: `config-source-from-panel.md`.
 
+## Named servers, reading values and the prompt
+
+```bash
+envmgr config server add home --url https://config.example.com   # first one becomes current
+envmgr config server add lab  --url https://lab.example.com
+envmgr config server use lab
+envmgr config server current
+envmgr config login billing-service/dev                           # key for the current server
+envmgr config get --app billing-service --env dev database.host
+envmgr config get --app billing-service --env dev --format yaml --server home
+```
+
+Prompt indicator, added at the end of the shell rc file:
+
+```bash
+eval "$(envmgr prompt zsh)"      # or: eval "$(envmgr prompt bash)"
+```
+
+```powershell
+envmgr prompt powershell | Out-String | Invoke-Expression
+```
+
+`export ENVMGR_CONFIG_SERVER=<name>` switches one shell only.
+
 ## Troubleshooting
 
 - `no API key ... run "envmgr config login --profile dev"`: step 2 (or the env var) is missing.

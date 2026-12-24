@@ -115,6 +115,15 @@ eval "$(envmgr refresh)"      # later: fetch again and update this shell (keeps 
 envmgr config status          # key source, server answer, variable count, cache age (never values)
 ```
 
+Servers can be named, like kubectl contexts, and read without a profile:
+
+```bash
+envmgr config server add home --url https://config.example.com
+envmgr config get --app billing-service --env dev database.host   # one value
+envmgr config get --app billing-service --env dev --format json    # everything (env, json, yaml)
+eval "$(envmgr prompt zsh)"                                       # shows the profile and server in the prompt
+```
+
 Open shells do not see a change made on the server until you run `envmgr refresh`. The last successful response is cached for offline use. See [`.claude/docs/config-server.md`](.claude/docs/config-server.md).
 
 A variable can also come from [gopass](https://github.com/gopasspw/gopass) (1.17.0 or newer, installed and set up by you; `envmgr secrets install` can install it, see Packages below). envmgr stores only the reference and reads the secret when you activate:

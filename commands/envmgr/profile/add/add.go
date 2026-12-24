@@ -36,7 +36,11 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return err
 	}
-	server, err := configsrc.ServerFromFlag(c.server)
+	dir, err := profile.DefaultDir()
+	if err != nil {
+		return err
+	}
+	server, _, _, err := configsrc.ResolveServer(dir, c.server)
 	if err != nil {
 		return err
 	}
@@ -93,10 +97,11 @@ fetches the values every time and exports them; "envmgr deactivate" restores
 the shell like for any profile. Variables set in the profile itself
 ("envmgr set") override the remote ones.
 
-The server comes from --server or $ENVMGR_CONFIG_URL (https only, except
-localhost). The API key never goes into the profile: store it with
-"envmgr config login --profile <name>" (OS credential store) or set
-$ENVMGR_CONFIG_API_KEY.
+The server comes from --server (a name from "envmgr config server list" or a
+URL), $ENVMGR_CONFIG_SERVER, $ENVMGR_CONFIG_URL or the current server, in that
+order (https only, except localhost). The profile stores its URL. The API key
+never goes into the profile: store it with "envmgr config login --profile
+<name>" (OS credential store) or set $ENVMGR_CONFIG_API_KEY.
 
 A profile whose source your parent set and whose values you have not
 accepted yet ("envmgr config accept <name>") is refused: adopting or
@@ -114,7 +119,7 @@ still activates when the server is unreachable.`,
 
 func (c *commandDefinition) defineFlags() {
 	c.cmd.Flags().StringVar(&c.fromConfig, "from-config", "", "config server target <app>/<env>, e.g. billing-service/dev")
-	c.cmd.Flags().StringVar(&c.server, "server", "", "config server base URL (default: $"+configsrc.EnvServer+")")
+	c.cmd.Flags().StringVar(&c.server, "server", "", "config server name or URL (default: $"+configsrc.EnvServerName+", $"+configsrc.EnvServer+", then the current server)")
 	c.cmd.Flags().BoolVar(&c.force, "force", false, "replace the source of a profile that already has one")
 	c.cmd.Flags().BoolVar(&c.noVerify, "no-verify", false, "do not fetch once to check the key and prime the cache")
 }
