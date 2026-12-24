@@ -224,6 +224,39 @@ could not be checked (not found, unreadable, no source).
   pieces under 8 characters is not recognised; the unwrapped cause of a
   transport error (`errors.Unwrap`) keeps Go's own text (nothing prints it).
 
+## Named servers: `envmgr config server`
+
+- `add <name> --url <https://host> [--force]`, `list`, `use <name>`, `remove <name>`, `current`.
+- Stored in `<envmgr home>/config-servers.json` (name, URL, access). The first one added is current; removing the
+  current one leaves none current. `remove` does not delete API keys.
+- Access is `read` only so far. API keys are still stored by URL, app and env, so two names for one URL share them.
+- `--server` (of `config login|logout|get` and `profile add`) takes a name or a URL. Without it:
+  `$ENVMGR_CONFIG_SERVER` (a name), `$ENVMGR_CONFIG_URL`, then the current server. Profiles keep storing the URL.
+- Naming a server does not widen where `$ENVMGR_CONFIG_API_KEY` goes: still only `$ENVMGR_CONFIG_URL` and
+  `$ENVMGR_CONFIG_TRUSTED_SERVERS`.
+
+## Read without a profile: `envmgr config get`
+
+`envmgr config get --app <app> --env <env> [KEY] [--format env|json|yaml] [--server name|URL]`
+
+- Live only: the offline cache is neither read nor written. Same key lookup, redaction, redirect and 1 MiB rules as
+  profiles. On any error stdout is empty and the exit code is 1.
+- Without KEY the server's own text is printed (`env` nests keys with `__`; json and yaml are nested; other formats are
+  refused by the server). With KEY the JSON answer is walked: `database.connectionString`, `list.0`; KEY is
+  case-sensitive.
+- It prints real values, unfiltered (names that profiles refuse, such as `PATH`, are printed too, so do not evaluate
+  the output in a shell). It is deliberately not an MCP tool.
+
+## Prompt indicator: `envmgr prompt <zsh|bash|powershell>`
+
+- Prints a snippet that shows `envmgr:<profile> cfg:<server>` in the prompt; a `write` server is red with `!`.
+- The snippet does not run envmgr per prompt: it reads `$ENVMGR_PROFILE`, then `$ENVMGR_CONFIG_SERVER`, else
+  `$ENVMGR_CONFIG_URL` (shown as `env-url`), else `<envmgr home>/config-server.current`. Names are filtered to
+  `[A-Za-z0-9._-]` before display.
+- Add it after your theme. PowerShell 7, macOS bash 3.2 and prompt themes were not tried; no fish snippet.
+
+Design and next steps: `.claude/plans/config-servers.md`.
+
 ## Offline cache
 
 `<ENVMGR_HOME>/cache/config/<hash>.json` (0600) holds the last successful

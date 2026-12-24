@@ -60,6 +60,30 @@ It shows where the key comes from, whether the server is trusted for
 variable count, the skipped names and the cache age; never values or keys.
 Exit 1 when any profile has a problem. It writes nothing.
 
+## Named servers, reading values and the prompt
+
+```bash
+envmgr config server add home --url https://config.example.com   # first one becomes current
+envmgr config server add lab  --url https://lab.example.com
+envmgr config server use lab
+envmgr config server current
+envmgr config login billing-service/dev                           # key for the current server
+envmgr config get --app billing-service --env dev database.host
+envmgr config get --app billing-service --env dev --format yaml --server home
+```
+
+Prompt indicator, added at the end of the shell rc file:
+
+```bash
+eval "$(envmgr prompt zsh)"      # or: eval "$(envmgr prompt bash)"
+```
+
+```powershell
+envmgr prompt powershell | Out-String | Invoke-Expression
+```
+
+`export ENVMGR_CONFIG_SERVER=<name>` switches one shell only.
+
 ## Troubleshooting
 
 - `no API key ... run "envmgr config login"`: step 2 (or the env var) is missing.
