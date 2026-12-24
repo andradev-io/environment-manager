@@ -1159,7 +1159,9 @@ func gitDotWorld(t *testing.T) (w dotWorld, upstream string) {
 	gitRun(t, upstream, "checkout", "-q", "-B", "main")
 	gitRun(t, upstream, "add", "-A")
 	gitRun(t, upstream, "commit", "-qm", "one")
-	gitRun(t, w.root, "clone", "-q", "--branch", "main", upstream, w.repo)
+	// envmgr's git reads the system configuration, where Git for Windows sets
+	// core.autocrlf=true; the clone keeps the files as committed
+	gitRun(t, w.root, "clone", "-q", "-c", "core.autocrlf=false", "--branch", "main", upstream, w.repo)
 	w.register(t)
 	w.approveAll(t)
 	return w, upstream
@@ -1204,6 +1206,9 @@ func TestDotfilesExecPullReal(t *testing.T) {
 	}
 	if calls := rb.took(); indexOf(calls, "lock") < 0 || indexOf(calls, "lock") > indexOf(calls, "state") {
 		t.Fatalf("pull calls: %v", calls)
+	}
+	if got := readTestFile(t, filepath.Join(w.repo, ".zshrc")); got != "# zsh v2\n" {
+		t.Fatalf("the pulled file holds %q", got)
 	}
 	if symlinks && readTestFile(t, filepath.Join(w.home, ".zshrc")) != "# zsh v2\n" {
 		t.Fatal("the linked file does not show the pulled content")
