@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"sort"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/resolve"
@@ -97,8 +98,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "run <profile> -- <command> [args...]",
-		Short: "Run a command with a profile's variables in its environment",
+		Use:               "run <profile> -- <command> [args...]",
+		ValidArgsFunction: complete.Profile(0, 1),
+		Short:             "Run a command with a profile's variables in its environment",
 		Long: `Run a command with the profile's variables added to the current environment,
 without changing the current shell. The command's stdin, stdout and stderr are
 passed through and envmgr exits with the command's exit code.

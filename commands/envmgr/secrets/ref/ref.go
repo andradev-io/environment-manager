@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/profileops"
@@ -141,8 +142,9 @@ func describe(r profile.SecretRef) string {
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "ref <profile> <VAR> <path> [--field name] [--accept-parent-values]",
-		Short: "Point a profile variable at a gopass secret (creates the profile if missing)",
+		Use:               "ref <profile> <VAR> <path> [--field name] [--accept-parent-values]",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Point a profile variable at a gopass secret (creates the profile if missing)",
 		Long: `Make VAR in a profile take its value from the gopass secret at path, read
 each time the profile is activated ("envmgr use", "envmgr run", the hook). The
 profile file stores only the reference; the value is never written to disk.

@@ -3,6 +3,7 @@
 package promptcmd
 
 import (
+	"fmt"
 	"io"
 	"path/filepath"
 	"runtime"
@@ -24,7 +25,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	cmd.SilenceUsage = true
 	kind, err := shell.Parse(args[0])
 	if err != nil {
-		return err
+		// `prompt` also holds subcommands, so this may be a mistyped one.
+		return fmt.Errorf("unknown command %q for %q: it is no subcommand or shell (zsh, bash, powershell); run '%s --help' for usage",
+			args[0], cmd.CommandPath(), cmd.CommandPath())
 	}
 	home, err := profile.DefaultDir()
 	if err != nil {
@@ -73,6 +76,7 @@ not known to the prompt.`,
 		RunE:      c.runCommand,
 	}
 	c.cmd = command
+	command.AddCommand(createStatusCommand())
 	helpers.CobraHelper.AddCommandToParent(command, c.parentCommand)
 	return command
 }

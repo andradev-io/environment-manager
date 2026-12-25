@@ -6,6 +6,7 @@ package selectcmd
 import (
 	"fmt"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
 	"github.com/andradev-io/environment-manager/internal/selected"
@@ -68,8 +69,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "select <profile> | --none",
-		Short: "Select the machine-wide profile that following shells activate",
+		Use:               "select <profile> | --none",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Select the machine-wide profile that following shells activate",
 		Long: `Set the machine-wide profile selection (the same one the tray icon sets),
 stored in <ENVMGR_HOME>/selected.json.
 

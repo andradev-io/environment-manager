@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
 	"github.com/andradev-io/environment-manager/internal/hostspec"
@@ -41,11 +42,12 @@ are refused. A name already mapped to another IP in the profile moves.`,
 
 	var comment string
 	add := &cobra.Command{
-		Use:           "add <profile> <ip> <hostname>...",
-		Short:         "Map hostnames to an IP in a profile (creates the profile if missing)",
-		Args:          cobra.MinimumNArgs(3),
-		SilenceUsage:  true,
-		SilenceErrors: true,
+		Use:               "add <profile> <ip> <hostname>...",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Map hostnames to an IP in a profile (creates the profile if missing)",
+		Args:              cobra.MinimumNArgs(3),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			store, err := profile.NewStore()
 			if err != nil {
@@ -63,11 +65,12 @@ are refused. A name already mapped to another IP in the profile moves.`,
 	helpers.CobraHelper.AddCommandToParent(add, command)
 
 	remove := &cobra.Command{
-		Use:           "remove <profile> <hostname>|<ip>",
-		Short:         "Remove a hostname, or the whole entry of an IP, from a profile",
-		Args:          cobra.ExactArgs(2),
-		SilenceUsage:  true,
-		SilenceErrors: true,
+		Use:               "remove <profile> <hostname>|<ip>",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Remove a hostname, or the whole entry of an IP, from a profile",
+		Args:              cobra.ExactArgs(2),
+		SilenceUsage:      true,
+		SilenceErrors:     true,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			store, err := profile.NewStore()
 			if err != nil {

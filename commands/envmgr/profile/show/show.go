@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -63,8 +64,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "show <name>",
-		Short: "Show a profile's variables (masked unless --reveal) and hosts entries",
+		Use:               "show <name>",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Show a profile's variables (masked unless --reveal) and hosts entries",
 		Long: `Show a profile: its variables as NAME=value lines, sorted by name, and its
 hosts entries as "IP NAME... [# comment]" lines. Values are masked because
 profiles often hold secrets; pass --reveal to print them. Hosts entries are not

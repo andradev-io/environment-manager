@@ -10,6 +10,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
@@ -165,10 +166,12 @@ which would end up in the shell history). A read-only key is enough.`,
 		sub.Flags().StringVar(&c.server, "server", "", "config server name or URL (default: $"+configsrc.EnvServerName+", $"+configsrc.EnvServer+", then the current server)")
 		sub.Flags().BoolVar(&c.allEnvs, "server-wide", false, "one key for every app/env on the server (instead of <app>/<env>)")
 		helpers.CobraHelper.AddCommandToParent(sub, c.cmd)
+		complete.ServerFlag(sub)
 	}
 	status := &cobra.Command{
-		Use:   "status [profile]",
-		Short: "Check the config-server profiles: key, server, variables, cache (never values or keys)",
+		Use:               "status [profile]",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Check the config-server profiles: key, server, variables, cache (never values or keys)",
 		Long: `Check a profile with a config-server source, or every such profile when none
 is named. For each one it reports where the API key comes from (the OS
 credential store, $ENVMGR_CONFIG_API_KEY for a trusted server, or the env key

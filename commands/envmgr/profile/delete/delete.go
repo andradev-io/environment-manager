@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/shell"
@@ -39,8 +40,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "delete <name>",
-		Short: "Delete a profile",
+		Use:               "delete <name>",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Delete a profile",
 		Long: `Delete a stored profile. Shells where it is active keep their variables until
 "envmgr deactivate" (which still works: the state lives in the shell).`,
 		Args:          cobra.ExactArgs(1),

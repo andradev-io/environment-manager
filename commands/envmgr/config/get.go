@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/spf13/cobra"
@@ -56,6 +57,7 @@ is 1.`,
 	command.Flags().StringVar(&o.env, "env", "", "environment name on the config server (required)")
 	command.Flags().StringVar(&o.format, "format", configsrc.FormatEnv, "output of a whole configuration: env, json or yaml")
 	command.Flags().StringVar(&o.server, "server", "", "config server: a name or a URL (default: $"+configsrc.EnvServerName+", $"+configsrc.EnvServer+", then the current server)")
+	complete.ServerFlag(command)
 	return command
 }
 

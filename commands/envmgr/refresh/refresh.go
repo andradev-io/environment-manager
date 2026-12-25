@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/resolve"
@@ -125,8 +126,9 @@ func changed(lookup shell.LookupFunc, resolved profile.Profile) int {
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "refresh [profile]",
-		Short: "Fetch a config-server profile again and print code that applies the new values in this shell",
+		Use:               "refresh [profile]",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Fetch a config-server profile again and print code that applies the new values in this shell",
 		Long: `Fetch the config-server variables of the profile active in this shell (or of
 the named one) again and print shell code that gives this shell the new values.
 Open shells never see a change made only on the config server until they run

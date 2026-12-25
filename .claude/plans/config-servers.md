@@ -24,4 +24,4 @@ the same server, read values without creating a profile, and see the current one
 ## Open
 
 - Should the profile remember the server's name instead of its URL (moving a server would then be one edit)?
-- fish prompt snippet.
+- fish prompt snippet (see `shell-integrations.md`).

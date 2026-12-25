@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -79,8 +80,9 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "add <name> --from-config <app>/<env>",
-		Short: "Create a profile whose variables are pulled from the config server",
+		Use:               "add <name> --from-config <app>/<env>",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Create a profile whose variables are pulled from the config server",
 		Long: `Create (or extend) a profile whose variables come from the config server
 (read-only): GET <server>/config/<app>/<env>?format=env. "envmgr use <name>"
 fetches the values every time and exports them; "envmgr deactivate" restores
@@ -106,6 +108,7 @@ still activates when the server is unreachable.`,
 func (c *commandDefinition) defineFlags() {
 	c.cmd.Flags().StringVar(&c.fromConfig, "from-config", "", "config server target <app>/<env>, e.g. billing-service/dev")
 	c.cmd.Flags().StringVar(&c.server, "server", "", "config server name or URL (default: $"+configsrc.EnvServerName+", $"+configsrc.EnvServer+", then the current server)")
+	complete.ServerFlag(c.cmd)
 	c.cmd.Flags().BoolVar(&c.force, "force", false, "replace the source of a profile that already has one")
 	c.cmd.Flags().BoolVar(&c.noVerify, "no-verify", false, "do not fetch once to check the key and prime the cache")
 }

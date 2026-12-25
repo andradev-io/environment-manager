@@ -11,6 +11,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/commands/envmgr/secrets/internal/out"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -139,8 +140,9 @@ func summary(total, listed, missing, readable, unreadable, problems int, ready, 
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "check [profile...] [--decrypt [--no-prompt]]",
-		Short: "Check that the secret references of profiles exist in gopass (optionally that they can be read)",
+		Use:               "check [profile...] [--decrypt [--no-prompt]]",
+		ValidArgsFunction: complete.Profiles,
+		Short:             "Check that the secret references of profiles exist in gopass (optionally that they can be read)",
 		Long: `Check the secret references of the named profiles (all profiles when none is
 named): each reference is listed by "gopass ls --flat" or MISSING. Profiles
 that cannot be read (bad JSON, an invalid reference) are reported too. An
