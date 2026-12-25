@@ -8,6 +8,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -42,9 +43,11 @@ type WebConfig struct {
 	KeyFile  string // required when CertFile is set
 	// Setup offers the first-run admin setup page while no admin exists
 	// (phase G, G4); false with `parent serve --no-setup`.
-	//
-	// C0 contract: the web starter does not read it yet (wp-setup).
 	Setup bool
+	// Proxies, when set, makes the listener speak plain HTTP and answer only
+	// these addresses: a reverse proxy ends TLS in front of it (`parent serve
+	// --web-behind-proxy`). No certificate is used then.
+	Proxies []netip.Prefix
 }
 
 // ReadAdminInfo reads admin.json from dir.

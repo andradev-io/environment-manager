@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"sync"
 	"time"
 
@@ -98,13 +99,14 @@ func stopOnSignals(parent ctx.Context) (ctx.Context, func()) {
 	}
 }
 
-// parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780] [--home <dir>]
+// parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780] [--web-behind-proxy <ip>] [--home <dir>]
 func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
 	var addr string
 	var webEnabled bool
 	var webAddr string
 	var webCert string
 	var webKey string
+	var webProxies []string
 	var home string
 	var noSetup bool
 	command := newLeaf(parent, "serve", "Run the hub that children connect to (foreground; Ctrl+C stops)", 0,
@@ -144,6 +146,9 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 				Setup:    !noSetup,
 			}
 			webNonLoopback := false
+			if !webEnabled && cmd.Flags().Changed("web-behind-proxy") {
+				return fmt.Errorf("--web-behind-proxy needs --web")
+			}
 			if webCfg.Enabled {
 				if _, _, err := net.SplitHostPort(webCfg.Addr); err != nil {
 					return fmt.Errorf("invalid --web-addr %q: %w", webCfg.Addr, err)
@@ -154,9 +159,33 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 				if webCfg.KeyFile != "" && webCfg.CertFile == "" {
 					return fmt.Errorf("--web-key requires --web-cert")
 				}
-				webNonLoopback = !serveIsLoopback(webCfg.Addr)
-				if err := webBindRule(st.Dir(), webCfg.Addr, webNonLoopback, noSetup); err != nil {
+				if cmd.Flags().Changed("web-behind-proxy") {
+					if webCfg.CertFile != "" {
+						return fmt.Errorf("--web-behind-proxy serves plain http and uses no certificate; drop --web-cert and --web-key")
+					}
+					if !cmd.Flags().Changed("web-addr") {
+						return fmt.Errorf("--web-behind-proxy needs --web-addr: the address the proxy connects to, for example <lan-ip>:80, or a free port such as 127.0.0.1:8081 when the proxy runs on this machine")
+					}
+					if webCfg.Proxies, err = remote.ParseWebProxies(webProxies); err != nil {
+						return fmt.Errorf("invalid --web-behind-proxy: %w", err)
+					}
+					if len(webCfg.Proxies) == 0 {
+						return fmt.Errorf("--web-behind-proxy needs the proxy's address")
+					}
+				}
+				behindProxy := len(webCfg.Proxies) > 0
+				// Behind a proxy the panel is reachable from wherever the
+				// proxy is, so the rules of a non-loopback address hold.
+				webNonLoopback = behindProxy || !serveIsLoopback(webCfg.Addr)
+				where := "non-loopback address " + webCfg.Addr
+				if behindProxy {
+					where = webCfg.Addr + " for a reverse proxy"
+				}
+				if err := webBindRule(st.Dir(), where, webNonLoopback, noSetup); err != nil {
 					return err
+				}
+				if behindProxy && !serveIsLoopback(webCfg.Addr) {
+					fmt.Fprintf(stderr, "WARNING: the admin panel speaks plain http on %s; passwords and codes cross the network between the proxy and this machine unencrypted\n", webCfg.Addr)
 				}
 				if !webNonLoopback {
 					fmt.Fprintf(stderr, "WARNING: web listener on loopback only; use --web-addr <lan-ip>:7780 to expose it on the LAN (finish the admin setup first)\n")
@@ -172,9 +201,18 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 			fmt.Fprintf(stderr, "certificate fingerprint (SHA-256): %s\n", hub.Identity.Fingerprint)
 			fmt.Fprintf(stderr, "local admin API on https://%s (loopback only; credentials in %s)\n", hub.AdminAddr, st.Dir())
 			var setup remote.SetupHandle
+			panelHost := hub.WebAddr
 			if hub.WebAddr != "" {
-				setup = printSetupCode(stderr, hub.Setup(), hub.WebAddr)
-				fmt.Fprintf(stderr, "admin panel on https://%s\n", hub.WebAddr)
+				behindProxy := len(webCfg.Proxies) > 0
+				if behindProxy {
+					panelHost = proxiedPanelHost
+				}
+				setup = printSetupCode(stderr, hub.Setup(), panelHost)
+				if behindProxy {
+					fmt.Fprintf(stderr, "admin panel on http://%s, answering only the proxy (%s)\n", hub.WebAddr, strings.Join(webProxies, ", "))
+				} else {
+					fmt.Fprintf(stderr, "admin panel on https://%s\n", hub.WebAddr)
+				}
 			}
 			if remote.IsLoopbackAddr(hub.PublicAddr) {
 				fmt.Fprintln(stderr, "note: only children on this machine (or through a tunnel) can reach a loopback address; use --addr <lan-ip>:7777 for other machines")
@@ -183,7 +221,7 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 			if setup != nil {
 				// serve alone prints the setup warning and the close line;
 				// the watcher is stopped and gone before serve returns.
-				stopWatch := watchSetup(stderr, setup, hub.WebAddr, webNonLoopback)
+				stopWatch := watchSetup(stderr, setup, panelHost, webNonLoopback)
 				defer stopWatch()
 			}
 
@@ -215,10 +253,15 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 	command.Flags().StringVar(&webAddr, "web-addr", "127.0.0.1:7780", "web listener address host:port")
 	command.Flags().StringVar(&webCert, "web-cert", "", "TLS certificate file for the web listener (default: reuse hub identity cert)")
 	command.Flags().StringVar(&webKey, "web-key", "", "TLS private key file for the web listener (required with --web-cert)")
+	command.Flags().StringSliceVar(&webProxies, "web-behind-proxy", nil, "serve the panel as plain http for a reverse proxy at this IP or range (repeatable); every other address is refused")
 	command.Flags().BoolVar(&noSetup, "no-setup", false, "do not offer the first-run setup page; create the admin with 'envmgr parent admin init'")
 	command.Flags().StringVar(&home, service.HomeFlag, "", service.HomeFlagUsage)
 	return command
 }
+
+// proxiedPanelHost stands for the panel's host in serve's lines when a proxy
+// is in front: the hub does not know the name the proxy serves it under.
+const proxiedPanelHost = "<the panel's name on your proxy>"
 
 // serveIsLoopback is remote.IsLoopbackAddr; a variable only so a test can
 // run the non-loopback rules of section 15.8 on a loopback listener (no test
@@ -256,20 +299,21 @@ func prepareAdminID(dir string) error {
 // webBindRule is the bind rule of section 15.8 for a non-loopback web
 // address: refused when the admin file is present but cannot be used, and
 // when no admin exists and --no-setup is set. With no admin and setup on,
-// the hub starts with setup open (serve prints the warning).
-func webBindRule(dir, addr string, nonLoopback, noSetup bool) error {
+// the hub starts with setup open (serve prints the warning). A proxied
+// address counts as non-loopback; where names the address in the refusals.
+func webBindRule(dir, where string, nonLoopback, noSetup bool) error {
 	if !nonLoopback {
 		return nil
 	}
 	if agent.CredsPresent(dir) {
 		creds, err := agent.LoadCreds(dir)
 		if err != nil || creds.TOTPSecret == "" {
-			return fmt.Errorf("refusing to bind web listener to non-loopback address %s: admin-creds.json cannot be used (run 'envmgr parent admin init --force')", addr)
+			return fmt.Errorf("refusing to bind web listener to %s: admin-creds.json cannot be used (run 'envmgr parent admin init --force')", where)
 		}
 		return nil
 	}
 	if noSetup {
-		return fmt.Errorf("refusing to bind web listener to non-loopback address %s: no admin exists and --no-setup is set (run 'envmgr parent admin init' first)", addr)
+		return fmt.Errorf("refusing to bind web listener to %s: no admin exists and --no-setup is set (run 'envmgr parent admin init' first)", where)
 	}
 	return nil
 }

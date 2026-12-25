@@ -33,7 +33,7 @@ Rules to know:
 
 - After 5 wrong codes from one address in 15 minutes that address waits 15 minutes; after 20 wrong codes in all the code is disabled. An expired or disabled code needs a restart of `parent serve`, which prints a new one. A restart in the middle of setup writes nothing: start again with the new code and delete the authenticator entry you scanned before the restart.
 - The setup session lasts 15 minutes without a step and 30 minutes at most; 5 wrong TOTP codes at the verify step end it.
-- On a non-loopback address (`--web-addr <lan-ip>:7780`) the hub warns at start and every 5 minutes while setup is open. Finish setup right away, or create the admin on the command line first.
+- On a non-loopback address (`--web-addr <lan-ip>:7780`) the hub warns at start and every 5 minutes while setup is open. Finish setup right away, or create the admin on the command line first. Behind a reverse proxy (`panel-behind-proxy.md`) the printed line cannot name the panel's address: open `/setup` at the proxy's.
 - `--no-setup` turns the page off; then create the admin with `admin init`.
 - Subscribe a webhook to `admin.created` (`envmgr parent webhook add ... --event admin.created`) before you open setup to people who must not become the admin: it fires when the setup page creates one.
 

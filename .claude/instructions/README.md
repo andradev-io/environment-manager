@@ -5,6 +5,7 @@ Specialized how-to guides: how to do one specific thing in this repo (e.g. add a
 Add one line per file: `file — what it explains`.
 
 - `add-subcommand.md` — how to add a cobra subcommand and wire it into the root
+- `panel-behind-proxy.md` — serve the admin panel at `https://<name>` on the default ports behind Traefik or another reverse proxy (`--web-behind-proxy`), port 80 without root, what stays outside the proxy (7777), what each refusal means
 - `admin-init.md` — create the panel's admin: the first-run setup page with its one-time code (phase G) or `envmgr parent admin init` (username, password, TOTP, recovery codes), in a container or for a service hub, replace it with `--force` (the hijack remedy) or reset a password with `--keep-tokens-and-webhooks`, try it with a temp home, troubleshoot
 - `admin-panel-build.md` — build the panel UI (`make panel`), panel-only checks, the CI step and the release build that embeds the panel, placeholder page, troubleshooting
 - `admin-tokens-webhooks.md` — use the admin panel's API tokens and outgoing webhooks: create/list/revoke scoped tokens with a required expiry, add webhook subscriptions and verify signatures, read and resend deliveries, safe trial with a temp home, troubleshooting
