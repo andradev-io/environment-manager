@@ -104,6 +104,7 @@ type command struct{ d deps }
 // Attach builds `envmgr packages install` and attaches it to parent (the
 // packages command, whose flag error function it inherits).
 func Attach(parent *cobra.Command, s Seams) *cobra.Command {
+	attachPending(parent, pendingDepsFor(defaultDeps(s)))
 	return attach(parent, defaultDeps(s))
 }
 

@@ -6,11 +6,15 @@ Add one line per file: `file — what it explains`.
 
 - `add-subcommand.md` — how to add a cobra subcommand and wire it into the root
 - `add-integration.md` — add a shell or tool integration to `envmgr integration print` (files, placeholders, tests, committed plugin copies, trying it safely)
-- `admin-init.md` — run `envmgr parent admin init` (password + TOTP + recovery codes) safely, re-init with `--force`, try it with a temp home, troubleshoot
+- `panel-behind-proxy.md` — serve the admin panel at `https://<name>` on the default ports behind Traefik or another reverse proxy (`--web-behind-proxy`), port 80 without root, what stays outside the proxy (7777), what each refusal means
+- `admin-init.md` — create the panel's admin: the first-run setup page with its one-time code (phase G) or `envmgr parent admin init` (username, password, TOTP, recovery codes), in a container or for a service hub, replace it with `--force` (the hijack remedy) or reset a password with `--keep-tokens-and-webhooks`, try it with a temp home, troubleshoot
 - `admin-panel-build.md` — build the panel UI (`make panel`), panel-only checks, the CI step and the release build that embeds the panel, placeholder page, troubleshooting
 - `admin-tokens-webhooks.md` — use the admin panel's API tokens and outgoing webhooks: create/list/revoke scoped tokens with a required expiry, add webhook subscriptions and verify signatures, read and resend deliveries, safe trial with a temp home, troubleshooting
 - `e2e-demo.md` — run the two-machine end-to-end demo and negative checks
 - `connect-a-child.md` — connect a child machine to a parent (invite, join, operate, revoke, rotate)
+- `remote-dotfiles.md` — let a parent control a child's dotfiles (admin panel phase E): `envmgr agent allow dotfiles` on the child, status, pull, plan, link and unlink from the panel or the API, what each refusal means, taking it back
+- `config-source-from-panel.md` — attach a config-server source to a child's profile from the admin panel (phase G): `envmgr agent allow config` on the child, attach and detach in the panel, then `config login --profile`, `config accept` and `config status` on the machine, what each refusal means, taking it back
+- `remote-package-requests.md` — let a parent ask a child for packages (admin panel phase F): `envmgr agent allow packages` on the child, a request from the panel or an API token's held draft, approving with `envmgr packages pending approve` (also from the TUI and the tray), what each state and refusal means, taking it back, troubleshooting
 - `install-shell-hook.md` — install/uninstall the prompt hook that follows the tray selection (PowerShell, bash, zsh, fish), try it with a temp home, troubleshooting
 - `edit-hosts.md` — edit the hosts file locally and from a parent (`--allow-hosts`), safely with a temp file, elevation on Windows and Linux/macOS
 - `profiles-with-hosts.md` — define a profile with environment and hosts entries, apply env / hosts / both (`use --hosts`, `--only`, `hosts apply`), elevation notes, safe trial with temp files

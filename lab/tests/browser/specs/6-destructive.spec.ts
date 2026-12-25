@@ -20,6 +20,7 @@ test('7.9 removing the hosts grant needs a code and turns hosts editing off', as
 async function lockOut(page: import('@playwright/test').Page) {
   await page.goto('/login')
   for (let i = 0; i < 12; i++) {
+    await page.getByLabel('Username').fill('admin')
     await page.getByLabel('Password').fill('not-the-password')
     await page.getByLabel('TOTP Code').fill('000000')
     const answer = page.waitForResponse('**/api/v1/login')

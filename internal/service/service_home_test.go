@@ -42,12 +42,12 @@ func systemdExecStart(t *testing.T, unit string) string {
 // home in ExecStart, each path with spaces in double quotes, and holds no
 // Environment= line: the home travels as the flag on every platform.
 func TestSystemdUnitPassesHome(t *testing.T) {
-	cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: "/opt/env mgr/envmgr", Args: []string{"parent", "serve"}, Home: unixHome}
+	cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: "/opt/env mgr/envmgr", Args: []string{"parent", "serve", "--no-setup"}, Home: unixHome}
 	unit, err := systemdUnit(cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `"/opt/env mgr/envmgr" parent serve --home "/home/jo doe/env mgr"`
+	want := `"/opt/env mgr/envmgr" parent serve --no-setup --home "/home/jo doe/env mgr"`
 	if got := systemdExecStart(t, string(unit)); got != want {
 		t.Errorf("ExecStart=%s, want ExecStart=%s", got, want)
 	}
@@ -104,7 +104,7 @@ func TestSystemdWordEscapes(t *testing.T) {
 // while the arguments after it double both.
 func TestSystemdUnitProgramPath(t *testing.T) {
 	const home = "/srv/$HOME 100%"
-	const args = `parent serve --home "/srv/$$HOME 100%%"`
+	const args = `parent serve --no-setup --home "/srv/$$HOME 100%%"`
 	for bin, want := range map[string]string{
 		"/a$b/envmgr":         "/a$b/envmgr",
 		"/opt/${X}/envmgr":    "/opt/${X}/envmgr",
@@ -112,7 +112,7 @@ func TestSystemdUnitProgramPath(t *testing.T) {
 		"/opt/env mgr/envmgr": `"/opt/env mgr/envmgr"`,
 		"/opt/$x 50%/envmgr":  `"/opt/$x 50%%/envmgr"`,
 	} {
-		cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: bin, Args: []string{"parent", "serve"}, Home: home}
+		cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: bin, Args: []string{"parent", "serve", "--no-setup"}, Home: home}
 		unit, err := systemdUnit(cfg)
 		if err != nil {
 			t.Fatal(err)
@@ -187,10 +187,10 @@ func TestPlistPassesHome(t *testing.T) {
 
 // Without a home the plist names none: no --home, no ENVMGR_HOME.
 func TestPlistWithoutHome(t *testing.T) {
-	cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: "/usr/local/bin/envmgr", Args: []string{"parent", "serve"}, LogFile: "/Users/jo/Library/Application Support/envmgr/parent/service.log"}
+	cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: "/usr/local/bin/envmgr", Args: []string{"parent", "serve", "--no-setup"}, LogFile: "/Users/jo/Library/Application Support/envmgr/parent/service.log"}
 	content := plistContent(cfg)
 	p := parsePlist(t, content)
-	if want := []string{"/usr/local/bin/envmgr", "parent", "serve"}; !slices.Equal(p.args, want) {
+	if want := []string{"/usr/local/bin/envmgr", "parent", "serve", "--no-setup"}; !slices.Equal(p.args, want) {
 		t.Errorf("ProgramArguments = %q, want %q", p.args, want)
 	}
 	for _, s := range []string{"--home", "ENVMGR_HOME", "EnvironmentVariables"} {
@@ -280,13 +280,13 @@ func splitWindowsCommandLine(t *testing.T, line string) []string {
 // A scheduled task cannot carry ENVMGR_HOME: the home reaches it as --home
 // in the /TR command line, quoted so that a path with spaces survives.
 func TestWindowsTaskPassesHome(t *testing.T) {
-	cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: winBin, Args: []string{"parent", "serve"}, Home: winHome, Mode: ModeTask}
+	cfg := Config{Name: "envmgr-parent-serve", Role: RoleParent, BinaryPath: winBin, Args: []string{"parent", "serve", "--no-setup"}, Home: winHome, Mode: ModeTask}
 	args := taskCreateArgs(cfg)
 	tr := flagValue(t, args, "/TR")
-	if want := `"C:\Program Files\envmgr\envmgr.exe" parent serve --home "C:\Users\Jo Doe\env mgr"`; tr != want {
+	if want := `"C:\Program Files\envmgr\envmgr.exe" parent serve --no-setup --home "C:\Users\Jo Doe\env mgr"`; tr != want {
 		t.Errorf("/TR %s, want %s", tr, want)
 	}
-	if got, want := splitWindowsCommandLine(t, tr), []string{winBin, "parent", "serve", "--home", winHome}; !slices.Equal(got, want) {
+	if got, want := splitWindowsCommandLine(t, tr), []string{winBin, "parent", "serve", "--no-setup", "--home", winHome}; !slices.Equal(got, want) {
 		t.Errorf("/TR %s runs %q, want %q", tr, got, want)
 	}
 	if flagValue(t, args, "/TN") != cfg.Name || flagValue(t, args, "/SC") != "ONLOGON" {
@@ -353,7 +353,7 @@ func TestNewConfig(t *testing.T) {
 		dir  string
 		args []string
 	}{
-		{RoleParent, filepath.Join(home, "parent"), []string{"parent", "serve"}},
+		{RoleParent, filepath.Join(home, "parent"), []string{"parent", "serve", "--no-setup"}},
 		{RoleAgent, filepath.Join(home, "agent"), []string{"agent", "run"}},
 	} {
 		cfg, err := NewConfig(tc.role, "/bin/envmgr", home, tc.dir, ModeTask)

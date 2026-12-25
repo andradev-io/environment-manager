@@ -20,13 +20,14 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/remote"
 )
 
 // Audit log (phase C4, D12): one JSON object per line in
 // <parentDir>/audit.jsonl, append-only, 0600, never a variable VALUE —
 // entries carry names (machine, op, profile, variable, tags, group, target),
-// who made the change ("admin" or "token:<name>") and the result.
+// who made the change (the admin username or "token:<name>") and the result.
 // Rotation: before an append that would push the file past maxBytes, the
 // file is renamed audit-<unixnano>.jsonl and only the newest rotations are
 // kept alongside the current file. A failed rotation never costs the entry:
@@ -66,8 +67,15 @@ type auditEntry struct {
 	Tags     []string `json:"tags,omitempty"`
 	Group    string   `json:"group,omitempty"`
 	Target   string   `json:"target,omitempty"`
-	Result   string   `json:"result"`
-	Error    string   `json:"error,omitempty"`
+	// App and Env name the config-server target of profiles.source-attach
+	// (phase G; Target holds its normalized server URL).
+	App string `json:"app,omitempty"`
+	Env string `json:"env,omitempty"`
+	// Server is the URL of a config server saved or deleted in the panel
+	// (Target is its name).
+	Server string `json:"server,omitempty"`
+	Result string `json:"result"`
+	Error  string `json:"error,omitempty"`
 }
 
 // auditLogger appends JSON lines under a mutex. maxBytes is the rotation
@@ -116,15 +124,17 @@ func (h *apiHandlers) record(e auditEntry) {
 		e.Ts = time.Now().UTC().Format(time.RFC3339)
 	}
 	if e.Who == "" {
-		e.Who = "admin"
+		// Every handler path names its caller (hdlAudit); this only keeps an
+		// entry written without one readable, as before phase G.
+		e.Who = admin.DefaultUsername
 	}
 	if err := auditFor(h.parentDir).Append(hdlBoundEntry(e)); err != nil {
 		h.log.Printf("audit: %v", err)
 	}
 }
 
-// hdlAudit records e as made by the request's caller: "admin" for the
-// session, "token:<name>" for an API token (requestActor).
+// hdlAudit records e as made by the request's caller: the session's
+// username, or "token:<name>" for an API token (requestActor).
 func (h *apiHandlers) hdlAudit(r *http.Request, e auditEntry) {
 	e.Who = requestActor(r)
 	h.record(e)
@@ -193,6 +203,9 @@ func hdlBoundEntry(e auditEntry) auditEntry {
 	e.Variable = hdlAuditText(e.Variable)
 	e.Group = hdlAuditText(e.Group)
 	e.Target = hdlAuditText(e.Target)
+	e.App = hdlAuditText(e.App)
+	e.Env = hdlAuditText(e.Env)
+	e.Server = hdlAuditText(e.Server)
 	e.Result = hdlAuditText(e.Result)
 	e.Error = hdlAuditText(e.Error)
 	if len(e.Tags) > 0 {
@@ -483,7 +496,16 @@ func (a *auditLogger) trimLocked() error {
 // relayAuditMessage maps a relay transport error to a short audit message
 // (names only). Hub errors arrive wrapped (ErrAgentNotFound carries the
 // name), so they are matched with errors.Is.
+//
+// The hub's own refusals of package request operations
+// (remote.PackagesErrorCode: request_open, drafts_full, invalid_answer and
+// the others) are audited with their fixed texts.
 func relayAuditMessage(err error) string {
+	if code := remote.PackagesErrorCode(err); code != "" {
+		// The code's fixed text, never err.Error(): a wrapping error may
+		// add words of its own.
+		return packagesCodeFailure(code).msg
+	}
 	switch {
 	case errors.Is(err, remote.ErrAgentOffline):
 		return "offline"
@@ -493,6 +515,18 @@ func relayAuditMessage(err error) string {
 		return "agent is read-only"
 	case errors.Is(err, remote.ErrAgentNoHosts):
 		return "hosts editing was not granted"
+	case errors.Is(err, remote.ErrAgentNoDotfiles):
+		return "dotfiles control was not granted"
+	case errors.Is(err, remote.ErrAgentNoPackages):
+		return "packages requests were not granted"
+	case errors.Is(err, remote.ErrAgentNoConfig):
+		return "config-server sources were not granted"
+	case errors.Is(err, remote.ErrPackagesRequestNotFound):
+		return "package request not found"
+	case errors.Is(err, remote.ErrAgentBusy):
+		return "busy"
+	case errors.Is(err, remote.ErrNotDelivered):
+		return "the machine did not take the job in time"
 	case errors.Is(err, remote.ErrRelayNoAnswer):
 		return "no answer; the change may have been applied"
 	case errors.Is(err, remote.ErrRelayTimeout):

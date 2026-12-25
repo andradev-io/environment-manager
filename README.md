@@ -10,7 +10,7 @@ If you support my work and want to keep me motivated to continue developing usef
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-> **Beta.** The current release is `1.0.0-beta.11`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+> **Beta.** The current release is `1.0.0-beta.12`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
 
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
@@ -197,6 +197,8 @@ envmgr parent set laptop dev MY_API_URL https://api.dev.example.com
 On the **child**: `envmgr join <code>`. The child dials the parent (it opens no port), pins the parent's certificate, and takes orders only from it. Codes are single-use and expire; `invite --read-only` makes a read-only child, `--allow-hosts` additionally lets the parent edit the child's hosts block; `envmgr parent revoke laptop` cuts it off. See [`.claude/docs/remote.md`](.claude/docs/remote.md) and [`.claude/instructions/connect-a-child.md`](.claude/instructions/connect-a-child.md).
 
 Since `1.0.0-beta.6`: `envmgr parent serve --web` adds a web admin panel and HTTP API on the parent (login from `envmgr parent admin init`, API tokens from `envmgr parent token`, signed webhooks from `envmgr parent webhook`), and new invites let the parent collect a read-only inventory of the child (`--no-inventory` opts out). `envmgr parent service install` and `envmgr agent service install` install the hub and the agent as background services (tested with fakes only). See [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), [`.claude/instructions/admin-init.md`](.claude/instructions/admin-init.md) and [`.claude/instructions/admin-tokens-webhooks.md`](.claude/instructions/admin-tokens-webhooks.md).
+
+Since `1.0.0-beta.12`: with `envmgr agent allow dotfiles` on the child the panel can check, pull and link its dotfiles; with `envmgr agent allow packages` the panel can ask the child for packages, which a person at the child reviews and installs with `envmgr packages pending approve` (the parent never installs anything itself); the panel signs in an admin with a username and, on a fresh hub, creates that admin from a first-run setup page with a one-time code that `parent serve --web` prints; with `envmgr agent allow config` on the child the panel can attach a config-server source to a profile (picked from the config servers saved on the panel, or typed), which the child fetches only after `envmgr config login --profile <p>` and `envmgr config accept <p>` there (`envmgr config detach <p>` removes it); `parent serve --web-behind-proxy <proxy-ip>` puts the panel behind Traefik or another reverse proxy on the default ports ([`.claude/instructions/panel-behind-proxy.md`](.claude/instructions/panel-behind-proxy.md)). See [`.claude/instructions/remote-dotfiles.md`](.claude/instructions/remote-dotfiles.md), [`.claude/instructions/remote-package-requests.md`](.claude/instructions/remote-package-requests.md) and [`.claude/instructions/config-source-from-panel.md`](.claude/instructions/config-source-from-panel.md).
 
 ### AI agents (MCP)
 

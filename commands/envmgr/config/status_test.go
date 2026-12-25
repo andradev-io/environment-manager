@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -137,9 +136,13 @@ func TestStatusOK(t *testing.T) {
 	if srv.requests.Load() != 1 {
 		t.Errorf("%d requests", srv.requests.Load())
 	}
-	// It changes nothing: no cache was written.
-	if _, err := os.Stat(st.Dir + "/cache"); !errors.Is(err, os.ErrNotExist) {
+	// The offline cache is not written (decision G-M1: only the status file
+	// the admin panel reads is).
+	if _, err := (configsrc.Cache{Dir: st.Dir}).Load(srv.url, "billing", "dev"); !errors.Is(err, configsrc.ErrNoCache) {
 		t.Errorf("cache written: %v", err)
+	}
+	if s, ok := configsrc.ReadStatus(st.Dir, srv.url, "billing", "dev"); !ok || s.KeyState != configsrc.KeyEnv || s.LastOkAt == nil {
+		t.Errorf("status not recorded: %+v %v", s, ok)
 	}
 }
 
@@ -257,7 +260,7 @@ func TestStatusNoKey(t *testing.T) {
 	out, _, err := runStatus(t, "--json")
 	wantExit1(t, err)
 	p := decode(t, out).Profiles[0]
-	if p.KeySource != KeyNone || p.Requested || srv.requests.Load() != 0 || !strings.Contains(p.Problems[0], "envmgr config login billing/dev") {
+	if p.KeySource != KeyNone || p.Requested || srv.requests.Load() != 0 || !strings.Contains(p.Problems[0], `"envmgr config login --profile dev"`) || strings.Contains(p.Problems[0], "--server") {
 		t.Fatalf("%+v", p)
 	}
 }

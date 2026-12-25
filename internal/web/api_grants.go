@@ -12,19 +12,46 @@ import (
 // stolen session cannot widen what a machine accepts.
 
 // removableCaps are the caps a panel session may remove. Only these: there
-// are no other caps today, and re-adding one needs the person at the child.
+// are no other caps today, and re-adding one needs the person at the child
+// (a new invite for hosts and inventory; `envmgr agent allow dotfiles`,
+// `envmgr agent allow packages` or `envmgr agent allow config` for the
+// child-local allowances). Removing dotfiles, packages or config drops the
+// hub's mirror, so the hub refuses at once;
+// the child narrows its own allowance at its next reconcile. Removing
+// packages also cancels the machine's held drafts and its open request that
+// is not running (packagesGrantRemoved).
 var removableCaps = map[string]bool{
 	remote.CapHosts:     true,
 	remote.CapInventory: true,
+	remote.CapDotfiles:  true,
+	remote.CapPackages:  true,
+	remote.CapConfig:    true,
+}
+
+// grantNotRemovableText refuses a cap outside removableCaps.
+const grantNotRemovableText = "this grant cannot be removed from the panel (only hosts, inventory, dotfiles, packages and config)"
+
+// grantRemoveResponse is the answer of a removal. For the packages grant it
+// also says how many held drafts were cancelled and what became of the
+// machine's open request (grantRequestNone and the others): whether the
+// cancel reached the machine.
+type grantRemoveResponse struct {
+	OK              bool   `json:"ok"`
+	CancelledDrafts *int   `json:"cancelledDrafts,omitempty"`
+	OpenRequest     string `json:"openRequest,omitempty"`
 }
 
 // removeGrant handles DELETE /api/v1/machines/{machine}/grants/{cap}.
 // Body: {"totpCode": "..."}. The TOTP re-check (same limiter + replay
 // prevention as reveal, session-only) protects against a hostile session
 // blinding the admin by silently dropping a machine's grants. The hub
-// enforces the removal at once (it refuses the capability from then on);
-// the child is not told and keeps its own copy of the grant, which no longer
-// matters because every such job goes through the hub.
+// enforces the removal at once (it refuses the capability from then on,
+// a job already waiting in the queue included). For hosts and inventory the
+// child is not told and keeps its own copy of the grant, which no longer
+// matters because every such job goes through the hub. For dotfiles the
+// child learns it from the caps of its next ping: its reconcile then deletes
+// the person's local allowance (recorded before that ping), which only
+// `envmgr agent allow dotfiles` on the machine gives back.
 //
 // Order: session-only, the names, the body, a code given; then the cheap
 // refusals the hub's own record decides (unknown machine, grant not held),
@@ -41,7 +68,7 @@ func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 	}
 	capName := r.PathValue("cap")
 	if !removableCaps[capName] {
-		writeJSONError(w, http.StatusBadRequest, "this grant cannot be removed from the panel (only hosts and inventory)")
+		writeJSONError(w, http.StatusBadRequest, grantNotRemovableText)
 		return
 	}
 	var req struct {
@@ -68,7 +95,7 @@ func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 			// in the hub log.
 			h.log.Printf("grant removed: machine=%q cap=%s (warning: %v)", machine, capName, err)
 			h.hdlAuditResult(r, ae, true, "")
-			writeJSON(w, http.StatusOK, writeResponse{OK: true})
+			writeJSON(w, http.StatusOK, h.grantRemoved(r, machine, capName))
 			return
 		}
 		h.grantRemovalFailed(w, r, machine, capName, ae, err)
@@ -77,7 +104,18 @@ func (h *apiHandlers) removeGrant(w http.ResponseWriter, r *http.Request) {
 	// Names only, never anything secret.
 	h.log.Printf("grant removed: machine=%q cap=%s", machine, capName)
 	h.hdlAuditResult(r, ae, true, "")
-	writeJSON(w, http.StatusOK, writeResponse{OK: true})
+	writeJSON(w, http.StatusOK, h.grantRemoved(r, machine, capName))
+}
+
+// grantRemoved does what follows the removal of capName and builds the
+// answer: for packages, the cancels of packagesGrantRemoved, each audited
+// after the grants.remove line.
+func (h *apiHandlers) grantRemoved(r *http.Request, machine, capName string) grantRemoveResponse {
+	if capName != remote.CapPackages {
+		return grantRemoveResponse{OK: true}
+	}
+	drafts, open := h.packagesGrantRemoved(r, machine)
+	return grantRemoveResponse{OK: true, CancelledDrafts: &drafts, OpenRequest: open}
 }
 
 // grantNotRemovable returns the error RemoveAgentCap would refuse the

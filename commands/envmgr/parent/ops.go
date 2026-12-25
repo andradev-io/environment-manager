@@ -61,11 +61,15 @@ func fetch(child, name string) (profile.Profile, error) {
 // childProfile checks a profile answered by a child, which is untrusted: it
 // may not bring secret references (or the secrets marker) into this machine.
 // Its remoteWritten value is ignored: this machine decides the mark (pull
-// always sets it on the copy it stores).
+// always sets it on the copy it stores). So is sourceFromParent (phase G):
+// a child's get never carries it, and a hostile child that sent it would
+// leave a mark without a source once pull drops the source, which the next
+// save refuses.
 func childProfile(name string, answered profile.Profile) (profile.Profile, error) {
 	p := answered
 	p.Name = name
 	p.RemoteWritten = false
+	p.SourceFromParent = false
 	if p.Vars == nil {
 		p.Vars = map[string]string{}
 	}

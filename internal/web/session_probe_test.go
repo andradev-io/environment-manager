@@ -54,8 +54,9 @@ func TestSessionProbeAnswersAValidSession(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
 		t.Fatalf("probe body is not JSON: %v", err)
 	}
-	if len(body) != 1 || body["authenticated"] != true {
-		t.Fatalf("probe body has fields %v, want only authenticated=true", keysOf(body))
+	// Phase G: the probe names the session's username, and nothing else.
+	if len(body) != 2 || body["authenticated"] != true || body["username"] != e.sess.User {
+		t.Fatalf("probe body has fields %v, want only authenticated=true and username=%q", body, e.sess.User)
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control %q, want no-store", got)

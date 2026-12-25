@@ -188,3 +188,35 @@ func TestRefHintsSlashOnBackslashPath(t *testing.T) {
 		t.Fatalf("hint without a backslash: %q", errOut)
 	}
 }
+
+// A profile whose config-server source the parent set: --accept-parent-values
+// is refused for it (G3-21), so the advice without the flag must not point
+// to the flag but to `envmgr config accept`.
+func TestRefRefusalOnParentSetSourceAdvisesConfigAccept(t *testing.T) {
+	st := setup(t)
+	p := profile.Profile{Name: "dev", Vars: map[string]string{"A": "1"}, RemoteWritten: true, SourceFromParent: true,
+		Source: &profile.Source{Type: profile.SourceConfigServer, Server: "https://cfg.test", App: "billing", Env: "dev"}}
+	if err := st.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	before := profileBytes(t, st, "dev")
+	listing(t, "work/api/dev")
+	_, errOut, err := execute("secrets", "ref", "dev", "API_KEY", "work/api/dev")
+	if err == nil || !strings.Contains(err.Error(), "nothing was saved") {
+		t.Fatalf("error %v", err)
+	}
+	if strings.Contains(errOut, "--accept-parent-values") {
+		t.Fatalf("advises a flag that is always refused here:\n%s", errOut)
+	}
+	if !strings.Contains(errOut, "`envmgr config accept dev` first, then add the reference") {
+		t.Fatalf("stderr lacks the config accept advice:\n%s", errOut)
+	}
+	// Following the old advice is refused with the same remedy.
+	_, errOut2, err := execute("secrets", "ref", "dev", "API_KEY", "work/api/dev", "--accept-parent-values")
+	if err == nil || !strings.Contains(err.Error(), "envmgr config accept dev") {
+		t.Fatalf("flag: %v %q", err, errOut2)
+	}
+	if profileBytes(t, st, "dev") != before {
+		t.Fatal("profile changed")
+	}
+}

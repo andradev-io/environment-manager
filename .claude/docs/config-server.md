@@ -40,6 +40,23 @@ profile. The API key is never in the profile file, the cache or a dotfiles repo.
 - Not resolved (by design): `profile show` (shows only local overrides plus a
   note), `set`/`unset` (edit local overrides), and `parent` push/pull (only
   the local part of a profile travels; the child has no key).
+- `profile show <name>` prints on stderr the source line
+  (`source: config-server <app>/<env> on <server>`, plus `(set by your parent
+  "<label>")` or `(set by a parent)` for a source a parent set, below), and a
+  `key:` line read from the status files (below; for a person-set source the
+  inventory's rule, `configsrc.KeyStateOf`: the newer of the app/env and the
+  server-wide entries by `keyAt`, the server-wide one winning a tie, so the
+  CLI and the panel agree): `stored (for exactly this
+  app/env)`, `stored (the server-wide key)`, `from $ENVMGR_CONFIG_API_KEY`,
+  `unknown (run \`envmgr config status <name>\`)`, or `missing; run \`envmgr
+  config login --profile <name>\``. For a parent-set source it reads only the
+  login record (`stored for exactly <app>/<env>` or missing), and a profile
+  that is not accepted adds `not accepted: run \`envmgr config accept <name>\``.
+- Hints that tell you to store a key name the profile, never the server:
+  `run "envmgr config login --profile <name>"` (the no-key error of `use` and
+  `profile add`, and the 401/403 error, which ends with `; run "envmgr config
+  login --profile <name>" to store another key`). The config client's own
+  401/403 text carries no command any more.
 - Variable names from the server that are not `[A-Za-z_][A-Za-z0-9_]*` or use
   the reserved `ENVMGR_` prefix are skipped with a warning.
 - **Limits** (`internal/configsrc/limits.go`): an answer with more than 512
@@ -95,8 +112,16 @@ Per profile, never a value and never a key:
 - key source: `stored` (credential store, app/env or server-wide), `env`
   (`$ENVMGR_CONFIG_API_KEY`, server trusted), `env-withheld` (env key set,
   server not trusted, nothing stored: no request is made), `none`, `error`
-  (store unreadable or no answer within 5 s); `envKeyWithheld` is also true
+  (store unreadable or no answer within 5 s), `not-looked-up` (a source a
+  parent set that is not accepted, or whose server breaks the attach rule: no
+  key is looked up and no request is made); `envKeyWithheld` is also true
   when a stored key is used while the env key is withheld.
+- The key lookup is the activation's own (`resolve.Resolver.LookupKey`): the
+  trusted-server rule for a source you set, and for a source a parent set the
+  attach rule, the acceptance and the exact-account gate (below), then only
+  the key stored for exactly its app/env. A parent-set source reports
+  `serverTrusted: false` and the text line `trusted: never
+  ($ENVMGR_CONFIG_API_KEY is not used for a source your parent set)`.
 - `serverTrusted`: the server is `$ENVMGR_CONFIG_URL` or in
   `$ENVMGR_CONFIG_TRUSTED_SERVERS` (same rule as `configsrc.envKeyFor`,
   repeated in `serverTrusted` because that function is unexported).
@@ -109,13 +134,24 @@ Per profile, never a value and never a key:
 - `cache`: `present` with `fetchedAt` and `ageSeconds`, `absent`, or
   `unknown`. One seam, `statCache` in `status.go`, reads it through
   `Cache.Stat` (no values; a copy over the limits counts as absent).
-- It writes nothing (the cache is not updated). Exit 0 when every reported
+- It never writes the offline cache. It records the key state and the
+  request's result in the status files (below), as an activation does, so the
+  admin panel shows this machine's view of the source without an activation
+  (admin panel phase G: this is the role the design note gave a separate
+  `config check` command; decision G-M1 folded it into `config status`). A
+  cancelled request records nothing. Exit 0 when every reported
   profile is OK (key found and HTTP 200; skipped names and a withheld env key
   with a stored key are not problems), else exit 1 with no extra line (the
   report says why). No sourced profile: stderr says so, exit 0.
+- A source a parent set adds the text line `set by: your parent (accepted)` or
+  `set by: your parent (not accepted: run \`envmgr config accept <p>\`)`, and
+  its `key:` line says `OS credential store (the key stored for exactly
+  <app>/<env>)`, `none stored for exactly <app>/<env> (a source your parent set
+  uses no other key)` or `not looked up`.
 
-`--json` (stable keys, all always present; unknown values are `null`; `skipped`
-and `problems` are arrays, never null):
+`--json` (stable keys, all always present except `setByParent` and
+`parentValuesAccepted`, which appear only for a source a parent set; unknown
+values are `null`; `skipped` and `problems` are arrays, never null):
 
 ```json
 { "ok": false,
@@ -130,7 +166,8 @@ and `problems` are arrays, never null):
 ```
 
 `server`, `app`, `env` are empty and `keySource` is `""` for an entry that
-could not be checked (not found, unreadable, no source).
+could not be checked (not found, unreadable, no source). A source a parent set
+adds `"setByParent": true` and `"parentValuesAccepted": true|false`.
 
 ## Credentials
 
@@ -140,6 +177,32 @@ could not be checked (not found, unreadable, no source).
   `<server>|<app>/<env>`). The key is read from a hidden prompt or one stdin
   line; there is no flag for it (shell history). `--server-wide` stores one
   key for every app/env on that server. `config logout` removes it.
+- `envmgr config login --profile <name>` (admin panel phase G) takes the
+  target from the profile's own source, so no hint ever has to put a server
+  URL into a command line. It refuses a positional target, `--server` or
+  `--server-wide` next to it (`--profile takes the target from the profile;
+  give no target, --server or --server-wide`) and a profile without a source.
+  It prints `storing a key for <app>/<env> on <server> (profile <name>)`
+  before it reads the key (for a parent-set source also `the source of
+  <name> was set by your parent; make sure you trust that server`), checks
+  the source again under the store lock (changed: `the source of <name>
+  changed while you typed the key; nothing was stored; run the command
+  again`, exit 1), stores the key without holding the lock (a credential-store
+  write can wait on an unlock dialog), and reads the profile once more (changed
+  meanwhile: the key stays stored for the account shown, and the command says
+  so and exits 1).
+- Every saved key writes a **login record** for exactly its account
+  (`profileops.SaveAPIKey`, also used by the setup wizard): the app/env status
+  entry for an app/env key, the server-wide entry for `--server-wide`. When
+  it cannot be written the command fails after storing the key: `the key is
+  stored, but envmgr could not record it; run \`envmgr config login\` again`.
+  `config logout` clears the record of the account it removed (`the key is
+  removed, but envmgr could not record it; run \`envmgr config logout\` again`
+  when it cannot). After a save, `config login` names every parent-set source
+  that uses exactly that account: `note: the source of profile <name> was set
+  by your parent and will use this key once you run \`envmgr config accept
+  <name>\`; make sure you trust its server` (or `... will now use this key;
+  ...` once accepted).
 - Hidden input (`prompt.SecretReader`, used by `config login`, the only
   secret prompt today): when stdin is a terminal, echo is turned off and
   nothing else changes (line editing and Ctrl-C keep working). Echo is turned
@@ -165,6 +228,11 @@ could not be checked (not found, unreadable, no source).
   `ErrEnvKeyUntrusted` (names the two variables, never the key) and no request
   is made. Stored keys are bound to their server by the account name. Code:
   `envKeyFor` / `storedOrUntrusted` in `internal/configsrc/keys.go`.
+  `FindKeyScopedContext` is the same lookup (same order, same trusted rule)
+  that also says which entry answered (`env`, `app` or `server`), for the
+  status files. A source a parent set never uses `$ENVMGR_CONFIG_API_KEY`, not
+  even for a trusted server, nor a server-wide key (the stricter rule wins;
+  "Sources set by a parent" below).
 - **Names a server may not set** (`configsrc.Unsafe`, `unsafe.go`): `PATH`,
   `PROMPT_COMMAND`, `PS1`, `BASH_ENV`, `NODE_OPTIONS`, `GIT_SSH_COMMAND`,
   `GIT_CONFIG_*`, `LD_*`, `DYLD_*`, `HOME` and similar loader, shell start-up and
@@ -188,10 +256,25 @@ could not be checked (not found, unreadable, no source).
 ## Network rules
 
 - `https` only, except `localhost`, `*.localhost`, `127.0.0.1`, `::1`.
-  Server URLs with user info, query or fragment are refused.
+  Server URLs with user info, query or fragment are refused, and so is a `|`
+  anywhere in the URL (`config server URL must not contain '|'`: the account
+  string joins the server and `app/env` with the first `|`).
+- **Plain http stays on this machine** (admin panel phase G, decision G3-18):
+  every request to a server whose scheme is not `https` (compared without
+  case) ignores the proxy variables and dials only loopback addresses. A name
+  such as `cfg.localhost` is resolved and only its loopback answers are tried;
+  with none, nothing is sent: `config server <host> does not resolve to a
+  loopback address; plain http is only allowed on this machine` (recorded as
+  `unreachable`, and a cached copy may be served as for any unreachable
+  server). So a hosts entry, a DNS answer or `HTTP_PROXY` can no longer send
+  the key in cleartext off the machine; a `http://<name>.localhost` source
+  whose name resolves to a LAN address stops working. `config status` uses the
+  same transport (`configsrc.TransportFor`). An https server keeps the proxy
+  variables (the proxy sees a TLS tunnel to the stored host).
 - Timeout 5s (`$ENVMGR_CONFIG_TIMEOUT`, a Go duration). Redirects are never
   followed (the key must only reach the configured host). Body capped at 1 MiB.
-- Server default: `--server` or `$ENVMGR_CONFIG_URL`.
+- Server default: `--server`, `$ENVMGR_CONFIG_SERVER`, `$ENVMGR_CONFIG_URL`, then
+  the current named server (see "Named servers" below).
 - Transport errors read the same on every OS: `config server <url> refused
   the connection (is it running?)`, `config server <url> did not answer in
   time`, `request to config server <url> was cancelled`; others keep Go's
@@ -226,6 +309,8 @@ could not be checked (not found, unreadable, no source).
 
 ## Named servers: `envmgr config server`
 
+The admin panel has its own list of saved servers on the parent, separate from this one: `admin-panel.md`, "Saved config servers".
+
 - `add <name> --url <https://host> [--force]`, `list`, `use <name>`, `remove <name>`, `current`.
 - Stored in `<envmgr home>/config-servers.json` (name, URL, access). The first one added is current; removing the
   current one leaves none current. `remove` does not delete API keys.
@@ -240,7 +325,7 @@ could not be checked (not found, unreadable, no source).
 `envmgr config get --app <app> --env <env> [KEY] [--format env|json|yaml] [--server name|URL]`
 
 - Live only: the offline cache is neither read nor written. Same key lookup, redaction, redirect and 1 MiB rules as
-  profiles. On any error stdout is empty and the exit code is 1.
+  profiles, and a plain `http://` server is dialed only on loopback, without a proxy. On any error stdout is empty and the exit code is 1.
 - Without KEY the server's own text is printed (`env` nests keys with `__`; json and yaml are nested; other formats are
   refused by the server). With KEY the JSON answer is walked: `database.connectionString`, `list.0`; KEY is
   case-sensitive.
@@ -257,6 +342,155 @@ could not be checked (not found, unreadable, no source).
 - `envmgr prompt status` and the integrations with prompt themes and other tools: `shell-integrations.md`.
 
 Design and next steps: `.claude/plans/config-servers.md`.
+
+## Sources set by a parent (admin panel phase G)
+
+Admin panel phase G, merged through pull request 36, first released in `v1.0.0-beta.12`. A parent's admin can attach a source
+to a profile from the panel (`config.attach`; `admin-panel.md`, "Config-server
+sources (phase G)") once the person at the machine ran `envmgr agent allow
+config` (`remote.md`, "Config-server sources"). The URL is profile content:
+nothing is fetched when it arrives, and no key travels to, from or through
+the parent.
+
+- **The mark.** Such a profile holds `"sourceFromParent": true` next to its
+  `source`, and `"remoteWritten": true`, since the attach is a parent write
+  (`profile.Profile.AttachSource`, `internal/profile/source_mark.go`). A local
+  write of the source (`profile add --from-config`, the wizard) clears the
+  mark: the source becomes yours. `sourceFromParent` without a `source` is an
+  invalid file. An envmgr older than phase G ignores the field (see Limits).
+- **The attach rule** (`configsrc.ValidAttachServer`,
+  `internal/configsrc/attach.go`): at most 256 bytes, `https://` or `http://`
+  in lower case, a lower-case host of letters, digits, `-` and `.` (an IDN host
+  as punycode; the last label not all digits), a dotted IPv4 literal or
+  `[::1]`, an optional port, a path of segments of `[A-Za-z0-9._-]` (no empty,
+  `.` or `..` segment, no trailing `/`), and nothing else: no quote, space,
+  `$`, `;`, `&`, `|`, `%`, user info, query or fragment. Plain `http` takes
+  only `127.x.x.x` (no leading zeros) or `[::1]`, never a name (a name goes
+  through the hosts file, which a parent with the `hosts` grant can write).
+  The URL must also equal its own normalized form. The panel's body check, the
+  hub, the child and the resolver all apply it; a source you set keeps the
+  rules of "Network rules".
+- **Activation** (`resolve.Resolver.LookupKey`, `keyParent`), in this order,
+  for `use`, `run`, the TUI, `config status`, `refresh`, and for the
+  machine-wide selection through the prompt hook, `follow`, `sync` and the
+  tray:
+  1. the server passes the attach rule, else `profile "<p>": its
+     config-server source was set by your parent with a server URL envmgr does
+     not accept; remove it with "envmgr config detach <p>"` (a hand-edited
+     file);
+  2. the profile is accepted (not `remoteWritten`), else `profile "<p>": its
+     config-server source and its values were set by your parent; review them
+     with "envmgr profile show <p> --reveal", then run "envmgr config accept
+     <p>" to let it fetch (asked again after every change your parent makes to
+     it)`;
+  3. the **exact-account gate**: the person saved a key for exactly this
+     server, app and env (`configsrc.LoginRecorded`: the login record of that
+     account, compared byte for byte), else `profile "<p>": its config-server
+     source was set by your parent; such a source uses only a key stored for
+     exactly <app>/<env> on <server> (never a server-wide key or
+     $ENVMGR_CONFIG_API_KEY); check that you trust that server, then run
+     "envmgr config login --profile <p>"`;
+  4. only the key of exactly that account (`configsrc.FindAppKeyContext`):
+     never `$ENVMGR_CONFIG_API_KEY` (not even for a server in
+     `$ENVMGR_CONFIG_TRUSTED_SERVERS`), never the server-wide key. Its own
+     credential-store texts say `a source set by your parent can use only a key
+     stored there for exactly its app/env`. A key removed by hand clears the
+     login record and records `no_key`.
+
+  Steps 1 to 3 read no credential store, make no request and write no status
+  file, so a parent cannot make your own source of the same account look
+  broken. After step 4 the fetch is the ordinary one: no redirects, the
+  unsafe-name filter, the answer limits, the cache and its max age all apply.
+  A marked profile selected machine-wide fails in the hook, `follow`, `sync`
+  and the tray through their usual resolve-failure path; nothing is applied.
+- **Why the gate as well as the lookup:** Windows Credential Manager compares
+  target names without case, so a lookup for `https://a.test|Billing/dev`
+  finds a key saved for `https://a.test|billing/dev`. The gate is a Go
+  comparison on the record your own save wrote. When you saved keys for two
+  spellings that differ only in case (they share one Windows target), both
+  gates stay closed until one record is removed with `config logout` (at most
+  1000 status entries are read for this check; more closes the gate). Keys
+  saved before phase G have no record: a parent-set source finds nothing until
+  you run `envmgr config login --profile <p>`; your own sources are not
+  affected.
+- `envmgr config accept <p>`: for a marked profile with a parent-set source.
+  It prints the review `secrets ref` prints (variable names with values
+  masked, hosts entries in full, the source and what accepting lets it fetch,
+  and the warning that a proxy, a URL, `PATH`, `NODE_OPTIONS`, TLS trust
+  settings (`SSL_CERT_FILE`, `SSL_CERT_DIR`) or a hosts entry can send a secret
+  to another machine), says to review the values with `envmgr profile show
+  <p> --reveal`, and asks `Let <p> fetch from <server> with your key for
+  <app>/<env>? [y/N]` (typed-ahead input discarded first). Terminal only, no
+  `--yes` (`config accept needs a terminal`). Yes clears `remoteWritten` only
+  while the profile still equals what was shown (else `<p> changed while you
+  reviewed it; run the command again`, exit 1) and prints `accepted; <p>
+  fetches on its next activation (asked again after any change your parent
+  makes)`. Already accepted: `<p> is already accepted`, exit 0. No parent-set
+  source: `<p> has no config-server source set by your parent; nothing to
+  accept`, exit 1. Every later parent write (attach, put, set, unset) marks
+  the profile again.
+- `envmgr config detach <p>`: removes the source and its mark, whoever set
+  it; local variables stay (`removed the config-server source of <p>; its
+  local variables stay`, or `<p> has no config-server source`; exit 0 both
+  ways, 1 for a missing profile).
+- **No adoption before acceptance** (decision G3-20): `profile add
+  --from-config ... --force` (or the wizard) over a parent-set source of a
+  marked profile is refused: `<p> holds values your parent chose; review them
+  with \`envmgr profile show <p> --reveal\` and accept them with \`envmgr config
+  accept <p>\` first`. Once accepted, adopting or replacing it works as before.
+  Without `--force`, `profile add` over a parent-set source never hints at
+  `--force`: `profile "<p>" already pulls from <server> <app>/<env>; its source
+  was set by your parent`, plus `; to let it fetch, review and accept its
+  values with \`envmgr config accept <p>\`` while the profile is marked (the
+  server through `prompt.Printable`, as in every such text).
+  `secrets ref --accept-parent-values` refuses such a profile too: `<p> has a
+  config-server source set by your parent; review and accept its values with
+  \`envmgr config accept <p>\` first, then add the reference` (G3-21:
+  `config accept` is the only way). Without the flag, `secrets ref`, the
+  wizard and the TUI's reference form give that same advice for such a
+  profile, never `--accept-parent-values`.
+- **The wizard** reads only the login record for a parent-set source (`set by
+  your parent; key for exactly <app>/<env>: stored|missing; accepted|not
+  accepted ...`), asks no key and fetches nothing for it, and says `the source
+  of <p> was set by your parent; it uses only a key stored for exactly
+  <app>/<env> on its server; let it fetch with \`envmgr config login --profile
+  <p>\` and \`envmgr config accept <p>\``.
+- **What the panel sees** (`remote.md`, "Inventory"): the source, who set it,
+  the key state (never the key), the last fetch and cache times, the last
+  error code and the variable names in the cache, from files only. For a
+  parent-set source whose gate is closed it sees the source and `missing`,
+  and no cache or status field at all.
+
+## Status files
+
+`<ENVMGR_HOME>/cache/config/<hash>.status.json` (0600; `<hash>` is the first
+16 hex characters of SHA-256 over `status\n` and the account string, so never
+a cache file's name), one per credential-store account (`server|app/env`, or
+the server alone for a server-wide key), written by `internal/configsrc`
+(`status.go`) under a per-entry lock (`<hash>.status.lock`), the way the
+cache writes (a new temporary file with a random name, `O_EXCL`, mode 0600,
+renamed over the entry; never an existing file or link). They hold codes,
+times and the account string, never a value, a key or a server text:
+
+- `version` (1), `account`; the observed key state (`keyState` `stored`, `env`
+  or `missing`, `keyScope` `app` or `server` with `stored`, `keyAt`), written by
+  activations and `config status` for the app/env entry of the source, whatever
+  answered the lookup (`RecordKey`); the login record (`loginAt`,
+  `loginScope`), written only by a key save and cleared only by `config
+  logout` or a key found missing on the parent-set path; the fetch result
+  (`lastOkAt`, `lastError`, `lastErrorAt`; `RecordFetch`).
+- Error codes: `no_key` (also for `ErrEnvKeyUntrusted`: nothing stored and
+  `$ENVMGR_CONFIG_API_KEY` may not go to this server), `key_store_error`,
+  `unauthorized`, `not_found`, `bad_request`, `redirect_refused`,
+  `server_error`, `unreachable`, `timeout`, `invalid_response`. A cancelled
+  lookup or fetch records nothing, so a cancellation is never a success.
+- Bookkeeping never fails an activation: activations and `config status` wait
+  at most 200 ms for the entry's lock and skip the record otherwise. A key
+  save and `config logout` wait up to 2 s and fail loudly (the gate depends
+  on the record).
+- An entry with another account, or of a newer version, is not read; an entry
+  of a newer envmgr is left alone; an entry older than version 1 is started
+  afresh when it is next written (a login record in it never counts).
 
 ## Offline cache
 
@@ -290,7 +524,14 @@ silently serve stale values. The cache holds plain-text values like profiles do.
 
 `internal/configsrc` (URL rules, `Client.Fetch`, `ParseEnv`, `Cache`, key store),
 `internal/profile.Source`, `internal/resolve`, `commands/envmgr/profile/add`,
-`commands/envmgr/config` (`login`, `logout`, `status`), `commands/envmgr/refresh`.
+`commands/envmgr/config` (`login`, `logout`, `status`, `accept`, `detach`),
+`commands/envmgr/refresh`. Phase G: `internal/configsrc`
+`attach.go` (`ValidAttachServer`), `status.go` (status files, login record,
+`LoginRecorded`), `errcode.go` (error codes), `keys.go` (`FindKeyScopedContext`,
+`FindAppKeyContext`), `client.go` (`TransportFor`, loopback-only plain http);
+`internal/profile/source_mark.go` (`sourceFromParent`, `AttachSource`);
+`internal/resolve` (`LookupKey`, `RecordFetch`, the parent-set path);
+`internal/profileops` (`SaveAPIKey`, adoption refusal, acceptance review).
 
 ## Tests
 
@@ -316,7 +557,16 @@ names, the `--json` shape, the cache seam; no key or value in any output) and
 `commands/envmgr/refresh/refresh_test.go` (a changed value applied in bash and
 PowerShell with the pin kept either way, the hook's sync finding the shell up
 to date afterwards, no source, no active profile, no cache on 4xx, cache on
-5xx, an inactive profile only fetched). Manual
+5xx, an inactive profile only fetched). Phase G:
+`internal/configsrc` `attach_test.go`, `status_test.go`, `errcode_test.go`,
+`keys_scoped_test.go`, `client_guard_test.go` (plain http dialed on loopback
+only, no proxy); `internal/resolve` `parent_test.go` and `lookup_test.go`
+(the parent-set order, no env or server-wide key, nothing recorded before the
+gate); `internal/profile/source_mark_test.go`;
+`internal/profileops/parent_source_test.go`; `commands/envmgr/config/source_test.go`
+(`accept`, `detach`); `commands/envmgr/profile/show/show_test.go`;
+`internal/selected/parent_source_test.go`;
+`internal/setup/steps/profiles_parent_test.go`. Manual
 walkthrough: `.claude/instructions/config-server.md`. A locked Secret Service
 or Keychain was not tried on a real machine.
 
@@ -329,3 +579,16 @@ or Keychain was not tried on a real machine.
 - Server-side changes reach an open shell only through `envmgr refresh`:
   `follow`, the tray's retry and the hook do not refetch, and nothing tells the
   shell that the server changed. `config status` does not verify on `login`.
+- Downgrade: an envmgr older than phase G cannot receive an attach (it has
+  no `config` allowance and answers `unknown operation`), but a machine
+  downgraded after a parent attached a source drops `sourceFromParent` when it
+  saves the profile, and its activation uses any key it finds for that server
+  (`$ENVMGR_CONFIG_API_KEY` included). Do not downgrade a machine that holds a
+  parent-set source; detach it first.
+- Keys saved before phase G carry no login record: a source a parent set uses
+  none of them until `envmgr config login --profile <p>` is run again.
+- The status file's key state is what the last activation or `config status`
+  saw; it can be stale (a key removed by hand shows until the next check).
+- The plain-http dial guard also applies to sources you set: a
+  `http://<name>.localhost` server whose name resolves off this machine stops
+  working (use https, or a `127.x.x.x` address).

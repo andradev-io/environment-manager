@@ -7,11 +7,24 @@
 // or the registry's environment keys, and needs no admin rights. It never
 // writes the hosts file either: "Apply hosts (asks for administrator)..."
 // starts `envmgr hosts apply <profile>` through an explicit UAC prompt.
+//
+// Package requests (admin panel phase F): the tray also reads this machine's
+// package request store, read-only, and shows an attention state while a
+// request waits for approval. Its menu item only opens a visible console
+// running `envmgr packages pending approve <id> --pause`, where the person
+// reads the full review and answers; the tray itself never writes the store,
+// never approves and never reaches the installer.
 package tray
 
 import (
 	"fmt"
 	"sort"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 )
 
 // MaxProfiles is how many profiles the menu lists; the rest are reachable
@@ -27,6 +40,16 @@ type State struct {
 	HostsApplied  string   // profile whose hosts are applied (hosts-applied.json), "" = none
 	Autostart     bool     // "Start with Windows" is enabled
 	LightTaskbar  bool     // the Windows taskbar uses the light theme (icon colors)
+
+	// The package requests (phase F), as ReadRequests read them: the store's
+	// records as stored (no sweep), the current binding's id ("" = no
+	// binding, or it could not be read), the parent's label and the time of
+	// the poll. Build shows as waiting only a record awaiting approval, of
+	// this binding, before its expiresAt.
+	Requests  []pkgrequest.Record
+	BindingID string
+	Parent    string
+	Now       time.Time
 }
 
 // Slot is one profile entry in the menu (a fixed pool of MaxProfiles items
@@ -52,6 +75,17 @@ type Model struct {
 	HasSelection bool   // icon look: true = a profile is selected
 	LightTaskbar bool   // icon look: light taskbar theme
 	Retry        Retry  // "Retry in open shells"
+	Attention    bool   // icon look: a package request waits for approval
+	Pending      Pending
+}
+
+// Pending is the "Package request from <parent>: review..." item: shown
+// while a package request waits for approval on this machine, and then
+// naming the oldest such request (a fixed pool of one item).
+type Pending struct {
+	Visible bool
+	Title   string
+	Request string // the request id the item opens; a valid request id when Visible
 }
 
 // Retry is the state of "Retry in open shells": enabled only while an
@@ -76,7 +110,50 @@ const (
 	TitleOpenFolder = "Open profiles folder"
 	TitleAutostart  = "Start with Windows"
 	TitleQuit       = "Quit"
+	// TitlePendingFallback is the pending item's title when the parent's
+	// label is empty.
+	TitlePendingFallback = "Package request: review..."
 )
+
+// MaxPendingTitle caps the pending item's title, in characters.
+const MaxPendingTitle = 60
+
+// PendingTitle is the pending item's title for the parent's label: "Package
+// request from <parent>: review...", the label made printable
+// (prompt.Printable) and cut so the whole title stays within MaxPendingTitle
+// characters.
+func PendingTitle(parent string) string {
+	const head, tail, cut = "Package request from ", ": review...", "..."
+	p := strings.TrimSpace(prompt.Printable(parent))
+	if p == "" {
+		return TitlePendingFallback
+	}
+	room := MaxPendingTitle - utf8.RuneCountInString(head) - utf8.RuneCountInString(tail)
+	if r := []rune(p); len(r) > room {
+		p = string(r[:room-len(cut)]) + cut
+	}
+	return head + p + tail
+}
+
+// WaitingRequests returns the records of recs that wait for approval on this
+// machine at now, oldest first: awaiting_approval, of the binding bindingID
+// (none when it is ""), before their expiresAt, with a valid request id. A
+// record past its expiresAt is expired for the tray although only a writer's
+// sweep stores that; one of another binding is never shown.
+func WaitingRequests(recs []pkgrequest.Record, bindingID string, now time.Time) []pkgrequest.Record {
+	if bindingID == "" {
+		return nil
+	}
+	var out []pkgrequest.Record
+	for _, r := range recs {
+		if r.State == pkgrequest.StateAwaitingApproval && r.BindingID == bindingID &&
+			now.Before(r.ExpiresAt) && pkgrequest.ValidRequestID(r.ID) {
+			out = append(out, r)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].ReceivedAt.Before(out[j].ReceivedAt) })
+	return out
+}
 
 // Build computes the menu model for a state. Profiles are sorted; the
 // selected profile is always listed (in place of the last slot when it would
@@ -139,13 +216,22 @@ func Build(st State) Model {
 	if st.HostsApplied != "" {
 		m.Tooltip += "; hosts applied: " + st.HostsApplied
 	}
+	if waiting := WaitingRequests(st.Requests, st.BindingID, st.Now); len(waiting) > 0 {
+		m.Attention = true
+		m.Pending = Pending{Visible: true, Title: PendingTitle(st.Parent), Request: waiting[0].ID}
+		if len(waiting) == 1 {
+			m.Tooltip += "; 1 package request waiting"
+		} else {
+			m.Tooltip += fmt.Sprintf("; %d package requests waiting", len(waiting))
+		}
+	}
 	return m
 }
 
 // Change names one element of the menu that differs between two models.
 type Change struct {
 	Slot int    // slot index, or -1 for a non-slot element
-	What string // "slot", "more", "empty", "none", "retry", "autostart", "tooltip", "icon"
+	What string // "slot", "more", "empty", "none", "retry", "autostart", "tooltip", "icon", "pending"
 }
 
 // Diff lists what must be updated to go from prev to next (nothing when the
@@ -168,17 +254,18 @@ func Diff(prev, next Model) []Change {
 	add(prev.Retry.Enabled != next.Retry.Enabled, "retry")
 	add(prev.Autostart != next.Autostart, "autostart")
 	add(prev.Tooltip != next.Tooltip, "tooltip")
-	add(prev.HasSelection != next.HasSelection || prev.LightTaskbar != next.LightTaskbar, "icon")
+	add(prev.HasSelection != next.HasSelection || prev.LightTaskbar != next.LightTaskbar || prev.Attention != next.Attention, "icon")
+	add(prev.Pending != next.Pending, "pending")
 	return out
 }
 
 // AllChanges lists every element (used to push the first model in full).
 func AllChanges() []Change {
-	out := make([]Change, 0, MaxProfiles+7)
+	out := make([]Change, 0, MaxProfiles+8)
 	for i := 0; i < MaxProfiles; i++ {
 		out = append(out, Change{Slot: i, What: "slot"})
 	}
-	for _, w := range []string{"more", "empty", "none", "retry", "autostart", "tooltip", "icon"} {
+	for _, w := range []string{"more", "empty", "none", "retry", "autostart", "tooltip", "icon", "pending"} {
 		out = append(out, Change{Slot: -1, What: w})
 	}
 	return out
@@ -197,6 +284,7 @@ const (
 	TargetOpenFolder
 	TargetAutostart
 	TargetQuit
+	TargetPending // "Package request from <parent>: review..."
 )
 
 // Target is a clicked item (Slot is the profile slot of the submenu targets).
@@ -218,15 +306,19 @@ const (
 	ActSetAutostart // enable when Enable, else disable
 	ActQuit
 	ActRetry // selected.SetScoped(Profile, {Env, Hosts}) again: a new updatedAt, so following shells sync once more
+	// ActOpenPending opens a visible console, as the person (never
+	// elevated), running `envmgr packages pending approve Request --pause`.
+	ActOpenPending
 )
 
 // Action is the reaction to a click.
 type Action struct {
 	Kind    ActionKind
 	Profile string
-	Enable  bool // ActSetAutostart
-	Env     bool // ActSelect, ActRetry: environment scope
-	Hosts   bool // ActSelect, ActRetry: hosts scope
+	Enable  bool   // ActSetAutostart
+	Env     bool   // ActSelect, ActRetry: environment scope
+	Hosts   bool   // ActSelect, ActRetry: hosts scope
+	Request string // ActOpenPending: the request id (32 lower-case hex)
 }
 
 // React maps a click on the menu shown for m to an action. "Environment" and
@@ -276,6 +368,12 @@ func React(m Model, t Target) Action {
 		return Action{Kind: ActSetAutostart, Enable: !m.Autostart}
 	case TargetQuit:
 		return Action{Kind: ActQuit}
+	case TargetPending:
+		p := m.Pending
+		if !p.Visible || !pkgrequest.ValidRequestID(p.Request) {
+			return Action{}
+		}
+		return Action{Kind: ActOpenPending, Request: p.Request}
 	}
 	return Action{}
 }
@@ -291,6 +389,6 @@ func (m Model) Summary() string {
 			}
 		}
 	}
-	return fmt.Sprintf("tooltip=%q profiles=%d checked=%q env=%v hosts=%v none=%v retry=%v more=%q empty=%v autostart=%v icon_selected=%v icon_light=%v",
-		m.Tooltip, visible, checked, env, hosts, m.NoneChecked, m.Retry.Enabled, m.More, m.Empty, m.Autostart, m.HasSelection, m.LightTaskbar)
+	return fmt.Sprintf("tooltip=%q profiles=%d checked=%q env=%v hosts=%v none=%v retry=%v more=%q empty=%v autostart=%v icon_selected=%v icon_light=%v attention=%v pending=%v",
+		m.Tooltip, visible, checked, env, hosts, m.NoneChecked, m.Retry.Enabled, m.More, m.Empty, m.Autostart, m.HasSelection, m.LightTaskbar, m.Attention, m.Pending.Visible)
 }

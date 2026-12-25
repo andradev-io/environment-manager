@@ -59,16 +59,22 @@ export function useMachines(): UseMachinesResult {
 }
 
 interface UseMachineResult {
+	// machine is the last good read of the machine named; a failed later
+	// read keeps it, and says so in error.
 	machine: MachineDetail | null
 	loading: boolean
 	error: string | null
 	refresh: () => void
 }
 
+// useMachine reads one machine and reads it again on refresh. A failed read
+// never drops the last good one: a page that reloads the machine in the
+// background (after a write, or while it waits for a newer inventory) keeps
+// what it shows, and error says the last read failed. Both are kept per
+// name, so another machine's page never shows this one's.
 export function useMachine(name: string): UseMachineResult {
-	const [machine, setMachine] = useState<MachineDetail | null>(null)
-	const [loading, setLoading] = useState(true)
-	const [error, setError] = useState<string | null>(null)
+	const [loaded, setLoaded] = useState<{ name: string; machine: MachineDetail } | null>(null)
+	const [failure, setFailure] = useState<{ name: string; error: string } | null>(null)
 	const [trigger, setTrigger] = useState(0)
 	const abortRef = useRef<AbortController | null>(null)
 	const mountedRef = useRef(true)
@@ -93,14 +99,12 @@ export function useMachine(name: string): UseMachineResult {
 			try {
 				const res = await fetchMachine(name, controller.signal)
 				if (!controller.signal.aborted && mountedRef.current) {
-					setMachine(res)
-					setError(null)
-					setLoading(false)
+					setLoaded({ name, machine: res })
+					setFailure(null)
 				}
 			} catch (err) {
 				if (!controller.signal.aborted && mountedRef.current) {
-					setError(err instanceof Error ? err.message : String(err))
-					setLoading(false)
+					setFailure({ name, error: err instanceof Error ? err.message : String(err) })
 				}
 			}
 		})()
@@ -110,6 +114,10 @@ export function useMachine(name: string): UseMachineResult {
 		}
 	}, [name, trigger])
 
+	const machine = loaded !== null && loaded.name === name ? loaded.machine : null
+	const error = failure !== null && failure.name === name ? failure.error : null
+	// Loading until the first read of this name answered.
+	const loading = machine === null && error === null
 	return { machine, loading, error, refresh }
 }
 

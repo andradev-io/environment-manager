@@ -43,6 +43,45 @@ describe('RemoveGrantDialog', () => {
 		expect(screen.getByText(/reduces what the parent may do/)).toHaveTextContent('`envmgr parent invite --name laptop --read-only`;')
 	})
 
+	it('says the dotfiles allowance comes back only from the machine, not from an invite', () => {
+		const { rerender } = render(<RemoveGrantDialog {...defaultProps} cap="dotfiles" caps={['inventory', 'dotfiles']} />)
+		const warning = screen.getByText(/reduces what the parent may do/)
+		expect(warning).toHaveTextContent('`envmgr agent allow dotfiles` on the machine')
+		expect(warning).not.toHaveTextContent(/parent revoke|parent invite|join <code>/)
+
+		// Removing an invite grant from a machine that also allows dotfiles:
+		// the new join starts without that allowance, and the steps say so.
+		rerender(<RemoveGrantDialog {...defaultProps} cap="hosts" caps={['inventory', 'hosts', 'dotfiles']} />)
+		const hostsWarning = screen.getByText(/reduces what the parent may do/)
+		expect(hostsWarning).toHaveTextContent('`envmgr parent invite --name laptop --allow-hosts`;')
+		expect(hostsWarning).toHaveTextContent('run `envmgr agent allow dotfiles` on the machine after it')
+	})
+
+	it('says the packages allowance comes back only from the machine, never from a revoke and invite', () => {
+		const { rerender } = render(<RemoveGrantDialog {...defaultProps} cap="packages" caps={['inventory', 'packages']} />)
+		const warning = screen.getByText(/reduces what the parent may do/)
+		expect(warning).toHaveTextContent('run `envmgr agent allow packages` on the machine')
+		expect(warning).not.toHaveTextContent(/parent revoke|parent invite|join <code>/)
+
+		// Removing an invite grant from a machine that also allows package
+		// requests: the new join starts without that allowance.
+		rerender(<RemoveGrantDialog {...defaultProps} cap="hosts" caps={['inventory', 'hosts', 'packages']} />)
+		const hostsWarning = screen.getByText(/reduces what the parent may do/)
+		expect(hostsWarning).toHaveTextContent('`envmgr parent invite --name laptop --allow-hosts`;')
+		expect(hostsWarning).toHaveTextContent('run `envmgr agent allow packages` on the machine after it')
+	})
+
+	it('says the config allowance comes back only from the machine, never from a revoke and invite', () => {
+		const { rerender } = render(<RemoveGrantDialog {...defaultProps} cap="config" caps={['inventory', 'config']} />)
+		const warning = screen.getByText(/reduces what the parent may do/)
+		expect(warning).toHaveTextContent('run `envmgr agent allow config` on the machine')
+		expect(warning).not.toHaveTextContent(/parent revoke|parent invite|join <code>/)
+
+		rerender(<RemoveGrantDialog {...defaultProps} cap="hosts" caps={['inventory', 'hosts', 'config']} />)
+		const hostsWarning = screen.getByText(/reduces what the parent may do/)
+		expect(hostsWarning).toHaveTextContent('run `envmgr agent allow config` on the machine after it')
+	})
+
 	it('disables the remove button until a 6-digit TOTP code is entered', () => {
 		render(<RemoveGrantDialog {...defaultProps} />)
 		const button = screen.getByRole('button', { name: /remove grant/i })
@@ -60,8 +99,8 @@ describe('RemoveGrantDialog', () => {
 		expect(field).toHaveValue('123456')
 	})
 
-	it('calls removeGrant with the machine, cap and code, then notifies', async () => {
-		vi.mocked(client.removeGrant).mockResolvedValueOnce({ ok: true })
+	it('calls removeGrant with the machine, cap and code, then notifies with the answer', async () => {
+		vi.mocked(client.removeGrant).mockResolvedValueOnce({ ok: true, cancelledDrafts: 1, openRequest: 'not_reached' })
 
 		render(<RemoveGrantDialog {...defaultProps} />)
 		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
@@ -74,6 +113,7 @@ describe('RemoveGrantDialog', () => {
 			expect(defaultProps.onRemoved).toHaveBeenCalledTimes(1)
 			expect(defaultProps.onClose).toHaveBeenCalled()
 		})
+		expect(defaultProps.onRemoved).toHaveBeenCalledWith({ ok: true, cancelledDrafts: 1, openRequest: 'not_reached' })
 	})
 
 	it('shows the server error on failure and does not notify', async () => {
@@ -93,6 +133,24 @@ describe('RemoveGrantDialog', () => {
 		render(<RemoveGrantDialog {...defaultProps} />)
 		fireEvent.click(screen.getByRole('button', { name: /cancel/i }))
 		expect(defaultProps.onClose).toHaveBeenCalled()
+	})
+
+	it('stays open while the removal runs: Cancel and Escape do nothing until the answer', async () => {
+		let answer: (v: { ok: true }) => void = () => {}
+		vi.mocked(client.removeGrant).mockReturnValueOnce(new Promise((resolve) => { answer = resolve }))
+
+		render(<RemoveGrantDialog {...defaultProps} />)
+		fireEvent.change(screen.getByLabelText('TOTP Code'), { target: { value: '123456' } })
+		fireEvent.click(screen.getByRole('button', { name: /remove grant/i }))
+
+		expect(screen.getByRole('button', { name: /cancel/i })).toBeDisabled()
+		fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' })
+		expect(defaultProps.onClose).not.toHaveBeenCalled()
+
+		answer({ ok: true })
+		await waitFor(() => {
+			expect(defaultProps.onClose).toHaveBeenCalledTimes(1)
+		})
 	})
 
 	it('clears the spent code after a wrong one and explains it', async () => {

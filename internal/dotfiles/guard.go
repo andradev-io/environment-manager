@@ -127,7 +127,48 @@ func (s spot) String() string { return filepath.Join(append([]string{s.real}, s.
 
 // resolve finds where p really is. An existing ancestor that is a link to
 // nothing, or that is not a folder while names follow it, is an error.
-func resolve(p string) (spot, error) {
+func resolve(p string) (spot, error) { return newLooks().resolve(p) }
+
+// looks remembers what one check looked up, so that a check against many
+// protected roots reads each folder once and not once per root. It is made
+// for one check and dropped with it: the next check (the one right before a
+// write above all) reads the disk again.
+type looks struct {
+	infos map[string]look
+	reals map[string]realLook
+}
+
+type look struct {
+	fi  os.FileInfo
+	err error
+}
+
+type realLook struct {
+	path string
+	err  error
+}
+
+func newLooks() *looks { return &looks{infos: map[string]look{}, reals: map[string]realLook{}} }
+
+func (l *looks) stat(p string) (os.FileInfo, error) {
+	r, ok := l.infos[p]
+	if !ok {
+		r.fi, r.err = stat(p)
+		l.infos[p] = r
+	}
+	return r.fi, r.err
+}
+
+func (l *looks) finalPath(p string) (string, error) {
+	r, ok := l.reals[p]
+	if !ok {
+		r.path, r.err = finalPath(p)
+		l.reals[p] = r
+	}
+	return r.path, r.err
+}
+
+func (l *looks) resolve(p string) (spot, error) {
 	if !filepath.IsAbs(p) {
 		return spot{}, fmt.Errorf("%s is not absolute", p)
 	}
@@ -148,12 +189,12 @@ func resolve(p string) (spot, error) {
 		rest = append([]string{filepath.Base(cur)}, rest...)
 		cur = up
 	}
-	real, err := finalPath(cur)
+	real, err := l.finalPath(cur)
 	if err != nil {
 		return spot{}, fmt.Errorf("%s is a link that leads nowhere", cur)
 	}
 	if len(rest) > 0 {
-		fi, err := stat(real)
+		fi, err := l.stat(real)
 		if err != nil {
 			return spot{}, err
 		}
@@ -184,17 +225,19 @@ func locate(dest string) (spot, error) {
 // are compared by identity (os.SameFile), so links, Windows junctions, case and
 // short names do not hide a match; missing names are compared the way the OS
 // compares them. A plain comparison of the resolved strings is done as well.
-func within(child, parent spot) bool {
+func within(child, parent spot) bool { return newLooks().within(child, parent) }
+
+func (l *looks) within(child, parent spot) bool {
 	if hasPrefix(split(child.String()), split(parent.String())) {
 		return true
 	}
-	pfi, err := stat(parent.real)
+	pfi, err := l.stat(parent.real)
 	if err != nil {
 		return false
 	}
 	var between []string
 	for a := child.real; ; {
-		if fi, err := stat(a); err == nil && os.SameFile(fi, pfi) {
+		if fi, err := l.stat(a); err == nil && os.SameFile(fi, pfi) {
 			names := append(append([]string(nil), between...), child.rest...)
 			return hasPrefix(names, parent.rest)
 		}
@@ -249,32 +292,33 @@ func (g Guard) checkDest(d spot) error {
 	if g.Home == "" {
 		return errors.New("no home folder to check against")
 	}
+	l := newLooks()
 	for _, h := range []string{g.Home, g.RealHome} {
 		if h == "" {
 			continue
 		}
-		home, err := resolve(h)
+		home, err := l.resolve(h)
 		if err != nil {
 			return fmt.Errorf("home %s: %w", h, err)
 		}
-		if within(home, d) {
-			if within(d, home) {
+		if l.within(home, d) {
+			if l.within(d, home) {
 				return fmt.Errorf("is your home folder (%s)", h)
 			}
 			return fmt.Errorf("contains your home folder (%s)", h)
 		}
 	}
 	for _, r := range g.Protected {
-		rs, err := resolve(r.Path)
+		rs, err := l.resolve(r.Path)
 		if err != nil {
 			return fmt.Errorf("%s (%s): %w", r.Name, r.Path, err)
 		}
 		switch {
-		case within(d, rs) && within(rs, d):
+		case l.within(d, rs) && l.within(rs, d):
 			return fmt.Errorf("is %s", r.Name)
-		case within(d, rs):
+		case l.within(d, rs):
 			return fmt.Errorf("is inside %s (%s)", r.Name, r.Path)
-		case within(rs, d):
+		case l.within(rs, d):
 			return fmt.Errorf("contains %s (%s)", r.Name, r.Path)
 		}
 	}

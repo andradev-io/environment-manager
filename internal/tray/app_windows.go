@@ -80,6 +80,7 @@ type app struct {
 	empty     *systray.MenuItem
 	none      *systray.MenuItem
 	retry     *systray.MenuItem
+	pending   *systray.MenuItem // "Package request from <parent>: review..."
 	openTUI   *systray.MenuItem
 	folder    *systray.MenuItem
 	autostart *systray.MenuItem
@@ -144,9 +145,13 @@ func Run(o Options) error {
 }
 
 func (a *app) onReady() {
-	systray.SetIcon(IconFor(false, lightTaskbar()))
+	systray.SetIcon(IconFor(false, lightTaskbar(), false))
 	systray.SetTooltip("envmgr")
 	a.shown = map[*systray.MenuItem]bool{}
+	// First in the menu, hidden until a package request waits for approval.
+	a.pending = systray.AddMenuItem(TitlePendingFallback, "Open a console to review this package request; it asks before anything is installed")
+	a.shown[a.pending] = true
+	a.hide(a.pending)
 	for i := range a.slots {
 		a.slots[i] = systray.AddMenuItemCheckbox("-", "Choose what this profile applies", false)
 		a.slotEnv[i] = a.slots[i].AddSubMenuItemCheckbox(TitleEnv, "Following shells activate this profile's variables", false)
@@ -182,6 +187,7 @@ func (a *app) onReady() {
 		go a.listen(a.slotHosts[i], Target{Kind: TargetHosts, Slot: i})
 		go a.listen(a.slotApply[i], Target{Kind: TargetApplyHosts, Slot: i})
 	}
+	go a.listen(a.pending, Target{Kind: TargetPending})
 	go a.listen(a.none, Target{Kind: TargetNone})
 	go a.listen(a.retry, Target{Kind: TargetRetry})
 	go a.listen(a.openTUI, Target{Kind: TargetOpenTUI})
@@ -250,6 +256,10 @@ func (a *app) readState(prev Model) State {
 	} else {
 		a.log.Printf("read hosts-applied state: %v", err)
 	}
+	// Package requests: read-only; an unreadable binding or store shows none.
+	if err := ReadRequests(&st, AgentDirFor(a.opts.Store.Dir), time.Now()); err != nil {
+		a.log.Printf("read package requests: %v", err)
+	}
 	return st
 }
 
@@ -316,7 +326,14 @@ func (a *app) apply(m Model, changes []Change) {
 		case "tooltip":
 			systray.SetTooltip(m.Tooltip)
 		case "icon":
-			systray.SetIcon(IconFor(m.HasSelection, m.LightTaskbar))
+			systray.SetIcon(IconFor(m.HasSelection, m.LightTaskbar, m.Attention))
+		case "pending":
+			if m.Pending.Visible {
+				a.pending.SetTitle(m.Pending.Title)
+				a.show(a.pending)
+			} else {
+				a.hide(a.pending)
+			}
 		}
 	}
 }
@@ -361,6 +378,34 @@ func (a *app) effects() Effects {
 		OpenFolder:   func() error { return openFolder(filepath.Join(a.opts.Store.Dir, "profiles")) },
 		SetAutostart: func(enable bool) error { return setAutostart(enable, a.opts.Exe) },
 		Quit:         systray.Quit,
+		// A visible console as the person, never runElevated: the approval
+		// asks its own questions there (and sudo or elevation, if any, ask
+		// as they do for envmgr packages install).
+		OpenPending: func(id string) error { return OpenPendingApproval(windowsLauncher(), a.opts.Exe, id) },
+	}
+}
+
+// windowsLauncher starts the approval console: wt.exe as a plain process
+// (it opens its own window) and PowerShell in a new console window.
+func windowsLauncher() Launcher {
+	return Launcher{
+		Getenv:   os.Getenv,
+		LookPath: exec.LookPath,
+		Start: func(path string, args []string) error {
+			cmd := exec.Command(path, args...)
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			return cmd.Process.Release()
+		},
+		Console: func(path string, args []string) error {
+			cmd := exec.Command(path, args...)
+			cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewConsole}
+			if err := cmd.Start(); err != nil {
+				return err
+			}
+			return cmd.Process.Release()
+		},
 	}
 }
 

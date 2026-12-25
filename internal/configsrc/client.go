@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -49,6 +51,10 @@ type Client struct {
 	HTTP *http.Client
 }
 
+// RequestTimeout is the whole-request timeout: $ENVMGR_CONFIG_TIMEOUT, else
+// DefaultTimeout (`envmgr config status` bounds its key lookup with it too).
+func RequestTimeout() time.Duration { return timeout() }
+
 func timeout() time.Duration {
 	if v := os.Getenv(EnvTimeout); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
@@ -58,16 +64,117 @@ func timeout() time.Duration {
 	return DefaultTimeout
 }
 
-func (c *Client) http() *http.Client {
+// http is the client of one request to server: Client.HTTP when set
+// (tests), else a client that never follows redirects and, for a plain-http
+// server, ignores proxy settings and dials loopback addresses only.
+func (c *Client) http(server string) *http.Client {
 	if c != nil && c.HTTP != nil {
 		return c.HTTP
 	}
-	return &http.Client{
+	hc := &http.Client{
 		Timeout: timeout(),
 		// Never follow redirects: the key must only go to the configured host.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
+	if plainHTTP(server) {
+		hc.Transport = loopbackTransport()
+	}
+	return hc
 }
+
+// plainHTTP reports whether server is reached without TLS: anything that is
+// not an https URL (the scheme compared without case, as net/http does), so
+// the plain-http rules (no proxy, loopback only) are the default.
+func plainHTTP(server string) bool {
+	scheme, _, ok := strings.Cut(server, ":")
+	return !ok || !strings.EqualFold(scheme, "https")
+}
+
+// TransportFor is the transport the default client uses for server: for a
+// plain-http server the loopback-only transport without a proxy, else
+// http.DefaultTransport. A caller that builds its own http.Client (to
+// observe the response, as `envmgr config status` does) wraps it, so the
+// plain-http rules hold on that path too.
+func TransportFor(server string) http.RoundTripper {
+	if plainHTTP(server) {
+		return loopbackTransport()
+	}
+	return http.DefaultTransport
+}
+
+// lookupIP resolves a host name for the plain-http dial guard (tests
+// replace it; no test resolves a real name).
+var lookupIP = net.DefaultResolver.LookupIPAddr
+
+// errNotLoopback: a plain-http server's host resolved to no loopback address.
+var errNotLoopback = errors.New("does not resolve to a loopback address")
+
+var (
+	loopbackOnce sync.Once
+	loopbackRT   *http.Transport
+)
+
+// loopbackTransport is the transport of every plain-http request: a clone of
+// the default one without a proxy (HTTP_PROXY would otherwise receive the
+// X-Api-Key header in cleartext: Go's bypass covers localhost and loopback
+// IPs but not *.localhost) whose DialContext connects only to loopback
+// addresses, whatever the name resolves to (a hosts entry or a DNS answer
+// cannot send the key off the machine).
+func loopbackTransport() *http.Transport {
+	loopbackOnce.Do(func() {
+		t := http.DefaultTransport.(*http.Transport).Clone()
+		t.Proxy = nil
+		t.DialContext = dialLoopback
+		loopbackRT = t
+	})
+	return loopbackRT
+}
+
+// dialLoopback dials addr only on a loopback address: an IP literal must be
+// one, a name is resolved through lookupIP and only its loopback answers are
+// tried. With none it fails before a byte is sent.
+func dialLoopback(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	var ips []net.IP
+	if ip := net.ParseIP(host); ip != nil {
+		ips = []net.IP{ip}
+	} else {
+		answers, err := lookupIP(ctx, host)
+		if err != nil {
+			return nil, err
+		}
+		for _, a := range answers {
+			ips = append(ips, a.IP)
+		}
+	}
+	var d net.Dialer
+	var last error
+	for _, ip := range ips {
+		if !ip.IsLoopback() {
+			continue
+		}
+		conn, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+	}
+	if last != nil {
+		return nil, last
+	}
+	return nil, &notLoopbackError{host: host}
+}
+
+// notLoopbackError is errNotLoopback for one host.
+type notLoopbackError struct{ host string }
+
+func (e *notLoopbackError) Error() string {
+	return "config server " + e.host + " does not resolve to a loopback address; plain http is only allowed on this machine"
+}
+func (e *notLoopbackError) Is(target error) bool { return target == errNotLoopback }
 
 // Fetch reads GET {server}/config/{app}/{env}?format=env with the API key in
 // the X-Api-Key header. server must already be normalized (NormalizeServer).
@@ -78,7 +185,7 @@ func (c *Client) Fetch(ctx context.Context, server, app, env, key string) (Resul
 	}
 	vars, skipped, err := ParseEnv(string(body))
 	if err != nil {
-		return Result{}, err
+		return Result{}, withKind(err, ErrInvalidResponse)
 	}
 	// All or nothing: an answer over the limits is refused whole. Names are
 	// valid variable names here, but may still spell the key.
@@ -107,7 +214,7 @@ func (c *Client) get(ctx context.Context, server, app, env, key, format, accept 
 	req.Header.Set("X-Api-Key", key)
 	req.Header.Set("Accept", accept)
 	req.Header.Set("User-Agent", "envmgr")
-	resp, err := c.http().Do(req)
+	resp, err := c.http(server).Do(req)
 	if err != nil {
 		// The key travels in a header, but a client that follows redirects
 		// names the redirect URL (server-controlled) in err: redact it.
@@ -124,18 +231,20 @@ func (c *Client) get(ctx context.Context, server, app, env, key, format, accept 
 	case resp.StatusCode == http.StatusNotFound:
 		return nil, fmt.Errorf("%s/%s: %w (the app or the %q environment override does not exist; there is no fallback)", app, env, ErrNotFound, env)
 	case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
-		return nil, fmt.Errorf("%s/%s: %w (HTTP %d: the key is wrong, revoked or not allowed for this app/env; run \"envmgr config login %s/%s --server %s\")", app, env, ErrAuth, resp.StatusCode, app, env, server)
+		// No command here: the client knows no profile, and a command must
+		// never hold a server taken from a profile (resolve adds the hint).
+		return nil, fmt.Errorf("%s/%s: %w (HTTP %d: the key is wrong, revoked or not allowed for this app/env)", app, env, ErrAuth, resp.StatusCode)
 	case resp.StatusCode >= 500:
-		return nil, &Unavailable{Err: fmt.Errorf("config server %s answered HTTP %d", server, resp.StatusCode)}
+		return nil, &Unavailable{Err: withKind(fmt.Errorf("config server %s answered HTTP %d", server, resp.StatusCode), errServerStatus)}
 	case resp.StatusCode >= 300 && resp.StatusCode < 400:
-		return nil, fmt.Errorf("config server answered a redirect (HTTP %d) which envmgr does not follow; use the final https URL as the server", resp.StatusCode)
+		return nil, withKind(fmt.Errorf("config server answered a redirect (HTTP %d) which envmgr does not follow; use the final https URL as the server", resp.StatusCode), ErrRedirect)
 	default:
 		// The server may echo the key (`invalid key <key>`): safeBody
 		// redacts it before sanitising and capping.
-		return nil, fmt.Errorf("config server answered HTTP %d: %s", resp.StatusCode, safeBody(body, key))
+		return nil, withKind(fmt.Errorf("config server answered HTTP %d: %s", resp.StatusCode, safeBody(body, key)), ErrBadRequest)
 	}
 	if len(body) > maxBody {
-		return nil, fmt.Errorf("config server response is larger than %d bytes", maxBody)
+		return nil, withKind(fmt.Errorf("config server response is larger than %d bytes", maxBody), ErrInvalidResponse)
 	}
 	return body, nil
 }
@@ -157,6 +266,10 @@ func (e *worded) Unwrap() error { return e.err }
 func transportError(server string, err error) error {
 	var ue *url.Error
 	switch {
+	case errors.Is(err, errNotLoopback):
+		var nl *notLoopbackError
+		errors.As(err, &nl)
+		return &worded{msg: nl.Error(), err: err}
 	case connectionRefused(err):
 		return &worded{msg: fmt.Sprintf("config server %s refused the connection (is it running?)", server), err: err}
 	case errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &ue) && ue.Timeout()):

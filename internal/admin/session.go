@@ -27,7 +27,12 @@ var ErrTOTPStepUsed = errors.New("TOTP code already used")
 
 // Session holds the server-side state for an authenticated admin session.
 type Session struct {
-	ID           string
+	ID string
+	// User is the admin username the session was made for (phase G).
+	User string
+	// AdminID is the admin id of the creds the session was made under; the
+	// hub refuses a session whose id differs from the current file's.
+	AdminID      string
 	CreatedAt    time.Time
 	LastAccessAt time.Time
 	CSRFToken    string
@@ -40,12 +45,18 @@ type Session struct {
 // SessionManager manages in-memory sessions with automatic cleanup. It also
 // keeps the last TOTP step accepted for the one admin account, which login
 // and every TOTP re-check share: a code is accepted once, whatever session
-// sends it.
+// sends it. The step is kept per admin id (phase G): when a different admin
+// id claims a step (a new admin made by the setup page or admin init beside
+// a running hub), the earlier admin's step is forgotten, so the new admin's
+// first code is never refused for the earlier one's. Sessions of the earlier
+// admin are refused by the admin-id check before they can claim anything.
 type SessionManager struct {
 	mu           sync.RWMutex
 	sessions     map[string]*Session
 	lastTOTPStep int64
-	stopCh       chan struct{}
+	// lastTOTPAdmin is the admin id lastTOTPStep belongs to.
+	lastTOTPAdmin string
+	stopCh        chan struct{}
 }
 
 // NewSessionManager creates a new SessionManager.
@@ -57,9 +68,15 @@ func NewSessionManager() *SessionManager {
 }
 
 // Create generates a new session with a random ID and CSRF token. It claims
-// no TOTP step (a login with a recovery code).
+// no TOTP step (a login with a recovery code). It is CreateFor with
+// DefaultUsername and no admin id.
 func (sm *SessionManager) Create() (*Session, error) {
-	return sm.create(0)
+	return sm.CreateFor(DefaultUsername, "")
+}
+
+// CreateFor is Create for the admin user, under the creds' admin id.
+func (sm *SessionManager) CreateFor(user, adminID string) (*Session, error) {
+	return sm.create(user, adminID, 0)
 }
 
 // CreateWithTOTPStep creates the session of a login whose TOTP code matched
@@ -69,13 +86,19 @@ func (sm *SessionManager) Create() (*Session, error) {
 // session starts with step used, so its first re-check cannot take the
 // code that was typed to log in.
 func (sm *SessionManager) CreateWithTOTPStep(step int64) (*Session, error) {
+	return sm.CreateWithTOTPStepFor(DefaultUsername, "", step)
+}
+
+// CreateWithTOTPStepFor is CreateWithTOTPStep for the admin user, under the
+// creds' admin id.
+func (sm *SessionManager) CreateWithTOTPStepFor(user, adminID string, step int64) (*Session, error) {
 	if step <= 0 {
 		return nil, ErrTOTPStepUsed
 	}
-	return sm.create(step)
+	return sm.create(user, adminID, step)
 }
 
-func (sm *SessionManager) create(step int64) (*Session, error) {
+func (sm *SessionManager) create(user, adminID string, step int64) (*Session, error) {
 	id, err := randomHex(32)
 	if err != nil {
 		return nil, err
@@ -87,6 +110,8 @@ func (sm *SessionManager) create(step int64) (*Session, error) {
 	now := time.Now()
 	s := &Session{
 		ID:           id,
+		User:         user,
+		AdminID:      adminID,
 		CreatedAt:    now,
 		LastAccessAt: now,
 		CSRFToken:    csrf,
@@ -94,14 +119,30 @@ func (sm *SessionManager) create(step int64) (*Session, error) {
 	}
 	sm.mu.Lock()
 	defer sm.mu.Unlock()
-	if step != 0 {
-		if step <= sm.lastTOTPStep {
-			return nil, ErrTOTPStepUsed
-		}
-		sm.lastTOTPStep = step
+	if step != 0 && !sm.claimLocked(adminID, step) {
+		return nil, ErrTOTPStepUsed
 	}
 	sm.sessions[id] = s
 	return s, nil
+}
+
+// claimLocked claims step for the one admin account under adminID: it
+// reports false when step is not newer than the last step accepted for that
+// admin. A step of another admin id is forgotten first; an empty id (the
+// wrappers without an admin id) never forgets a step, so it can never be
+// used to reopen one. sm.mu is held.
+func (sm *SessionManager) claimLocked(adminID string, step int64) bool {
+	if adminID != "" && sm.lastTOTPAdmin != "" && adminID != sm.lastTOTPAdmin {
+		sm.lastTOTPStep = 0
+	}
+	if adminID != "" {
+		sm.lastTOTPAdmin = adminID
+	}
+	if step <= sm.lastTOTPStep {
+		return false
+	}
+	sm.lastTOTPStep = step
+	return true
 }
 
 // ClaimTOTPStep atomically checks and sets the last TOTP step accepted for
@@ -117,10 +158,9 @@ func (sm *SessionManager) ClaimTOTPStep(id string, step int64) bool {
 	if !ok {
 		return false
 	}
-	if step <= sm.lastTOTPStep {
+	if !sm.claimLocked(s.AdminID, step) {
 		return false
 	}
-	sm.lastTOTPStep = step
 	s.LastTOTPStep = step
 	return true
 }

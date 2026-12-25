@@ -208,7 +208,9 @@ func (o Options) check() error {
 
 // Prepare plans req for this machine and turns it into steps. It runs
 // read-only queries only (presence, exact-name preflights, sudo -n -l) and
-// takes <ENVMGR_HOME>/packages.lock unless o.PlanOnly. Close the result.
+// takes <ENVMGR_HOME>/packages.lock unless o.PlanOnly. With o.PlanOnly the
+// result's runner refuses every Attach (queryOnlyRunner), so nothing made
+// for a plan can start an installer. Close the result.
 //
 // Errors (ErrorCode maps them): a refusal matching ErrRefused (exit 2:
 // bad options, a simulated target, sudo envmgr, the lock, a plan that needs
@@ -236,6 +238,11 @@ func (h *Host) Prepare(ctx context.Context, s *packages.Service, req packages.Re
 		return nil, refuse(ErrRefused, "the envmgr home %s is not an absolute path; set ENVMGR_HOME to an absolute folder", home)
 	}
 	hs := h.resolve(s)
+	if o.PlanOnly {
+		// A plan only asks questions: whatever runner was resolved, the
+		// Prepared it makes can start no installer (queryOnlyRunner).
+		hs.runner = queryOnlyRunner{queries: hs.runner}
+	}
 	mode := manager.Mode{Unattended: o.Unattended, Ask: o.Ask, AcceptAgreements: o.AcceptAgreements, AcceptRepoKeys: o.AcceptRepoKeys}
 	res, basis, err := s.PlanBasis(ctx, req, mode)
 	if err != nil {

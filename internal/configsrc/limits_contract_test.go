@@ -68,7 +68,7 @@ func TestTimeoutEnvInvalidFallsBackToDefault(t *testing.T) {
 			if got := timeout(); got != DefaultTimeout {
 				t.Fatalf("timeout() with %q = %v, want the default %v", v, got, DefaultTimeout)
 			}
-			if got := (&Client{}).http().Timeout; got != DefaultTimeout {
+			if got := (&Client{}).http("").Timeout; got != DefaultTimeout {
 				t.Fatalf("client timeout with %q = %v, want %v", v, got, DefaultTimeout)
 			}
 		})
@@ -82,7 +82,7 @@ func TestTimeoutEnvInvalidFallsBackToDefault(t *testing.T) {
 	// A client given by the caller keeps its own timeout.
 	t.Setenv(EnvTimeout, "1s")
 	own := &http.Client{Timeout: 42 * time.Second}
-	if got := (&Client{HTTP: own}).http(); got != own {
+	if got := (&Client{HTTP: own}).http(""); got != own {
 		t.Fatal("a caller's http.Client must be used as is")
 	}
 }

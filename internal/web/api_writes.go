@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/remote"
 )
@@ -43,10 +44,22 @@ type relayOutcome struct {
 	Audit   string // audit error text (names only)
 }
 
+// hdlBusyText answers a relay refused because the machine's job queue is
+// full (remote.ErrAgentBusy without a dotfiles job in hand).
+const hdlBusyText = "the machine is busy; try again"
+
 // hdlRelayErr classifies an error Hub.Relay returned. Hub errors arrive
 // wrapped (ErrAgentNotFound carries the name), so they are matched with
 // errors.Is; anything else is logged for the hub operator and answered as a
 // generic internal error, never with its text.
+//
+// A machine with a dotfiles job in hand refuses every other relay at once
+// (ErrDotfilesBusy, phase E decision 18): 409 "busy" with the dotfiles text
+// for every caller (profile and hosts writes, reveal, fan-out, the dotfiles
+// routes), never a 500. A machine whose queue is full (ErrAgentBusy alone)
+// gets 409 "busy" too, with the neutral hdlBusyText: no dotfiles change may
+// be running there. A busy machine is not offline, so a fan-out lists it as
+// failed, not skipped.
 func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) relayOutcome {
 	audit := relayAuditMessage(err)
 	switch {
@@ -54,10 +67,20 @@ func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) rel
 		return relayOutcome{Offline: true, Code: "not_found", Status: http.StatusNotFound, Message: "machine not found", Audit: audit}
 	case errors.Is(err, remote.ErrAgentOffline):
 		return relayOutcome{Offline: true, Code: "offline", Status: http.StatusConflict, Message: "agent is offline", Audit: audit}
+	case errors.Is(err, remote.ErrDotfilesBusy):
+		return relayOutcome{Code: codeBusy, Status: http.StatusConflict, Message: remote.DotfilesErrorText(codeBusy), Audit: audit}
+	case errors.Is(err, remote.ErrAgentBusy):
+		return relayOutcome{Code: codeBusy, Status: http.StatusConflict, Message: hdlBusyText, Audit: audit}
 	case errors.Is(err, remote.ErrAgentReadOnly):
 		return relayOutcome{Code: "read_only", Status: http.StatusForbidden, Message: remote.ErrAgentReadOnly.Error(), Audit: audit}
 	case errors.Is(err, remote.ErrAgentNoHosts):
 		return relayOutcome{Code: remote.CodeNotGranted, Status: http.StatusForbidden, Message: remote.ErrAgentNoHosts.Error(), Audit: audit}
+	case errors.Is(err, remote.ErrAgentNoDotfiles):
+		return relayOutcome{Code: remote.CodeNotGranted, Status: http.StatusForbidden, Message: remote.DotfilesErrorText(remote.CodeNotGranted), Audit: audit}
+	case errors.Is(err, remote.ErrAgentNoPackages):
+		return relayOutcome{Code: remote.CodeNotGranted, Status: http.StatusForbidden, Message: pkgrequest.ErrorText(remote.CodeNotGranted), Audit: audit}
+	case errors.Is(err, remote.ErrAgentNoConfig):
+		return relayOutcome{Code: remote.CodeNotGranted, Status: http.StatusForbidden, Message: remote.ErrAgentNoConfig.Error(), Audit: audit}
 	case errors.Is(err, remote.ErrRelayNoAnswer):
 		// The child was handed the change and did not answer in time: it
 		// may have been applied (C10 #7).
@@ -77,8 +100,13 @@ func (h *apiHandlers) hdlRelayErr(machine string, job remote.Job, err error) rel
 // and is both answered and audited. A reference refusal keeps the child's
 // words too: the child refuses a profile that exists but cannot be read
 // with the same code, and the hub's own reference message would send the
-// admin looking for references that do not exist.
+// admin looking for references that do not exist. The child's role refusal
+// (CodeReadOnly) is answered and audited like the hub's own (403 read_only,
+// the hub's text), never with the child's words.
 func hdlProfileRefusal(res remote.Result) relayOutcome {
+	if res.Code == remote.CodeReadOnly {
+		return relayOutcome{Code: remote.CodeReadOnly, Status: http.StatusForbidden, Message: remote.ErrAgentReadOnly.Error(), Audit: relayAuditMessage(remote.ErrAgentReadOnly)}
+	}
 	text := hdlAuditText(res.Error)
 	o := relayOutcome{Code: "request_error", Status: http.StatusBadRequest, Message: text, Audit: text}
 	switch {
@@ -96,7 +124,8 @@ func hdlProfileRefusal(res remote.Result) relayOutcome {
 
 // hdlChildRefusal classifies a result the child answered with OK false for
 // a hosts job (relayWriteHosts). It is answered like a profile job's
-// refusal, with the child's bounded text, but audited with a fixed reason
+// refusal, with the child's bounded text (a role refusal with the hub's, as
+// hdlProfileRefusal does), but audited with a fixed reason
 // (hdlRefusalReason): the child's text can quote an entry's IP or a whole
 // hosts line, and no audit line carries the IP of a hosts entry.
 func hdlChildRefusal(res remote.Result) relayOutcome {
@@ -109,6 +138,8 @@ func hdlChildRefusal(res remote.Result) relayOutcome {
 // its code alone.
 func hdlRefusalReason(res remote.Result) string {
 	switch {
+	case res.Code == remote.CodeReadOnly:
+		return relayAuditMessage(remote.ErrAgentReadOnly)
 	case res.Code == remote.CodeSecretProfile:
 		return "profile has secret references or cannot be read"
 	case res.Code == remote.CodeNotGranted:
@@ -177,31 +208,45 @@ func (h *apiHandlers) profileHasReferences(machine, profileName string) (bool, e
 }
 
 // hdlHubRefusal returns the refusal Hub.Relay would answer for job from the
-// hub's own record of machine, checked in Relay's order: unknown (404), a
-// hosts job without the hosts grant (403), a change to a read-only machine
-// (403), offline (409). It returns nil when Relay would take the job; Relay
-// checks all of these again. err is a failure to read the hub's state.
+// hub's own record of machine (hdlHubRefusalErr), classified as Relay's own
+// error would be (hdlRelayErr). It returns nil when Relay would take the
+// job; Relay checks all of these again. err is a failure to read the hub's
+// state.
 func (h *apiHandlers) hdlHubRefusal(machine string, job remote.Job) (*relayOutcome, error) {
+	refused, err := h.hdlHubRefusalErr(machine, job)
+	if err != nil || refused == nil {
+		return nil, err
+	}
+	out := h.hdlRelayErr(machine, job, refused)
+	return &out, nil
+}
+
+// hdlHubRefusalErr returns the error Hub.Relay would refuse job with from the
+// hub's own record of machine, checked in Relay's order: unknown
+// (ErrAgentNotFound), a hosts job without the hosts grant (ErrAgentNoHosts),
+// a dotfiles job without the hub's mirror of the child's dotfiles allowance
+// (ErrAgentNoDotfiles), a change to a read-only machine (ErrAgentReadOnly),
+// offline (ErrAgentOffline); nil when Relay would take the job. err is a
+// failure to read the hub's state.
+func (h *apiHandlers) hdlHubRefusalErr(machine string, job remote.Job) (refused, err error) {
 	statuses, err := h.hub.Status()
 	if err != nil {
 		return nil, err
 	}
 	i := slices.IndexFunc(statuses, func(s remote.AgentStatus) bool { return s.Name == machine })
-	var refused error
 	switch {
 	case i < 0:
-		refused = fmt.Errorf("%w: %q", remote.ErrAgentNotFound, machine)
+		return fmt.Errorf("%w: %q", remote.ErrAgentNotFound, machine), nil
 	case job.IsHosts() && !remote.HasCap(statuses[i].Caps, remote.CapHosts):
-		refused = remote.ErrAgentNoHosts
+		return remote.ErrAgentNoHosts, nil
+	case job.IsDotfiles() && !remote.HasCap(statuses[i].Caps, remote.CapDotfiles):
+		return remote.ErrAgentNoDotfiles, nil
 	case job.Mutates() && statuses[i].Role != remote.RoleReadWrite:
-		refused = remote.ErrAgentReadOnly
+		return remote.ErrAgentReadOnly, nil
 	case !statuses[i].Online:
-		refused = remote.ErrAgentOffline
-	default:
-		return nil, nil
+		return remote.ErrAgentOffline, nil
 	}
-	out := h.hdlRelayErr(machine, job, refused)
-	return &out, nil
+	return nil, nil
 }
 
 // hdlWriteRefused is the hub-side fast rejection of a write before it is

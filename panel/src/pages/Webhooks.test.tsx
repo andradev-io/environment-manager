@@ -122,6 +122,29 @@ describe('Webhooks', () => {
 		expect(refresh).toHaveBeenCalledTimes(1)
 	})
 
+	it('offers the dotfiles.changed event and subscribes to it', async () => {
+		mockUseSubscriptions()
+		mockUseDeliveries()
+		vi.mocked(api.createSubscription).mockResolvedValueOnce({ subscription: subscriptions[0], secret: 'whsec_dotfiles' })
+
+		render(<Webhooks />)
+		fireEvent.click(screen.getByRole('button', { name: /new subscription/i }))
+		fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'dotfiles-hook' } })
+		fireEvent.change(screen.getByLabelText('URL'), { target: { value: 'https://ci.example.com/dotfiles' } })
+		// machine.online is ticked by default: leave only dotfiles.changed.
+		fireEvent.click(screen.getByRole('checkbox', { name: 'machine.online' }))
+		fireEvent.click(screen.getByRole('checkbox', { name: 'dotfiles.changed' }))
+		fireEvent.click(screen.getByRole('button', { name: /^create$/i }))
+
+		await waitFor(() => {
+			expect(vi.mocked(api.createSubscription)).toHaveBeenCalledWith({
+				name: 'dotfiles-hook',
+				url: 'https://ci.example.com/dotfiles',
+				events: ['dotfiles.changed'],
+			})
+		})
+	})
+
 	it('refuses a name outside the hub rule (D8)', () => {
 		mockUseSubscriptions()
 		mockUseDeliveries()

@@ -19,6 +19,7 @@ import (
 
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/prompt"
 	"github.com/andradev-io/environment-manager/internal/secrets"
 	"github.com/andradev-io/environment-manager/internal/shell"
 )
@@ -36,6 +37,17 @@ type Resolver struct {
 	// captured one). Resolve and Remote still stop waiting when their ctx
 	// ends: the lookup then runs on in a goroutine that is abandoned.
 	Key func(server, app, env string) (key, from string, err error)
+	// KeyScopedContext looks up the API key of a source the person set and
+	// reports which lookup answered (configsrc.ScopeEnv, ScopeApp,
+	// ScopeServer); it wins over KeyContext and Key. Never consulted for a
+	// source a parent set. Only with it, or with no hook at all, does Remote
+	// record the observed key state (Key and KeyContext give no scope).
+	KeyScopedContext func(ctx context.Context, server, app, env string) (key, from, scope string, err error)
+	// AppKeyContext replaces configsrc.FindAppKeyContext (tests): the only
+	// lookup of a source a parent set, which reads the key stored for exactly
+	// its server, app and env. KeyScopedContext, KeyContext and Key are never
+	// consulted for such a source.
+	AppKeyContext func(ctx context.Context, server, app, env string) (key, from string, err error)
 	// Warn receives non-fatal notices (stale cache, skipped keys); may be nil.
 	Warn io.Writer
 	Now  func() time.Time
@@ -58,6 +70,68 @@ type Resolver struct {
 	// long a killed gopass's pipes are still read. 0 keeps its default.
 	WaitDelay time.Duration
 }
+
+// ErrNotAccepted: a profile with a config-server source a parent set is
+// still marked as written by the parent (RemoteWritten), so it fetches
+// nothing until the person runs `envmgr config accept <profile>`.
+var ErrNotAccepted = errors.New("the config-server source and values set by your parent were not accepted")
+
+// notAcceptedError is the acceptance error of a parent-set source
+// (errors.Is ErrNotAccepted).
+type notAcceptedError struct{ profile string }
+
+func (e *notAcceptedError) Error() string {
+	return fmt.Sprintf("profile %q: its config-server source and its values were set by your parent; review them with \"envmgr profile show %s --reveal\", then run \"envmgr config accept %s\" to let it fetch (asked again after every change your parent makes to it)", e.profile, e.profile, e.profile)
+}
+
+func (e *notAcceptedError) Is(target error) bool { return target == ErrNotAccepted }
+
+// parentKeyError is the key error of a parent-set source whose exact-account
+// gate is closed or whose key was not found (errors.Is configsrc.ErrNoKey).
+// The server stands in prose only, never inside the command.
+type parentKeyError struct {
+	profile string
+	src     profile.Source
+}
+
+func (e *parentKeyError) Error() string {
+	return fmt.Sprintf("profile %q: its config-server source was set by your parent; such a source uses only a key stored for exactly %s/%s on %s (never a server-wide key or $%s); check that you trust that server, then run \"envmgr config login --profile %s\"",
+		e.profile, e.src.App, e.src.Env, prompt.Printable(e.src.Server), configsrc.EnvAPIKey, e.profile)
+}
+
+func (e *parentKeyError) Unwrap() error { return configsrc.ErrNoKey }
+
+// ErrParentServer: a source a parent set names a server URL that fails the
+// attach rule (a hand-edited profile file); nothing is read or fetched.
+var ErrParentServer = errors.New("the config-server source set by your parent has a server URL envmgr does not accept")
+
+// parentServerError is the server-rule error of a parent-set source
+// (errors.Is ErrParentServer).
+type parentServerError struct{ profile string }
+
+func (e *parentServerError) Error() string {
+	return fmt.Sprintf("profile %q: its config-server source was set by your parent with a server URL envmgr does not accept; remove it with \"envmgr config detach %s\"", e.profile, e.profile)
+}
+
+func (e *parentServerError) Is(target error) bool { return target == ErrParentServer }
+
+// personKeyError is the no-key error of a source the person set
+// (errors.Is configsrc.ErrNoKey). The server stands in prose only.
+type personKeyError struct {
+	profile string
+	src     profile.Source
+}
+
+func (e *personKeyError) Error() string {
+	return fmt.Sprintf("profile %q: no API key for %s/%s on %s; run \"envmgr config login --profile %s\" (or set $%s)",
+		e.profile, e.src.App, e.src.Env, prompt.Printable(e.src.Server), e.profile, configsrc.EnvAPIKey)
+}
+
+func (e *personKeyError) Unwrap() error { return configsrc.ErrNoKey }
+
+// statusLoginWait is how long the parent-set path waits to clear a login
+// record whose key is gone (as config logout does).
+const statusLoginWait = 2 * time.Second
 
 // SecretsError is a failure to read a profile's secret references. Err never
 // holds a secret value. Hint, when set, is the caller's next step (see
@@ -173,21 +247,143 @@ func (r *Resolver) remoteWithin(ctx context.Context, p profile.Profile) (map[str
 // configsrc.CacheMaxAge or over the limits. It never reads secrets. A key lookup
 // that fails, or does not answer before ctx ends, is an error: the cache is
 // not served then.
+//
+// A source the person set looks its key up in today's order
+// ($ENVMGR_CONFIG_API_KEY, the app/env key, the server-wide key). A source a
+// parent set (SourceFromParent) fetches only when its server passes the
+// attach rule, the profile was accepted (not RemoteWritten), the person
+// saved a key for exactly its server, app and env (configsrc.LoginRecorded)
+// and that key is found; before its key lookup it writes no status.
+//
+// Bookkeeping (best effort, never failing the activation): the observed key
+// state and the fetch result go to the status entry of the source's account
+// under r.Cache.Dir; an empty Cache.Dir records nothing (and keeps the gate
+// of a parent-set source closed). A cancelled lookup or fetch records
+// nothing.
 func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]string, error) {
 	if p.Source == nil {
 		return nil, nil
 	}
-	src := *p.Source
-	key, _, err := r.findKey(ctx, src)
+	k, err := r.LookupKey(ctx, p)
 	if err != nil {
-		if errors.Is(err, configsrc.ErrNoKey) {
-			return nil, fmt.Errorf("profile %q: no API key for %s/%s on %s; run \"envmgr config login %s/%s --server %s\" (or set $%s)",
-				p.Name, src.App, src.Env, src.Server, src.App, src.Env, src.Server, configsrc.EnvAPIKey)
-		}
-		return nil, fmt.Errorf("profile %q: %w", p.Name, err)
+		return nil, err
 	}
+	return r.fetch(ctx, p, *p.Source, k.Key)
+}
+
+// KeyResult is the key LookupKey found for a profile's source.
+type KeyResult struct {
+	// Key is the API key; never print or log it.
+	Key string
+	// Scope is the lookup that answered: configsrc.ScopeEnv, ScopeApp or
+	// ScopeServer; "" when a Key or KeyContext hook gave none. A parent-set
+	// source always answers ScopeApp.
+	Scope string
+}
+
+// LookupKey is the key part of Remote, with the same rules and the same
+// bookkeeping, for a caller that makes its own request (`envmgr config
+// status`) and then reports the outcome with RecordFetch. p must have a
+// source.
+//
+// A source the person set: $ENVMGR_CONFIG_API_KEY (only for a trusted
+// server), the app/env key, the server-wide key; the observed key state is
+// recorded (missing for configsrc.ErrNoKey and configsrc.ErrEnvKeyUntrusted)
+// and a failed lookup records its code as the fetch result.
+//
+// A source a parent set: the server rule (ErrParentServer), the acceptance
+// (ErrNotAccepted) and the exact-account gate (an error matching
+// configsrc.ErrNoKey) first, with no status read or write and no
+// credential-store read; then only the key stored for exactly that account
+// (a key removed by hand clears the login record and records no_key).
+func (r *Resolver) LookupKey(ctx context.Context, p profile.Profile) (KeyResult, error) {
+	if p.Source == nil {
+		return KeyResult{}, fmt.Errorf("profile %q has no config-server source", p.Name)
+	}
+	if p.SourceFromParent {
+		return r.keyParent(ctx, p)
+	}
+	return r.keyPerson(ctx, p)
+}
+
+// RecordFetch records the result of a request made with a key from
+// LookupKey: ferr nil is a success, any other error its configsrc.ErrorCode;
+// a cancellation records nothing. Best effort, as in Remote.
+func (r *Resolver) RecordFetch(src profile.Source, ferr error) {
+	if ferr == nil {
+		r.recordFetch(src, "")
+		return
+	}
+	if code := configsrc.ErrorCode(ferr); code != "" {
+		r.recordFetch(src, code)
+	}
+}
+
+// keyPerson is LookupKey for a source the person set.
+func (r *Resolver) keyPerson(ctx context.Context, p profile.Profile) (KeyResult, error) {
+	src := *p.Source
+	key, scope, scoped, err := r.findKey(ctx, src)
+	if scoped {
+		switch {
+		case err == nil && scope == configsrc.ScopeEnv:
+			r.recordKey(src, configsrc.KeyEnv, "")
+		case err == nil:
+			r.recordKey(src, configsrc.KeyStored, scope)
+		case errors.Is(err, configsrc.ErrNoKey), errors.Is(err, configsrc.ErrEnvKeyUntrusted):
+			r.recordKey(src, configsrc.KeyMissing, "")
+		}
+	}
+	if err != nil {
+		if code := configsrc.LookupErrorCode(err); code != "" {
+			r.recordFetch(src, code)
+		}
+		if errors.Is(err, configsrc.ErrNoKey) {
+			return KeyResult{}, &personKeyError{profile: p.Name, src: src}
+		}
+		return KeyResult{}, fmt.Errorf("profile %q: %w", p.Name, err)
+	}
+	return KeyResult{Key: key, Scope: scope}, nil
+}
+
+// keyParent is LookupKey for a source a parent set (4.5 of the phase G
+// note): the server rule, the acceptance and the exact-account gate first,
+// with no status read or write and no credential-store read; then only the
+// key stored for exactly that account.
+func (r *Resolver) keyParent(ctx context.Context, p profile.Profile) (KeyResult, error) {
+	src := *p.Source
+	if configsrc.ValidAttachServer(src.Server) != nil {
+		return KeyResult{}, &parentServerError{profile: p.Name}
+	}
+	if p.RemoteWritten {
+		return KeyResult{}, &notAcceptedError{profile: p.Name}
+	}
+	dir := r.Cache.Dir
+	if dir == "" || !configsrc.LoginRecorded(dir, src.Server, src.App, src.Env) {
+		return KeyResult{}, &parentKeyError{profile: p.Name, src: src}
+	}
+	key, _, err := r.findAppKey(ctx, src)
+	switch {
+	case errors.Is(err, configsrc.ErrNoKey):
+		// Removed by hand: the gate closes until the next save.
+		_ = configsrc.ClearLogin(dir, src.Server, src.App, src.Env, r.now(), statusLoginWait)
+		r.recordFetch(src, "no_key")
+		return KeyResult{}, &parentKeyError{profile: p.Name, src: src}
+	case err != nil:
+		if code := configsrc.LookupErrorCode(err); code != "" {
+			r.recordFetch(src, code)
+		}
+		return KeyResult{}, fmt.Errorf("profile %q: %w", p.Name, err)
+	}
+	r.recordKey(src, configsrc.KeyStored, configsrc.ScopeApp)
+	return KeyResult{Key: key, Scope: configsrc.ScopeApp}, nil
+}
+
+// fetch asks the server with key, updates the cache, serves it when the
+// server is unavailable, and records the outcome.
+func (r *Resolver) fetch(ctx context.Context, p profile.Profile, src profile.Source, key string) (map[string]string, error) {
 	res, ferr := r.Client.Fetch(ctx, src.Server, src.App, src.Env, key)
 	if ferr == nil {
+		r.recordFetch(src, "")
 		for _, k := range res.Skipped {
 			r.warnf("config server key %q is not a valid variable name, uses the ENVMGR_ prefix or is a variable a server may not set (PATH, LD_*, shell start-up...): skipped; set it in the profile itself if you need it", k)
 		}
@@ -196,8 +392,13 @@ func (r *Resolver) Remote(ctx context.Context, p profile.Profile) (map[string]st
 		}
 		return res.Vars, nil
 	}
+	// A cancelled fetch (code "") records nothing: never a success.
+	r.RecordFetch(src, ferr)
 	var un *configsrc.Unavailable
 	if !errors.As(ferr, &un) {
+		if errors.Is(ferr, configsrc.ErrAuth) {
+			return nil, fmt.Errorf("profile %q: %w; run \"envmgr config login --profile %s\" to store another key", p.Name, ferr, p.Name)
+		}
 		return nil, fmt.Errorf("profile %q: %w", p.Name, ferr)
 	}
 	return r.fromCache(p.Name, src, ferr)
@@ -234,17 +435,53 @@ func (r *Resolver) fromCache(name string, src profile.Source, ferr error) (map[s
 	return cached.Vars, nil
 }
 
-// findKey looks up the API key of src and stops waiting when ctx ends,
-// whichever lookup is configured.
-func (r *Resolver) findKey(ctx context.Context, src profile.Source) (key, from string, err error) {
-	switch {
-	case r.KeyContext != nil:
-		return configsrc.AwaitKey(ctx, func() (string, string, error) { return r.KeyContext(ctx, src.Server, src.App, src.Env) })
-	case r.Key != nil:
-		return configsrc.AwaitKey(ctx, func() (string, string, error) { return r.Key(src.Server, src.App, src.Env) })
-	default:
-		return configsrc.FindKeyContext(ctx, src.Server, src.App, src.Env)
+// recordKey writes the observed key state of src's app/env entry (best
+// effort: a busy entry or any error is ignored).
+func (r *Resolver) recordKey(src profile.Source, state, scope string) {
+	if r.Cache.Dir == "" {
+		return
 	}
+	_ = configsrc.RecordKey(r.Cache.Dir, src.Server, src.App, src.Env, state, scope, r.now())
+}
+
+// recordFetch writes the fetch result of src's app/env entry; code "" is a
+// success. Called only with a success or a non-empty code (best effort).
+func (r *Resolver) recordFetch(src profile.Source, code string) {
+	if r.Cache.Dir == "" {
+		return
+	}
+	_ = configsrc.RecordFetch(r.Cache.Dir, src.Server, src.App, src.Env, r.now(), code)
+}
+
+// findKey looks up the API key of a source the person set and stops waiting
+// when ctx ends, whichever lookup is configured. scoped reports whether the
+// lookup said which account answered (KeyScopedContext, or the default
+// configsrc.FindKeyScopedContext): only then is the key state recorded.
+func (r *Resolver) findKey(ctx context.Context, src profile.Source) (key, scope string, scoped bool, err error) {
+	switch {
+	case r.KeyScopedContext != nil:
+		key, _, scope, err = configsrc.AwaitScopedKey(ctx, func() (string, string, string, error) {
+			return r.KeyScopedContext(ctx, src.Server, src.App, src.Env)
+		})
+		return key, scope, true, err
+	case r.KeyContext != nil:
+		key, _, err = configsrc.AwaitKey(ctx, func() (string, string, error) { return r.KeyContext(ctx, src.Server, src.App, src.Env) })
+		return key, "", false, err
+	case r.Key != nil:
+		key, _, err = configsrc.AwaitKey(ctx, func() (string, string, error) { return r.Key(src.Server, src.App, src.Env) })
+		return key, "", false, err
+	}
+	key, _, scope, err = configsrc.FindKeyScopedContext(ctx, src.Server, src.App, src.Env)
+	return key, scope, true, err
+}
+
+// findAppKey is the only key lookup of a parent-set source: the key stored
+// for exactly its account (AppKeyContext in tests).
+func (r *Resolver) findAppKey(ctx context.Context, src profile.Source) (key, from string, err error) {
+	if r.AppKeyContext != nil {
+		return configsrc.AwaitAppKey(ctx, func() (string, string, error) { return r.AppKeyContext(ctx, src.Server, src.App, src.Env) })
+	}
+	return configsrc.FindAppKeyContext(ctx, src.Server, src.App, src.Env)
 }
 
 // readSecrets reads every reference of p (nil when it has none).

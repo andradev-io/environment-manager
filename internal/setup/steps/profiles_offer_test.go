@@ -541,7 +541,7 @@ func TestProfilesUnattendedAskNothing(t *testing.T) {
 	}
 	r := f.run(yesRun, answers, "")
 	r.outcome(t, setup.IDProfiles, setup.NeedsPerson)
-	if r.code != 3 || !strings.Contains(r.stderr, "envmgr config login billing/dev") {
+	if r.code != 3 || !strings.Contains(r.stderr, "envmgr config login --profile remote") {
 		t.Errorf("exit %d\n%s", r.code, r.stderr)
 	}
 	mustNotContain(t, typedKey, r.stderr, r.stdout)

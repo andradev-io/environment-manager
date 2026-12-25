@@ -157,6 +157,26 @@ func TestRouteRulesDecisions(t *testing.T) {
 		"POST /api/v1/fanout/push-template":                        {"profiles:write", idemCache},
 		"GET /api/v1/templates":                                    {"read", ""},
 		"GET /api/v1/tags":                                         {"read", ""},
+		"GET /api/v1/config-servers":                               {"read", ""},
+		"PUT /api/v1/config-servers/{name}":                        {scopeNever, idemCache},
+		"DELETE /api/v1/config-servers/{name}":                     {scopeNever, idemCache},
+		// Phase E decisions 5, 12, 13 and 14: status and plan are POST under
+		// dotfiles:write, pull and unlink take dotfiles:write, link is
+		// session-only; every one caches.
+		"POST /api/v1/machines/{machine}/dotfiles/status": {"dotfiles:write", idemCache},
+		"POST /api/v1/machines/{machine}/dotfiles/plan":   {"dotfiles:write", idemCache},
+		"POST /api/v1/machines/{machine}/dotfiles/pull":   {"dotfiles:write", idemCache},
+		"POST /api/v1/machines/{machine}/dotfiles/unlink": {"dotfiles:write", idemCache},
+		"POST /api/v1/machines/{machine}/dotfiles/link":   {scopeNever, idemCache},
+		// Phase F section 6: options, create and cancel take
+		// packages:request, send is session-only; every write caches; the
+		// lists are reads.
+		"POST /api/v1/machines/{machine}/packages/options":              {"packages:request", idemCache},
+		"POST /api/v1/machines/{machine}/packages/requests":             {"packages:request", idemCache},
+		"POST /api/v1/machines/{machine}/packages/requests/{id}/send":   {scopeNever, idemCache},
+		"POST /api/v1/machines/{machine}/packages/requests/{id}/cancel": {"packages:request", idemCache},
+		"GET /api/v1/machines/{machine}/packages/requests":              {"read", ""},
+		"GET /api/v1/machines/{machine}/packages/requests/{id}":         {"read", ""},
 	}
 	for p, w := range want {
 		if got := apiRouteRules[p]; got != w {

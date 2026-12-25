@@ -38,7 +38,14 @@ func configServer(t *testing.T, status int) (*httptest.Server, *atomic.Int32, *s
 func cacheFiles(t *testing.T, dir string) []string {
 	t.Helper()
 	m, _ := filepath.Glob(filepath.Join(dir, "cache", "config", "*.json"))
-	return m
+	// The status files beside the cache (admin panel phase G) are no cache.
+	var out []string
+	for _, f := range m {
+		if !strings.HasSuffix(f, ".status.json") {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // --no-verify saves the source and makes no request, so nothing is cached.

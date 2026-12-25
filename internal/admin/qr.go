@@ -93,6 +93,13 @@ func renderHalfBlock(w io.Writer, m [][]bool) {
 	}
 }
 
+// EncodeQRMatrix returns the QR code module matrix for data, m[row][column],
+// true for a dark module, without the quiet zone. The first-run setup sends
+// it to the panel, which draws it.
+func EncodeQRMatrix(data string) ([][]bool, error) {
+	return encodeQR(data)
+}
+
 // encodeQR produces a minimal QR code matrix for the given data. This is a
 // simplified encoder supporting version 1-10, error correction level M, byte
 // mode only. It is sufficient for otpauth:// URIs which are short ASCII strings.

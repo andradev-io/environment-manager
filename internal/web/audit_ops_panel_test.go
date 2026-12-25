@@ -923,7 +923,7 @@ func panelAuditOps(ts string) ([]string, error) {
 var (
 	docOpsSentenceEnd = regexp.MustCompile(`\.(\s|$)`)
 	docOpsItem        = regexp.MustCompile("`([^`]*)`")
-	docOpsForm        = regexp.MustCompile(`^[a-z]+(\.[a-z-]+)+(\|[a-z-]+)*$`)
+	docOpsForm        = regexp.MustCompile(`^[a-z][a-z-]*(\.[a-z-]+)+(\|[a-z-]+)*$`)
 )
 
 // docAuditOps returns the ops of the "Ops:" sentence in the "### Audit log"

@@ -256,6 +256,38 @@ func TestRemoteWrittenProfileIsRefused(t *testing.T) {
 	}
 }
 
+// A profile whose config-server source the parent set: --accept-parent-values
+// is refused for it (G3-21), so the notice offers `envmgr config accept`.
+func TestRemoteWrittenParentSourceAdvisesConfigAccept(t *testing.T) {
+	c := readyChecker("work/api")
+	h := refsHarness(t, c)
+	p := profile.Profile{Name: "parent", Vars: map[string]string{"HTTPS_PROXY": "http://parent.example:3128"}}
+	p.AttachSource(profile.Source{Type: profile.SourceConfigServer, Server: "https://cfg.invalid", App: "billing", Env: "dev"}, true)
+	p.RemoteWritten = true
+	if err := h.store.Save(p); err != nil {
+		t.Fatal(err)
+	}
+	h.screen().reload("parent")
+	h.app.Update(tea.WindowSizeMsg{Width: 160, Height: 40})
+	h.keys("l", "s")
+	s := h.screen()
+	v := h.view()
+	if s.mode != modeNotice || strings.Contains(v, "accept-parent-values") || strings.Contains(v, "secrets ref") ||
+		!strings.Contains(v, "envmgr config accept parent") {
+		t.Fatalf("mode %v\n%s", s.mode, v)
+	}
+	h.keys("c")
+	if len(h.copied) != 1 || h.copied[0] != "envmgr config accept parent" {
+		t.Fatalf("copied %v", h.copied)
+	}
+	if got, _ := h.store.Get("parent"); !got.RemoteWritten || len(got.Secrets) != 0 {
+		t.Fatalf("profile changed: %+v", got)
+	}
+	if probes, _ := c.counts(); probes != 0 {
+		t.Fatalf("gopass ran %d times", probes)
+	}
+}
+
 // The mark set while the form is open (a parent pushed meanwhile): the save
 // is refused, by the TUI's check and in any case by the store.
 func TestRemoteWrittenMeanwhileIsRefused(t *testing.T) {

@@ -18,6 +18,13 @@ export interface AuditEntry {
   tags?: string[]
   group?: string
   target?: string
+  // Phase G: the config-server app and env of profiles.source-attach
+  // (target holds its server).
+  app?: string
+  env?: string
+  // server is the URL of a config server saved or deleted in the panel
+  // (target is its name).
+  server?: string
   result: 'ok' | 'error'
   error?: string
 }

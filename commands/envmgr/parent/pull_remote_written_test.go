@@ -60,6 +60,28 @@ func TestChildProfileIgnoresAnsweredMark(t *testing.T) {
 	}
 }
 
+// Phase G: childProfile resets sourceFromParent, and a pull of a child
+// answer carrying it (with a source) saves a valid profile with neither.
+func TestPullIgnoresAnsweredSourceFromParent(t *testing.T) {
+	src := &profile.Source{Type: profile.SourceConfigServer, Server: "https://cfg.example.com", App: "a", Env: "b"}
+	p, err := childProfile("dev", profile.Profile{Vars: map[string]string{"A": "1"}, Source: src, SourceFromParent: true})
+	if err != nil || p.SourceFromParent || p.Source == nil {
+		t.Fatalf("%+v %v", p, err)
+	}
+	local := startParentHub(t)
+	answer := childAnswer()
+	answer.Profile.SourceFromParent = true
+	hostileChild(t, joinEvil(t), answer)
+	mustRun(t, "parent", "pull", "evil", "dev")
+	got, err := local.Get("dev")
+	if err != nil || got.Source != nil || got.SourceFromParent || !got.RemoteWritten {
+		t.Fatalf("pulled %+v %v", got, err)
+	}
+	if raw := readProfile(t, local, "dev"); strings.Contains(raw, "sourceFromParent") || strings.Contains(raw, `"source"`) {
+		t.Fatalf("on disk: %s", raw)
+	}
+}
+
 // End to end with a real child: what the parent pushes is marked on the
 // child, and show and pull of that marked profile still work.
 func TestPushedProfileMarkedOnChildAndStillReadable(t *testing.T) {

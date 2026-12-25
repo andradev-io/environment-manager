@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/andradev-io/environment-manager/internal/pkgrequest"
 	"github.com/andradev-io/environment-manager/internal/selected"
 )
 
@@ -21,6 +22,10 @@ type Effects struct {
 	OpenFolder   func() error
 	SetAutostart func(enable bool) error
 	Quit         func()
+	// OpenPending opens the approval of a package request in a visible
+	// console, as the person (OpenPendingApproval); never through the
+	// elevated start ApplyHosts uses.
+	OpenPending func(request string) error
 }
 
 // ErrSelectionChanged is returned by a retry when the selection on disk is not
@@ -82,10 +87,62 @@ func Perform(act Action, fx Effects) error {
 			fx.Quit()
 		}
 		return nil
+	case ActOpenPending:
+		if !pkgrequest.ValidRequestID(act.Request) {
+			return ErrInvalidRequest
+		}
+		if fx.OpenPending == nil {
+			return errNoEffect("package request review")
+		}
+		return fx.OpenPending(act.Request)
 	}
 	return fmt.Errorf("tray: unknown action %d", act.Kind)
 }
 
 func errNoEffect(what string) error {
 	return fmt.Errorf("tray: %s is not available", what)
+}
+
+// ErrInvalidRequest: the id is not a request id (32 lower-case hex digits),
+// so no console was opened.
+var ErrInvalidRequest = errors.New("tray: not a package request id; nothing was opened")
+
+// Launcher is how the tray starts the approval console, injected so tests
+// record it: Getenv and LookPath read the environment and PATH, Start starts
+// a program that opens its own window (wt.exe) and Console a program in a new
+// console window (CREATE_NEW_CONSOLE). Every program runs as the person; the
+// tray never elevates an approval.
+type Launcher struct {
+	Getenv   func(key string) string
+	LookPath func(file string) (string, error)
+	Start    func(path string, args []string) error
+	Console  func(path string, args []string) error
+}
+
+// OpenPendingApproval opens a visible console running `<exe> packages
+// pending approve <id> --pause`, the way Open TUI opens one: a Windows
+// Terminal tab (WTPendingArgs) only when ENVMGR_HOME is unset (wt may start
+// the tab in an already running Windows Terminal without this process's
+// environment) and wt.exe is found and starts; otherwise a new PowerShell
+// console (PowerShellPendingCommand), which inherits ENVMGR_HOME. An id that
+// is not a request id is refused before either helper is called.
+func OpenPendingApproval(l Launcher, exe, id string) error {
+	if !pkgrequest.ValidRequestID(id) {
+		return ErrInvalidRequest
+	}
+	if l.Getenv == nil || l.LookPath == nil || l.Start == nil || l.Console == nil {
+		return errNoEffect("package request review")
+	}
+	if l.Getenv("ENVMGR_HOME") == "" {
+		if wt, err := l.LookPath("wt.exe"); err == nil {
+			if err := l.Start(wt, WTPendingArgs(exe, id)); err == nil {
+				return nil
+			}
+		}
+	}
+	ps, err := l.LookPath("powershell.exe")
+	if err != nil {
+		return err
+	}
+	return l.Console(ps, []string{"-NoLogo", "-Command", PowerShellPendingCommand(exe, id)})
 }
