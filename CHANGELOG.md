@@ -2,9 +2,11 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.13
 
-Plug envmgr into the shell tools you already use.
+Plug envmgr into the shell tools you already use. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
 
 **Tested:** automated tests; by hand, oh-my-posh 26.20.1 on Windows, starship 1.26.0 and oh-my-zsh in WSL. The fish code and the antidote, zinit and fisher installs have never run, Powerlevel10k and tmux were tried only with stand-ins, and starship on PowerShell and macOS were not tried.
 
