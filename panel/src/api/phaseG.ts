@@ -12,10 +12,7 @@ import type { AttachSourceResponse, ConfigKeyState, ConfigSetBy } from './types'
 
 // MIN_CONFIG_VERSION is the first envmgr release that contains phase G: a
 // machine reporting an older envmgrVersion cannot run `envmgr agent allow
-// config`, so the panel tells its user to update envmgr instead. It is the
-// next tag after v1.0.0-beta.11, as phases E, F and G ship together; the
-// release step corrects it when they ship under another tag
-// (.claude/instructions/cut-a-release.md).
+// config`, so the panel tells its user to update envmgr instead.
 export const MIN_CONFIG_VERSION = '1.0.0-beta.12'
 
 // CONFIG_CAP is the machine-local allowance the config-server routes need.

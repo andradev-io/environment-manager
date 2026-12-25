@@ -2,7 +2,15 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
-## Unreleased
+## 1.0.0-beta.12
+
+The admin panel can now manage dotfiles, ask machines for packages, attach config servers, create its first admin in the browser and run behind a reverse proxy on the default ports. From `1.0.0-beta.4` or later use `envmgr update`; update the parent before its children.
+
+**Read the entries marked "changed" before updating.** **This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
+
+**Tested before release:** automated tests on Windows, Linux and macOS in CI, and the setup page's QR code with a real phone. Not tried yet: a real reverse proxy, a package approval that installs on a real machine, and the lab's browser logins with a username.
+
+### Changes
 
 Entries that start with "Phase E", "Phase F" or "Phase G" are the admin panel's remote dotfiles, its package requests, and its admin username, layout, config-server sources and first-run setup page.
 

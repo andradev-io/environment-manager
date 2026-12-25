@@ -1,6 +1,6 @@
 # Attach a config-server source to a machine's profile from the admin panel
 
-Admin panel phase G (merged through pull request 36, not released yet). The parent's admin points a profile on a child machine at a config server (server URL, app, env) from the panel. The machine fetches from it only after the person at the machine has allowed it, accepted the profile and stored a key for exactly that server, app and env. The API key never goes through the parent. Background: `.claude/docs/admin-panel.md`, "Config-server sources (phase G)", and `.claude/docs/config-server.md`, "Sources set by a parent".
+Admin panel phase G (merged through pull request 36, first released in `v1.0.0-beta.12`). The parent's admin points a profile on a child machine at a config server (server URL, app, env) from the panel. The machine fetches from it only after the person at the machine has allowed it, accepted the profile and stored a key for exactly that server, app and env. The API key never goes through the parent. Background: `.claude/docs/admin-panel.md`, "Config-server sources (phase G)", and `.claude/docs/config-server.md`, "Sources set by a parent".
 
 Steps happen in two places: **on the machine** (the child, by the person who uses it) and **in the panel** (the admin).
 

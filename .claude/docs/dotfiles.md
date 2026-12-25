@@ -78,7 +78,7 @@ Known limitations (checked in the code; not fixed):
 
 ## Remote control (admin panel phase E)
 
-A parent can check, pull, plan, link and unlink a child's **registered** repository, and nothing else, once the person at the child allowed it with `envmgr agent allow dotfiles` (`remote.md`, "Who can control whom"; how-to: `../instructions/remote-dotfiles.md`; panel and API: `admin-panel.md`, "Dotfiles (phase E)"). A parent can never clone or register a repository, name a path, a URL or a branch, choose entries, use `--force` or `--no-restore`, or run a command. Admin panel phase E: merged through pull request 36, not released yet.
+A parent can check, pull, plan, link and unlink a child's **registered** repository, and nothing else, once the person at the child allowed it with `envmgr agent allow dotfiles` (`remote.md`, "Who can control whom"; how-to: `../instructions/remote-dotfiles.md`; panel and API: `admin-panel.md`, "Dotfiles (phase E)"). A parent can never clone or register a repository, name a path, a URL or a branch, choose entries, use `--force` or `--no-restore`, or run a command. Admin panel phase E: merged through pull request 36, first released in `v1.0.0-beta.12`.
 
 The five operations (`internal/remote/dotfiles_exec.go`) call the same `Service` methods as the commands:
 - `dotfiles.status`: the entries and their states, plus the repository state (`RepoState`).
@@ -136,4 +136,4 @@ Unit tests on temp dirs (manifest parse/validation/expansion, states, backup, id
 
 ## Not done
 
-`adopt <path>` (move an existing file into the repo and link it back: needs comment-preserving edits of the manifest); profiles choosing which links to apply; remote dotfiles control is built (see "Remote control"), not released yet; a parent cannot clone, register, choose entries, fan out by tag or force an unlink, by design; package installation (the repo's own scripts do it); PowerShell's `$PROFILE` as a destination (write the explicit path).
+`adopt <path>` (move an existing file into the repo and link it back: needs comment-preserving edits of the manifest); profiles choosing which links to apply; remote dotfiles control is built (see "Remote control"); a parent cannot clone, register, choose entries, fan out by tag or force an unlink, by design; package installation (the repo's own scripts do it); PowerShell's `$PROFILE` as a destination (write the explicit path).
