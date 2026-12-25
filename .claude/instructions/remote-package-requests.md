@@ -1,6 +1,6 @@
 # Ask a child for packages from the parent (admin panel phase F)
 
-How to let a parent ask a child machine for packages, how to send a request from the panel or the API, how to approve it on the child, what each state and refusal means, and how to take the grant back. The parent can only ask: nothing is installed until a person at the child reads the full review in a terminal and answers yes. This is admin panel phase F, merged through pull request 36, not released yet. What exists and why: `.claude/docs/packages.md` ("Remote package requests"), `.claude/docs/remote.md` ("Remote package requests") and `.claude/docs/admin-panel.md` ("Package requests (phase F)").
+How to let a parent ask a child machine for packages, how to send a request from the panel or the API, how to approve it on the child, what each state and refusal means, and how to take the grant back. The parent can only ask: nothing is installed until a person at the child reads the full review in a terminal and answers yes. This is admin panel phase F, merged through pull request 36, first released in `v1.0.0-beta.12`. What exists and why: `.claude/docs/packages.md` ("Remote package requests"), `.claude/docs/remote.md` ("Remote package requests") and `.claude/docs/admin-panel.md` ("Package requests (phase F)").
 
 ## Before you start
 

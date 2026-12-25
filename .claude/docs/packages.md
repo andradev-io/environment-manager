@@ -306,7 +306,7 @@ All with fakes, in `go test -buildvcs=false ./...`: `internal/proc` (runner cont
 
 ## Remote package requests (admin panel phase F)
 
-Admin panel phase F, merged through pull request 36, not released yet. A parent may **ask** a child for packages; nothing is installed until a person at the child reads the full review in a terminal and answers yes. Design: `../plans/admin-panel-phase-F.md`; the hub and the panel: `remote.md` ("Remote package requests") and `admin-panel.md` ("Package requests (phase F)"); step by step: `../instructions/remote-package-requests.md`.
+Admin panel phase F, merged through pull request 36, first released in `v1.0.0-beta.12`. A parent may **ask** a child for packages; nothing is installed until a person at the child reads the full review in a terminal and answers yes. Design: `../plans/admin-panel-phase-F.md`; the hub and the panel: `remote.md` ("Remote package requests") and `admin-panel.md` ("Package requests (phase F)"); step by step: `../instructions/remote-package-requests.md`.
 
 What crosses the network toward the child: group names of the child's own package file, or names of the built-in catalog (`pkgid.ValidName`, 1 to 16 groups or 1 to 32 names, no repeats), a request id made by the hub and who asked (`admin` or `token:<name>`). Never a command, manager, package file, catalog, repository file, path or URL. What leaves the child: names, statuses, manager keys, package ids, buckets, the sudo and elevated flags, step counts and the plan id. Never command lines, paths, environments, reasons, notes, the package file's path or hash, or any text the child wrote.
 

@@ -344,7 +344,7 @@ Design and next steps: `.claude/plans/config-servers.md`.
 
 ## Sources set by a parent (admin panel phase G)
 
-Admin panel phase G, merged through pull request 36, not released yet. A parent's admin can attach a source
+Admin panel phase G, merged through pull request 36, first released in `v1.0.0-beta.12`. A parent's admin can attach a source
 to a profile from the panel (`config.attach`; `admin-panel.md`, "Config-server
 sources (phase G)") once the person at the machine ran `envmgr agent allow
 config` (`remote.md`, "Config-server sources"). The URL is profile content:
