@@ -1,7 +1,8 @@
 # Shell and prompt integrations
 
 Asked by the owner on 2026-12-24: plug envmgr into the tools people already use (starship, oh-my-zsh and others).
-Plan only; nothing built.
+Status (2026-12-25): steps 1-5 built and documented (`.claude/docs/shell-integrations.md`); "Done means" is not fully met
+(starship in PowerShell untried).
 
 ## What exists
 
@@ -54,6 +55,7 @@ Plan only; nothing built.
      module hides the block; pasting it twice is a TOML duplicate key and starship drops the whole config.
    - Not tried: starship on Windows (PowerShell) or macOS; tab completion by keypress.
 4. **Docs:** `.claude/docs/shell-integrations.md` with its index line, README section, CHANGELOG.
+   - Done (2026-12-25), with `.claude/instructions/add-integration.md`.
 5. **Later, on demand:** Powerlevel10k segment, oh-my-posh segment, fish (prompt snippet and a fisher plugin),
    tmux status line, install through zinit or antidote straight from the repo.
    - Built (2026-12-25): `prompt fish`; `integration print fish|oh-my-posh|powerlevel10k|tmux`;

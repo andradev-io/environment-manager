@@ -5,6 +5,7 @@ Specialized how-to guides: how to do one specific thing in this repo (e.g. add a
 Add one line per file: `file — what it explains`.
 
 - `add-subcommand.md` — how to add a cobra subcommand and wire it into the root
+- `add-integration.md` — add a shell or tool integration to `envmgr integration print` (files, placeholders, tests, committed plugin copies, trying it safely)
 - `admin-init.md` — run `envmgr parent admin init` (password + TOTP + recovery codes) safely, re-init with `--force`, try it with a temp home, troubleshoot
 - `admin-panel-build.md` — build the panel UI (`make panel`), panel-only checks, the CI step and the release build that embeds the panel, placeholder page, troubleshooting
 - `admin-tokens-webhooks.md` — use the admin panel's API tokens and outgoing webhooks: create/list/revoke scoped tokens with a required expiry, add webhook subscriptions and verify signatures, read and resend deliveries, safe trial with a temp home, troubleshooting

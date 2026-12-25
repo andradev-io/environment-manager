@@ -247,13 +247,14 @@ could not be checked (not found, unreadable, no source).
 - It prints real values, unfiltered (names that profiles refuse, such as `PATH`, are printed too, so do not evaluate
   the output in a shell). It is deliberately not an MCP tool.
 
-## Prompt indicator: `envmgr prompt <zsh|bash|powershell>`
+## Prompt indicator: `envmgr prompt <zsh|bash|fish|powershell>`
 
 - Prints a snippet that shows `envmgr:<profile> cfg:<server>` in the prompt; a `write` server is red with `!`.
 - The snippet does not run envmgr per prompt: it reads `$ENVMGR_PROFILE`, then `$ENVMGR_CONFIG_SERVER`, else
   `$ENVMGR_CONFIG_URL` (shown as `env-url`), else `<envmgr home>/config-server.current`. Names are filtered to
   `[A-Za-z0-9._-]` before display.
-- Add it after your theme. PowerShell 7, macOS bash 3.2 and prompt themes were not tried; no fish snippet.
+- Add it after your theme. PowerShell 7 and macOS bash 3.2 were not tried; the fish snippet has never run.
+- `envmgr prompt status` and the integrations with prompt themes and other tools: `shell-integrations.md`.
 
 Design and next steps: `.claude/plans/config-servers.md`.
 

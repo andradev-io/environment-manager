@@ -2,6 +2,21 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+Plug envmgr into the shell tools you already use.
+
+**Tested:** automated tests; by hand, oh-my-posh 26.20.1 on Windows, starship 1.26.0 and oh-my-zsh in WSL. The fish code and the antidote, zinit and fisher installs have never run, Powerlevel10k and tmux were tried only with stand-ins, and starship on PowerShell and macOS were not tried.
+
+### Changes
+
+- **New:** `envmgr prompt status` prints the prompt text (`envmgr:<profile> cfg:<server>[!]`), or `--format json`, for status bars and prompt tools.
+- **New:** `envmgr prompt fish`.
+- **New:** `envmgr integration print starship|oh-my-zsh|fish|powerlevel10k|oh-my-posh|tmux` prints the file that plugs envmgr into the tool (`--shell` for the tmux shell part, `--portable` for oh-my-zsh and fish). envmgr writes nothing itself.
+- **New:** zsh and fish plugins in `integrations/`, for antidote, zinit and fisher.
+- **New:** shell completion offers profile names and config server names.
+- **Fixed:** the `!` of a write-access server shows correctly in zsh with `PROMPT_BANG`.
+
 ## 1.0.0-beta.11
 
 Config servers can be named and read directly, and the shell prompt can show which one is current. From `1.0.0-beta.4` or later use `envmgr update`.
