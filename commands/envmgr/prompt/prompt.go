@@ -26,7 +26,7 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	kind, err := shell.Parse(args[0])
 	if err != nil {
 		// `prompt` also holds subcommands, so this may be a mistyped one.
-		return fmt.Errorf("unknown command %q for %q: it is no subcommand or shell (zsh, bash, powershell); run '%s --help' for usage",
+		return fmt.Errorf("unknown command %q for %q: it is no subcommand or shell (zsh, bash, fish, powershell); run '%s --help' for usage",
 			args[0], cmd.CommandPath(), cmd.CommandPath())
 	}
 	home, err := Home()
@@ -53,7 +53,7 @@ func Home() (string, error) {
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "prompt <zsh|bash|powershell>",
+		Use:   "prompt <zsh|bash|fish|powershell>",
 		Short: "Print shell code that shows the active profile and config server in the prompt",
 		Long: `Print shell code that adds the active profile and the current config server
 to your prompt, like a kubectl context indicator:
@@ -67,18 +67,19 @@ Add it at the end of your shell's startup file, after any prompt theme:
 
   zsh:         eval "$(envmgr prompt zsh)"                                 (in ~/.zshrc)
   bash:        eval "$(envmgr prompt bash)"                                (in ~/.bashrc)
+  fish:        envmgr prompt fish | source                                  (in ~/.config/fish/config.fish)
   PowerShell:  envmgr prompt powershell | Out-String | Invoke-Expression   (in $PROFILE)
 
 This starts envmgr once, when the shell starts. The prompt itself never runs
 envmgr: it reads ENVMGR_PROFILE, ENVMGR_CONFIG_SERVER and one small file in the
-envmgr home. Your prompt is kept: zsh shows the text on the right (RPROMPT),
+envmgr home. Your prompt is kept: zsh and fish show the text on the right,
 bash and PowerShell after the existing prompt. It works with "envmgr hook", in
 either order, and adding it twice is harmless.
 
 A server chosen with ENVMGR_CONFIG_SERVER is shown by name only; its access is
 not known to the prompt.`,
 		Args:      cobra.ExactArgs(1),
-		ValidArgs: []string{"zsh", "bash", "powershell"},
+		ValidArgs: []string{"zsh", "bash", "fish", "powershell"},
 		RunE:      c.runCommand,
 	}
 	c.cmd = command

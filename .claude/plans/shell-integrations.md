@@ -56,6 +56,30 @@ Plan only; nothing built.
 4. **Docs:** `.claude/docs/shell-integrations.md` with its index line, README section, CHANGELOG.
 5. **Later, on demand:** Powerlevel10k segment, oh-my-posh segment, fish (prompt snippet and a fisher plugin),
    tmux status line, install through zinit or antidote straight from the repo.
+   - Built (2026-12-25): `prompt fish`; `integration print fish|oh-my-posh|powerlevel10k|tmux`;
+     committed plugin files in `integrations/zsh` and `integrations/fish`.
+   - `prompt fish` and the fisher plugin wrap `fish_right_prompt` at the first prompt (after config.fish).
+     Each wrap keeps the old function under a new name, so wrapping cannot recurse; only the outermost prints.
+     A right prompt redefined later (a re-sourced config) loses the segment until the file is sourced again.
+   - Plugin managers: antidote `path:integrations/zsh`, zinit `pick"integrations/zsh/envmgr.plugin.zsh"`, fisher
+     `owner/repo//integrations/fish`. All three take a subdirectory (checked in their docs and sources), none was
+     run, and they work only once the files are on the default branch.
+   - `integration print oh-my-zsh|fish --portable` finds the default envmgr home at load time; the committed files
+     are that output (`TestCommittedFiles`). Without it, printed files embed the home.
+   - oh-my-posh: a `text` segment using `.Env` and `readFile`, so no process. A JSON object to paste into
+     `segments`; oh-my-posh has no include for one segment.
+   - powerlevel10k: `prompt_envmgr`, no process. No `instant_prompt_envmgr`: its cache could show a stale profile.
+   - tmux: the server cannot see a pane's environment, so the pane's shell sets the pane option `@envmgr` and the
+     status line only reads it. To never show a wrong value the option is cleared before every command line and
+     set again after it (nested shells, ssh and `exec` show nothing). Cost: up to two tmux processes per command
+     line, none on an empty Enter; no `#()`. Rejected: `#()` with `prompt status` (wrong environment), and set on
+     change only (a nested shell's value would stay). bash needs 4.4 (PS0). No PowerShell part.
+     `set -ga status-right` adds a copy on each re-source; no syntax that needed an untried tmux was used.
+   - `prompt zsh` and the plugin's right prompt double `!` under `PROMPT_BANG`.
+   - Tried in the real tool: oh-my-posh 26.20.1 (Windows, pwsh output, `TestOhMyPoshSegment`), the committed zsh
+     plugin in oh-my-zsh (WSL), zsh and interactive bash with a stand-in `tmux`, zsh with a stand-in `p10k`.
+   - Not tried: fish (not installed, so no fish code has run), tmux, Powerlevel10k, antidote, zinit, fisher, macOS.
+     CI has no test that runs the fish code.
 
 ## Open questions
 

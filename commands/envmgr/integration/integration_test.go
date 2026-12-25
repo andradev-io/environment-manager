@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -37,9 +38,9 @@ func run(t *testing.T, args ...string) (string, error) {
 	return out.String(), err
 }
 
-func print(t *testing.T, tool string) string {
+func print(t *testing.T, tool string, flags ...string) string {
 	t.Helper()
-	out, err := run(t, "integration", "print", tool)
+	out, err := run(t, append([]string{"integration", "print", tool}, flags...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +50,12 @@ func print(t *testing.T, tool string) string {
 func TestCommand(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("ENVMGR_HOME", home)
-	for _, tool := range []string{"starship", "oh-my-zsh"} {
-		out := print(t, tool)
+	all := [][]string{{"fish"}, {"oh-my-posh"}, {"oh-my-zsh"}, {"powerlevel10k"}, {"starship"}, {"tmux"},
+		{"tmux", "--shell", "zsh"}, {"tmux", "--shell", "bash"}, {"tmux", "--shell", "fish"},
+		{"fish", "--portable"}, {"oh-my-zsh", "--portable"}}
+	for _, args := range all {
+		tool := args[0]
+		out := print(t, tool, args[1:]...)
 		if strings.ContainsRune(out, '\r') {
 			t.Errorf("%s: has CR line endings", tool)
 		}
@@ -58,20 +63,27 @@ func TestCommand(t *testing.T) {
 		if tool == "starship" && strings.IndexFunc(out, func(r rune) bool { return r > 126 }) >= 0 {
 			t.Errorf("%s: not ASCII", tool)
 		}
-		if strings.Contains(out, "@") && (strings.Contains(out, "@INFO@") || strings.Contains(out, "@RPROMPT@") || strings.Contains(out, "@READ@") || strings.Contains(out, "@TEXT@") || strings.Contains(out, "@HOME@")) {
-			t.Errorf("%s: placeholder left:\n%s", tool, out)
+		for _, p := range []string{"@INFO@", "@RPROMPT@", "@READ@", "@TEXT@", "@HOME@", "@SETHOME@", "@FISHCORE@", "@CHARS@", "@FILE@", "@SERVER@", "@URL@"} {
+			if strings.Contains(out, p) {
+				t.Errorf("%v: placeholder %s left:\n%s", args, p, out)
+			}
+		}
+		portable := strings.Contains(strings.Join(args, " "), "--portable")
+		embeds := strings.Contains(out, filepath.Base(home))
+		if want := !portable && tool != "starship" && !(tool == "tmux" && len(args) == 1); embeds != want {
+			t.Errorf("%v: embeds the home = %v, want %v", args, embeds, want)
 		}
 	}
 	if entries, err := os.ReadDir(home); err != nil || len(entries) != 0 {
 		t.Errorf("printing wrote to the envmgr home: %v %v", entries, err)
 	}
-	for _, args := range [][]string{{"fish"}, {}, {"starship", "x"}} {
+	for _, args := range [][]string{{"bash"}, {}, {"starship", "x"}, {"starship", "--portable"}, {"oh-my-zsh", "--shell", "zsh"}, {"tmux", "--shell", "cmd"}} {
 		if out, err := run(t, append([]string{"integration", "print"}, args...)...); err == nil || strings.Contains(out, "env_var") {
 			t.Errorf("%v: err=%v out=%q", args, err, out)
 		}
 	}
 	out, err := run(t, "__complete", "integration", "print", "")
-	if err != nil || !strings.HasPrefix(out, "oh-my-zsh\nstarship\n:4\n") {
+	if err != nil || !strings.HasPrefix(out, "fish\noh-my-posh\noh-my-zsh\npowerlevel10k\nstarship\ntmux\n:4\n") {
 		t.Errorf("completion: %q %v", out, err)
 	}
 }
@@ -252,5 +264,202 @@ print -r -- "ok=$? $(envmgr_prompt_info)"
 		t.Run(name, func(t *testing.T) {
 			check(t, r.run(t, zsh, path, driver), "ok=0 %F{red}cfg:home-admin!%f")
 		})
+	}
+}
+
+// The copies that plugin managers install from the repository are what the
+// binary prints.
+func TestCommittedFiles(t *testing.T) {
+	t.Setenv("ENVMGR_HOME", t.TempDir())
+	root := filepath.Join("..", "..", "..", "integrations")
+	completion, err := os.ReadFile(filepath.Join("files", "completion.fish"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for file, want := range map[string]string{
+		"zsh/envmgr.plugin.zsh":        print(t, "oh-my-zsh", "--portable"),
+		"fish/conf.d/envmgr.fish":      print(t, "fish", "--portable"),
+		"fish/completions/envmgr.fish": string(completion),
+	} {
+		got, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lf := func(s string) string { return strings.ReplaceAll(s, "\r\n", "\n") }
+		if lf(string(got)) != lf(want) {
+			t.Errorf("integrations/%s is not what the binary generates; print it again", file)
+		}
+	}
+}
+
+// The committed zsh plugin finds the home that the binary uses by default.
+func TestZshPortableHome(t *testing.T) {
+	r, zsh := newZsh(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("the default home tried here is the Linux one")
+	}
+	portable := filepath.Join(r.dir, "portable.zsh")
+	if err := os.WriteFile(portable, []byte(print(t, "oh-my-zsh", "--portable")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for dir, server := range map[string]string{".config": "by-home", "xdg": "by-xdg"} {
+		d := filepath.Join(r.dir, dir, "envmgr")
+		if err := os.MkdirAll(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, configsrc.CurrentServerFile), []byte(server+" read\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	driver := `unset ENVMGR_HOME XDG_CONFIG_HOME
+. ` + "'" + portable + "'" + `
+print -r -- "$(envmgr_prompt_info)"
+XDG_CONFIG_HOME=$HOME/xdg
+. ` + "'" + portable + "'" + `
+print -r -- "$(envmgr_prompt_info)"
+`
+	check(t, r.run(t, zsh, "/usr/bin:/bin", driver), "cfg:by-home", "cfg:by-xdg")
+}
+
+func TestPowerlevel10kSegment(t *testing.T) {
+	r, zsh := newZsh(t)
+	file := filepath.Join(r.dir, "p10k.zsh")
+	if err := os.WriteFile(file, []byte(print(t, "powerlevel10k")), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// p10k itself is replaced by a function that prints what it is given.
+	driver := `p10k() { print -r -- "$*" }
+. ` + "'" + file + "'" + `
+prompt_envmgr
+export ENVMGR_PROFILE='a%F{red}$(x)!b' ENVMGR_CONFIG_SERVER=mine
+prompt_envmgr
+unset ENVMGR_PROFILE ENVMGR_CONFIG_SERVER; ENVMGR_HOME=$HOME/none
+prompt_envmgr
+print -r -- end
+`
+	check(t, r.run(t, zsh, "/usr/bin:/bin", driver),
+		"segment -s WRITE -f red -t cfg:home-admin!",
+		"segment -f yellow -t envmgr:aFredxb",
+		"segment -f yellow -t cfg:mine",
+		"end",
+	)
+}
+
+// The tmux parts run in interactive shells, with a tmux that only records.
+func TestTmuxShellParts(t *testing.T) {
+	for name, args := range map[string][]string{"zsh": {"-f", "+m", "-i"}, "bash": {"--noprofile", "--norc", "+m", "-i"}} {
+		t.Run(name, func(t *testing.T) {
+			sh, err := exec.LookPath(name)
+			if err != nil || runtime.GOOS != "linux" {
+				t.Skip("no " + name)
+			}
+			t.Setenv("ENVMGR_HOME", t.TempDir())
+			dir := t.TempDir()
+			part, log := filepath.Join(dir, "part"), filepath.Join(dir, "log")
+			for path, content := range map[string]string{
+				part:                       print(t, "tmux", "--shell", name),
+				filepath.Join(dir, "tmux"): "#!/bin/sh\necho \"$*\" >>'" + log + "'\n",
+			} {
+				if err := os.WriteFile(path, []byte(content), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			cmd := exec.Command(sh, args...)
+			cmd.Env = []string{"PATH=" + dir + ":/usr/bin:/bin", "HOME=" + dir, "ZDOTDIR=" + dir,
+				"ENVMGR_HOME=" + dir, "TMUX=x", "TMUX_PANE=%7", "PART=" + part, "LOG=" + log, "HISTFILE=/dev/null"}
+			// Empty lines must start nothing; "false" checks the status is kept.
+			cmd.Stdin = strings.NewReader(`. "$PART"
+export ENVMGR_PROFILE=dev
+
+echo mark-empty >>"$LOG"
+
+
+echo mark-status >>"$LOG"
+false
+
+echo "status $?" >>"$LOG"
+unset ENVMGR_PROFILE
+echo mark-unset >>"$LOG"
+exit
+`)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("%v\n%s", err, out)
+			}
+			got, err := os.ReadFile(log)
+			if err != nil {
+				t.Fatal(err)
+			}
+			const set, clear = "set-option -p -t %7 @envmgr envmgr:dev", "set-option -p -u -t %7 @envmgr"
+			check(t, string(got),
+				clear, // after sourcing: nothing to show
+				set,   // after "export"
+				clear, "mark-empty", set,
+				// the two empty lines start nothing
+				clear, "mark-status", set,
+				clear, set, // around "false"; the empty line starts nothing
+				clear, "status 1", set,
+				clear, // before "unset"
+				clear, // nothing to show after it
+				"mark-unset", clear,
+			)
+		})
+	}
+}
+
+// The oh-my-posh segment, drawn by a real oh-my-posh, shows what `prompt status`
+// shows.
+func TestOhMyPoshSegment(t *testing.T) {
+	omp, err := exec.LookPath("oh-my-posh")
+	if err != nil {
+		t.Skip("no oh-my-posh")
+	}
+	dir := t.TempDir()
+	home, other := filepath.Join(dir, "it's a $(home)"), filepath.Join(dir, "other")
+	for d, content := range map[string]string{home: "home-admin write\r\nsecond\n", other: "home read\n"} {
+		if err := os.Mkdir(d, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(d, configsrc.CurrentServerFile), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("ENVMGR_HOME", home)
+	config := filepath.Join(dir, "config.json")
+	text := `{"version":3,"blocks":[{"type":"prompt","alignment":"left","segments":[` + print(t, "oh-my-posh") + `]}]}`
+	if err := os.WriteFile(config, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	colors := regexp.MustCompile("\x1b\\[[0-9;]*m")
+	for name, env := range map[string][4]string{ // profile, server, url, home
+		"file":     {},
+		"profile":  {"dev"},
+		"evil":     {"a$(x){{y}}<red>\"b"},
+		"server":   {"dev", "mine"},
+		"url":      {"", "", "https://example.invalid"},
+		"other":    {"dev", "", "", other},
+		"nothing":  {"", "", "", filepath.Join(dir, "none")},
+		"filtered": {"!!!", "$", "", ""},
+	} {
+		for i, v := range []string{"ENVMGR_PROFILE", "ENVMGR_CONFIG_SERVER", "ENVMGR_CONFIG_URL", "ENVMGR_HOME"} {
+			t.Setenv(v, env[i])
+		}
+		if env[3] == "" {
+			t.Setenv("ENVMGR_HOME", home)
+		}
+		want, err := run(t, "prompt", "status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(omp, "print", "primary", "--config", config, "--shell", "pwsh", "--force")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "HOME="+dir, "USERPROFILE="+dir, "APPDATA="+dir, "LOCALAPPDATA="+dir, "XDG_CACHE_HOME="+dir, "POSH_THEME=")
+		out, err := cmd.Output()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := strings.TrimSpace(colors.ReplaceAllString(string(out), ""))
+		if got != strings.TrimSpace(want) {
+			t.Errorf("%s: oh-my-posh shows %q, prompt status %q", name, got, strings.TrimSpace(want))
+		}
 	}
 }

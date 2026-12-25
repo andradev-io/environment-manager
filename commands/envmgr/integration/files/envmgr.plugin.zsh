@@ -1,11 +1,15 @@
-# envmgr plugin for oh-my-zsh (printed by: envmgr integration print oh-my-zsh)
-# File: $ZSH_CUSTOM/plugins/envmgr/envmgr.plugin.zsh, enabled with plugins=(... envmgr)
+# envmgr zsh plugin, for oh-my-zsh, antidote and zinit.
+# oh-my-zsh: envmgr integration print oh-my-zsh >
+#              $ZSH_CUSTOM/plugins/envmgr/envmgr.plugin.zsh, then plugins=(... envmgr)
+# antidote:  andradev-io/environment-manager path:integrations/zsh
+# zinit:     zinit ice pick"integrations/zsh/envmgr.plugin.zsh"
+#            zinit light andradev-io/environment-manager
 #
 # Always: the function envmgr_prompt_info for themes (it starts no program), e.g.
 #   PROMPT='$(envmgr_prompt_info) '$PROMPT
 # and completion of envmgr.
 #
-# Off unless set in ~/.zshrc BEFORE "source $ZSH/oh-my-zsh.sh":
+# Off unless set in ~/.zshrc BEFORE the plugin is loaded:
 #   zstyle ':omz:plugins:envmgr' rprompt yes   # show it on the right
 #   zstyle ':omz:plugins:envmgr' hook yes      # follow the selected profile
 #   zstyle ':omz:plugins:envmgr' aliases yes   # em, emu (use), emd (deactivate)
