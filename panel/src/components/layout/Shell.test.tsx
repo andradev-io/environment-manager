@@ -38,7 +38,7 @@ function renderShell(path: string, auth: AuthState = authState()) {
 	)
 }
 
-const PILLS = ['Machines', 'Profiles', 'Audit', 'Templates', 'Tokens', 'Webhooks']
+const PILLS = ['Machines', 'Profiles', 'Audit', 'Templates', 'Config servers', 'Tokens', 'Webhooks']
 
 describe('Shell header', () => {
 	it('shows the wordmark as one link named envmgr.admin to /machines, with .admin in the accent colour', () => {
@@ -52,14 +52,14 @@ describe('Shell header', () => {
 		expect(getComputedStyle(accent).color).toBe('rgb(180, 185, 107)')
 	})
 
-	it('has one Main nav landmark with the six pills as links in visual order', () => {
+	it('has one Main nav landmark with the seven pills as links in visual order', () => {
 		renderShell('/machines')
 
 		const navs = screen.getAllByRole('navigation', { name: 'Main' })
 		expect(navs).toHaveLength(1)
 		const pills = within(navs[0]).getAllByRole('link')
 		expect(pills.map((p) => p.textContent)).toEqual(PILLS)
-		expect(pills.map((p) => p.getAttribute('href'))).toEqual(['/machines', '/profiles', '/audit', '/templates', '/tokens', '/webhooks'])
+		expect(pills.map((p) => p.getAttribute('href'))).toEqual(['/machines', '/profiles', '/audit', '/templates', '/config-servers', '/tokens', '/webhooks'])
 		// No pill leaves the tab order.
 		for (const pill of pills) {
 			expect(pill).not.toHaveAttribute('tabindex', '-1')
@@ -71,6 +71,7 @@ describe('Shell header', () => {
 		['/profiles/y', 'Profiles'],
 		['/audit', 'Audit'],
 		['/templates', 'Templates'],
+		['/config-servers', 'Config servers'],
 		['/tokens', 'Tokens'],
 		['/webhooks', 'Webhooks'],
 	])('on %s lights exactly the %s pill', (path, current) => {

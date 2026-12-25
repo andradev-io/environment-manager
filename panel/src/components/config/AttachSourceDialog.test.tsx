@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { AttachSourceDialog } from './AttachSourceDialog'
 import { attachAnswer } from './configFixtures'
 import { callsTo, deferred, jsonResponse, routeFetch } from '../../test-utils/fetchRoutes'
@@ -11,8 +11,16 @@ import type { ConfigVersionSupport } from '../../api/phaseG'
 const ATTACH = 'PUT /api/v1/machines/laptop/profiles/dev/source'
 const NEW_ATTACH = 'PUT /api/v1/machines/laptop/profiles/new.one/source'
 
-function renderDialog(opts: { profile?: string | null; versionSupport?: ConfigVersionSupport; routes?: Record<string, RouteHandler> } = {}) {
-  routeFetch(opts.routes ?? {})
+const SAVED = 'GET /api/v1/config-servers'
+const saved = {
+  servers: [
+    { name: 'home', url: 'https://home.example', default: true },
+    { name: 'work', url: 'https://work.example/cfg', default: false },
+  ],
+}
+
+function renderDialog(opts: { profile?: string | null; prefill?: { server: string; app: string; env: string }; versionSupport?: ConfigVersionSupport; routes?: Record<string, RouteHandler> } = {}) {
+  routeFetch({ [SAVED]: () => jsonResponse({ servers: [] }), ...opts.routes })
   const onClose = vi.fn()
   const onAttached = vi.fn()
   const onFailed = vi.fn()
@@ -20,6 +28,7 @@ function renderDialog(opts: { profile?: string | null; versionSupport?: ConfigVe
     <AttachSourceDialog
       machine="laptop"
       profile={opts.profile === undefined ? 'dev' : opts.profile}
+      prefill={opts.prefill}
       versionSupport={opts.versionSupport ?? 'supported'}
       onClose={onClose}
       onAttached={onAttached}
@@ -88,7 +97,7 @@ describe('AttachSourceDialog', () => {
     fill({ ...good, ...change })
     submit()
     expect(screen.getByRole('alert')).toHaveTextContent(text)
-    expect(fetch).not.toHaveBeenCalled()
+    expect(callsTo(ATTACH)).toHaveLength(0)
     expect(screen.getByLabelText('TOTP code')).toHaveValue('123456')
   })
 
@@ -164,5 +173,88 @@ describe('AttachSourceDialog', () => {
     fill({ server: good.server, profile: 'new.one' })
     submit()
     await vi.waitFor(() => expect(onAttached).toHaveBeenCalledWith('new.one', attachAnswer))
+  })
+
+  // The list of saved servers. The attach body is the same as for a typed
+  // URL: the hub and the machine never see the name.
+  const picker = () => screen.findByRole('combobox', { name: 'Config server' })
+  const pick = async (option: string) => {
+    fireEvent.mouseDown(await picker())
+    fireEvent.click(await screen.findByRole('option', { name: option }))
+  }
+
+  it('starts on the default saved server, shows its URL and sends that', async () => {
+    renderDialog({ routes: { [SAVED]: () => jsonResponse(saved), [ATTACH]: () => jsonResponse(attachAnswer) } })
+    expect(await picker()).toHaveTextContent('home (https://home.example)')
+    expect(screen.queryByLabelText('Server')).not.toBeInTheDocument()
+    expectUniqueControlNames()
+    fill({ app: 'billing', env: 'dev', totp: '123456' })
+    submit()
+    await vi.waitFor(() => expect(callsTo(ATTACH)).toEqual([{ server: 'https://home.example', app: 'billing', env: 'dev', totpCode: '123456' }]))
+  })
+
+  it('sends another saved server, or a typed one, once chosen', async () => {
+    renderDialog({ routes: { [SAVED]: () => jsonResponse(saved), [ATTACH]: () => jsonResponse({ error: 'x', code: 'busy' }, 409) } })
+    await pick('work (https://work.example/cfg)')
+    fill({ app: 'billing', env: 'dev', totp: '123456' })
+    submit()
+    await vi.waitFor(() => expect(callsTo(ATTACH)).toHaveLength(1))
+    await screen.findByRole('alert')
+    await pick('Another server')
+    fill({ server: 'https://typed.example', totp: '654321' })
+    submit()
+    await vi.waitFor(() => expect(callsTo(ATTACH)).toHaveLength(2))
+    expect(callsTo(ATTACH).map((b) => (b as { server: string }).server)).toEqual(['https://work.example/cfg', 'https://typed.example'])
+  })
+
+  it('keeps what was typed when the list arrives late, also after it was cleared', async () => {
+    const list = deferred()
+    renderDialog({ routes: { [SAVED]: list.handler } })
+    fill({ server: 'https://typed.example' })
+    list.answer(jsonResponse(saved))
+    expect(await picker()).toHaveTextContent('Another server')
+    expect(screen.getByLabelText('Server')).toHaveValue('https://typed.example')
+    fill({ server: '' })
+    expect(screen.getByLabelText('Server')).toHaveValue('')
+  })
+
+  it('keeps the URL field the admin is in when the list arrives late', async () => {
+    const list = deferred()
+    renderDialog({ routes: { [SAVED]: list.handler } })
+    const field = screen.getByLabelText('Server')
+    act(() => field.focus())
+    list.answer(jsonResponse(saved))
+    expect(await picker()).toHaveTextContent('Another server')
+    expect(screen.getByLabelText('Server')).toHaveFocus()
+  })
+
+  it('chooses no saved server for a source whose server is hidden', async () => {
+    renderDialog({ prefill: { server: '', app: '', env: '' }, routes: { [SAVED]: () => jsonResponse(saved) } })
+    expect(await picker()).toHaveTextContent('Another server')
+  })
+
+  it('for a change of source shows its own server, never the default', async () => {
+    renderDialog({ prefill: { server: 'https://unsaved.example', app: 'a', env: 'b' }, routes: { [SAVED]: () => jsonResponse(saved) } })
+    expect(await picker()).toHaveTextContent('Another server')
+    expect(screen.getByLabelText('Server')).toHaveValue('https://unsaved.example')
+  })
+
+  it('for a change of source on a saved server chooses that one', async () => {
+    renderDialog({ prefill: { server: 'https://work.example/cfg', app: 'a', env: 'b' }, routes: { [SAVED]: () => jsonResponse(saved) } })
+    expect(await picker()).toHaveTextContent('work (https://work.example/cfg)')
+  })
+
+  it('still takes a typed server when the list cannot be loaded', async () => {
+    renderDialog({ routes: { [SAVED]: () => jsonResponse({ error: 'internal error' }, 500), [ATTACH]: () => jsonResponse(attachAnswer) } })
+    expect(await screen.findByText('The saved config servers could not be loaded; type the server instead.')).toBeInTheDocument()
+    fill(good)
+    submit()
+    await vi.waitFor(() => expect(callsTo(ATTACH)).toHaveLength(1))
+  })
+
+  it('says where to save a server when none is saved', async () => {
+    renderDialog()
+    expect(await screen.findByText('To pick it from a list next time, save it on the Config servers page.')).toBeInTheDocument()
+    expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
   })
 })

@@ -17,6 +17,7 @@ import type { SetupStatusResponse, SetupTotpResponse } from '../../api/types'
 import type { LoginRedirectState } from '../layout/ProtectedRoute'
 import { contentSetup } from '../../contentSetup'
 import { useAuth } from '../../hooks/useAuth'
+import type { ConfigServersState } from '../../pages/ConfigServers'
 
 // SetupView is what the setup page shows. The TOTP secret, its URI and
 // matrix, and the recovery codes live only here, in component state: never
@@ -274,7 +275,9 @@ export function useSetupFlow(): SetupFlow {
           return
         }
         adoptSession(answer.username)
-        navigate('/machines', { replace: true })
+        // The optional last step: add a config server, in the new session.
+        const state: ConfigServersState = { firstRun: true }
+        navigate('/config-servers', { replace: true, state })
       }, (err) => (err.code === SETUP_ERROR_CODES.busy ? { text: err.message, retry: once } : undefined))
     }
     once()

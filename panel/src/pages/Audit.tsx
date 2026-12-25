@@ -45,8 +45,8 @@ const ATTACH_OP = 'profiles.source-attach'
 
 // AuditDetails shows what an entry acted on besides its machine, profile and
 // variable, one labelled line each: the target (a grant, token, template,
-// webhook subscription or delivery, or a hosts entry's hostnames), the hosts
-// group and the tags; for a config-server source attach, "app/env on
+// webhook subscription or delivery, a saved config server, or a hosts
+// entry's hostnames), that server's URL, the hosts group and the tags; for a config-server source attach, "app/env on
 // <server>". The hub writes names there, never a value.
 function AuditDetails({ entry }: { entry: AuditEntry }) {
   const lines: [string, string][] = []
@@ -54,6 +54,9 @@ function AuditDetails({ entry }: { entry: AuditEntry }) {
     lines.push([contentConfig.audit.detailSource, contentConfig.audit.source(entry.app, entry.env, entry.target ?? '')])
   } else if (entry.target) {
     lines.push([contentPhaseC.audit.detailTarget, entry.target])
+  }
+  if (entry.server) {
+    lines.push([contentPhaseC.audit.detailServer, entry.server])
   }
   if (entry.group) {
     lines.push([contentPhaseC.audit.detailGroup, entry.group])

@@ -4,17 +4,19 @@ import { Link as RouterLink, Outlet, useLocation, useNavigate } from 'react-rout
 import { content } from '../../content'
 import { contentPhaseC } from '../../contentPhaseC'
 import { contentPhaseD } from '../../contentPhaseD'
+import { contentConfigServers } from '../../contentConfigServers'
 import { contentPhaseG } from '../../contentPhaseG'
 import { useAuth } from '../../hooks/useAuth'
 import { layout } from '../../theme'
 import { RouteErrorBoundary } from './RouteErrorBoundary'
 
-// NAV_ITEMS are the six pages of the header, in this order.
+// NAV_ITEMS are the seven pages of the header, in this order.
 const NAV_ITEMS: ReadonlyArray<{ to: string; label: string }> = [
   { to: '/machines', label: contentPhaseG.nav.machines },
   { to: '/profiles', label: contentPhaseG.nav.profiles },
   { to: '/audit', label: contentPhaseC.nav.audit },
   { to: '/templates', label: contentPhaseC.nav.templates },
+  { to: '/config-servers', label: contentConfigServers.nav },
   { to: '/tokens', label: contentPhaseD.nav.tokens },
   { to: '/webhooks', label: contentPhaseD.nav.webhooks },
 ]
@@ -114,8 +116,9 @@ export function Shell() {
         sx={{ position: 'sticky', top: 0, zIndex: 20, bgcolor: 'background.default', borderBottom: 1, borderColor: 'divider' }}
       >
         {/* Each child is rendered once and placed by grid area: on a phone
-            the wordmark and the account share row 1 and the nav takes row
-            2; on a desktop all three sit on one line. */}
+            and on a narrow window the wordmark and the account share row 1
+            and the nav takes row 2; from the lg width all three sit on one
+            line. */}
         <Box
           sx={{
             maxWidth: layout.maxWidth,
@@ -124,10 +127,10 @@ export function Shell() {
             py: 1,
             display: 'grid',
             alignItems: 'center',
-            columnGap: 3,
+            columnGap: 2,
             rowGap: 0.5,
-            gridTemplateColumns: { xs: '1fr auto', md: 'auto 1fr auto' },
-            gridTemplateAreas: { xs: '"brand account" "nav nav"', md: '"brand nav account"' },
+            gridTemplateColumns: { xs: '1fr auto', lg: 'auto 1fr auto' },
+            gridTemplateAreas: { xs: '"brand account" "nav nav"', lg: '"brand nav account"' },
           }}
         >
           <Typography component={RouterLink} to="/machines" sx={wordmarkSx}>
@@ -137,7 +140,7 @@ export function Shell() {
             component="nav"
             aria-label={contentPhaseG.navLabel}
             direction="row"
-            sx={{ gap: 0.75, gridArea: 'nav', minWidth: 0, overflowX: 'auto', py: 0.5, px: 0.25, scrollbarWidth: 'thin' }}
+            sx={{ gap: 0.75, gridArea: 'nav', minWidth: 0, overflowX: 'auto', py: 0.5, px: 0.25, scrollbarWidth: 'thin', scrollbarColor: (theme) => `${theme.palette.text.disabled} transparent` }}
           >
             {NAV_ITEMS.map((item) => (
               <NavPill key={item.to} to={item.to} label={item.label} current={isCurrent(pathname, item.to)} />
@@ -145,9 +148,9 @@ export function Shell() {
           </Stack>
           <Stack direction="row" sx={{ gridArea: 'account', justifySelf: 'end', alignItems: 'center', gap: 1.5, minWidth: 0 }}>
             {username && (
-              // Cut with an ellipsis on a phone, where it shares row 1 with
-              // the wordmark.
-              <Typography variant="body2" color="text.secondary" noWrap sx={{ maxWidth: { xs: '9rem', md: 'none' } }}>
+              // A long username is cut with an ellipsis, so the pills keep
+              // their line; hovering shows all of it.
+              <Typography variant="body2" color="text.secondary" noWrap title={contentPhaseG.signedInAs(username)} sx={{ maxWidth: '9.5rem' }}>
                 {contentPhaseG.signedInAs(username)}
               </Typography>
             )}

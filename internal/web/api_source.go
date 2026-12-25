@@ -87,10 +87,25 @@ type detachResponse struct {
 // surrounding space is refused, not repaired), so the URL that travels is
 // byte for byte the one the admin typed and saw.
 func attachBodyError(profileName string, req attachRequest) string {
-	s := req.Server
-	switch {
-	case s == "" || req.App == "" || req.Env == "":
+	if req.Server == "" || req.App == "" || req.Env == "" {
 		return attachTextRequired
+	}
+	if text := attachServerError(req.Server); text != "" {
+		return text
+	}
+	if !configsrc.ValidSegment(req.App) || !configsrc.ValidSegment(req.Env) {
+		return attachTextSegment
+	}
+	if attachJob(profileName, req).Validate() != nil {
+		return attachTextRules
+	}
+	return ""
+}
+
+// attachServerError returns the fixed 400 text for the first attach rule the
+// server URL s breaks, or "". The servers saved in the panel follow it too.
+func attachServerError(s string) string {
+	switch {
 	case len(s) > attachServerMaxLength:
 		return attachTextLength
 	case !printableASCII(s):
@@ -101,12 +116,6 @@ func attachBodyError(profileName string, req attachRequest) string {
 	}
 	if configsrc.ValidAttachServer(s) != nil {
 		return attachTextGrammar
-	}
-	if !configsrc.ValidSegment(req.App) || !configsrc.ValidSegment(req.Env) {
-		return attachTextSegment
-	}
-	if attachJob(profileName, req).Validate() != nil {
-		return attachTextRules
 	}
 	return ""
 }

@@ -61,8 +61,8 @@ export const statusColors = {
   locked: '#e5a530',
 } as const
 
-// layout.maxWidth is the site's width: the wordmark, six pills and the
-// account area fit on one line at desktop widths.
+// layout.maxWidth is the site's width: the wordmark, seven pills and
+// the account area fit on one line from the lg width.
 export const layout = {
   maxWidth: 1100,
 } as const
