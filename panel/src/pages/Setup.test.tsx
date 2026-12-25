@@ -47,6 +47,7 @@ function baseRoutes(): Record<string, RouteHandler> {
 		[CANCEL]: () => jsonResponse({ stage: 'code' }),
 		'GET /api/v1/machines': () => jsonResponse({ machines: [{ name: 'laptop', role: 'rw', caps: [], enrolledAt: '2026-12-01T10:00:00Z', online: true }] }),
 		'GET /api/v1/tags': () => jsonResponse({ tags: {} }),
+		'GET /api/v1/config-servers': () => jsonResponse({ servers: [] }),
 	}
 }
 
@@ -219,8 +220,12 @@ describe('first-run setup page', () => {
 
 		fireEvent.click(finish)
 
-		expect(await screen.findByText('laptop')).toBeInTheDocument()
+		expect(await screen.findByText('Your admin is ready')).toBeInTheDocument()
 		expect(callsTo(FINISH)).toEqual([{ savedRecoveryCodes: true }])
+		// The optional last step, in the new session; it can be skipped.
+		expect(location()).toBe('/config-servers')
+		fireEvent.click(screen.getByRole('link', { name: 'Skip for now' }))
+		expect(await screen.findByText('laptop')).toBeInTheDocument()
 		expect(location()).toBe('/machines')
 		expect(screen.getByText('signed in as vini')).toBeInTheDocument()
 		// adoptSession: no second probe.
@@ -245,7 +250,7 @@ describe('first-run setup page', () => {
 		await act(async () => {
 			answer.answer(jsonResponse({ username: 'vini', csrfToken: 'c' }))
 		})
-		expect(await screen.findByText('laptop')).toBeInTheDocument()
+		expect(await screen.findByText('Your admin is ready')).toBeInTheDocument()
 	})
 
 	it('sends a finish that asks for a sign-in to /login with its notice', async () => {
@@ -482,7 +487,7 @@ describe('first-run setup page', () => {
 		expect(await screen.findByText(/being written by another envmgr/)).toBeInTheDocument()
 		fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
 
-		expect(await screen.findByText('laptop')).toBeInTheDocument()
+		expect(await screen.findByText('Your admin is ready')).toBeInTheDocument()
 		expect(callsTo(FINISH)).toHaveLength(2)
 	})
 

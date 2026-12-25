@@ -10,6 +10,7 @@ import { Profiles } from './pages/Profiles'
 import { ProfileDetail } from './pages/ProfileDetail'
 import { Audit } from './pages/Audit'
 import { Templates } from './pages/Templates'
+import { ConfigServers } from './pages/ConfigServers'
 import { Tokens } from './pages/Tokens'
 import { Webhooks } from './pages/Webhooks'
 
@@ -27,6 +28,7 @@ export function App() {
             <Route path="/profiles/:name" element={<ProfileDetail />} />
             <Route path="/audit" element={<Audit />} />
             <Route path="/templates" element={<Templates />} />
+            <Route path="/config-servers" element={<ConfigServers />} />
             <Route path="/tokens" element={<Tokens />} />
             <Route path="/webhooks" element={<Webhooks />} />
           </Route>

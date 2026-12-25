@@ -65,6 +65,7 @@ func newWebStackWithSetup(hub *remote.Hub, sessMgr *admin.SessionManager, credsL
 	registerDotfilesRest(routes, h)
 	registerPackagesRest(routes, h)
 	registerConfigRest(routes, h)
+	registerConfigServersRest(routes, h)
 	s := &webStack{api: routes.mux, routes: routes, setupRoutes: newSetupRouteRecorder(), h: h}
 	// The first-run setup routes (phase G, G4) live on their own mux behind
 	// the setup gate: no token, session or idempotency key reaches them.
@@ -218,6 +219,9 @@ var apiRouteRules = map[string]routeRule{
 	// Phase G: attaching a config-server source needs a session and a TOTP
 	// re-check.
 	"PUT /api/v1/machines/{machine}/profiles/{profile}/source": {scope: scopeNever, idem: idemCache},
+	// The config servers saved in the panel: hub-side state, like templates.
+	"PUT /api/v1/config-servers/{name}":    {scope: scopeNever, idem: idemCache},
+	"DELETE /api/v1/config-servers/{name}": {scope: scopeNever, idem: idemCache},
 
 	// Reads.
 	"GET /api/v1/machines":                  {scope: "read"},
@@ -228,6 +232,7 @@ var apiRouteRules = map[string]routeRule{
 	"GET /api/v1/audit":                     {scope: "read"},
 	"GET /api/v1/tags":                      {scope: "read"},
 	"GET /api/v1/templates":                 {scope: "read"},
+	"GET /api/v1/config-servers":            {scope: "read"},
 
 	// Profile writes, single machine and fan-out (template push included).
 	"PUT /api/v1/machines/{machine}/profiles/{profile}":        {scope: "profiles:write", idem: idemCache},

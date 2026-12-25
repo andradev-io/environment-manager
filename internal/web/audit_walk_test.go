@@ -550,6 +550,19 @@ func walkRows(subID string, drafts walkDrafts) []walkRow {
 			walkQuiet("invalid template name", "/api/v1/templates/-bad", nil, http.StatusBadRequest),
 			walkBroken("templates.json cannot be read", "/api/v1/templates/walk-tpl", nil, "templates.json"),
 		}},
+		{pattern: "PUT /api/v1/config-servers/{name}", op: "config-servers.put", calls: []walkCall{
+			walkWrite("create", "/api/v1/config-servers/walk-srv?create=1", walkBody{"url": "https://walk.example"}, http.StatusOK).as("config-servers.create"),
+			walkWrite("put", "/api/v1/config-servers/walk-srv", walkBody{"url": "https://walk.example", "default": true}, http.StatusOK),
+			walkFailed("create an existing server", "/api/v1/config-servers/walk-srv?create=1", walkBody{"url": "https://walk.example"}, http.StatusConflict).as("config-servers.create"),
+			walkQuiet("invalid url", "/api/v1/config-servers/walk-srv", walkBody{"url": "http://walk.example"}, http.StatusBadRequest),
+			walkBroken("config-servers.json cannot be read", "/api/v1/config-servers/walk-srv", walkBody{"url": "https://walk.example"}, "config-servers.json"),
+		}},
+		{pattern: "DELETE /api/v1/config-servers/{name}", op: "config-servers.delete", calls: []walkCall{
+			walkWrite("delete", "/api/v1/config-servers/walk-srv", nil, http.StatusOK),
+			walkFailed("unknown server", "/api/v1/config-servers/walk-srv", nil, http.StatusNotFound),
+			walkQuiet("invalid server name", "/api/v1/config-servers/-bad", nil, http.StatusBadRequest),
+			walkBroken("config-servers.json cannot be read", "/api/v1/config-servers/walk-srv", nil, "config-servers.json"),
+		}},
 		{pattern: "POST /api/v1/tokens", op: "tokens.create", calls: []walkCall{
 			walkWrite("create", "/api/v1/tokens", token("walk-new", "read", walkCode), http.StatusCreated),
 			walkQuiet("invalid scope", "/api/v1/tokens", token("walk-x", "nope", walkCode), http.StatusBadRequest),

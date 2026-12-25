@@ -69,8 +69,11 @@ type auditEntry struct {
 	Target   string   `json:"target,omitempty"`
 	// App and Env name the config-server target of profiles.source-attach
 	// (phase G; Target holds its normalized server URL).
-	App    string `json:"app,omitempty"`
-	Env    string `json:"env,omitempty"`
+	App string `json:"app,omitempty"`
+	Env string `json:"env,omitempty"`
+	// Server is the URL of a config server saved or deleted in the panel
+	// (Target is its name).
+	Server string `json:"server,omitempty"`
 	Result string `json:"result"`
 	Error  string `json:"error,omitempty"`
 }
@@ -202,6 +205,7 @@ func hdlBoundEntry(e auditEntry) auditEntry {
 	e.Target = hdlAuditText(e.Target)
 	e.App = hdlAuditText(e.App)
 	e.Env = hdlAuditText(e.Env)
+	e.Server = hdlAuditText(e.Server)
 	e.Result = hdlAuditText(e.Result)
 	e.Error = hdlAuditText(e.Error)
 	if len(e.Tags) > 0 {

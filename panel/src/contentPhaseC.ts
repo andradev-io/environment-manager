@@ -26,6 +26,7 @@ export const contentPhaseC = {
     // profile and variable, one labelled line each.
     columnDetails: 'Details',
     detailTarget: 'Target',
+    detailServer: 'Server',
     detailGroup: 'Group',
     detailTags: 'Tags',
     columnResult: 'Result',

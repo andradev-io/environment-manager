@@ -157,6 +157,9 @@ func TestRouteRulesDecisions(t *testing.T) {
 		"POST /api/v1/fanout/push-template":                        {"profiles:write", idemCache},
 		"GET /api/v1/templates":                                    {"read", ""},
 		"GET /api/v1/tags":                                         {"read", ""},
+		"GET /api/v1/config-servers":                               {"read", ""},
+		"PUT /api/v1/config-servers/{name}":                        {scopeNever, idemCache},
+		"DELETE /api/v1/config-servers/{name}":                     {scopeNever, idemCache},
 		// Phase E decisions 5, 12, 13 and 14: status and plan are POST under
 		// dotfiles:write, pull and unlink take dotfiles:write, link is
 		// session-only; every one caches.
