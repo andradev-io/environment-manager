@@ -10,7 +10,7 @@ If you support my work and want to keep me motivated to continue developing usef
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-> **Beta.** The current release is `1.0.0-beta.12`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+> **Beta.** The current release is `1.0.0-beta.13`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
 
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
@@ -268,7 +268,7 @@ Then source the file from your shell's startup file when it exists, after the co
 
 ## Prompt and shell integrations
 
-Not in a release yet (after `1.0.0-beta.12`; build from source). They show `envmgr:<profile> cfg:<server>`, with `!` for a server with write access: names only, never values. envmgr only prints; you choose where it goes. Profile and server names also complete with Tab once shell completion is loaded.
+Since `1.0.0-beta.13`. They show `envmgr:<profile> cfg:<server>`, with `!` for a server with write access: names only, never values. envmgr only prints; you choose where it goes. Profile and server names also complete with Tab once shell completion is loaded.
 
 ```bash
 eval "$(envmgr prompt zsh)"       # plain prompt: also bash; fish: envmgr prompt fish | source
@@ -314,7 +314,7 @@ The zsh and fish plugins can also show the right prompt, follow the selected pro
 
 **Limits.**
 
-- Never run: any of the fish code, and the antidote, zinit and fisher installs (their lines work only once `integrations/` is on the default branch). Powerlevel10k and tmux were tried only with stand-ins. oh-my-posh was tried on Windows (26.20.1), starship (1.26.0) and oh-my-zsh in WSL. starship on PowerShell and macOS are untried.
+- Never run: any of the fish code, and the antidote, zinit and fisher installs. Powerlevel10k and tmux were tried only with stand-ins. oh-my-posh was tried on Windows (26.20.1), starship (1.26.0) and oh-my-zsh in WSL. starship on PowerShell and macOS are untried.
 - starship: a `format` without `$all` or the module shows nothing. Adding the block twice makes starship reject the whole config.
 - Most printed files hold this machine's envmgr home: print them where they are used (for WSL, in WSL).
 - starship's profile-only block starts no process; the optional profile-and-server one starts envmgr at every prompt (about 60 ms on Windows).

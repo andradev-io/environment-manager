@@ -2,7 +2,7 @@
 // docs/showcase/media (content.test.ts checks it).
 
 /** The release the page announces; update it with each release (see .claude/instructions/cut-a-release.md). */
-export const RELEASE = '1.0.0-beta.12'
+export const RELEASE = '1.0.0-beta.13'
 
 export const REPO = 'https://github.com/andradev-io/environment-manager'
 const RAW = 'https://raw.githubusercontent.com/andradev-io/environment-manager/main/scripts'
@@ -189,7 +189,7 @@ const EXTRAS_EN: Extra[] = [
   {
     title: 'In your prompt and shell',
     body:
-      'envmgr prompt shows the active profile and config server. Next release: plugins for starship, oh-my-zsh, fish, ' +
+      'envmgr prompt shows the active profile and config server. Plugins for starship, oh-my-zsh, fish, ' +
       'oh-my-posh, Powerlevel10k and tmux, plus Tab completion of names.',
   },
 ]
@@ -228,7 +228,7 @@ const EXTRAS_PT: Extra[] = [
   {
     title: 'No seu prompt e shell',
     body:
-      'envmgr prompt mostra o perfil ativo e o servidor de configuração. Na próxima versão: plugins para starship, ' +
+      'envmgr prompt mostra o perfil ativo e o servidor de configuração. Plugins para starship, ' +
       'oh-my-zsh, fish, oh-my-posh, Powerlevel10k e tmux, e nomes completados com Tab.',
   },
 ]

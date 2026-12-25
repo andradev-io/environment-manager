@@ -2,7 +2,7 @@
 
 Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it from a web UI and an HTTP API with webhooks. Design: `../plans/admin-panel.md`; phase plans and status: `admin-panel-phase-*.md` and `admin-panel-progress.md` in `../plans/`.
 
-Status (2026-12-24): phases A to D are merged on `main`; phase D (with the C10 fixes) merged through pull request 17 and first shipped in `v1.0.0-beta.6` (latest release: `v1.0.0-beta.12`). Phases E (remote dotfiles), F (package requests with local approval) and G (admin username, the panel layout, config-server sources, the first-run setup page) were built on branches `phase-e`, `phase-f` and `phase-g`, each with its formal code and security review done and the findings fixed, reviewed once more as a whole on 2026-12-24 and merged through pull request 36. They were first released in `v1.0.0-beta.12`; `v1.0.0-beta.6` to `v1.0.0-beta.11` shipped without them.
+Status (2026-12-24): phases A to D are merged on `main`; phase D (with the C10 fixes) merged through pull request 17 and first shipped in `v1.0.0-beta.6` (latest release: `v1.0.0-beta.13`). Phases E (remote dotfiles), F (package requests with local approval) and G (admin username, the panel layout, config-server sources, the first-run setup page) were built on branches `phase-e`, `phase-f` and `phase-g`, each with its formal code and security review done and the findings fixed, reviewed once more as a whole on 2026-12-24 and merged through pull request 36. They were first released in `v1.0.0-beta.12`; `v1.0.0-beta.6` to `v1.0.0-beta.11` shipped without them.
 
 ## Architecture
 

@@ -2,7 +2,7 @@
 
 envmgr plugs into tools people already use: prompts (starship, oh-my-posh, Powerlevel10k), zsh plugin managers,
 fish and tmux. Plan and recorded decisions: `.claude/plans/shell-integrations.md`. Adding one:
-`.claude/instructions/add-integration.md`. Not in a release yet (after `1.0.0-beta.12`).
+`.claude/instructions/add-integration.md`. First released in `v1.0.0-beta.13`.
 
 ## Rules for every integration
 
