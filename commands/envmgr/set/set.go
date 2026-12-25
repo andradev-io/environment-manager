@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/profileops"
@@ -54,8 +55,9 @@ func reportReplaced(w io.Writer, profileName, key string, r profile.ReplacedRef)
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "set <profile> <VAR> <value>",
-		Short: "Set a variable in a profile (creates the profile if missing)",
+		Use:               "set <profile> <VAR> <value>",
+		ValidArgsFunction: complete.Profile(0, 2),
+		Short:             "Set a variable in a profile (creates the profile if missing)",
 		Long: `Set the variable VAR to value in a profile, creating the profile when it does
 not exist. Profiles are stored as JSON files (mode 0600) under $ENVMGR_HOME
 (default: <user config dir>/envmgr).

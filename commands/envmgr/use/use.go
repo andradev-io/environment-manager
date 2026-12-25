@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
@@ -115,8 +116,9 @@ func scopeFlags(command *cobra.Command, withHosts *bool, only *string, verb stri
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "use <profile>",
-		Short: "Print shell code that activates a profile in the current shell",
+		Use:               "use <profile>",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Print shell code that activates a profile in the current shell",
 		Long: `Print shell code that activates a profile in the current shell session.
 
 A program cannot change its parent shell's environment, so the shell must

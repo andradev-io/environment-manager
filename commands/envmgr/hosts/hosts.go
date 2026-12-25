@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/hosts"
 	"github.com/andradev-io/environment-manager/internal/hostsapply"
@@ -219,6 +220,7 @@ func (c *commandDefinition) defineProfileSubCommands() {
 	})
 	dryRunFlags(apply, &applyDry)
 	homeFlags(apply, &applyHome, &applyPause)
+	apply.ValidArgsFunction = complete.Profile(0, complete.NoFiles)
 
 	var unDry, unPause bool
 	var unHome string

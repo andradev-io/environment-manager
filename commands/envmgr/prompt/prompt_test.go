@@ -29,13 +29,13 @@ func TestCommand(t *testing.T) {
 		err := root.Execute()
 		return out.String(), err
 	}
-	for _, sh := range []string{"zsh", "bash", "powershell"} {
+	for _, sh := range []string{"zsh", "bash", "fish", "powershell"} {
 		out, err := run(sh)
 		if err != nil || !strings.Contains(out, filepath.Base(home)) || strings.Contains(out, "@HOME@") || strings.Contains(out, "@READ@") {
 			t.Errorf("%s: err=%v\n%s", sh, err, out)
 		}
 	}
-	for _, args := range [][]string{{"fish"}, {"cmd"}, {"tcsh"}, {}} {
+	for _, args := range [][]string{{"cmd"}, {"tcsh"}, {}} {
 		if out, err := run(args...); err == nil || strings.Contains(out, "__envmgr") {
 			t.Errorf("%v: err=%v out=%q", args, err, out)
 		}
@@ -216,6 +216,9 @@ RPROMPT=
 ENVMGR_PROFILE='a$(touch pwned)` + "`id`" + `\w%n*é b'; ENVMGR_CONFIG_SERVER='$(x)!%F'; show evil 0
 unset ENVMGR_PROFILE ENVMGR_CONFIG_SERVER; ENVMGR_HOME=$T_OTHER/none; show none 0
 print -r -- "${precmd_functions[*]}"
+setopt prompt_bang
+ENVMGR_HOME=$T_HOME; show bang 0
+print -rP -- "shown=$RPROMPT" | sed $'s/\e\\[[0-9;]*m//g'
 `
 	check(t, runShell(t, r, driver, ".zsh", zsh, "-f"),
 		"write=3|%T %F{red}cfg:home-admin!%f",
@@ -226,6 +229,8 @@ print -r -- "${precmd_functions[*]}"
 		"evil=0|envmgr:atouchpwnedidwnb cfg:xF",
 		"none=0|",
 		"__envmgr_hook __envmgr_prompt",
+		"bang=0|%F{red}cfg:home-admin!!%f",
+		"shown=cfg:home-admin!",
 	)
 }
 

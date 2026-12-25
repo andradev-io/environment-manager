@@ -6,6 +6,7 @@ import (
 	"os"
 	"text/tabwriter"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
@@ -230,18 +231,20 @@ or $ENVMGR_CONFIG_TRUSTED_SERVERS.`,
 		RunE:          serverList,
 	}
 	use := &cobra.Command{
-		Use:           "use <name>",
-		Short:         "Make a named config server the current one",
-		Args:          cobra.ExactArgs(1),
-		SilenceErrors: true,
-		RunE:          serverUse,
+		Use:               "use <name>",
+		ValidArgsFunction: complete.Server,
+		Short:             "Make a named config server the current one",
+		Args:              cobra.ExactArgs(1),
+		SilenceErrors:     true,
+		RunE:              serverUse,
 	}
 	remove := &cobra.Command{
-		Use:           "remove <name>",
-		Short:         "Forget a named config server (its API keys are kept)",
-		Args:          cobra.ExactArgs(1),
-		SilenceErrors: true,
-		RunE:          serverRemove,
+		Use:               "remove <name>",
+		ValidArgsFunction: complete.Server,
+		Short:             "Forget a named config server (its API keys are kept)",
+		Args:              cobra.ExactArgs(1),
+		SilenceErrors:     true,
+		RunE:              serverRemove,
 	}
 	current := &cobra.Command{
 		Use:           "current",

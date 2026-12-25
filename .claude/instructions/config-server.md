@@ -102,6 +102,10 @@ Prompt indicator, added at the end of the shell rc file:
 eval "$(envmgr prompt zsh)"      # or: eval "$(envmgr prompt bash)"
 ```
 
+```fish
+envmgr prompt fish | source
+```
+
 ```powershell
 envmgr prompt powershell | Out-String | Invoke-Expression
 ```

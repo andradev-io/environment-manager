@@ -123,7 +123,9 @@ func TestUnknownSubcommandFailsInEveryGroup(t *testing.T) {
 		if want := `unknown command "zzz" for "envmgr ` + name + `"`; !strings.Contains(err.Error(), want) {
 			t.Errorf("%s zzz: error %q, want %q in it", name, err, want)
 		}
-		if _, _, err := execRoot(t, g...); err != nil {
+		// `prompt` needs a shell: its output is evaluated, so a bare one
+		// fails rather than printing its help there.
+		if _, _, err := execRoot(t, g...); (err != nil) != (name == "prompt") {
 			t.Errorf("bare %s: %v", name, err)
 		}
 	}

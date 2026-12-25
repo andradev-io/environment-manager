@@ -15,6 +15,7 @@ import (
 	"github.com/andradev-io/environment-manager/commands/envmgr/follow"
 	"github.com/andradev-io/environment-manager/commands/envmgr/hook"
 	"github.com/andradev-io/environment-manager/commands/envmgr/hosts"
+	"github.com/andradev-io/environment-manager/commands/envmgr/integration"
 	"github.com/andradev-io/environment-manager/commands/envmgr/join"
 	"github.com/andradev-io/environment-manager/commands/envmgr/list"
 	mcpcmd "github.com/andradev-io/environment-manager/commands/envmgr/mcp"
@@ -195,6 +196,7 @@ func (c *commandDefinition) defineSubCommands() {
 	follow.CreateCommand(c.context, c.cmd)
 	hook.CreateCommand(c.context, c.cmd)
 	promptcmd.CreateCommand(c.context, c.cmd)
+	integration.CreateCommand(c.context, c.cmd)
 	tray.CreateCommand(c.context, c.cmd)
 	setupcmd.CreateCommand(c.context, c.cmd)
 	packagescmd.CreateCommand(c.context, c.cmd)

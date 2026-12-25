@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/profileops"
@@ -23,6 +24,8 @@ func (c *commandDefinition) defineSourceCommands() {
 		Args:          cobra.ExactArgs(1),
 		SilenceErrors: true,
 		RunE:          c.detach,
+
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
 	}
 	accept := &cobra.Command{
 		Use:   "accept <profile>",
@@ -34,6 +37,8 @@ the source, and asks; it needs a terminal and has no --yes.`,
 		Args:          cobra.ExactArgs(1),
 		SilenceErrors: true,
 		RunE:          c.accept,
+
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
 	}
 	for _, sub := range []*cobra.Command{detach, accept} {
 		helpers.CobraHelper.AddCommandToParent(sub, c.cmd)

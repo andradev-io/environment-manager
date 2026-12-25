@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/helpers"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -72,8 +73,9 @@ func unsetVar(store *profile.Store, name, key string) (string, error) {
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
-		Use:   "unset <profile> <VAR>",
-		Short: "Remove a variable or a secret reference from a profile",
+		Use:               "unset <profile> <VAR>",
+		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		Short:             "Remove a variable or a secret reference from a profile",
 		Long: `Remove the variable VAR, a literal or a secret reference, from a profile
 (a reference is only forgotten: the secret stays in gopass). The profile itself is kept (use
 "envmgr profile delete" to remove it). Does not change the current shell; run

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	agent "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -90,7 +91,7 @@ func createPushCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Comm
 	// Since the fix round (D21) the child keeps its own hosts entries when the
 	// pushed profile carries none, and always keeps a config-server source;
 	// an older child still replaces the whole profile.
-	return newLeaf(parent, "push <agent> <profile>", "Copy a local profile to the child (variables replaced; the child keeps its hosts entries when the profile has none)", 2,
+	command := newLeaf(parent, "push <agent> <profile>", "Copy a local profile to the child (variables replaced; the child keeps its hosts entries when the profile has none)", 2,
 		func(cmd *cobra.Command, args []string) error {
 			store, err := profile.NewStore()
 			if err != nil {
@@ -112,6 +113,9 @@ func createPushCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Comm
 			}
 			return nil
 		})
+	// The profile is this machine's; the agent is not completed.
+	command.ValidArgsFunction = complete.Profile(1, complete.NoFiles)
+	return command
 }
 
 // parent pull <agent> <profile> [--force]

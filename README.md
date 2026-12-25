@@ -266,6 +266,62 @@ envmgr completion zsh --output ~/.envmgr-completion    # also bash, fish, powers
 
 Then source the file from your shell's startup file when it exists, after the completion system is loaded (zsh: `[[ -r ~/.envmgr-completion ]] && source ~/.envmgr-completion`). Without `--output` the script is printed on stdout. The script asks `envmgr` for the matches live, so it does not need to be regenerated when envmgr is updated.
 
+## Prompt and shell integrations
+
+Not in a release yet (after `1.0.0-beta.12`; build from source). They show `envmgr:<profile> cfg:<server>`, with `!` for a server with write access: names only, never values. envmgr only prints; you choose where it goes. Profile and server names also complete with Tab once shell completion is loaded.
+
+```bash
+eval "$(envmgr prompt zsh)"       # plain prompt: also bash; fish: envmgr prompt fish | source
+                                  # PowerShell: envmgr prompt powershell | Out-String | Invoke-Expression
+envmgr prompt status              # the same text for your own status bar (--format json)
+```
+
+**starship** (add once; `mkdir -p ~/.config` first if needed):
+
+```bash
+envmgr integration print starship >> ~/.config/starship.toml
+```
+
+**oh-my-zsh** (then add `envmgr` to `plugins=(...)`):
+
+```bash
+mkdir -p "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/envmgr"
+envmgr integration print oh-my-zsh > "${ZSH_CUSTOM:-$HOME/.oh-my-zsh/custom}/plugins/envmgr/envmgr.plugin.zsh"
+```
+
+**antidote** (in `.zsh_plugins.txt`), **zinit** and **fisher** install from this repository:
+
+```text
+andradev-io/environment-manager path:integrations/zsh
+```
+
+```bash
+zinit ice pick"integrations/zsh/envmgr.plugin.zsh"; zinit light andradev-io/environment-manager
+fisher install andradev-io/environment-manager//integrations/fish
+```
+
+**fish** without fisher, **Powerlevel10k**, **oh-my-posh** and **tmux**:
+
+```bash
+envmgr integration print fish > ~/.config/fish/conf.d/envmgr.fish
+envmgr integration print powerlevel10k > ~/.envmgr.p10k.zsh   # the file says how to load it
+envmgr integration print oh-my-posh                           # paste into a "segments" list (JSON)
+envmgr integration print tmux >> ~/.tmux.conf
+envmgr integration print tmux --shell zsh >> ~/.zshrc         # or bash, fish
+```
+
+The zsh and fish plugins can also show the right prompt, follow the selected profile and add `em`/`emu`/`emd`; all off by default, see the top of each file.
+
+**Limits.**
+
+- Never run: any of the fish code, and the antidote, zinit and fisher installs (their lines work only once `integrations/` is on the default branch). Powerlevel10k and tmux were tried only with stand-ins. oh-my-posh was tried on Windows (26.20.1), starship (1.26.0) and oh-my-zsh in WSL. starship on PowerShell and macOS are untried.
+- starship: a `format` without `$all` or the module shows nothing. Adding the block twice makes starship reject the whole config.
+- Most printed files hold this machine's envmgr home: print them where they are used (for WSL, in WSL).
+- starship's profile-only block starts no process; the optional profile-and-server one starts envmgr at every prompt (about 60 ms on Windows).
+- tmux 3.0 or later (bash 4.4 or later inside it), no PowerShell part.
+
+Details: [`.claude/docs/shell-integrations.md`](.claude/docs/shell-integrations.md).
+
 ## Updating
 
 > **Windows, `1.0.0-beta.1` to `1.0.0-beta.3`:** `envmgr update` fails with `the downloaded binary does not run` and leaves your install unchanged. Fixed in `1.0.0-beta.4`: from those versions, install it with the Windows script under [Install](#install).

@@ -1,0 +1,25 @@
+
+# envmgr for starship (printed by: envmgr integration print starship)
+#
+# - Keep this at the END of starship.toml: a TOML table takes every key below it.
+# - Add it once: a table defined twice makes starship reject the whole file.
+# - If your config sets "format" without $all, add ${env_var.ENVMGR_PROFILE}
+#   (or ${custom.envmgr}) to it, or nothing shows.
+
+# Profile only. Reads ENVMGR_PROFILE and starts no process.
+[env_var.ENVMGR_PROFILE]
+format = "[envmgr:$env_value]($style) "
+style = "bold yellow"
+
+# Profile and config server; "!" marks write access. To use it instead of the
+# block above, add "disabled = true" there and remove the leading "# " below.
+# It starts envmgr before every prompt: about 60 ms on Windows, 10 ms on Linux.
+# "shell" makes starship run envmgr itself, with no shell (such as a second
+# PowerShell) in between. Without envmgr, or with one too old to have
+# "prompt status", nothing is shown.
+# [custom.envmgr]
+# description = "envmgr profile and config server"
+# shell = ["envmgr", "prompt", "status"]
+# when = true
+# format = "[$output]($style) "
+# style = "bold yellow"
