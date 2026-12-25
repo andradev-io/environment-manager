@@ -268,7 +268,7 @@ Then source the file from your shell's startup file when it exists, after the co
 
 ## Prompt and shell integrations
 
-Not in a release yet (after `1.0.0-beta.11`; build from source). They show `envmgr:<profile> cfg:<server>`, with `!` for a server with write access: names only, never values. envmgr only prints; you choose where it goes. Profile and server names also complete with Tab once shell completion is loaded.
+Not in a release yet (after `1.0.0-beta.12`; build from source). They show `envmgr:<profile> cfg:<server>`, with `!` for a server with write access: names only, never values. envmgr only prints; you choose where it goes. Profile and server names also complete with Tab once shell completion is loaded.
 
 ```bash
 eval "$(envmgr prompt zsh)"       # plain prompt: also bash; fish: envmgr prompt fish | source

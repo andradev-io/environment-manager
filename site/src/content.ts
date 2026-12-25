@@ -180,6 +180,18 @@ const EXTRAS_EN: Extra[] = [
       'envmgr update fetches the newest release, verifies its SHA-256 and swaps the binary. Linux, macOS and ' +
       'Windows on amd64 and arm64.',
   },
+  {
+    title: 'Config servers by name',
+    body:
+      'envmgr config server add home saves a server, config server use switches between them like kubectl contexts, and ' +
+      'config get reads one value or a whole configuration without creating a profile.',
+  },
+  {
+    title: 'In your prompt and shell',
+    body:
+      'envmgr prompt shows the active profile and config server. Next release: plugins for starship, oh-my-zsh, fish, ' +
+      'oh-my-posh, Powerlevel10k and tmux, plus Tab completion of names.',
+  },
 ]
 
 const EXTRAS_PT: Extra[] = [
@@ -206,6 +218,18 @@ const EXTRAS_PT: Extra[] = [
     body:
       'envmgr update baixa a versão mais nova, confere o SHA-256 e troca o binário. Linux, macOS e Windows em ' +
       'amd64 e arm64.',
+  },
+  {
+    title: 'Servidores de configuração por nome',
+    body:
+      'envmgr config server add home salva um servidor, config server use alterna entre eles como contextos do kubectl, ' +
+      'e config get lê um valor ou a configuração inteira sem criar um perfil.',
+  },
+  {
+    title: 'No seu prompt e shell',
+    body:
+      'envmgr prompt mostra o perfil ativo e o servidor de configuração. Na próxima versão: plugins para starship, ' +
+      'oh-my-zsh, fish, oh-my-posh, Powerlevel10k e tmux, e nomes completados com Tab.',
   },
 ]
 

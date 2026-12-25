@@ -353,6 +353,7 @@ source changes meanwhile.`,
 		complete.ServerFlag(sub)
 	}
 	login.Flags().StringVar(&c.profile, "profile", "", "store the key for the source of this profile")
+	_ = login.RegisterFlagCompletionFunc("profile", complete.Profile(0, complete.NoFiles))
 	c.defineSourceCommands()
 	status := &cobra.Command{
 		Use:               "status [profile]",
