@@ -19,22 +19,30 @@ func snippet(k shell.Kind, home, goos string) (string, error) {
 	if strings.ContainsAny(home, "\x00\r\n") {
 		return "", fmt.Errorf("envmgr home %q contains a control character", home)
 	}
-	posixHome := home
-	if goos == "windows" {
-		posixHome = strings.ReplaceAll(home, `\`, "/")
-	}
 	var text string
 	switch k {
 	case shell.Bash:
-		text, home = bashSnippet, shell.BashQuote(posixHome)
+		text, home = bashSnippet, shell.BashQuote(posixPath(home, goos))
 	case shell.Zsh:
-		text, home = zshSnippet, shell.BashQuote(posixHome)
+		text, home = zshSnippet, shell.BashQuote(posixPath(home, goos))
 	case shell.PowerShell:
 		text, home = powershellSnippet, shell.PowerShellQuote(home)
 	default:
 		return "", fmt.Errorf("no prompt snippet for %s (supported: zsh, bash, powershell)", k)
 	}
-	text = strings.ReplaceAll(text, "@READ@", posixRead)
+	return render(text, home), nil
+}
+
+func posixPath(path, goos string) string {
+	if goos == "windows" {
+		return strings.ReplaceAll(path, `\`, "/")
+	}
+	return path
+}
+
+// render fills the placeholders of a snippet; home is already quoted.
+func render(text, home string) string {
+	text = strings.NewReplacer("@READ@", posixRead, "@TEXT@", zshText).Replace(text)
 	// One pass, so nothing inside the home path is replaced again.
 	return strings.NewReplacer(
 		"@HOME@", home,
@@ -42,7 +50,7 @@ func snippet(k shell.Kind, home, goos string) (string, error) {
 		"@FILE@", configsrc.CurrentServerFile,
 		"@SERVER@", configsrc.EnvServerName,
 		"@URL@", configsrc.EnvServer,
-	).Replace(text), nil
+	).Replace(text)
 }
 
 // posixRead sets profile, server and access with builtins only.
@@ -109,16 +117,8 @@ __envmgr_prompt() {
     add-zsh-hook precmd __envmgr_prompt
     if (( $+functions[__envmgr_hook] )); then __envmgr_hook; fi
   fi
-@READ@  local mark='%{%}%{%}' text="${profile:+envmgr:$profile}"
-  if [[ -n "$server" ]]; then
-    text+="${text:+ }"
-    if [[ "$access" == write ]]; then
-      text+="%F{red}cfg:$server!%f"
-    else
-      text+="cfg:$server"
-    fi
-  fi
-  local base="${(S)${RPROMPT-}//"$mark"*"$mark"/}"
+@READ@  local mark='%{%}%{%}'
+@TEXT@  local base="${(S)${RPROMPT-}//"$mark"*"$mark"/}"
   if [[ -n "$text" ]]; then
     base+="$mark${base:+ }$text$mark"
   fi
@@ -128,6 +128,42 @@ __envmgr_prompt() {
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd __envmgr_prompt
 `
+
+// zshText sets text to the zsh segment from what posixRead found.
+const zshText = `  local text="${profile:+envmgr:$profile}"
+  if [[ -n "$server" ]]; then
+    text+="${text:+ }"
+    if [[ "$access" == write ]]; then
+      text+="%F{red}cfg:$server!%f"
+    else
+      text+="cfg:$server"
+    fi
+  fi
+`
+
+// zshInfo is the zsh segment as a function, for a theme to call in its prompt.
+// Names are filtered, so the only "%" sequences are the color ones; a "!" is
+// doubled where the shell gives it a meaning (PROMPT_BANG).
+const zshInfo = `__envmgr_prompt_home=@HOME@
+envmgr_prompt_info() {
+  local ret=$? bang=''
+  [[ -o promptbang ]] && bang=1
+  emulate -L zsh
+@READ@@TEXT@  if [[ -n "$bang" ]]; then text="${text//'!'/!!}"; fi
+  print -rn -- "$text"
+  return $ret
+}
+`
+
+// ZshParts returns the zsh code for an integration file: info defines
+// envmgr_prompt_info, rprompt is what `envmgr prompt zsh` prints. home and goos
+// are as in snippet.
+func ZshParts(home, goos string) (info, rprompt string, err error) {
+	if rprompt, err = snippet(shell.Zsh, home, goos); err != nil {
+		return "", "", err
+	}
+	return render(zshInfo, shell.BashQuote(posixPath(home, goos))), rprompt, nil
+}
 
 // powershellSnippet is evaluated as a whole, like the envmgr hook. With the
 // hook installed the hook stays the outermost prompt function and this one goes

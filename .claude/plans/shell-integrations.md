@@ -43,6 +43,16 @@ Plan only; nothing built.
    - `oh-my-zsh`: `envmgr.plugin.zsh`, for `$ZSH_CUSTOM/plugins/envmgr/`. Defines `envmgr_prompt_info` for themes,
      loads completion, and reuses the `prompt zsh` read logic. Off unless set with `zstyle`: the right-prompt
      indicator, the hook, aliases.
+   - Built (2026-12-25), `commands/envmgr/integration`. `envmgr_prompt_info` and the `rprompt` option are generated
+     from the `prompt zsh` code (`promptcmd.ZshParts`), so they cannot drift.
+   - Completion: `envmgr completion zsh` is cached in `$ZSH_CACHE_DIR/completions/_envmgr` and written again only
+     when the envmgr binary is newer than that file (no process on other shell starts).
+   - `custom.envmgr` uses `shell = ["envmgr", "prompt", "status"]` with no `command`: starship runs envmgr directly,
+     with no shell in between, which is portable and avoids starting PowerShell.
+   - Tried with starship 1.26.0 and oh-my-zsh on Linux (WSL, temporary home). `custom.envmgr` shows nothing when
+     envmgr is missing or `prompt status` fails. A config whose `format` lacks `$all`, `$env_var`/`$custom` or the
+     module hides the block; pasting it twice is a TOML duplicate key and starship drops the whole config.
+   - Not tried: starship on Windows (PowerShell) or macOS; tab completion by keypress.
 4. **Docs:** `.claude/docs/shell-integrations.md` with its index line, README section, CHANGELOG.
 5. **Later, on demand:** Powerlevel10k segment, oh-my-posh segment, fish (prompt snippet and a fisher plugin),
    tmux status line, install through zinit or antidote straight from the repo.
@@ -51,7 +61,9 @@ Plan only; nothing built.
 
 - Aliases: which ones, if any? Proposed: none by default; `em`, `emu` (use), `emd` (deactivate) when enabled.
 - A separate plugin repo (easier for plugin managers) or this one? Proposed: this one until asked.
-- Red for write access in starship: a module has one style; check whether custom output may carry its own color.
+- Red for write access in starship: answered. Custom output may carry SGR color codes (starship keeps them with the
+  default `unsafe_no_escape = false`, https://starship.rs/config/), but `prompt status` prints none, so the module has
+  one style and "!" marks write access. Red would need a `status` option that emits color; not built.
 - Upstream listing (oh-my-zsh, a native starship module): not attempted; revisit with users.
 
 ## Done means

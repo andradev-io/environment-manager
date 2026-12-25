@@ -29,12 +29,8 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		return fmt.Errorf("unknown command %q for %q: it is no subcommand or shell (zsh, bash, powershell); run '%s --help' for usage",
 			args[0], cmd.CommandPath(), cmd.CommandPath())
 	}
-	home, err := profile.DefaultDir()
+	home, err := Home()
 	if err != nil {
-		return err
-	}
-	// The snippet is used from every folder.
-	if home, err = filepath.Abs(home); err != nil {
 		return err
 	}
 	script, err := snippet(kind, home, runtime.GOOS)
@@ -43,6 +39,16 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	}
 	_, err = io.WriteString(cmd.OutOrStdout(), script)
 	return err
+}
+
+// Home is the envmgr home a snippet embeds: absolute, because the snippet is
+// used from every folder.
+func Home() (string, error) {
+	home, err := profile.DefaultDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Abs(home)
 }
 
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
