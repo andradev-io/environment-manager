@@ -79,9 +79,14 @@ const shutdownTimeout = 3 * time.Second
 // activate/deactivate on stdout.
 func Run(cmd *cobra.Command, shellName string) error {
 	cmd.SilenceUsage = true
-	kind, err := shell.Resolve(shellName)
-	if err != nil {
-		return err
+	// With a shell that can run no code the TUI still opens: it manages
+	// profiles and refuses to activate.
+	kind, shellErr := shell.Resolve(shellName)
+	var unsupported *shell.UnsupportedError
+	if errors.As(shellErr, &unsupported) {
+		kind = shell.Bash
+	} else if shellErr != nil {
+		return shellErr
 	}
 	store, err := profile.NewStore()
 	if err != nil {
@@ -109,6 +114,7 @@ func Run(cmd *cobra.Command, shellName string) error {
 	o := tuiapp.Options{
 		Store:            store,
 		Shell:            kind,
+		ShellError:       shellErr,
 		Lookup:           shell.OSLookup,
 		StdoutIsTerminal: isTerminal(out),
 		Tick:             tea.Tick,

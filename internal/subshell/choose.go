@@ -1,6 +1,7 @@
 package subshell
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -15,6 +16,22 @@ import (
 type Choice struct {
 	Kind shell.Kind
 	Path string
+}
+
+// UnsupportedError says that envmgr cannot start the shell Program. Run
+// without the activation code, it can still be given a profile.
+type UnsupportedError struct {
+	Reason  string
+	Program string
+	Profile string // for the suggested command; "" means "<profile>"
+}
+
+func (e *UnsupportedError) Error() string {
+	name := e.Profile
+	if name == "" {
+		name = "<profile>"
+	}
+	return fmt.Sprintf("%s; or run it with the profile: envmgr run %s -- %s", e.Reason, name, e.Program)
 }
 
 // Machine is what the choice of a shell depends on. Tests simulate one.
@@ -48,7 +65,10 @@ func (m Machine) Choose(flag string) (Choice, error) {
 func (m Machine) byName(name string) (Choice, error) {
 	kind, err := shell.Parse(name)
 	if err != nil {
-		return Choice{}, err
+		if strings.ContainsAny(name, " \t\r\n\"'") {
+			return Choice{}, err
+		}
+		return Choice{}, &UnsupportedError{Reason: err.Error(), Program: name}
 	}
 	switch kind {
 	case shell.Cmd:
@@ -87,7 +107,11 @@ func (m Machine) unixDefault() (Choice, error) {
 	}
 	kind, ok := m.kindOf(value)
 	if !ok || (kind != shell.Bash && kind != shell.Zsh && kind != shell.Fish) {
-		return Choice{}, fmt.Errorf("your shell (SHELL=%q) is not bash, zsh or fish; choose one with --shell", value)
+		reason := fmt.Sprintf("your shell (SHELL=%q) is not bash, zsh or fish; choose one with --shell", value)
+		if ok { // pwsh: --shell starts it
+			return Choice{}, errors.New(reason)
+		}
+		return Choice{}, &UnsupportedError{Reason: reason, Program: value[strings.LastIndex(value, "/")+1:]}
 	}
 	if !m.system().IsAbs(value) {
 		return m.byName(string(kind))

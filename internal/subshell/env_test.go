@@ -33,7 +33,8 @@ func TestChildEnviron(t *testing.T) {
 	common := []string{`=C:=C:\x`, "KEEP=k", "OLD=restored", "ENVMGR_PREV_PATH=old", "PATH=new", "A=a=b c",
 		"ENVMGR_PROFILE=dev", "ENVMGR_REV=r1", "ENVMGR_VARS=A,PATH", "ENVMGR_PINNED=1"}
 	shadows := []string{"ENVMGR_SHELL_SET_A=a=b c", "ENVMGR_SHELL_SET_PATH=new", "ENVMGR_SHELL_SET_ENVMGR_PROFILE=dev",
-		"ENVMGR_SHELL_SET_ENVMGR_REV=r1", "ENVMGR_SHELL_SET_ENVMGR_VARS=A,PATH", "ENVMGR_SHELL_SET_ENVMGR_PINNED=1"}
+		"ENVMGR_SHELL_SET_ENVMGR_REV=r1", "ENVMGR_SHELL_SET_ENVMGR_VARS=A,PATH", "ENVMGR_SHELL_SET_ENVMGR_PINNED=1",
+		"ENVMGR_SHELL_PREV_PATH=old"}
 
 	// Windows: one spelling of PATH, and no inherited shadow in any case.
 	env, names, err := childEnviron(environ, ops, true, true)

@@ -10,6 +10,8 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
+	"strings"
 	"syscall"
 
 	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
@@ -47,6 +49,10 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	// The shell first: without one, no secret is read.
 	choice, err := choose(c.shellName)
 	if err != nil {
+		var unsupported *subshell.UnsupportedError
+		if errors.As(err, &unsupported) {
+			unsupported.Profile = name
+		}
 		return err
 	}
 	store, err := profile.NewStore()
@@ -73,7 +79,7 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if err != nil {
 		return fmt.Errorf("profile %q: %w", name, err)
 	}
-	announce(stderr, p)
+	announce(stderr, p, choice)
 	code, err := run(cmd, child)
 	if err != nil {
 		return fmt.Errorf("start %s: %w", choice.Path, err)
@@ -84,11 +90,20 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	return nil
 }
 
-func announce(w io.Writer, p profile.Profile) {
+func announce(w io.Writer, p profile.Profile, choice subshell.Choice) {
 	if n := len(p.Hosts); n > 0 {
 		fmt.Fprintf(w, "envmgr: the hosts of profile %q (%s) are not applied: they are machine-wide; apply them with: envmgr hosts apply %s\n", p.Name, count(n, "entry", "entries"), p.Name)
 	}
-	fmt.Fprintf(w, "envmgr: shell with profile %q (%s); \"exit\" returns\n", p.Name, count(len(p.Vars), "variable", "variables"))
+	fmt.Fprintf(w, "envmgr: shell with profile %q (%s): starting %s; \"exit\" returns\n", p.Name, count(len(p.Vars), "variable", "variables"), program(choice.Path))
+}
+
+// program names the shell at path, without its folder or ".exe".
+func program(path string) string {
+	base := path[strings.LastIndexAny(path, `\/`)+1:]
+	if ext := filepath.Ext(base); strings.EqualFold(ext, ".exe") {
+		base = strings.TrimSuffix(base, ext)
+	}
+	return base
 }
 
 func count(n int, one, many string) string {
@@ -138,7 +153,8 @@ neither is any other terminal. envmgr exits with the shell's exit code.
   envmgr shell dev --shell zsh
 
 The profile is set again after the startup files, so it wins over a file that
-exports the same variable. The new shell is pinned to the profile: the prompt
+exports the same variable; "envmgr deactivate" inside gives the variable the
+value it had before the profile. The new shell is pinned to the profile: the prompt
 hook leaves it alone, and "envmgr deactivate" works inside it as usual.
 
 Without --shell: on Linux and macOS the shell in $SHELL (bash, zsh or fish);

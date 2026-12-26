@@ -64,6 +64,9 @@ type Options struct {
 	Store *profile.Store
 	// Shell is the syntax of the code produced on activate/deactivate.
 	Shell shell.Kind
+	// ShellError, when set, says why the user's shell can run no activation
+	// code: the TUI then refuses to activate or deactivate.
+	ShellError error
 	// Lookup reads the calling shell's environment (shell.OSLookup).
 	Lookup shell.LookupFunc
 	// StdoutIsTerminal: stdout is not captured, so the TUI must not exit with
@@ -129,6 +132,7 @@ type KeyLookup func(ctx context.Context, server, app, env string) (key, from str
 type env struct {
 	store       *profile.Store
 	kind        shell.Kind
+	shellErr    error
 	lookup      shell.LookupFunc
 	stdoutTTY   bool
 	copy        func(string) error
@@ -233,8 +237,13 @@ func New(o Options) *App {
 	if e.hostsFile == "" {
 		e.hostsFile, _ = hosts.ResolvePath("")
 	}
+	e.shellErr = o.ShellError
 	if e.kind == "" {
-		e.kind = shell.Detect()
+		kind, err := shell.Detect()
+		if err != nil {
+			kind, e.shellErr = shell.Bash, err
+		}
+		e.kind = kind
 	}
 	if e.lookup == nil {
 		e.lookup = shell.OSLookup
@@ -416,7 +425,11 @@ func (a *App) header(w int) string {
 	if active == "" {
 		active = "none"
 	}
-	right := st.HeaderInfo.Render(fmt.Sprintf("active: %s  shell: %s", active, a.env.kind))
+	shellName := string(a.env.kind)
+	if a.env.shellErr != nil {
+		shellName = "unsupported"
+	}
+	right := st.HeaderInfo.Render(fmt.Sprintf("active: %s  shell: %s", active, shellName))
 	gap := w - lipgloss.Width(left) - lipgloss.Width(right)
 	if gap < 2 {
 		return pad(left, w)
@@ -460,6 +473,9 @@ func (a *App) helpBar(scr Screen, w int) string {
 // activationHelp explains, in the help overlay, how activation reaches the
 // shell.
 func (a *App) activationHelp() string {
+	if a.env.shellErr != nil {
+		return "Activation is off: " + a.env.shellErr.Error() + ". Keys q, esc and ctrl+c quit without printing anything."
+	}
 	return fmt.Sprintf("Activation: a program cannot change its parent shell, so the TUI draws on stderr and prints the activation code on stdout when it exits. Start it as: %s to let activate/deactivate change this shell. Keys q, esc and ctrl+c quit without printing anything.",
 		WrapCommand(a.env.kind, a.env.command+" tui --shell "+string(a.env.kind)))
 }

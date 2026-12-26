@@ -95,13 +95,15 @@ func checkTrip(t *testing.T, env map[string]string) {
 			t.Errorf("%s is left in the shell", n)
 		}
 	}
-	// deactivate: the startup file's value comes back, a variable it removed
-	// is removed, one it left alone gets the value from before.
+	// deactivate: every variable gets the value from before the profile,
+	// whatever the startup file did to it; one that had none is removed.
 	shell.Apply(env, shell.DeactivateOps(shell.MapLookup(env)))
-	if env["WINS"] != "from rc" || env["SAME"] != "before" {
-		t.Errorf("after deactivate WINS=%q SAME=%q", env["WINS"], env["SAME"])
+	for _, n := range []string{"WINS", "SAME", "GONE"} {
+		if env[n] != "before" {
+			t.Errorf("after deactivate %s = %q, want %q", n, env[n], "before")
+		}
 	}
-	for _, n := range []string{"GONE", "PLAIN", "UNI", "MULTI", "ENVMGR_PROFILE"} {
+	for _, n := range []string{"PLAIN", "UNI", "MULTI", "ENVMGR_PROFILE"} {
 		if v, ok := env[n]; ok {
 			t.Errorf("after deactivate %s = %q", n, v)
 		}
@@ -168,6 +170,22 @@ func TestRoundTripBashWithoutStartupFile(t *testing.T) {
 	checkTempGone(t, tmp, env["TMP_LEFT"])
 	if env["WINS"] != tripVars["WINS"] || env["ENVMGR_PREV_WINS"] != "before" || env["ENVMGR_PREV_GONE"] != "before" {
 		t.Errorf("env %q", env)
+	}
+}
+
+// A startup file that builds on the profile's value, or removes its backup:
+// the backup is still the value from before the profile, none when it had none.
+func TestRoundTripBashStartupFileBuildsOnValue(t *testing.T) {
+	needBash(t)
+	home, _ := trip(t)
+	write(t, filepath.Join(home, ".bashrc"), "export WINS=\"/rc:$WINS\" PLAIN=\"/rc:$PLAIN\"\nunset ENVMGR_PREV_SAME\n")
+	env := parseEnv0(enter(t, "bash", posixDump))
+	shell.Apply(env, shell.DeactivateOps(shell.MapLookup(env)))
+	if env["WINS"] != "before" || env["SAME"] != "before" {
+		t.Errorf("after deactivate WINS=%q SAME=%q", env["WINS"], env["SAME"])
+	}
+	if v, ok := env["PLAIN"]; ok {
+		t.Errorf("after deactivate PLAIN=%q", v)
 	}
 }
 
@@ -248,7 +266,7 @@ func TestRoundTripZshBrokenStartupFile(t *testing.T) {
 	write(t, filepath.Join(own, ".zshrc"), "typeset -r PLAIN=fixed\n"+posixRC+"echo /no/such/glob*\nexport AFTER=1\n")
 	env := parseEnv0(enter(t, "zsh", zshDump))
 	checkTempGone(t, tmp, env["TMP_LEFT"])
-	if env["SEEN_ZDOTDIR"] != own || env["ZDOTDIR"] != own || env["WINS"] != tripVars["WINS"] || env["UNI"] != tripVars["UNI"] || env["ENVMGR_PREV_WINS"] != "from rc" {
+	if env["SEEN_ZDOTDIR"] != own || env["ZDOTDIR"] != own || env["WINS"] != tripVars["WINS"] || env["UNI"] != tripVars["UNI"] || env["ENVMGR_PREV_WINS"] != "before" {
 		t.Errorf("env %q", env)
 	}
 }

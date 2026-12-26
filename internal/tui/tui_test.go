@@ -593,3 +593,20 @@ func TestPrintable(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// A shell that can run no activation code: the TUI opens, and neither
+// activate nor deactivate ends it with code.
+func TestUnsupportedShellRefusesActivation(t *testing.T) {
+	h := newHarness(t, setupOpts{
+		profiles: map[string]map[string]string{"dev": {"A": "1"}},
+		env:      map[string]string{shell.EnvProfile: "dev", shell.EnvVars: "A"},
+	})
+	h.app.env.shellErr = &shell.UnsupportedError{Shell: "/usr/bin/tcsh"}
+	h.send(keyMsg("enter"))
+	if h.quit || h.app.Result().Code != "" {
+		t.Fatalf("activated: %+v", h.app.Result())
+	}
+	if view := h.app.View(); !strings.Contains(view, "envmgr run dev -- tcsh") {
+		t.Errorf("view %q", view)
+	}
+}

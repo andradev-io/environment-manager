@@ -2,6 +2,8 @@
 
 The whole of envmgr on one machine: an envmgr server with the web panel, a user machine with envmgr, and a config server. For trying envmgr by hand; not a deployment. All commands run from the repository root; `docker compose` and `podman compose` take the same arguments.
 
+Separate from it, [`shells/`](shells/README.md) is one container with many shells for testing shell behaviour (`envmgr shell`, `use`, the hook).
+
 The full test plan for this stack is in [`TEST-PLAN.md`](TEST-PLAN.md), and the scripts that run it in [`tests/`](tests/README.md).
 
 ## Start

@@ -107,19 +107,19 @@ func TestShellStartsWithTheProfile(t *testing.T) {
 	if err != nil || out != "" || *code != -1 {
 		t.Fatalf("out %q err %v code %d", out, err, *code)
 	}
-	if want := "envmgr: shell with profile \"dev\" (2 variables); \"exit\" returns\n"; errOut != want {
+	if want := "envmgr: shell with profile \"dev\" (2 variables): starting shell; \"exit\" returns\n"; errOut != want {
 		t.Errorf("stderr %q, want %q", errOut, want)
 	}
 	env := environ(*started)
 	for n, want := range map[string]string{
 		"URL": "dev url", "TOKEN": "t", "ENVMGR_PROFILE": "dev", "ENVMGR_VARS": "TOKEN,URL", "ENVMGR_PINNED": "1",
-		"ENVMGR_PREV_URL": "orig url", "ENVMGR_SHELL_SET_URL": "dev url",
+		"ENVMGR_PREV_URL": "orig url", "ENVMGR_SHELL_SET_URL": "dev url", "ENVMGR_SHELL_PREV_URL": "orig url",
 	} {
 		if env[n] != want {
 			t.Errorf("%s = %q, want %q", n, env[n], want)
 		}
 	}
-	for _, n := range []string{"OLD", "ENVMGR_PREV_TOKEN", "ENVMGR_SHELL_SET_OLD", "ENVMGR_SHELL_ZDOTDIR"} {
+	for _, n := range []string{"OLD", "ENVMGR_PREV_TOKEN", "ENVMGR_SHELL_PREV_TOKEN", "ENVMGR_SHELL_SET_OLD", "ENVMGR_SHELL_ZDOTDIR"} {
 		if v, ok := env[n]; ok {
 			t.Errorf("%s = %q reached the shell", n, v)
 		}
@@ -170,6 +170,23 @@ func TestShellErrorsStartNothing(t *testing.T) {
 	}
 	if left, _ := os.ReadDir(tmp); len(left) != 0 {
 		t.Errorf("temporary startup files left: %v", left)
+	}
+}
+
+func TestShellUnsupportedSuggestsRun(t *testing.T) {
+	store, _, _ := setup(t)
+	save(t, store, "dev", map[string]string{"A": "1"})
+	started, _ := startFake(t, shell.Bash, nil)
+	linux := subshell.Machine{GOOS: "linux", Env: []string{"SHELL=/usr/bin/nu"}}
+	replace(t, &choose, linux.Choose)
+	for flag, want := range map[string]string{"": "envmgr run dev -- nu", "tcsh": "envmgr run dev -- tcsh"} {
+		out, _, err := execute(strings.NewReader(""), "dev", "--shell", flag)
+		if err == nil || out != "" || !strings.HasSuffix(err.Error(), want) {
+			t.Errorf("--shell %q: out %q err %v", flag, out, err)
+		}
+	}
+	if *started != nil {
+		t.Error("a shell was started")
 	}
 }
 

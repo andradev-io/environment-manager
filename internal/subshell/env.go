@@ -16,6 +16,10 @@ const (
 	ownPrefix = "ENVMGR_SHELL_"
 	// shadowPrefix + NAME holds the value NAME gets after the startup files.
 	shadowPrefix = ownPrefix + "SET_"
+	// prevPrefix + NAME holds the value NAME had before the profile: the init
+	// code makes it the backup again, whatever the startup files did. Absent
+	// means NAME had none.
+	prevPrefix = ownPrefix + "PREV_"
 	// envUserZdotdir is the user's ZDOTDIR while zsh reads the temporary one.
 	envUserZdotdir = ownPrefix + "ZDOTDIR"
 )
@@ -26,7 +30,8 @@ const (
 var stateNames = []string{shell.EnvProfile, shell.EnvRev, shell.EnvVars, shell.EnvPinned}
 
 // childEnviron applies ops to environ and, with shadows, adds a shadow for each
-// name the init code sets again; those names are returned. With fold (Windows)
+// name the init code sets again (and, for a profile variable, a shadow of its
+// backup); those names are returned. With fold (Windows)
 // names compare case-insensitively and the spelling of ops wins, so no variable
 // is left under two spellings.
 func childEnviron(environ []string, ops []shell.Op, shadows, fold bool) (env, names []string, err error) {
@@ -61,7 +66,13 @@ func childEnviron(environ []string, ops []shell.Op, shadows, fold bool) (env, na
 	if !shadows {
 		return env, nil, nil
 	}
-	for _, n := range append(managedNames(last[shell.EnvVars]), stateNames...) {
+	managed := managedNames(last[shell.EnvVars])
+	for _, n := range managed {
+		if o, ok := last[key(shell.PrevPrefix+n)]; ok && !o.Unset {
+			env = append(env, prevPrefix+n+"="+o.Value)
+		}
+	}
+	for _, n := range append(managed, stateNames...) {
 		if o, ok := last[key(n)]; ok && !o.Unset {
 			env = append(env, shadowPrefix+n+"="+o.Value)
 			names = append(names, n)

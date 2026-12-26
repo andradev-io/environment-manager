@@ -55,9 +55,11 @@ const fileHeader = `# Written by "envmgr shell" and removed once the shell has s
 // their aliases cannot change it; "builtin" and "command" keep their functions
 // out of it. Every step tolerates set -e, set -u and read-only variables.
 //
-// For each NAME it compares NAME with its shadow: a value the startup files
-// changed becomes the backup ENVMGR_PREV_<NAME> (no backup when they removed
-// it), and NAME gets the shadow's value. ENVMGR_* state has no backup.
+// For each NAME it sets NAME to its shadow's value again, and the backup
+// ENVMGR_PREV_<NAME> to the value NAME had before the profile (none when it had
+// none). Whatever the startup files made of NAME is dropped, so "deactivate"
+// leaves nothing of the profile behind, even when a startup file built on the
+// profile's value (PATH="/x:$PATH"). ENVMGR_* state has no backup.
 
 // bashAdopt and zshAdopt are for bash and zsh on Windows only. Their runtime rewrites
 // some variables on start (PATH=C:\x becomes /c/x) and changes the case of
@@ -65,7 +67,7 @@ const fileHeader = `# Written by "envmgr shell" and removed once the shell has s
 // name that is gone is left alone. %s: the names.
 const bashAdopt = `for __envmgr_n in %s; do
   if [[ -z "${!__envmgr_n+x}" ]]; then
-    \builtin unset "ENVMGR_SHELL_SET_$__envmgr_n"
+    \builtin unset "ENVMGR_SHELL_SET_$__envmgr_n" "ENVMGR_SHELL_PREV_$__envmgr_n"
     continue
   fi
   case $__envmgr_n in
@@ -82,17 +84,19 @@ func bashrc(names []string, goos string) string {
 		adopt = fmt.Sprintf(bashAdopt, list)
 	}
 	return fileHeader + `__envmgr_shell_init() {
-  \builtin local __envmgr_n __envmgr_s __envmgr_p
+  \builtin local __envmgr_n __envmgr_s __envmgr_p __envmgr_b
   for __envmgr_n in ` + list + `; do
     __envmgr_s=ENVMGR_SHELL_SET_$__envmgr_n
     __envmgr_p=ENVMGR_PREV_$__envmgr_n
+    __envmgr_b=ENVMGR_SHELL_PREV_$__envmgr_n
     if [[ -n "${!__envmgr_s+x}" ]]; then
-      if [[ $__envmgr_n == ENVMGR_* ]]; then
-        :
-      elif [[ -z "${!__envmgr_n+x}" ]]; then
-        \builtin unset "$__envmgr_p" || :
-      elif [[ "${!__envmgr_n}" != "${!__envmgr_s}" ]]; then
-        \builtin export "$__envmgr_p=${!__envmgr_n}" || :
+      if [[ $__envmgr_n != ENVMGR_* ]]; then
+        if [[ -n "${!__envmgr_b+x}" ]]; then
+          \builtin export "$__envmgr_p=${!__envmgr_b}" || :
+          \builtin unset "$__envmgr_b" || :
+        else
+          \builtin unset "$__envmgr_p" || :
+        fi
       fi
       \builtin export "$__envmgr_n=${!__envmgr_s}" || :
       \builtin unset "$__envmgr_s" || :
@@ -109,7 +113,7 @@ __envmgr_shell_init || :
 
 const zshAdopt = `for __envmgr_n in %s; do
   if (( ! ${(P)+__envmgr_n} )); then
-    builtin unset "ENVMGR_SHELL_SET_$__envmgr_n"
+    builtin unset "ENVMGR_SHELL_SET_$__envmgr_n" "ENVMGR_SHELL_PREV_$__envmgr_n"
     continue
   fi
   case $__envmgr_n in
@@ -131,18 +135,20 @@ func zshenv(names []string, goos string) string {
 	return fileHeader + `__envmgr_shell_init() {
   emulate -L zsh
   setopt no_err_exit no_err_return no_xtrace unset
-  builtin local __envmgr_n __envmgr_s __envmgr_p
+  builtin local __envmgr_n __envmgr_s __envmgr_p __envmgr_b
   for __envmgr_n in ` + list + `; do
     __envmgr_s=ENVMGR_SHELL_SET_$__envmgr_n
     __envmgr_p=ENVMGR_PREV_$__envmgr_n
+    __envmgr_b=ENVMGR_SHELL_PREV_$__envmgr_n
     if (( ${(P)+__envmgr_s} )); then
       {
-        if [[ $__envmgr_n == ENVMGR_* ]]; then
-          :
-        elif (( ! ${(P)+__envmgr_n} )); then
-          builtin unset "$__envmgr_p"
-        elif [[ "${(P)__envmgr_n}" != "${(P)__envmgr_s}" ]]; then
-          builtin export "$__envmgr_p=${(P)__envmgr_n}"
+        if [[ $__envmgr_n != ENVMGR_* ]]; then
+          if (( ${(P)+__envmgr_b} )); then
+            builtin export "$__envmgr_p=${(P)__envmgr_b}"
+            builtin unset "$__envmgr_b"
+          else
+            builtin unset "$__envmgr_p"
+          fi
         fi
         builtin export "$__envmgr_n=${(P)__envmgr_s}"
       } always {
@@ -206,12 +212,14 @@ func fishInit(names []string) string {
         set -l __envmgr_s ENVMGR_SHELL_SET_$__envmgr_n
         set -l __envmgr_p ENVMGR_PREV_$__envmgr_n
         if set -q $__envmgr_s
-            if string match -q -- 'ENVMGR_*' $__envmgr_n
-                true
-            else if not set -q $__envmgr_n
-                set -e $__envmgr_p
-            else if test "$$__envmgr_n" != "$$__envmgr_s"
-                set -gx $__envmgr_p "$$__envmgr_n"
+            if not string match -q -- 'ENVMGR_*' $__envmgr_n
+                set -l __envmgr_b ENVMGR_SHELL_PREV_$__envmgr_n
+                if set -q $__envmgr_b
+                    set -gx $__envmgr_p $$__envmgr_b
+                    set -e $__envmgr_b
+                else
+                    set -e $__envmgr_p
+                end
             end
             set -gx $__envmgr_n $$__envmgr_s
             set -e $__envmgr_s
@@ -232,11 +240,11 @@ func powershellInit(names []string) string {
 	return `& { foreach ($n in @('` + strings.Join(names, "','") + `')) { ` +
 		`$s = [Environment]::GetEnvironmentVariable('ENVMGR_SHELL_SET_' + $n); ` +
 		`if ($null -ne $s) { ` +
-		`$v = [Environment]::GetEnvironmentVariable($n); ` +
-		`if ($null -eq $v -or -not $v.Equals($s)) { ` +
 		`if ($n -notlike 'ENVMGR_*') { ` +
-		`if ($null -eq $v) { [Environment]::SetEnvironmentVariable('ENVMGR_PREV_' + $n, [NullString]::Value) } ` +
-		`else { [Environment]::SetEnvironmentVariable('ENVMGR_PREV_' + $n, $v) } }; ` +
-		`[Environment]::SetEnvironmentVariable($n, $s) }; ` +
+		`$b = [Environment]::GetEnvironmentVariable('ENVMGR_SHELL_PREV_' + $n); ` +
+		`if ($null -eq $b) { [Environment]::SetEnvironmentVariable('ENVMGR_PREV_' + $n, [NullString]::Value) } ` +
+		`else { [Environment]::SetEnvironmentVariable('ENVMGR_PREV_' + $n, $b); ` +
+		`[Environment]::SetEnvironmentVariable('ENVMGR_SHELL_PREV_' + $n, [NullString]::Value) } }; ` +
+		`[Environment]::SetEnvironmentVariable($n, $s); ` +
 		`[Environment]::SetEnvironmentVariable('ENVMGR_SHELL_SET_' + $n, [NullString]::Value) } } }`
 }

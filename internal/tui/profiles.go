@@ -135,6 +135,9 @@ func (s *profilesScreen) Status() (string, bool) {
 	if s.mode != modeNormal {
 		return "", false
 	}
+	if s.env.shellErr != nil {
+		return "Your shell cannot run activation code: use envmgr run <profile> -- <shell>", false
+	}
 	if s.env.stdoutTTY {
 		return "To activate from here, start the TUI as: " + s.wrapTUI(), false
 	}
@@ -731,6 +734,10 @@ func (s *profilesScreen) loadForActivation(name string) (profile.Profile, bool) 
 		s.setStatus(fmt.Sprintf("profile %q: %v", name, err), true)
 		return profile.Profile{}, false
 	}
+	if s.env.shellErr != nil {
+		s.showActivationError(name, shell.ForProfile(s.env.shellErr, name), "Run a command with the profile instead:", s.env.command+" run "+name+" -- <command>")
+		return profile.Profile{}, false
+	}
 	if err := shell.RefuseCmdSecrets(s.env.kind, p); err != nil {
 		s.showActivationError(name, err, "Run a command with the profile instead:", s.env.command+" run "+name+" -- <command>")
 		return profile.Profile{}, false
@@ -773,6 +780,10 @@ func (s *profilesScreen) deactivate() tea.Cmd {
 	st := shell.ReadState(s.env.lookup)
 	if !st.Active() {
 		s.setStatus("no active profile", true)
+		return nil
+	}
+	if s.env.shellErr != nil {
+		s.setStatus(s.env.shellErr.Error(), true)
 		return nil
 	}
 	code, err := shell.Deactivate(s.env.kind, s.env.lookup)
