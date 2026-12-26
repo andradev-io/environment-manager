@@ -115,7 +115,15 @@ func checkTempGone(t *testing.T, tmp, inShell string) {
 	if inShell != "" {
 		t.Errorf("while the shell ran, the temp folder still had %q", inShell)
 	}
-	if left, _ := os.ReadDir(tmp); len(left) != 0 {
+	entries, _ := os.ReadDir(tmp)
+	var left []string
+	for _, e := range entries {
+		// PowerShell's .NET runtime makes this one in $TMPDIR (macOS), not envmgr.
+		if e.Name() != ".dotnet" {
+			left = append(left, e.Name())
+		}
+	}
+	if len(left) != 0 {
 		t.Errorf("left in the temp folder: %v", left)
 	}
 }
@@ -212,7 +220,10 @@ func TestRoundTripGitBashPath(t *testing.T) {
 	save(t, store, "dev", map[string]string{"PATH": `C:\envmgr test;` + os.Getenv("PATH")})
 	write(t, filepath.Join(home, ".bashrc"), "PATH=/rc:$PATH\n")
 	out := enter(t, "bash", "echo \"PATH=$PATH\"\ncommand env | command grep -ic '^path='\nexit 7\n")
-	if !strings.HasPrefix(out, "PATH=/c/envmgr test:/c/") || !strings.HasSuffix(out, "\n1\n") {
+	// Git's bin\bash.exe, the bash found first on some machines (CI), is a wrapper
+	// that puts its own folders in front of whatever PATH it gets.
+	path, _, _ := strings.Cut(strings.TrimPrefix(out, "PATH="), "\n")
+	if !strings.Contains(":"+path, ":/c/envmgr test:/c/") || strings.Contains(":"+path, ":/rc:") || !strings.HasSuffix(out, "\n1\n") {
 		t.Errorf("out %q", out)
 	}
 }
