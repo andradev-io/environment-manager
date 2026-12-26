@@ -177,6 +177,14 @@ jobs:
       - name: whole shell package
         shell: bash
         run: go test -count=1 ./internal/shell/
+      - name: envmgr shell with a real fish
+        shell: bash
+        run: |
+          go test -count=1 -v -run TestRoundTripFish ./commands/envmgr/shellcmd/ | tee fish-shell.log
+          if grep -q -- '--- SKIP' fish-shell.log || ! grep -q -- '--- PASS' fish-shell.log; then
+            echo '::error::the envmgr shell fish test did not run and pass'
+            exit 1
+          fi
 
   config-server-contract:
     # The config-server client against the real server: the image the lab pins

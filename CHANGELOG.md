@@ -2,6 +2,12 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+### Changes
+
+- **New:** `envmgr shell <profile>` starts your shell with your usual startup files plus one profile, without touching other terminals; `exit` returns. The profile's values win over startup files that export the same names, and `envmgr deactivate` works inside. `--shell` picks bash, zsh, fish, powershell, pwsh or cmd (cmd works with secret references here). fish and pwsh have not been tried yet.
+
 ## 1.0.0-beta.13
 
 Plug envmgr into the shell tools you already use. From `1.0.0-beta.4` or later use `envmgr update`.

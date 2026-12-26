@@ -94,7 +94,10 @@ envmgr list                                               # profiles
 envmgr profile show dev                                   # values are masked; --reveal shows them
 envmgr unset dev MY_API_URL
 envmgr run dev -- curl "$MY_API_URL"                      # one command, nothing changes in your shell
+envmgr shell dev                                          # a new shell with the profile; exit returns
 ```
+
+`envmgr shell dev` opens your own shell inside this terminal, with your usual startup files and the profile on top: its values win over a `.bashrc` or `.zshrc` that exports the same names. Your other terminals are not affected, and `exit` brings you back. `--shell bash|zsh|fish|powershell|pwsh|cmd` picks another shell. It is also the easy way to use a profile with secrets in cmd. Hosts entries are not applied.
 
 A program cannot change its parent shell's environment, so `use` and `deactivate` print shell code for the shell to evaluate (messages go to stderr; on an error stdout stays empty):
 
@@ -134,7 +137,7 @@ envmgr run dev -- some-command                       # the value reaches only th
 envmgr secrets check dev                             # is every reference in gopass (status, setup: see --help)
 ```
 
-This keeps secrets off disk; after `use` the value is in your shell's environment. cmd cannot activate such a profile (use `run`). See [`.claude/docs/secrets.md`](.claude/docs/secrets.md).
+This keeps secrets off disk; after `use` the value is in your shell's environment. cmd cannot activate such a profile (use `run` or `shell`). See [`.claude/docs/secrets.md`](.claude/docs/secrets.md).
 
 `envmgr current` shows the active profile. Details, quoting rules and limits: [`.claude/docs/profiles.md`](.claude/docs/profiles.md).
 

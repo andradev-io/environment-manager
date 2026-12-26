@@ -30,6 +30,7 @@ import (
 	"github.com/andradev-io/environment-manager/commands/envmgr/selected"
 	"github.com/andradev-io/environment-manager/commands/envmgr/set"
 	setupcmd "github.com/andradev-io/environment-manager/commands/envmgr/setup"
+	"github.com/andradev-io/environment-manager/commands/envmgr/shellcmd"
 	synccmd "github.com/andradev-io/environment-manager/commands/envmgr/synccmd"
 	"github.com/andradev-io/environment-manager/commands/envmgr/tray"
 	"github.com/andradev-io/environment-manager/commands/envmgr/tui"
@@ -178,6 +179,7 @@ func (c *commandDefinition) defineSubCommands() {
 	set.CreateCommand(c.context, c.cmd)
 	unset.CreateCommand(c.context, c.cmd)
 	run.CreateCommand(c.context, c.cmd)
+	shellcmd.CreateCommand(c.context, c.cmd)
 	secrets.CreateCommand(c.context, c.cmd)
 	profile.CreateCommand(c.context, c.cmd)
 	parent.CreateCommand(c.context, c.cmd)
