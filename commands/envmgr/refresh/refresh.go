@@ -29,9 +29,12 @@ type commandDefinition struct {
 
 func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
-	kind, err := shell.Resolve(c.shellName)
-	if err != nil {
-		return err
+	// A shell that can run no code may still refresh a profile it does not
+	// have (kind stays empty); an invalid --shell is refused at once.
+	kind, kindErr := shell.Resolve(c.shellName)
+	var unsupported *shell.UnsupportedError
+	if kindErr != nil && !errors.As(kindErr, &unsupported) {
+		return kindErr
 	}
 	store, err := profile.NewStore()
 	if err != nil {
@@ -58,7 +61,14 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	stderr := cmd.ErrOrStderr()
 	resolver := resolve.ForStore(store, stderr).Prompting(stdinMode, cmd.InOrStdin(), stderr)
 	if name != active {
-		return refreshInactive(cmd, kind, resolver, p)
+		activate := "envmgr run " + name + " -- <shell>"
+		if kindErr == nil {
+			activate = shell.EvalCommand(kind, "envmgr use "+name+" --shell "+string(kind))
+		}
+		return refreshInactive(cmd, activate, resolver, p)
+	}
+	if kindErr != nil {
+		return shell.ForProfile(kindErr, name)
 	}
 	if err := shell.RefuseCmdSecrets(kind, p); err != nil {
 		return err
@@ -96,13 +106,13 @@ func Code(k shell.Kind, lookup shell.LookupFunc, resolved profile.Profile) (stri
 // refreshInactive fetches a profile this shell does not have: the offline
 // cache is updated and nothing is printed on stdout (activating a profile is
 // envmgr use's job, and it pins the shell).
-func refreshInactive(cmd *cobra.Command, kind shell.Kind, resolver *resolve.Resolver, p profile.Profile) error {
+func refreshInactive(cmd *cobra.Command, activate string, resolver *resolve.Resolver, p profile.Profile) error {
 	vars, err := resolver.Remote(cmd.Context(), p)
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(cmd.ErrOrStderr(), "envmgr: fetched profile %q from %s/%s (%d variables); it is not active in this shell, so nothing was applied. Activate it with: %s\n",
-		p.Name, p.Source.App, p.Source.Env, len(vars), shell.EvalCommand(kind, "envmgr use "+p.Name+" --shell "+string(kind)))
+		p.Name, p.Source.App, p.Source.Env, len(vars), activate)
 	return nil
 }
 

@@ -13,6 +13,7 @@
 package shell
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -57,24 +58,57 @@ func Parse(s string) (Kind, error) {
 // Resolve returns the Kind for a --shell flag value, auto-detecting when empty.
 func Resolve(flag string) (Kind, error) {
 	if strings.TrimSpace(flag) == "" {
-		return Detect(), nil
+		return Detect()
 	}
 	return Parse(flag)
 }
 
 // Detect guesses the user's shell: powershell on Windows, otherwise from $SHELL
-// (fish, zsh), falling back to bash.
-func Detect() Kind { return detect(runtime.GOOS, os.Getenv("SHELL")) }
+// (fish, zsh, pwsh), falling back to bash (sh, dash, ksh and the other POSIX
+// shells run its code; so does an unset or unknown $SHELL). A $SHELL that names
+// a shell which cannot run any of the code is an *UnsupportedError.
+func Detect() (Kind, error) { return detect(runtime.GOOS, os.Getenv("SHELL")) }
 
-func detect(goos, shellEnv string) Kind {
+func detect(goos, shellEnv string) (Kind, error) {
 	if goos == "windows" {
-		return PowerShell
+		return PowerShell, nil
 	}
-	switch strings.TrimSuffix(filepath.Base(shellEnv), ".exe") {
+	switch program(shellEnv) {
 	case "fish":
-		return Fish
+		return Fish, nil
 	case "zsh":
-		return Zsh
+		return Zsh, nil
+	case "pwsh", "powershell":
+		return PowerShell, nil
+	case "tcsh", "csh", "bsd-csh", "nu", "elvish", "xonsh", "rc":
+		return "", &UnsupportedError{Shell: shellEnv}
 	}
-	return Bash
+	return Bash, nil
+}
+
+// program is the name of the shell at path.
+func program(path string) string { return strings.TrimSuffix(filepath.Base(path), ".exe") }
+
+// UnsupportedError says that, without --shell, the user's shell cannot run the
+// activation code envmgr prints.
+type UnsupportedError struct {
+	Shell   string // the value of $SHELL
+	Profile string // for the suggested command; "" when not known
+}
+
+func (e *UnsupportedError) Error() string {
+	name := e.Profile
+	if name == "" {
+		name = "<profile>"
+	}
+	return fmt.Sprintf("your shell (SHELL=%q) cannot run envmgr's activation code (bash, zsh, fish, powershell and cmd only); start it with the profile instead: envmgr run %s -- %s (or choose a syntax with --shell)", e.Shell, name, program(e.Shell))
+}
+
+// ForProfile names the profile in an *UnsupportedError's suggestion.
+func ForProfile(err error, name string) error {
+	var unsupported *UnsupportedError
+	if errors.As(err, &unsupported) {
+		unsupported.Profile = name
+	}
+	return err
 }

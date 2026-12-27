@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -35,10 +36,33 @@ func TestDetect(t *testing.T) {
 		{"darwin", "/bin/zsh", Zsh},
 		{"linux", "/bin/bash", Bash},
 		{"linux", "", Bash},
+		{"linux", "/bin/sh", Bash},
+		{"linux", "/usr/bin/dash", Bash},
+		{"linux", "/bin/ksh93", Bash},
+		{"linux", "/usr/bin/mksh", Bash},
+		{"linux", "/bin/ash", Bash},
+		{"linux", "/usr/bin/yash", Bash},
+		{"linux", "/usr/bin/posh", Bash},
+		{"linux", "/bin/busybox", Bash},
+		{"linux", "/opt/some-new-shell", Bash},
+		{"linux", "/usr/bin/pwsh", PowerShell},
+		{"windows", "/usr/bin/tcsh", PowerShell},
+		{"windows", "/usr/bin/nu", PowerShell},
 	}
 	for _, c := range cases {
-		if got := detect(c.goos, c.shell); got != c.want {
-			t.Errorf("detect(%q,%q) = %q, want %q", c.goos, c.shell, got, c.want)
+		if got, err := detect(c.goos, c.shell); err != nil || got != c.want {
+			t.Errorf("detect(%q,%q) = %q, %v; want %q", c.goos, c.shell, got, err, c.want)
+		}
+	}
+	for _, name := range []string{"tcsh", "csh", "bsd-csh", "nu", "elvish", "xonsh", "rc"} {
+		got, err := detect("linux", "/usr/bin/"+name)
+		var unsupported *UnsupportedError
+		if got != "" || !errors.As(err, &unsupported) {
+			t.Errorf("detect(%q) = %q, %v; want an UnsupportedError", name, got, err)
+			continue
+		}
+		if msg := ForProfile(err, "dev").Error(); !strings.Contains(msg, "envmgr run dev -- "+name+" ") {
+			t.Errorf("message %q", msg)
 		}
 	}
 }

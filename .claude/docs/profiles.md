@@ -1,6 +1,6 @@
 # Environment profiles
 
-Named profiles, activated per shell session. A profile holds **environment variables, hosts entries, or both**, and the user applies whatever they want: environment only (default), hosts only, or both (owner request). Implemented in `internal/profile` (storage, hosts entries), `internal/shell` (shell code generation), `internal/hostsapply` (applying a profile's hosts) and the commands under `commands/envmgr/{use,deactivate,list,current,set,unset,run,profile}`. Hosts entries: see "Hosts entries" below and `hosts.md`; step by step: `.claude/instructions/profiles-with-hosts.md`.
+Named profiles, activated per shell session. A profile holds **environment variables, hosts entries, or both**, and the user applies whatever they want: environment only (default), hosts only, or both (owner request). Implemented in `internal/profile` (storage, hosts entries), `internal/shell` (shell code generation), `internal/hostsapply` (applying a profile's hosts) and the commands under `commands/envmgr/{use,deactivate,list,current,set,unset,run,shellcmd,profile}`. Hosts entries: see "Hosts entries" below and `hosts.md`; step by step: `.claude/instructions/profiles-with-hosts.md`.
 
 ## Storage
 
@@ -34,7 +34,7 @@ A child process cannot change its parent shell's environment. `use` and `deactiv
 
 **Case of names.** On Windows the process environment is case-insensitive, whatever the shell, so envmgr treats `API_KEY` and `Api_Key` as one variable there (`shell.useOps` with its fold flag; tests inject it). Switching from a profile that manages `API_KEY` to one that sets `Api_Key` backs it up from `ENVMGR_PREV_API_KEY` (never from the active profile's value, which may be a secret) and emits the managed spelling `API_KEY`, so Git Bash, whose shell variables are case-sensitive, keeps one variable. A profile holding two literals that differ only by case is refused at activation on Windows (error naming both; `unset` one) and works unchanged on Linux/macOS, where such names stay distinct. Limit: a variable the active profile does not manage keeps whatever spelling the shell has, so in Git Bash a profile's `Api_Key` next to an inherited `API_KEY` gives two shell variables.
 
-## Shell support (`--shell`, default: powershell on Windows, else from `$SHELL`: fish, zsh, otherwise bash)
+## Shell support (`--shell`, default: powershell on Windows, else from `$SHELL`)
 
 | Shell | Activate | Set / unset form | Quoting |
 | --- | --- | --- | --- |
@@ -43,7 +43,9 @@ A child process cannot change its parent shell's environment. `use` and `deactiv
 | PowerShell | `envmgr use dev --shell powershell \| Invoke-Expression` | `$env:V = '..'` / `$env:V = $null` | printable ASCII in single quotes (`''` for `'`); every other character (newlines, typographic quotes, non-ASCII) as `[char]0xNNNN`, so output is ASCII and one statement per line (Invoke-Expression evaluates piped lines one by one; Windows PowerShell decodes native output with the OEM code page) |
 | cmd | `envmgr use dev --shell cmd > "%TEMP%\envmgr.cmd" && "%TEMP%\envmgr.cmd"` | `@set V=..` / `@set V=` | unquoted, `^ & \| < > ( ) "` caret-escaped, `%` doubled; assumes delayed expansion off (the default) |
 
-Limits: values containing NUL are rejected for every shell. cmd only accepts printable ASCII and tab (it cannot hold newlines in a `set` line and decodes batch files with the console code page); other values, including the backup of an existing non-ASCII variable, make `use --shell cmd` fail with an error suggesting PowerShell. PowerShell and cmd cannot set a variable to an empty value: the assignment removes the variable instead (PowerShell on every OS, pwsh 7 on Linux included; cmd on Windows). For the same reason PowerShell cannot back up a variable that is already empty — possible only when it was inherited from a POSIX parent — so deactivate restores such a variable as unset.
+Without `--shell`, outside Windows (`shell.Detect`): `$SHELL` fish, zsh or pwsh gives that syntax; tcsh, csh, bsd-csh, nu, elvish, xonsh and rc can run none of the code, so `use`, `deactivate`, `sync`, `follow` and `refresh` of the active profile exit 1 with nothing on stdout and suggest `envmgr run <profile> -- <shell>` (the TUI opens but refuses to activate or deactivate; `--only hosts` and `refresh` of another profile still work); everything else, unset included, gets bash code, which sh, dash, ksh, mksh, busybox ash, yash and posh evaluate. `$SHELL` is the login shell, not necessarily the running one: `--shell` states it.
+
+Limits: values containing NUL are rejected for every shell. cmd only accepts printable ASCII and tab (it cannot hold newlines in a `set` line and decodes batch files with the console code page); other values, including the backup of an existing non-ASCII variable, make `use --shell cmd` fail with an error suggesting PowerShell. Windows PowerShell 5.1 and cmd cannot set a variable to an empty value: the assignment removes the variable instead. For the same reason 5.1 cannot back up a variable that is already empty — possible only when it was inherited from a POSIX parent — so deactivate restores such a variable as unset. pwsh 7.7.1 keeps empty values (seen in `lab/shells`, on Linux; other pwsh 7 versions and pwsh 7 on Windows were not tried).
 
 ## Scopes: environment, hosts, both
 
@@ -74,10 +76,36 @@ Limits: values containing NUL are rejected for every shell. cmd only accepts pri
 - `envmgr hosts apply <profile>` / `unapply` / `applied`: the hosts part only (`hosts.md`).
 - `envmgr profile delete <name>`: removes the file; shells where it is active keep their state and can still `deactivate`.
 - `envmgr run <profile> [--] <cmd> [args...]`: runs the command with the profile's variables appended to the current environment (stdio passed through, envmgr exits with the child's exit code). It does not undo an active profile's variables nor update `ENVMGR_*` for the child.
+- `envmgr shell <profile> [--shell S]`: starts an interactive shell with the profile and waits for it (next section).
+
+## envmgr shell
+
+`envmgr shell dev` starts the user's shell inside the current terminal, with their normal startup files plus the profile; `exit` returns to the shell it came from, which is unchanged, and envmgr exits with the shell's exit code. Code: `commands/envmgr/shellcmd` (command, start, signals) and `internal/subshell` (choice of the shell, child environment, startup code). Decisions: `.claude/plans/envmgr-shell.md`.
+
+- **Resolution** is `run`'s: config-server variables, then gopass references; on any failure no shell starts. `cmd` accepts secret references here, because no value is written to disk.
+- **Environment**: the current one with `shell.UseOps` applied (an active profile is undone first), so the state variables above are set and the session is pinned. The prompt hook leaves it alone and `envmgr deactivate` works inside. Nothing else is written: no selection, startup file, registry, profile or hosts file. A profile with hosts entries gets a stderr note naming `envmgr hosts apply`.
+- **Which shell**: `--shell`, else on Linux/macOS `$SHELL` when it is bash, zsh or fish (unset: bash; another shell: an error naming `--shell` and, when envmgr cannot start it at all, `envmgr run <profile> -- <shell>`; a `--shell` value envmgr does not support says the same), on Windows the parent process when it is a known shell, else pwsh, else Windows PowerShell. bash, zsh and fish by name are looked up in `PATH`, never in the Windows folder or a `WindowsApps` one, where `bash` is the WSL launcher and would lose the environment. The lookup uses the environment without the active profile. The line printed before the shell starts names the program (`starting bash`).
+- **The profile wins over the startup files, and `deactivate` leaves nothing of it.** Each variable is in the child's environment twice, as `NAME` and as `ENVMGR_SHELL_SET_<NAME>`, and the value it had before the profile once more as `ENVMGR_SHELL_PREV_<NAME>` (absent when it had none). After the startup files, init code that holds only names sets `NAME` from its copy and `ENVMGR_PREV_<NAME>` from the earlier value, and removes the copies. So `deactivate` gives back the value from before `envmgr shell` (or unsets), whatever a startup file did with the name. Trade-off: what a startup file added on top of the profile's value (`PATH="$HOME/bin:$PATH"`), or set itself on a profile variable, is gone after `deactivate`; an addition the parent shell already had stays. Keeping it would keep the profile's parts too. The state variables are set again the same way, without a backup, so a startup file that activates another profile does not leave its name on these values. Inherited `ENVMGR_SHELL_*` variables are dropped (a shell inside a shell). cmd has no init code: its backups come from the environment.
+
+| Shell | How the init code runs |
+| --- | --- |
+| bash | `--rcfile <tmp>/bashrc -i`: sources `~/.bashrc`, then the init code |
+| zsh | `ZDOTDIR=<tmp>`: the temporary `.zshenv` and `.zshrc` source the user's own from the user's `ZDOTDIR` (which their `.zshenv` may change), then the init code; `ZDOTDIR`, and `HISTFILE` when `/etc/zshrc` derived it from the temporary folder, end up as the user has them |
+| fish | `-i -C <init>` |
+| PowerShell | `-NoLogo -NoExit -Command <init>`, after the profile files |
+| cmd | `/K`, environment only |
+
+The temporary folder is private (0700), removed by the init code and again by envmgr when the shell ends.
+
+Limits: a startup file that replaces the shell (`exec fish`) or a system `/etc/zshenv` that sets `ZDOTDIR` skips the init code; the values from the environment are still there, but a startup file can override them and the `ENVMGR_SHELL_SET_*` copies stay. The shell is not a login shell (`~/.bash_profile` is not read). On Windows `--shell bash` needs Git Bash's folder (`Git\usr\bin`) in `PATH`; Git's default setup adds only `Git\cmd`, so start envmgr from Git Bash or add it. If the `bash` found first is Git's `bin\bash.exe` wrapper (GitHub's Windows runners), it puts Git's own folders in front of a profile's `PATH`. PowerShell in Constrained Language Mode refuses the init code (same effect as a skipped one). In Git Bash, `deactivate` gives a profile's `PATH` back in Windows form, as after `use`, which bash cannot search: `exit` the shell instead.
+
+What has run: bash and zsh on Linux (round-trip tests, and in a real pseudo-terminal: Ctrl+C, the hook, `deactivate`, a nested `envmgr shell`, exit codes), Git Bash, Windows PowerShell 5.1 and cmd on Windows with commands on stdin. In the Windows PowerShell test the profile file is simulated, because its place does not depend on the home folder. fish and pwsh 7.7.1 have run on Linux in the shell lab (`lab/shells/`, with bash and zsh); their Go round-trip tests still skip where they are not installed. Not run: fish and pwsh on Windows or macOS, zsh on Windows, macOS, a real Windows console, and a profile with real secrets.
 
 ## Tests
 
 `go test ./internal/shell` has table tests per shell (exact output, injection payloads, A to B switching, deactivate) and real round trips that evaluate the output the way a user would: bash (`eval "$(...)"`), PowerShell (`Get-Content | Invoke-Expression`, line by line), cmd (`call` of a .cmd file, Windows only) and fish (`| source`). Each round trip skips when the shell is not available; the fish round trip also runs in CI against a real fish (job `fish-roundtrip`, which fails if the test skips). `state_case_test.go` simulates the case-insensitive Windows environment on every OS, and `roundtrip_case_test.go` runs the `API_KEY`/`Api_Key` switch in real PowerShell and bash (Git Bash on Windows). Command tests use a temp `ENVMGR_HOME` via `t.Setenv`.
+
+`envmgr shell`: `internal/subshell` (choice of the shell on simulated machines, child environment with and without case folding, no value in a file or an argument) and `commands/envmgr/shellcmd` (a faked start, and round trips that start the real bash, zsh, fish, pwsh, Windows PowerShell and cmd with hostile startup files in a temporary home; each skips when its shell is missing).
 
 Hosts in profiles: `internal/profile/profile_test.go` (old file loads and re-saves byte for byte, round trip with hosts, hosts-only and empty profiles, validation table: newline/`#`/space injection in names, bad/zone/leading-zero IPs, comment injection, too many names/entries, duplicates; store helpers), `internal/hostsapply` (apply, A replaced by B, unapply, unmanaged lines byte for byte with LF and CRLF, dry run, state file, permission error, scope parsing, sync hint), `commands/envmgr/use` and `deactivate` (`*_hosts_test.go`: the flag matrix, failing hosts write leaves stdout empty and exits 1, `--best-effort`, `--dry-run`, `--file`), `commands/envmgr/profile` (`profile hosts`, `show --section`). Every one of these packages points `ENVMGR_HOSTS_FILE` at a missing temp file in `TestMain`.
 

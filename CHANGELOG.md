@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org/). Each release section is also the text of its GitHub release.
 
+## Unreleased
+
+### Changes
+
+- **New:** `envmgr shell <profile>` starts your shell with your usual startup files plus one profile, without touching other terminals; `exit` returns. The profile's values win over startup files that export the same names, and `envmgr deactivate` works inside, giving each variable the value it had before the profile. `--shell` picks bash, zsh, fish, powershell, pwsh or cmd (cmd works with secret references here). fish and pwsh were tried only in a Linux container.
+- **Fixed:** without `--shell`, `envmgr use`, `deactivate`, `sync` and `follow` no longer print bash code and report success when `$SHELL` is tcsh, csh, nu, elvish, xonsh or rc: they exit 1 with nothing on stdout and suggest `envmgr run <profile> -- <shell>`. The TUI opens there but does not activate. With `$SHELL` set to pwsh they now print PowerShell code.
+
 ## 1.0.0-beta.13
 
 Plug envmgr into the shell tools you already use. From `1.0.0-beta.4` or later use `envmgr update`.

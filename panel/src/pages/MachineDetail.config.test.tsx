@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { MachineDetail } from './MachineDetail'
 import { callsTo, jsonResponse, routeFetch } from '../test-utils/fetchRoutes'
@@ -84,7 +84,8 @@ describe('MachineDetail with config-server sources', () => {
 
     expect(await screen.findByText('The config-server source of billing on laptop is now billing/dev.')).toBeInTheDocument()
     expect(callsTo(NEW_ATTACH)).toEqual([{ server: 'https://config.example.com', app: 'billing', env: 'dev', totpCode: '123456' }])
-    expect(callsTo('GET /api/v1/machines/laptop').length).toBeGreaterThanOrEqual(2)
+    // The message shows before the machine is read again.
+    await waitFor(() => expect(callsTo('GET /api/v1/machines/laptop').length).toBeGreaterThanOrEqual(2))
   })
 
   it('shows the allow command instead of the attach button without the config allowance', async () => {

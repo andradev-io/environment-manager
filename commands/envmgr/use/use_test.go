@@ -3,6 +3,8 @@ package use
 import (
 	"bytes"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -68,6 +70,27 @@ func TestUseEmitsCodeOnStdoutOnly(t *testing.T) {
 		if !strings.Contains(errOut, "activated") {
 			t.Errorf("%s: stderr = %q", sh, errOut)
 		}
+	}
+}
+
+// Without --shell a shell that can run no code gets an error and no code.
+func TestUseUnsupportedShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows always means PowerShell")
+	}
+	st := setup(t)
+	_ = st.SetVar("dev", "MY_URL", "x")
+	t.Setenv("SHELL", "/usr/bin/tcsh")
+	out, errOut, err := execute("use", "dev")
+	if err == nil || out != "" || strings.Contains(errOut, "activated") || !strings.Contains(err.Error(), "envmgr run dev -- tcsh") {
+		t.Fatalf("out %q stderr %q err %v", out, errOut, err)
+	}
+	// --shell and --only hosts do not depend on $SHELL.
+	if out, _, err := execute("use", "dev", "--shell", "bash"); err != nil || out == "" {
+		t.Fatalf("--shell bash: out %q err %v", out, err)
+	}
+	if _, _, err := execute("use", "dev", "--only", "hosts", "--dry-run", "--file", filepath.Join(t.TempDir(), "hosts")); err != nil && strings.Contains(err.Error(), "SHELL") {
+		t.Fatalf("--only hosts: %v", err)
 	}
 }
 

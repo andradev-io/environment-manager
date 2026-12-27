@@ -74,6 +74,8 @@ func TestCompleteNames(t *testing.T) {
 		{[]string{"use", "de"}, []string{"demo", "dev"}, none},
 		{[]string{"use", "--shell", "bash", ""}, all, none},
 		{[]string{"use", "dev", ""}, nil, none},
+		{[]string{"shell", "de"}, []string{"demo", "dev"}, none},
+		{[]string{"shell", "dev", ""}, nil, none},
 		{[]string{"set", ""}, all, none},
 		{[]string{"set", "dev", ""}, nil, none},
 		{[]string{"set", "dev", "VAR", ""}, nil, files},

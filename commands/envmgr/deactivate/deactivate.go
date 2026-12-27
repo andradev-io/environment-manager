@@ -36,12 +36,15 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 	if c.dryRun && !scope.Hosts {
 		return errors.New("--dry-run previews the hosts part: add --hosts or --only hosts")
 	}
-	kind, err := shell.Resolve(c.shellName)
-	if err != nil {
-		return err
-	}
 	stderr := cmd.ErrOrStderr()
 	st := shell.ReadState(shell.OSLookup)
+	// --only hosts prints no code, so it works from any shell.
+	var kind shell.Kind
+	if scope.Env || c.shellName != "" {
+		if kind, err = shell.Resolve(c.shellName); err != nil {
+			return shell.ForProfile(err, st.Profile)
+		}
+	}
 	code := ""
 	if scope.Env && st.Active() {
 		// Rendered before the hosts part so a failure leaves stdout empty.
