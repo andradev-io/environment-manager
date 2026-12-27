@@ -74,6 +74,12 @@ func newServer(t *testing.T, body string) *fakeServer {
 // setup is a temporary envmgr home with profile "dev" sourced from server
 // (plus the local variable LOCAL), the env key trusted for that server, the
 // in-memory key store, and a shell with no profile.
+func TestMain(m *testing.M) {
+	// The tests compare the code without the Git Bash in-shell copies.
+	os.Unsetenv("MSYSTEM")
+	os.Exit(m.Run())
+}
+
 func setup(t *testing.T, server string) *profile.Store {
 	t.Helper()
 	keyring.MockInit()

@@ -64,17 +64,28 @@ const fileHeader = `# Written by "envmgr shell" and removed once the shell has s
 // bashAdopt and zshAdopt are for bash and zsh on Windows only. Their runtime rewrites
 // some variables on start (PATH=C:\x becomes /c/x) and changes the case of
 // some names (Path becomes PATH): the shadow takes the rewritten value, and a
-// name that is gone is left alone. %s: the names.
+// name that is gone is left alone. The value from before the profile is not
+// rewritten by the runtime, so cygpath does it. %s: the names.
 const bashAdopt = `for __envmgr_n in %s; do
   if [[ -z "${!__envmgr_n+x}" ]]; then
     \builtin unset "ENVMGR_SHELL_SET_$__envmgr_n" "ENVMGR_SHELL_PREV_$__envmgr_n"
     continue
   fi
   case $__envmgr_n in
-    PATH|HOME|TMP|TEMP|TMPDIR|LD_LIBRARY_PATH) \builtin export "ENVMGR_SHELL_SET_$__envmgr_n=${!__envmgr_n}" ;;
+    PATH|HOME|TMP|TEMP|TMPDIR|LD_LIBRARY_PATH)
+      \builtin export "ENVMGR_SHELL_SET_$__envmgr_n=${!__envmgr_n}"
+      __envmgr_b=ENVMGR_SHELL_PREV_$__envmgr_n
+      __envmgr_o=-u
+      case $__envmgr_n in
+        *PATH) __envmgr_o=-up ;;
+      esac
+      if [[ -x /usr/bin/cygpath && -n "${!__envmgr_b-}" ]]; then
+        __envmgr_v=$(\command /usr/bin/cygpath $__envmgr_o "${!__envmgr_b}") && \builtin export "$__envmgr_b=$__envmgr_v"
+      fi
+      ;;
   esac
 done
-\builtin unset __envmgr_n
+\builtin unset __envmgr_n __envmgr_b __envmgr_o __envmgr_v
 `
 
 func bashrc(names []string, goos string) string {
@@ -117,10 +128,20 @@ const zshAdopt = `for __envmgr_n in %s; do
     continue
   fi
   case $__envmgr_n in
-    (PATH|HOME|TMP|TEMP|TMPDIR|LD_LIBRARY_PATH) builtin export "ENVMGR_SHELL_SET_$__envmgr_n=${(P)__envmgr_n}" ;;
+    (PATH|HOME|TMP|TEMP|TMPDIR|LD_LIBRARY_PATH)
+      builtin export "ENVMGR_SHELL_SET_$__envmgr_n=${(P)__envmgr_n}"
+      __envmgr_b=ENVMGR_SHELL_PREV_$__envmgr_n
+      __envmgr_o=-u
+      case $__envmgr_n in
+        (*PATH) __envmgr_o=-up ;;
+      esac
+      if [[ -x /usr/bin/cygpath && -n "${(P)__envmgr_b-}" ]]; then
+        __envmgr_v=$(command /usr/bin/cygpath $__envmgr_o "${(P)__envmgr_b}") && builtin export "$__envmgr_b=$__envmgr_v"
+      fi
+      ;;
   esac
 done
-builtin unset __envmgr_n
+builtin unset __envmgr_n __envmgr_b __envmgr_o __envmgr_v
 `
 
 // zshenv is <tmp>/.zshenv. zsh reads it because ZDOTDIR is the temporary

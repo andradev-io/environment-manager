@@ -19,6 +19,8 @@ func TestMain(m *testing.M) {
 	if err != nil {
 		panic(err)
 	}
+	// The tests compare the code without the Git Bash in-shell copies.
+	os.Unsetenv("MSYSTEM")
 	os.Setenv(hosts.EnvFile, filepath.Join(dir, "no-such-hosts"))
 	// Tests never prompt (a terminal stdin would let gopass wait for input).
 	stdinMode = func(*os.File) secrets.Mode { return secrets.NeverPrompt }
