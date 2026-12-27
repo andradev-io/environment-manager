@@ -28,7 +28,7 @@ type AdminInfo struct {
 	Addr        string `json:"addr"`              // loopback admin listener
 	Token       string `json:"token"`             // admin bearer token (local admin only)
 	Fingerprint string `json:"fingerprint"`       // hub certificate, pinned by the CLI
-	PublicAddr  string `json:"publicAddr"`        // where children connect (default for invites)
+	PublicAddr  string `json:"publicAddr"`        // the address new invites carry: --addr-public, else the listen address
 	WebAddr     string `json:"webAddr,omitempty"` // web panel listener; empty when off
 	PID         int    `json:"pid"`
 }
@@ -129,7 +129,13 @@ func StartHub(cfg HubConfig, addr string, webCfg WebConfig) (*RunningHub, error)
 		adminClosed: make(chan error, 1),
 		webClosed:   make(chan error, 1),
 	}
-	info := AdminInfo{Addr: rh.AdminAddr, Token: token, Fingerprint: id.Fingerprint, PublicAddr: rh.PublicAddr, PID: os.Getpid()}
+	inviteAddr := cfg.InviteAddr
+	if inviteAddr == "" {
+		inviteAddr = rh.PublicAddr
+	}
+	// Before the web listener starts: its invite endpoints read it.
+	hub.SetInviteTarget(inviteAddr, id.Fingerprint)
+	info := AdminInfo{Addr: rh.AdminAddr, Token: token, Fingerprint: id.Fingerprint, PublicAddr: inviteAddr, PID: os.Getpid()}
 	if webCfg.Enabled {
 		ws, err := startWebListener(webCfg, hub, id, cfg.Logger)
 		if err != nil {
@@ -329,7 +335,7 @@ func (a *AdminClient) Inventory(agent string) (InventoryResult, error) {
 
 // CreateJoinCode stores a single-use invite in st and returns the join code
 // for a child (publicAddr must be reachable from the child).
-// caps are extra grants recorded with the invite (only CapHosts exists).
+// caps are extra grants recorded with the invite (ValidCaps).
 func CreateJoinCode(st *HubState, fingerprint, publicAddr, name string, role Role, ttl time.Duration, caps ...string) (string, Invite, error) {
 	if err := ValidAddress(publicAddr); err != nil {
 		return "", Invite{}, err

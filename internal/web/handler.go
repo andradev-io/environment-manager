@@ -66,6 +66,7 @@ func newWebStackWithSetup(hub *remote.Hub, sessMgr *admin.SessionManager, credsL
 	registerPackagesRest(routes, h)
 	registerConfigRest(routes, h)
 	registerConfigServersRest(routes, h)
+	registerInvitesRest(routes, h)
 	s := &webStack{api: routes.mux, routes: routes, setupRoutes: newSetupRouteRecorder(), h: h}
 	// The first-run setup routes (phase G, G4) live on their own mux behind
 	// the setup gate: no token, session or idempotency key reaches them.
@@ -222,6 +223,11 @@ var apiRouteRules = map[string]routeRule{
 	// The config servers saved in the panel: hub-side state, like templates.
 	"PUT /api/v1/config-servers/{name}":    {scope: scopeNever, idem: idemCache},
 	"DELETE /api/v1/config-servers/{name}": {scope: scopeNever, idem: idemCache},
+	// Invites enroll machines: an admin action, like the token endpoints. A
+	// create answers with the join code, which is never kept for a replay.
+	"POST /api/v1/invites":          {scope: scopeNever, idem: idemMarker},
+	"GET /api/v1/invites":           {scope: scopeNever},
+	"DELETE /api/v1/invites/{name}": {scope: scopeNever, idem: idemCache},
 
 	// Reads.
 	"GET /api/v1/machines":                  {scope: "read"},

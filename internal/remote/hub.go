@@ -125,6 +125,9 @@ type HubConfig struct {
 	State  *HubState
 	Label  string      // shown to children as the parent's name (default: hostname)
 	Logger *log.Logger // nil discards logs
+	// InviteAddr is the host:port new invites tell a child to dial, when it
+	// is not the listen address (`parent serve --addr-public`).
+	InviteAddr string
 	// MaxAuthFailures per IP before exponential lockout (default 5).
 	MaxAuthFailures int
 	PollTimeout     time.Duration // long-poll hold time (default 25s)
@@ -162,6 +165,8 @@ type Hub struct {
 	conns map[string]*agentConn
 	jobs  map[string]*pendingJob
 	seen  map[string]time.Time
+	// invite is what new invites carry (SetInviteTarget).
+	invite inviteTarget
 	// invEvents throttles machine.inventory_changed per machine.
 	invEvents map[string]*inventoryEvents
 	// uploads limits inventory uploads per machine (hub_uploads.go).

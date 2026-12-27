@@ -3,7 +3,6 @@ package parent
 import (
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -47,10 +46,8 @@ func createInviteCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Co
 				}
 				addrPublic = ai.PublicAddr
 			}
-			if host, _, err := net.SplitHostPort(addrPublic); err == nil {
-				if ip := net.ParseIP(host); ip != nil && ip.IsUnspecified() {
-					return fmt.Errorf("the hub listens on %s, which a child cannot dial; pass --addr-public <this-machine-ip>:<port>", addrPublic)
-				}
+			if agent.IsUnspecifiedAddr(addrPublic) {
+				return fmt.Errorf("the hub listens on %s, which a child cannot dial; pass --addr-public <this-machine-ip>:<port>", addrPublic)
 			}
 			role := agent.RoleReadWrite
 			if readOnly {
@@ -85,7 +82,7 @@ func createInviteCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Co
 	f.BoolVar(&readOnly, "read-only", false, "this parent may only read the child's profiles")
 	f.BoolVar(&allowHosts, "allow-hosts", false, "also let this parent edit the child's hosts file (managed block only; off by default)")
 	f.BoolVar(&noInventory, "no-inventory", false, "do not grant inventory collection to this child (on by default)")
-	f.StringVar(&addrPublic, "addr-public", "", "host:port the child dials (default: the running hub's listen address)")
+	f.StringVar(&addrPublic, "addr-public", "", "host:port the child dials (default: the running hub's 'parent serve --addr-public', else its listen address)")
 	return command
 }
 

@@ -50,9 +50,9 @@ type servedHub struct {
 // startServedHub starts the hub with its outgoing webhook notifier. The
 // notifier is built always, not only with --web: the hub itself emits the
 // machine and operation events, and every emit point is nil-safe anyway.
-func startServedHub(st *remote.HubState, addr string, webCfg remote.WebConfig, logger *log.Logger) (*servedHub, error) {
+func startServedHub(st *remote.HubState, addr, inviteAddr string, webCfg remote.WebConfig, logger *log.Logger) (*servedHub, error) {
 	n := newServeNotifier(st.Dir(), logger)
-	rh, err := remote.StartHub(remote.HubConfig{State: st, Logger: logger, Notifier: n}, addr, webCfg)
+	rh, err := remote.StartHub(remote.HubConfig{State: st, Logger: logger, Notifier: n, InviteAddr: inviteAddr}, addr, webCfg)
 	if err != nil {
 		n.Stop()
 		return nil, err
@@ -99,9 +99,9 @@ func stopOnSignals(parent ctx.Context) (ctx.Context, func()) {
 	}
 }
 
-// parent serve [--addr 127.0.0.1:7777] [--web] [--web-addr 127.0.0.1:7780] [--web-behind-proxy <ip>] [--home <dir>]
+// parent serve [--addr 127.0.0.1:7777] [--addr-public <host:port>] [--web] [--web-addr 127.0.0.1:7780] [--web-behind-proxy <ip>] [--home <dir>]
 func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Command {
-	var addr string
+	var addr, addrPublic string
 	var webEnabled bool
 	var webAddr string
 	var webCert string
@@ -119,6 +119,14 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 			stderr := cmd.ErrOrStderr()
 			if _, _, err := net.SplitHostPort(addr); err != nil {
 				return fmt.Errorf("invalid --addr %q: %w", addr, err)
+			}
+			if addrPublic != "" {
+				if err := remote.ValidAddress(addrPublic); err != nil {
+					return fmt.Errorf("invalid --addr-public: %w", err)
+				}
+				if remote.IsUnspecifiedAddr(addrPublic) {
+					return fmt.Errorf("invalid --addr-public %q: a child cannot dial it; use a name or IP address of this machine", addrPublic)
+				}
 			}
 			if !remote.IsLoopbackAddr(addr) {
 				fmt.Fprintf(stderr, "WARNING: listening on non-loopback address %s. Anyone who can reach it can try join codes;\n"+
@@ -192,7 +200,7 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 				}
 			}
 			// One logger for the hub and the notifier: both write to stderr.
-			hub, err := startServedHub(st, addr, webCfg, remote.NewHubLogger(stderr))
+			hub, err := startServedHub(st, addr, addrPublic, webCfg, remote.NewHubLogger(stderr))
 			if err != nil {
 				return err
 			}
@@ -214,7 +222,9 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 					fmt.Fprintf(stderr, "admin panel on https://%s\n", hub.WebAddr)
 				}
 			}
-			if remote.IsLoopbackAddr(hub.PublicAddr) {
+			if addrPublic != "" {
+				fmt.Fprintf(stderr, "invites tell children to dial %s\n", addrPublic)
+			} else if remote.IsLoopbackAddr(hub.PublicAddr) {
 				fmt.Fprintln(stderr, "note: only children on this machine (or through a tunnel) can reach a loopback address; use --addr <lan-ip>:7777 for other machines")
 			}
 			fmt.Fprintln(stderr, "invite a child with: envmgr parent invite --name <child>")
@@ -249,6 +259,7 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 			}
 		})
 	command.Flags().StringVar(&addr, "addr", remote.DefaultAddr, "listen address host:port (non-loopback prints a warning)")
+	command.Flags().StringVar(&addrPublic, "addr-public", "", "host:port children dial, put in every new invite (default: the listen address)")
 	command.Flags().BoolVar(&webEnabled, "web", false, "enable the admin panel web listener")
 	command.Flags().StringVar(&webAddr, "web-addr", "127.0.0.1:7780", "web listener address host:port")
 	command.Flags().StringVar(&webCert, "web-cert", "", "TLS certificate file for the web listener (default: reuse hub identity cert)")

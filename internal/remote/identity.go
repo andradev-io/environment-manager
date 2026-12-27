@@ -278,6 +278,17 @@ func IsLoopbackAddr(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+// IsUnspecifiedAddr reports whether addr names every address of a machine
+// (0.0.0.0 or ::): a hub can listen on it, but no child can dial it.
+func IsUnspecifiedAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsUnspecified()
+}
+
 // ValidAddress checks that a is host:port with a non-empty host and numeric port.
 func ValidAddress(a string) error {
 	host, port, err := net.SplitHostPort(a)

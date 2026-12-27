@@ -24,6 +24,8 @@ const machinesBody = {
 	],
 }
 
+const noInvites = { invites: [], address: 'hub.example:7777', loopback: false }
+
 function renderMachines() {
 	return render(
 		<MemoryRouter initialEntries={['/machines']}>
@@ -39,6 +41,7 @@ describe('Machines', () => {
 
 	it('renders a machine without caps next to one with caps', async () => {
 		routeFetch({
+			'GET /api/v1/invites': () => jsonResponse(noInvites),
 			'GET /api/v1/machines': () => jsonResponse(machinesBody),
 			'GET /api/v1/tags': () => jsonResponse({ tags: { desktop: ['work'] } }),
 		})
@@ -60,6 +63,7 @@ describe('Machines', () => {
 		const laptopFromOlderHub: Record<string, unknown> = { ...machinesBody.machines[0] }
 		delete laptopFromOlderHub.caps
 		routeFetch({
+			'GET /api/v1/invites': () => jsonResponse(noInvites),
 			'GET /api/v1/machines': () => jsonResponse({ machines: [laptopFromOlderHub, machinesBody.machines[1]] }),
 			'GET /api/v1/tags': () => jsonResponse({ tags: {} }),
 		})
@@ -76,6 +80,7 @@ describe('Machines', () => {
 
 	it('keeps tag editing off until the tag list has loaded', async () => {
 		routeFetch({
+			'GET /api/v1/invites': () => jsonResponse(noInvites),
 			'GET /api/v1/machines': () => jsonResponse(machinesBody),
 			'GET /api/v1/tags': () => pending(),
 		})
@@ -91,6 +96,7 @@ describe('Machines', () => {
 	it('shows a failed tag list with Retry, and editing comes back once it loads', async () => {
 		let tagCalls = 0
 		routeFetch({
+			'GET /api/v1/invites': () => jsonResponse(noInvites),
 			'GET /api/v1/machines': () => jsonResponse(machinesBody),
 			'GET /api/v1/tags': () => {
 				tagCalls += 1
@@ -117,6 +123,7 @@ describe('Machines', () => {
 
 	it('names each Tags button after its machine, keeping the visible text', async () => {
 		routeFetch({
+			'GET /api/v1/invites': () => jsonResponse(noInvites),
 			'GET /api/v1/machines': () => jsonResponse(machinesBody),
 			'GET /api/v1/tags': () => jsonResponse({ tags: { desktop: ['work'] } }),
 		})
@@ -140,6 +147,7 @@ describe('Machines', () => {
 
 	it('seeds the tags editor from the loaded list, so a save keeps the existing tags', async () => {
 		routeFetch({
+			'GET /api/v1/invites': () => jsonResponse(noInvites),
 			'GET /api/v1/machines': () => jsonResponse(machinesBody),
 			'GET /api/v1/tags': () => jsonResponse({ tags: { laptop: ['work', 'prod'] } }),
 			'POST /api/v1/tags': () => jsonResponse({ ok: true }),

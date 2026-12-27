@@ -36,6 +36,8 @@ var (
 	ErrNameTaken = errors.New("agent name already in use")
 	// ErrAgentNotFound is returned for an unknown agent name.
 	ErrAgentNotFound = errors.New("agent not found")
+	// ErrInvitePending means an unused invite already holds the name.
+	ErrInvitePending = errors.New("invite already pending")
 	// ErrInviteNotFound is returned for an unknown pending invite name.
 	ErrInviteNotFound = errors.New("invite not found")
 )
@@ -271,7 +273,7 @@ func (h *HubState) Invites() ([]Invite, error) {
 
 // CreateInvite stores a new single-use invite and returns its secret (shown
 // once, never stored). An empty name gets a generated one the child may
-// replace with its own proposal. caps are extra grants (only CapHosts exists).
+// replace with its own proposal. caps are extra grants (ValidCaps).
 func (h *HubState) CreateInvite(name string, role Role, ttl time.Duration, caps ...string) (string, Invite, error) {
 	if ttl <= 0 {
 		return "", Invite{}, errors.New("invite expiry must be positive")
@@ -312,7 +314,7 @@ func (h *HubState) CreateInvite(name string, role Role, ttl time.Duration, caps 
 		invites = h.pending(invites)
 		for _, i := range invites {
 			if i.Name == name {
-				return fmt.Errorf("a pending invite named %q already exists (cancel it first)", name)
+				return fmt.Errorf("%w: %q (cancel it first)", ErrInvitePending, name)
 			}
 		}
 		return h.writeInvites(append(invites, inv))

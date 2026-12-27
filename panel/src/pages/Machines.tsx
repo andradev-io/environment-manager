@@ -2,19 +2,25 @@ import { useState } from 'react'
 import { Alert, Box, Button, Card, CardActionArea, CardContent, Chip, Grid, Typography } from '@mui/material'
 import { useNavigate } from 'react-router-dom'
 import { content } from '../content'
+import { contentInvites } from '../contentInvites'
 import { contentPhaseC } from '../contentPhaseC'
+import { useInvites } from '../hooks/useInvites'
 import { useMachines } from '../hooks/useMachines'
 import { useTags } from '../hooks/usePhaseC'
 import { LoadingState } from '../components/common/LoadingState'
 import { ErrorState } from '../components/common/ErrorState'
 import { EmptyState } from '../components/common/EmptyState'
 import { TagsEditor } from '../components/common/TagsEditor'
+import { InviteDialog } from '../components/invites/InviteDialog'
+import { OpenInvites } from '../components/invites/OpenInvites'
 import { statusColors } from '../theme'
 
 export function Machines() {
   const { machines, loading, error, refresh } = useMachines()
   const { tags, fetching: tagsFetching, error: tagsError, refresh: refreshTags } = useTags()
+  const { data: invites, error: invitesError, refresh: refreshInvites } = useInvites()
   const navigate = useNavigate()
+  const [inviting, setInviting] = useState(false)
   const [tagsTarget, setTagsTarget] = useState<string | null>(null)
   // The editor saves a machine's WHOLE tag set, so it may only start from a
   // tag list that really loaded and is current: an empty list from a failed
@@ -22,33 +28,21 @@ export function Machines() {
   // the machine's real tags on save.
   const tagsReady = !tagsFetching && tagsError === null
 
-  if (loading) return <LoadingState />
-  if (error) return <ErrorState message={error} onRetry={refresh} />
-  if (machines.length === 0) return <EmptyState message={content.machines.empty} />
-
   const onlineCount = machines.filter((m) => m.online).length
 
-  return (
-    <Box>
-      <Box sx={{ display: 'flex', alignItems: 'center', gap: 2, mb: 3 }}>
-        <Typography variant="h4">{content.machines.title}</Typography>
-        <Chip label={content.machines.onlineCount(onlineCount)} size="small" color="primary" variant="outlined" />
-      </Box>
+  const refreshAll = () => {
+    refresh()
+    refreshInvites()
+  }
 
-      {tagsError !== null && (
-        <Alert
-          severity="warning"
-          sx={{ mb: 2 }}
-          action={
-            <Button color="inherit" size="small" onClick={refreshTags}>
-              {content.common.retry}
-            </Button>
-          }
-        >
-          {content.machines.tagsLoadError(tagsError)}
-        </Alert>
-      )}
-
+  // The list's own loading, error and empty states replace only the list: the
+  // invite dialog stays mounted, so a failed refresh right after a create
+  // cannot take the one-time command off the screen.
+  const renderMachines = () => {
+    if (loading) return <LoadingState />
+    if (error) return <ErrorState message={error} onRetry={refresh} />
+    if (machines.length === 0) return <EmptyState message={content.machines.empty} />
+    return (
       <Grid container spacing={2}>
         {machines.map((machine) => {
           const caps = machine.caps ?? []
@@ -119,6 +113,61 @@ export function Machines() {
           )
         })}
       </Grid>
+    )
+  }
+
+  return (
+    <Box>
+      <Box sx={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 2, mb: 3 }}>
+        <Typography variant="h4">{content.machines.title}</Typography>
+        <Chip label={content.machines.onlineCount(onlineCount)} size="small" color="primary" variant="outlined" />
+        <Box sx={{ flex: 1 }} />
+        <Button variant="contained" onClick={() => setInviting(true)}>
+          {contentInvites.button}
+        </Button>
+      </Box>
+
+      {tagsError !== null && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={refreshTags}>
+              {content.common.retry}
+            </Button>
+          }
+        >
+          {content.machines.tagsLoadError(tagsError)}
+        </Alert>
+      )}
+
+      {invitesError !== null && (
+        <Alert
+          severity="warning"
+          sx={{ mb: 2 }}
+          action={
+            <Button color="inherit" size="small" onClick={refreshInvites}>
+              {contentInvites.refreshButton}
+            </Button>
+          }
+        >
+          {contentInvites.openLoadError(invitesError)}
+        </Alert>
+      )}
+      <OpenInvites invites={invites?.invites ?? []} onRefresh={refreshAll} />
+
+      {renderMachines()}
+
+      {inviting && (
+        <InviteDialog
+          target={invites}
+          onCreated={refreshInvites}
+          onClose={() => {
+            setInviting(false)
+            refreshAll()
+          }}
+        />
+      )}
 
       {/* Opened only from a ready tag list (the button is off otherwise); it
           keeps its own state from then on, through the refresh a save starts. */}
