@@ -80,7 +80,7 @@ Limits: values containing NUL are rejected for every shell. cmd only accepts pri
 
 ## envmgr shell
 
-`envmgr shell dev` starts the user's shell inside the current terminal, with their normal startup files plus the profile; `exit` returns to the shell it came from, which is unchanged, and envmgr exits with the shell's exit code. Code: `commands/envmgr/shellcmd` (command, start, signals) and `internal/subshell` (choice of the shell, child environment, startup code). Decisions: `.claude/plans/envmgr-shell.md`.
+First released in `v1.0.0-beta.14`. `envmgr shell dev` starts the user's shell inside the current terminal, with their normal startup files plus the profile; `exit` returns to the shell it came from, which is unchanged, and envmgr exits with the shell's exit code. Code: `commands/envmgr/shellcmd` (command, start, signals) and `internal/subshell` (choice of the shell, child environment, startup code). Decisions: `.claude/plans/envmgr-shell.md`.
 
 - **Resolution** is `run`'s: config-server variables, then gopass references; on any failure no shell starts. `cmd` accepts secret references here, because no value is written to disk.
 - **Environment**: the current one with `shell.UseOps` applied (an active profile is undone first), so the state variables above are set and the session is pinned. The prompt hook leaves it alone and `envmgr deactivate` works inside. Nothing else is written: no selection, startup file, registry, profile or hosts file. A profile with hosts entries gets a stderr note naming `envmgr hosts apply`.
