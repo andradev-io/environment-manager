@@ -139,7 +139,7 @@ func createServeCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Com
 			if ai, err := remote.ReadAdminInfo(st.Dir()); err == nil {
 				if c, err := remote.NewAdminClient(st.Dir()); err == nil {
 					if _, err := c.Agents(); err == nil {
-						return fmt.Errorf("a hub is already running (pid %d, %s)", ai.PID, ai.PublicAddr)
+						return fmt.Errorf("a hub is already running (pid %d)", ai.PID)
 					}
 				}
 			}

@@ -22,7 +22,7 @@ function InviteRow({ invite, onCancel }: { invite: Invite; onCancel: () => void 
       {invite.caps.map((cap) => (
         <Chip key={cap} label={cap} size="small" variant="outlined" />
       ))}
-      <Typography variant="body2" color="text.secondary" sx={{ flex: 1 }}>
+      <Typography variant="body2" color="text.secondary" sx={{ flex: '1 1 220px' }}>
         {contentInvites.openExpires(new Date(invite.expiresAt).toLocaleString())}
       </Typography>
       <Button size="small" variant="outlined" color="error" aria-label={contentInvites.cancelInviteLabel(invite.name)} onClick={onCancel}>

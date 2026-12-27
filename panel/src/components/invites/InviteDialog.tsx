@@ -54,10 +54,10 @@ function capsOf(form: FormState): InviteCap[] {
 
 function AddressNote({ target }: { target: InvitesResponse }) {
   if (target.addressError) {
-    return <Alert severity="error">{target.addressError}</Alert>
+    return <Alert severity="error" sx={{ mb: 1 }}>{target.addressError}</Alert>
   }
   if (target.loopback) {
-    return <Alert severity="warning">{contentInvites.addressLoopback(target.address)}</Alert>
+    return <Alert severity="warning" sx={{ mb: 1 }}>{contentInvites.addressLoopback(target.address)}</Alert>
   }
   return (
     <Typography variant="body2" color="text.secondary">
