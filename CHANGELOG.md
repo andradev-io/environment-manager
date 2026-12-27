@@ -4,6 +4,14 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+## 1.0.0-beta.14
+
+Start a shell with a profile, without touching your other terminals, and a Git Bash fix. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
+
+**Tested:** automated tests on Windows, Linux and macOS in CI, and `envmgr shell` with the other profile commands in a Linux container with 16 shells. fish and pwsh ran `envmgr shell` only in that container. Not tried: an interactive Git Bash window, zsh on Windows and Cygwin.
+
 ### Changes
 
 - **New:** `envmgr shell <profile>` starts your shell with your usual startup files plus one profile, without touching other terminals; `exit` returns. The profile's values win over startup files that export the same names, and `envmgr deactivate` works inside, giving each variable the value it had before the profile. `--shell` picks bash, zsh, fish, powershell, pwsh or cmd (cmd works with secret references here). fish and pwsh were tried only in a Linux container.
