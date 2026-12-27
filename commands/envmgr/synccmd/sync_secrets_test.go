@@ -20,6 +20,8 @@ import (
 var fakeGopass resolvetest.FakeGopass
 
 func TestMain(m *testing.M) {
+	// The tests compare the code without the Git Bash in-shell copies.
+	os.Unsetenv("MSYSTEM")
 	restore := synccmd.SetStdinModeForTest(func(*os.File) secrets.Mode { return secrets.NeverPrompt })
 	code := resolvetest.Main(m, &fakeGopass)
 	restore()

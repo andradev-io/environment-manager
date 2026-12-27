@@ -29,6 +29,9 @@ func Render(k Kind, ops []Op) (string, error) {
 	}
 	var b strings.Builder
 	for _, o := range ops {
+		if o.From != "" && !profile.ValidVar(o.From) {
+			return "", fmt.Errorf("invalid variable name %q", o.From)
+		}
 		if !profile.ValidVar(o.Name) {
 			return "", fmt.Errorf("invalid variable name %q", o.Name)
 		}
@@ -50,7 +53,11 @@ func bashLine(o Op) (string, error) {
 	if o.Unset {
 		return "unset " + o.Name, nil
 	}
-	return "export " + o.Name + "=" + BashQuote(o.Value), nil
+	literal := "export " + o.Name + "=" + BashQuote(o.Value)
+	if o.From == "" {
+		return literal, nil
+	}
+	return `if [ -n "${` + o.From + `+x}" ]; then export ` + o.Name + `="$` + o.From + `"; else ` + literal + `; fi`, nil
 }
 
 // BashQuote quotes s as one literal POSIX shell word.

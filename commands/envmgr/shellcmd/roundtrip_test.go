@@ -219,10 +219,15 @@ func TestRoundTripGitBashPath(t *testing.T) {
 	store, home, _ := setup(t)
 	save(t, store, "dev", map[string]string{"PATH": `C:\envmgr test;` + os.Getenv("PATH")})
 	write(t, filepath.Join(home, ".bashrc"), "PATH=/rc:$PATH\n")
-	out := enter(t, "bash", "echo \"PATH=$PATH\"\ncommand env | command grep -ic '^path='\nexit 7\n")
+	out := enter(t, "bash", "echo \"PATH=$PATH\"\ncommand env | command grep -ic '^path='\necho \"PREV=$ENVMGR_PREV_PATH\"\nexit 7\n")
 	// Git's bin\bash.exe, the bash found first on some machines (CI), is a wrapper
 	// that puts its own folders in front of whatever PATH it gets.
 	path, _, _ := strings.Cut(strings.TrimPrefix(out, "PATH="), "\n")
+	// What "deactivate" gives back is in Git Bash's form too.
+	out, prev, _ := strings.Cut(out, "PREV=")
+	if !strings.HasPrefix(prev, "/") || strings.Contains(prev, ";") {
+		t.Errorf("ENVMGR_PREV_PATH %q", prev)
+	}
 	if !strings.Contains(":"+path, ":/c/envmgr test:/c/") || strings.Contains(":"+path, ":/rc:") || !strings.HasSuffix(out, "\n1\n") {
 		t.Errorf("out %q", out)
 	}

@@ -51,6 +51,31 @@ type Op struct {
 	Name  string
 	Value string
 	Unset bool
+	// From names a variable that holds Value inside the shell: bash and zsh code
+	// copies it from there and writes Value only when that variable is not set.
+	// Set only for a Git Bash or MSYS2 session (see msysRewrites).
+	From string
+}
+
+// msysHost: only on Windows can MSYS rewrite what envmgr reads.
+var msysHost = runtime.GOOS == "windows"
+
+// msysRewrites: Git Bash and MSYS2 (which set MSYSTEM) hand a native program
+// such as envmgr their variables with Unix paths rewritten ("/usr/bin:/c/x"
+// arrives as "C:\...;C:\x"), so a value envmgr read must not be written back
+// as it arrived.
+func msysRewrites(lookup LookupFunc) bool {
+	v, _ := lookup("MSYSTEM")
+	return msysHost && v != ""
+}
+
+// copyOp sets name to value, which the shell already holds in from.
+func copyOp(lookup LookupFunc, name, from, value string) Op {
+	o := setOp(name, value)
+	if msysRewrites(lookup) {
+		o.From = from
+	}
+	return o
 }
 
 func setOp(name, value string) Op { return Op{Name: name, Value: value} }
@@ -90,7 +115,7 @@ func restoreOps(lookup LookupFunc, st State) []Op {
 	ops := []Op{}
 	for _, n := range st.Vars {
 		if prev, ok := lookup(PrevPrefix + n); ok {
-			ops = append(ops, setOp(n, prev))
+			ops = append(ops, copyOp(lookup, n, PrevPrefix+n, prev))
 		} else {
 			ops = append(ops, unsetOp(n))
 		}
@@ -211,7 +236,9 @@ func backupOp(lookup LookupFunc, name string, managed bool) Op {
 		source = PrevPrefix + name
 	}
 	if v, ok := lookup(source); ok {
-		return setOp(PrevPrefix+name, v)
+		// From name, not source: by now the restore has given name that value
+		// back and removed the old backup.
+		return copyOp(lookup, PrevPrefix+name, name, v)
 	}
 	return unsetOp(PrevPrefix + name)
 }
