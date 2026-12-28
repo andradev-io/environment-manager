@@ -124,7 +124,7 @@ func describe(r profile.SecretRef) string {
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:               "ref <profile> <VAR> <path> [--field name] [--accept-parent-values]",
-		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		ValidArgsFunction: complete.Var(complete.NoFiles),
 		Short:             "Point a profile variable at a gopass secret (creates the profile if missing)",
 		Long: `Make VAR in a profile take its value from the gopass secret at path, read
 each time the profile is activated ("envmgr use", "envmgr run", the hook). The

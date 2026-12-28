@@ -24,6 +24,12 @@ fish and tmux. Plan and recorded decisions: `.claude/plans/shell-integrations.md
   embedded in the binary. `--shell` is for `tmux` only; `--portable` for `oh-my-zsh` and `fish` only.
 - Tab completion of profile names, config server names (`config server use|remove`) and `--server` values comes with
   `envmgr completion <shell>` (`commands/envmgr/internal/complete`). Local files only; errors complete nothing.
+  Also: variable names (`set`, `unset`, `secrets ref`), hosts entries (`profile hosts remove`), `<app>/<env>`
+  (`config logout`), open request ids (`packages pending show|approve|reject`) and, on a parent
+  (`commands/envmgr/parent/complete.go`), children, their profiles and variables as of the last inventory, invite
+  and token names and webhook ids. A name outside `A-Z a-z 0-9 _ . : % / -`, or starting with `-`, is never
+  offered: a child is untrusted and the shell puts a completion on the command line. A new command that takes a
+  name should complete it.
 
 ## Tools
 

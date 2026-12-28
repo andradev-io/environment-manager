@@ -269,6 +269,14 @@ envmgr completion zsh --output ~/.envmgr-completion    # also bash, fish, powers
 
 Then source the file from your shell's startup file when it exists, after the completion system is loaded (zsh: `[[ -r ~/.envmgr-completion ]] && source ~/.envmgr-completion`). Without `--output` the script is printed on stdout. The script asks `envmgr` for the matches live, so it does not need to be regenerated when envmgr is updated.
 
+In PowerShell, this loads it in the current session (add the line to `$PROFILE` to keep it); Tab cycles through the matches and Ctrl+Space lists them:
+
+```powershell
+envmgr completion powershell | Out-String | Invoke-Expression
+```
+
+Tab offers names from envmgr's local files, never values: profiles, their variables and hosts entries, config servers, and on a parent its children, their profiles and variables as of the last inventory, pending invites, API tokens and webhooks, and on a child the open package requests.
+
 ## Prompt and shell integrations
 
 Since `1.0.0-beta.13`. They show `envmgr:<profile> cfg:<server>`, with `!` for a server with write access: names only, never values. envmgr only prints; you choose where it goes. Profile and server names also complete with Tab once shell completion is loaded.

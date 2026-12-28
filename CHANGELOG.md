@@ -4,6 +4,10 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+### Changes
+
+- **New:** Tab completes more than profile and config server names: variable names, hosts entries, `<app>/<env>` for `config logout`, open package request ids and, on a parent, child, profile and variable names, invites, API tokens and webhooks. `envmgr parent` commands no longer offer file names where they expect a name.
+
 ## 1.0.0-beta.17
 
 One Windows machine can offer hosts editing, dotfiles and package requests together. From `1.0.0-beta.4` or later use `envmgr update`.

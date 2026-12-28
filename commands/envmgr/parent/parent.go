@@ -86,6 +86,7 @@ func (c *commandDefinition) defineSubCommands() {
 			command.RunE = runGroup
 		}
 	}
+	addCompletions(c.cmd)
 }
 
 func (c *commandDefinition) defineFlags() {
@@ -109,6 +110,9 @@ func newLeaf(parent *cobra.Command, use, short string, nargs int, run func(cmd *
 		SilenceUsage: true,
 		RunE:         run,
 	}
+	// Without this a shell offers file names; a command that takes a name
+	// sets its own (complete.go).
+	command.ValidArgsFunction = cobra.NoFileCompletions
 	helpers.CobraHelper.AddCommandToParent(command, parent)
 	return command
 }

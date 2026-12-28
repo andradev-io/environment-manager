@@ -56,7 +56,7 @@ func reportReplaced(w io.Writer, profileName, key string, r profile.ReplacedRef)
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:               "set <profile> <VAR> <value>",
-		ValidArgsFunction: complete.Profile(0, 2),
+		ValidArgsFunction: complete.Var(2),
 		Short:             "Set a variable in a profile (creates the profile if missing)",
 		Long: `Set the variable VAR to value in a profile, creating the profile when it does
 not exist. Profiles are stored as JSON files (mode 0600) under $ENVMGR_HOME

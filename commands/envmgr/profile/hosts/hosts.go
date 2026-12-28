@@ -66,7 +66,7 @@ are refused. A name already mapped to another IP in the profile moves.`,
 
 	remove := &cobra.Command{
 		Use:               "remove <profile> <hostname>|<ip>",
-		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		ValidArgsFunction: complete.HostTarget,
 		Short:             "Remove a hostname, or the whole entry of an IP, from a profile",
 		Args:              cobra.ExactArgs(2),
 		SilenceUsage:      true,
