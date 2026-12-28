@@ -8,9 +8,13 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/andradev-io/environment-manager/internal/admin"
 	"github.com/andradev-io/environment-manager/internal/configsrc"
 	"github.com/andradev-io/environment-manager/internal/profile"
+	"github.com/andradev-io/environment-manager/internal/remote"
+	"github.com/andradev-io/environment-manager/internal/webhooks"
 	"github.com/spf13/cobra"
 )
 
@@ -63,6 +67,7 @@ func TestCompleteNames(t *testing.T) {
 	completionHome(t)
 	all := []string{"demo", "dev", "prod"}
 	servers := []string{"cloud", "lab"}
+	vars := []string{"MY_KEY"}
 	const none = cobra.ShellCompDirectiveNoFileComp
 	const files = cobra.ShellCompDirectiveDefault
 	for _, c := range []struct {
@@ -77,10 +82,13 @@ func TestCompleteNames(t *testing.T) {
 		{[]string{"shell", "de"}, []string{"demo", "dev"}, none},
 		{[]string{"shell", "dev", ""}, nil, none},
 		{[]string{"set", ""}, all, none},
-		{[]string{"set", "dev", ""}, nil, none},
+		{[]string{"set", "dev", ""}, vars, none},
 		{[]string{"set", "dev", "VAR", ""}, nil, files},
 		{[]string{"unset", ""}, all, none},
-		{[]string{"unset", "dev", ""}, nil, none},
+		{[]string{"unset", "dev", ""}, vars, none},
+		{[]string{"unset", "dev", "MY_KEY", ""}, nil, none},
+		{[]string{"unset", "absent", ""}, nil, none},
+		{[]string{"secrets", "ref", "dev", ""}, vars, none},
 		{[]string{"run", ""}, all, none},
 		{[]string{"run", "dev", ""}, nil, files},
 		{[]string{"run", "dev", "--", ""}, nil, files},
@@ -125,6 +133,87 @@ func TestCompleteUsesHomeFlag(t *testing.T) {
 	}
 	if got, _ := completeArgs(t, "hosts", "apply", "--home", other, ""); !slices.Equal(got, []string{"elsewhere"}) {
 		t.Errorf("got %q", got)
+	}
+}
+
+func TestCompleteHostTargetsAndSources(t *testing.T) {
+	home := completionHome(t)
+	store := &profile.Store{Dir: home}
+	if err := store.SetHostEntry("dev", profile.HostEntry{IP: "10.0.0.1", Names: []string{"api.test", "db.test"}}); err != nil {
+		t.Fatal(err)
+	}
+	src := &profile.Source{Type: "config-server", Server: "https://lab.example.com", App: "billing", Env: "dev"}
+	if err := store.Save(profile.Profile{Name: "remote", Vars: map[string]string{}, Source: src}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args, want []string
+	}{
+		{[]string{"profile", "hosts", "remove", "dev", ""}, []string{"api.test", "db.test", "10.0.0.1"}},
+		{[]string{"config", "logout", ""}, []string{"billing/dev"}},
+	} {
+		if got, _ := completeArgs(t, c.args...); !slices.Equal(got, c.want) {
+			t.Errorf("%q: got %q, want %q", c.args, got, c.want)
+		}
+	}
+}
+
+func TestCompleteParentNames(t *testing.T) {
+	home := completionHome(t)
+	dir := filepath.Join(home, "parent")
+	hub := remote.NewHubState(dir)
+	secret, _, err := hub.CreateInvite("laptop", remote.RoleReadWrite, time.Hour, remote.CapInventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := hub.Enroll(secret, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := hub.CreateInvite("pending", remote.RoleReadWrite, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	// A child is untrusted: what a shell would interpret is never offered.
+	err = hub.SaveInventory("laptop", remote.InventoryResult{Profiles: []remote.InventoryProfile{
+		{Name: "work", VarNames: []string{"API_URL", "A;reboot"}},
+		{Name: "$(reboot)"},
+		{Name: "a b"},
+		{Name: "--force"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := admin.CreateToken(dir, "ci", []string{"read"}, time.Now().Add(48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	sub, _, err := webhooks.NewStore(dir).AddSubscription("ops", "https://hooks.example.com/x", []string{"admin.created"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		args, want []string
+	}{
+		{[]string{"parent", "revoke", ""}, []string{"laptop"}},
+		{[]string{"parent", "inventory", "l"}, []string{"laptop"}},
+		{[]string{"parent", "profiles", ""}, []string{"laptop"}},
+		{[]string{"parent", "show", "laptop", ""}, []string{"work"}},
+		{[]string{"parent", "pull", "laptop", ""}, []string{"work"}},
+		{[]string{"parent", "delete", "laptop", ""}, []string{"work"}},
+		{[]string{"parent", "set", "laptop", "work", ""}, []string{"API_URL"}},
+		{[]string{"parent", "unset", "laptop", "work", ""}, []string{"API_URL"}},
+		{[]string{"parent", "push", ""}, []string{"laptop"}},
+		{[]string{"parent", "hosts", ""}, []string{"laptop"}},
+		{[]string{"parent", "hosts", "laptop", "a"}, []string{"add", "apply-profile"}},
+		{[]string{"parent", "hosts", "laptop", "group", ""}, []string{"enable", "disable"}},
+		{[]string{"parent", "hosts", "laptop", "apply-profile", ""}, []string{"work"}},
+		{[]string{"parent", "cancel", ""}, []string{"pending"}},
+		{[]string{"parent", "token", "revoke", ""}, []string{"ci"}},
+		{[]string{"parent", "webhook", "remove", ""}, []string{sub.ID}},
+		{[]string{"parent", "agents", ""}, nil},
+	} {
+		got, directive := completeArgs(t, c.args...)
+		if !slices.Equal(got, c.want) || directive != cobra.ShellCompDirectiveNoFileComp {
+			t.Errorf("%q: got %q :%d, want %q", c.args, got, directive, c.want)
+		}
 	}
 }
 

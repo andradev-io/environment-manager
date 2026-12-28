@@ -74,7 +74,7 @@ func unsetVar(store *profile.Store, name, key string) (string, error) {
 func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 	command := &cobra.Command{
 		Use:               "unset <profile> <VAR>",
-		ValidArgsFunction: complete.Profile(0, complete.NoFiles),
+		ValidArgsFunction: complete.Var(complete.NoFiles),
 		Short:             "Remove a variable or a secret reference from a profile",
 		Long: `Remove the variable VAR, a literal or a secret reference, from a profile
 (a reference is only forgotten: the secret stays in gopass). The profile itself is kept (use

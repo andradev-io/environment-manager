@@ -39,6 +39,7 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/internal/exitcode"
 	"github.com/andradev-io/environment-manager/internal/filelock"
 	ipkg "github.com/andradev-io/environment-manager/internal/packages"
@@ -197,6 +198,9 @@ func attachPending(parent *cobra.Command, d pendingDeps) *cobra.Command {
 		},
 	}
 	approve.Flags().BoolVar(&pause, "pause", false, "wait for Enter before exiting (for a console window opened for this)")
+	for _, sub := range []*cobra.Command{show, approve, reject} {
+		sub.ValidArgsFunction = complete.Names(0, c.openIDs)
+	}
 	list.AddCommand(show, approve, reject)
 	parent.AddCommand(list)
 	return list
@@ -242,6 +246,26 @@ func pauseAsked(raw []string) bool {
 		}
 	}
 	return pause
+}
+
+// openIDs lists the ids of the open requests for shell completion. It only
+// reads the store.
+func (c *pendingCmd) openIDs(*cobra.Command, []string) []string {
+	dir, err := c.dir()
+	if err != nil {
+		return nil
+	}
+	recs, err := c.store(dir).List()
+	if err != nil {
+		return nil
+	}
+	var ids []string
+	for _, r := range recs {
+		if pkgrequest.IsOpen(r.State) {
+			ids = append(ids, r.ID)
+		}
+	}
+	return ids
 }
 
 // noSubcommand refuses an argument to `pending`: it is a mistyped

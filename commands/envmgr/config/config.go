@@ -341,10 +341,11 @@ source changes meanwhile.`,
 		RunE:          c.login,
 	}
 	logout := &cobra.Command{
-		Use:           "logout <app>/<env>",
-		Short:         "Remove the stored API key for an app/env",
-		SilenceErrors: true,
-		RunE:          c.logout,
+		ValidArgsFunction: complete.SourceTarget,
+		Use:               "logout <app>/<env>",
+		Short:             "Remove the stored API key for an app/env",
+		SilenceErrors:     true,
+		RunE:              c.logout,
 	}
 	for _, sub := range []*cobra.Command{login, logout} {
 		sub.Flags().StringVar(&c.server, "server", "", "config server name or URL (default: $"+configsrc.EnvServerName+", $"+configsrc.EnvServer+", then the current server)")

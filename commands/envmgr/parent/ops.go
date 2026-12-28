@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/andradev-io/environment-manager/commands/envmgr/internal/complete"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	agent "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/types/context"
@@ -113,8 +112,6 @@ func createPushCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.Comm
 			}
 			return nil
 		})
-	// The profile is this machine's; the agent is not completed.
-	command.ValidArgsFunction = complete.Profile(1, complete.NoFiles)
 	return command
 }
 
