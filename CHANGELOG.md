@@ -4,6 +4,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+- **New:** the admin panel invites machines: **Invite machine** on the Machines page asks for a name, what the parent may do and an authenticator code, then shows the `envmgr join` command once. Open invites are listed there and can be cancelled.
+- **New:** `envmgr parent serve --addr-public <host:port>` sets the address every new invite tells a machine to connect to, for a hub behind a DNS name or a port forward.
+
 ## 1.0.0-beta.14
 
 Start a shell with a profile, without touching your other terminals, and a Git Bash fix. From `1.0.0-beta.4` or later use `envmgr update`.

@@ -28,6 +28,8 @@ export const HUB_AUDIT_OPS: readonly string[] = [
 	'fanout.unset',
 	'fanout.delete',
 	'fanout.put',
+	'invites.create',
+	'invites.cancel',
 	'tokens.create',
 	'tokens.revoke',
 	'webhooks.subscription.create',

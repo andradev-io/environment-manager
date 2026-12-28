@@ -74,8 +74,12 @@ type auditEntry struct {
 	// Server is the URL of a config server saved or deleted in the panel
 	// (Target is its name).
 	Server string `json:"server,omitempty"`
-	Result string `json:"result"`
-	Error  string `json:"error,omitempty"`
+	// Role and Grants are what an invite made in the panel gives (Target is
+	// the machine name it is for).
+	Role   string   `json:"role,omitempty"`
+	Grants []string `json:"grants,omitempty"`
+	Result string   `json:"result"`
+	Error  string   `json:"error,omitempty"`
 }
 
 // auditLogger appends JSON lines under a mutex. maxBytes is the rotation
@@ -208,15 +212,22 @@ func hdlBoundEntry(e auditEntry) auditEntry {
 	e.Server = hdlAuditText(e.Server)
 	e.Result = hdlAuditText(e.Result)
 	e.Error = hdlAuditText(e.Error)
-	if len(e.Tags) > 0 {
-		n := min(len(e.Tags), hdlMaxEntryTags)
-		tags := make([]string, n)
-		for i := range tags {
-			tags[i] = hdlAuditText(e.Tags[i])
-		}
-		e.Tags = tags
-	}
+	e.Role = hdlAuditText(e.Role)
+	e.Tags = hdlBoundList(e.Tags)
+	e.Grants = hdlBoundList(e.Grants)
 	return e
+}
+
+// hdlBoundList bounds a list field of an entry: its length and each text.
+func hdlBoundList(list []string) []string {
+	if len(list) == 0 {
+		return list
+	}
+	out := make([]string, min(len(list), hdlMaxEntryTags))
+	for i := range out {
+		out[i] = hdlAuditText(list[i])
+	}
+	return out
 }
 
 // Append marshals the entry and appends it. Rotation happens before the

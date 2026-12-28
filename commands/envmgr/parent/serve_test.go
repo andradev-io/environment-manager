@@ -539,7 +539,7 @@ func TestStartServedHubStopsTheNotifierWhenTheHubFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := startServedHub(st, "127.0.0.1:99999", agent.WebConfig{}, log.New(io.Discard, "", 0)); err == nil {
+	if _, err := startServedHub(st, "127.0.0.1:99999", "", agent.WebConfig{}, log.New(io.Discard, "", 0)); err == nil {
 		t.Fatal("hub started on an invalid port")
 	}
 	select {

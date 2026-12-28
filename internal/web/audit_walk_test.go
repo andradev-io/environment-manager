@@ -100,6 +100,7 @@ func newWalkEnv(t *testing.T) *walkEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hub.SetInviteTarget("hub.example:7777", strings.Repeat("ab", 32))
 	caps := []string{remote.CapHosts, remote.CapInventory}
 	enroll := func(name string) string {
 		t.Helper()
@@ -466,6 +467,9 @@ func walkRows(subID string, drafts walkDrafts) []walkRow {
 	token := func(name, scope, code string) walkBody {
 		return walkBody{"name": name, "scopes": []string{scope}, "expires": "1d", "totp": code}
 	}
+	invite := func(name, expires, code string) walkBody {
+		return walkBody{"name": name, "role": "rw", "caps": []string{"inventory"}, "expires": expires, "totp": code}
+	}
 	hook := func(name, url string) walkBody {
 		return walkBody{"name": name, "url": url, "events": []string{"profile.changed"}}
 	}
@@ -562,6 +566,21 @@ func walkRows(subID string, drafts walkDrafts) []walkRow {
 			walkFailed("unknown server", "/api/v1/config-servers/walk-srv", nil, http.StatusNotFound),
 			walkQuiet("invalid server name", "/api/v1/config-servers/-bad", nil, http.StatusBadRequest),
 			walkBroken("config-servers.json cannot be read", "/api/v1/config-servers/walk-srv", nil, "config-servers.json"),
+		}},
+		{pattern: "POST /api/v1/invites", op: "invites.create", calls: []walkCall{
+			walkWrite("create", "/api/v1/invites", invite("walk-inv", "15m", walkCode), http.StatusCreated),
+			walkQuiet("invalid expiry", "/api/v1/invites", invite("walk-inv2", "2d", walkCode), http.StatusBadRequest),
+			walkQuiet("no TOTP code", "/api/v1/invites", invite("walk-inv2", "15m", ""), http.StatusBadRequest),
+			walkQuiet("wrong TOTP code", "/api/v1/invites", invite("walk-inv2", "15m", walkWrongCode), http.StatusUnauthorized),
+			walkFailed("an unused invite has the name", "/api/v1/invites", invite("walk-inv", "15m", walkCode), http.StatusConflict),
+			walkFailed("an enrolled machine has the name", "/api/v1/invites", invite("kid", "15m", walkCode), http.StatusConflict),
+			walkBroken("invites.json cannot be read", "/api/v1/invites", invite("walk-inv2", "15m", walkCode), "invites.json"),
+		}},
+		{pattern: "DELETE /api/v1/invites/{name}", op: "invites.cancel", calls: []walkCall{
+			walkWrite("cancel", "/api/v1/invites/walk-inv", nil, http.StatusOK),
+			walkFailed("unknown invite", "/api/v1/invites/walk-inv", nil, http.StatusNotFound),
+			walkQuiet("invalid name", "/api/v1/invites/-bad", nil, http.StatusBadRequest),
+			walkBroken("invites.json cannot be read", "/api/v1/invites/walk-inv", nil, "invites.json"),
 		}},
 		{pattern: "POST /api/v1/tokens", op: "tokens.create", calls: []walkCall{
 			walkWrite("create", "/api/v1/tokens", token("walk-new", "read", walkCode), http.StatusCreated),

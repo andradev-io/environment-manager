@@ -172,6 +172,15 @@ describe('Audit', () => {
 		expect(detailsOf('config-servers.create')).toHaveTextContent(/^Target: homeServer: https:\/\/home\.example$/)
 	})
 
+	it('shows what an invite gives', () => {
+		const entry: AuditEntry = { ts: '2026-12-27T10:00:00Z', who: 'vini', machine: '', op: 'invites.create', target: 'laptop', role: 'ro', grants: ['hosts', 'inventory'], result: 'ok' }
+		expect(HUB_AUDIT_OPS).toContain(entry.op)
+		mockUseAudit({ entries: [entry] })
+		render(<Audit />)
+
+		expect(detailsOf('invites.create')).toHaveTextContent(/^Target: laptopAccess: roGrants: hosts, inventory$/)
+	})
+
 	it('leaves the Details cell empty for an entry with no target, group or tags', () => {
 		mockUseAudit()
 		render(<Audit />)

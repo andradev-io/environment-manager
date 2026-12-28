@@ -27,6 +27,8 @@ export const contentPhaseC = {
     columnDetails: 'Details',
     detailTarget: 'Target',
     detailServer: 'Server',
+    detailRole: 'Access',
+    detailGrants: 'Grants',
     detailGroup: 'Group',
     detailTags: 'Tags',
     columnResult: 'Result',

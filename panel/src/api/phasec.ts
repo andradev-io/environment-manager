@@ -25,6 +25,9 @@ export interface AuditEntry {
   // server is the URL of a config server saved or deleted in the panel
   // (target is its name).
   server?: string
+  // role and grants are what an invite gives (target is the machine name).
+  role?: string
+  grants?: string[]
   result: 'ok' | 'error'
   error?: string
 }

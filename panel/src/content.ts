@@ -52,7 +52,7 @@ export const content = {
   machines: {
     title: 'MACHINES',
     onlineCount: (count: number) => `${count} online`,
-    empty: 'No machines enrolled. Invite one with `envmgr parent invite`.',
+    empty: 'No machines yet. Invite one to get started.',
     statusOnline: 'Online',
     statusOffline: 'Offline',
     lastSeen: (time: string) => `Last seen: ${time}`,

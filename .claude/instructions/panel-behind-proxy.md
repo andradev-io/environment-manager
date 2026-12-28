@@ -39,7 +39,7 @@ How to serve the panel at `https://<name>` on the default ports, with the proxy 
              - url: http://<lan-ip>:80
    ```
 
-4. Leave port 7777 out of the proxy. Children pin the hub's own certificate, so a proxy that ends TLS breaks `envmgr join`. If the panel's name now points at the proxy, give the hub a second name for children and make new invites with it.
+4. Leave port 7777 out of the proxy. Children pin the hub's own certificate, so a proxy that ends TLS breaks `envmgr join`. If the panel's name now points at the proxy, give the hub a second name for children and add `--addr-public <that-name>:7777` to `parent serve`: every new invite then uses it, the panel's too (up to `v1.0.0-beta.14` the option exists only on `parent invite`).
 
 5. Check: `https://<name>` shows the panel without a certificate warning; `http://<lan-ip>/` from another machine answers 403 `this address answers only the reverse proxy`. With a webhook on `admin.login_failed`, a wrong login reports your own address, not the proxy's.
 

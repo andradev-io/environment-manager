@@ -16,11 +16,11 @@ envmgr parent serve --addr 192.168.1.10:7777
 - Keep it running (foreground); Ctrl+C stops it.
 - Allow inbound TCP 7777 from the children only (firewall).
 - For a child on the same machine, the default `envmgr parent serve` (127.0.0.1:7777) is enough.
-- If the hub listens on `0.0.0.0`, or children reach it through NAT/DNS, add `--addr-public <host:port>` to every `invite` below.
+- If the hub listens on `0.0.0.0`, or children reach it through NAT/DNS, add `--addr-public <host:port>` to `serve`: every invite then tells children to connect there. On a release up to `v1.0.0-beta.14` add it to every `invite` below instead.
 
 ## 2. On the parent: create a join code
 
-In a second terminal:
+With the admin panel (after `v1.0.0-beta.14`): Machines, **Invite machine**, copy the command it shows once, and go on with step 3. Or on the command line:
 
 ```sh
 envmgr parent invite --name laptop                 # read-write, valid 15 minutes

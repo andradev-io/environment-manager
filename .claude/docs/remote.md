@@ -23,7 +23,7 @@ The remote code (`internal/remote/`) uses the standard library only; the admin p
 - On the parent, only the **local admin** and the **admin panel** can drive children:
   - every `envmgr parent ...` command reads the state files, or talks to the hub's loopback admin API with a per-start admin token;
   - the web listener (off unless `envmgr parent serve --web`) lists machines and relays operations only for a logged-in admin session (password and TOTP) or an API token with the needed scope (`admin-panel.md`);
-  - nothing on the network can create invites or add a grant.
+  - an invite is made on the parent's command line, or in the panel by a logged-in admin who enters a TOTP code (never by an API token); nothing adds a grant to a machine that is already enrolled.
 - Each invite grants a role, and the stricter rule always wins:
   - `rw`: read and write.
   - `ro` (`invite --read-only`): read only. The hub refuses mutations for `ro` children, and the child refuses them again on its side.
@@ -69,7 +69,8 @@ Every successful `put`, `set` and `unset` from a parent (also when it creates th
    - It creates a 32-byte random secret and stores only its SHA-256, with expiry, name, role and capabilities.
    - It prints `envmgr join <code>`.
    - The code is `base64url(JSON{addr, fp, secret, name?, exp})`.
-   - `addr` defaults to the running hub's listen address. Pass `--addr-public` when children must use another address, such as a LAN IP, a DNS name or a port forward.
+   - `addr` is where the child connects. When that is not the listen address (a DNS name, a port forward, or a hub on `0.0.0.0`), start the hub with `parent serve --addr-public <host:port>`: every new invite then carries it, the panel's too. `invite --addr-public` sets it for one invite.
+   - The admin panel makes the same invites (**Invite machine**; `admin-panel.md`, "Invite a machine").
 3. **Child** runs `envmgr join <code> [--name n]`.
    - It pins `fp` and refuses any other certificate.
    - It POSTs `/v1/enroll {secret, name}`.
@@ -121,7 +122,7 @@ Exact commands for two machines are in `.claude/instructions/connect-a-child.md`
 | parent | `parent/invites.json` | pending invites: name, role, caps, secret **hash**, expiry | 0600 |
 | parent | `parent/agents.json` | children: name, role, caps, credential **hash**, enrolled-at | 0600 |
 | parent | `parent/agents-seen.json` | last-seen per child | 0600, written only by the hub |
-| parent | `parent/admin.json` | loopback admin address, **admin token**, fingerprint, public address, pid, web panel address (`webAddr`, with `--web`) | 0600. New token on every start, removed on clean shutdown. |
+| parent | `parent/admin.json` | loopback admin address, **admin token**, fingerprint, the address new invites carry (`publicAddr`), pid, web panel address (`webAddr`, with `--web`) | 0600. New token on every start, removed on clean shutdown. |
 | parent | `parent/state.lock` | cross-process lock for state changes | transient |
 | parent | `parent/inventory.json` | latest inventory per enrolled child (names, never values) | 0600. Written by the hub from uploads; an entry goes when the child is revoked or loses the `inventory` grant. |
 | parent | `parent/admin-creds.json` | admin panel password hash (argon2id), **TOTP secret**, recovery-code hashes | 0600. `envmgr parent admin init`. |
@@ -175,7 +176,7 @@ The admin API is not served on the public listener. The admin panel's web listen
 | Enrollment or credential brute force | Per-IP lockout after 5 consecutive failures: 1 s, doubling up to 5 min (429), also against valid secrets during the lockout. The table is bounded. |
 | Stolen child credential | Revoke on the parent; it takes effect within 2 s on a running hub. Credentials are per child, so one leak does not affect the others. |
 | One child acting on another | Jobs are bound to the agent name. A child can only fetch its own queue and answer its own job ids (404 otherwise). |
-| Network clients driving children | No network endpoint creates invites or adds a grant. The admin API listens on loopback only, checks the peer address and needs a per-start random token. The web listener is off unless `--web`; before an admin exists it serves only the first-run setup page, which needs the one-time setup code `parent serve` prints (phase G; a non-loopback address is refused with `--no-setup` or an unusable credentials file); it relays only for an admin session (password and TOTP; CSRF on writes) or an API token with the needed scope; no token reaches reveal, grant removal, hosts apply/unapply or token management. Details in `admin-panel.md`. |
+| Network clients driving children | No network endpoint adds a grant to an enrolled machine, and only the panel makes invites, for an admin session with a TOTP re-check. The admin API listens on loopback only, checks the peer address and needs a per-start random token. The web listener is off unless `--web`; before an admin exists it serves only the first-run setup page, which needs the one-time setup code `parent serve` prints (phase G; a non-loopback address is refused with `--no-setup` or an unusable credentials file); it relays only for an admin session (password and TOTP; CSRF on writes) or an API token with the needed scope; no token reaches reveal, grant removal, hosts apply/unapply, invites or token management. Details in `admin-panel.md`. |
 | A hostile child's answers | The hub cleans a child's error text and code (control and format characters become spaces, capped) and accepts one answer per job. A dotfiles answer, and since phase F a packages answer or report, is checked against its operation's shape and the limits, and its error text is replaced with the hub's fixed text. A child's capability announcements have a per-machine budget. The CLI escapes child text before printing it (`safeText`, `safeLine`, and the `--json` writer). |
 | Path traversal / injection | `profile.ValidName` / `ValidVar` checked at the CLI, at the hub before relaying, and again on the child before executing; `ENVMGR_` names and NUL values refused on the hub and the child. Unknown operations are rejected. |
 | Remote code execution | The child maps each allowed operation 1:1 to `profile.Store` (or, with the hosts grant, to `internal/hosts` on its own hosts file). There is no exec, shell or file path in the protocol. Values are data, though: a `rw` parent (and, through the panel, a session or a `profiles:write` token) chooses the values it writes, including variables that shells or programs run (`PROMPT_COMMAND`, `BASH_ENV`, `NODE_OPTIONS`, ...), so it controls what runs in shells that activate the profiles it wrote, the prompt hook's machine-wide selection included. That is the trust a `rw` binding gives; join with `--read-only` where it is not wanted. |
