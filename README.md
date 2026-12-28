@@ -10,7 +10,7 @@ If you support my work and want to keep me motivated to continue developing usef
 
 A terminal tool to manage your environment: **named profiles of environment variables per shell session**, the **hosts file**, **other machines**, and your **dotfiles**.
 
-> **Beta.** The current release is `1.0.0-beta.15`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
+> **Beta.** The current release is `1.0.0-beta.16`. It works and is tested, but commands, flags and file formats may still change before 1.0.0, and releases are not signed yet. What is in it and the known limits: [`CHANGELOG.md`](CHANGELOG.md).
 
 ![envmgr profiles demo](docs/showcase/media/profiles.gif)
 
@@ -197,7 +197,7 @@ envmgr parent profiles laptop
 envmgr parent set laptop dev MY_API_URL https://api.dev.example.com
 ```
 
-On the **child**: `envmgr join <code>`. It connects and keeps running in the background (after `1.0.0-beta.15`; `envmgr agent status`, `stop` and `start` control it, `envmgr agent service install` starts it when you sign in). The child dials the parent (it opens no port), pins the parent's certificate, and takes orders only from it. Codes are single-use and expire (since `1.0.0-beta.15` the admin panel's Machines page makes them too, and `parent serve --addr-public <host:port>` sets the address for all of them); `invite --read-only` makes a read-only child, `--allow-hosts` additionally lets the parent edit the child's hosts block; `envmgr parent revoke laptop` cuts it off. See [`.claude/docs/remote.md`](.claude/docs/remote.md) and [`.claude/instructions/connect-a-child.md`](.claude/instructions/connect-a-child.md).
+On the **child**: `envmgr join <code>`. It connects and keeps running in the background (since `1.0.0-beta.16`; `envmgr agent status`, `stop` and `start` control it, `envmgr agent service install` starts it when you sign in). The child dials the parent (it opens no port), pins the parent's certificate, and takes orders only from it. Codes are single-use and expire (since `1.0.0-beta.15` the admin panel's Machines page makes them too, and `parent serve --addr-public <host:port>` sets the address for all of them); `invite --read-only` makes a read-only child, `--allow-hosts` additionally lets the parent edit the child's hosts block; `envmgr parent revoke laptop` cuts it off. See [`.claude/docs/remote.md`](.claude/docs/remote.md) and [`.claude/instructions/connect-a-child.md`](.claude/instructions/connect-a-child.md).
 
 Since `1.0.0-beta.6`: `envmgr parent serve --web` adds a web admin panel and HTTP API on the parent (login from `envmgr parent admin init`, API tokens from `envmgr parent token`, signed webhooks from `envmgr parent webhook`), and new invites let the parent collect a read-only inventory of the child (`--no-inventory` opts out). `envmgr parent service install` and `envmgr agent service install` install the hub and the agent as background services (tested with fakes only). See [`.claude/docs/admin-panel.md`](.claude/docs/admin-panel.md), [`.claude/instructions/admin-init.md`](.claude/instructions/admin-init.md) and [`.claude/instructions/admin-tokens-webhooks.md`](.claude/instructions/admin-tokens-webhooks.md).
 

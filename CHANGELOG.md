@@ -4,9 +4,23 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+## 1.0.0-beta.16
+
+`envmgr join` gives the terminal back. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
+
+**Tested:** automated tests on Windows, Linux and macOS in CI; by hand on one Windows machine with Microsoft Defender on (join, close the window, stop, start, leave) and on one Linux machine (join in a terminal that closes, a hub that goes away and comes back, a revoked machine). A real Windows sign-in with the new entry, and a real systemd or launchd service, were not tried.
+
+**If you installed the Windows agent service with an earlier version,** run `envmgr agent service install` again: it replaces the scheduled task.
+
+### Changes
+
 - **Changed:** `envmgr join` gives the terminal back. Once the machine is connected, the agent keeps running in the background; `--foreground` keeps it in the terminal as before. **A script that relied on `join` staying in the foreground needs `--foreground`.**
 - **New:** `envmgr agent start` and `envmgr agent stop`, and `envmgr agent status` says whether the agent runs. One agent runs per envmgr home: a second `agent run` is refused. `envmgr agent leave` stops the running agent.
 - **Changed (Windows):** `envmgr agent service install` starts the agent in the background when you sign in, through an entry of your own user, instead of a scheduled task. Microsoft Defender blocked that task on one machine and quarantined `envmgr.exe`, and Windows ends such tasks after 72 hours and on battery. `envmgr parent service install` still uses a scheduled task.
+- **Changed (macOS):** launchd starts the agent again only after an error, so `envmgr agent stop` holds. Run `envmgr agent service install` again to get this.
+- **Fixed (Windows):** `envmgr update` and the install script work again while a running program, such as the agent, still uses the executable an earlier update replaced. `envmgr update` also says when a running agent needs a restart.
 
 ## 1.0.0-beta.15
 
