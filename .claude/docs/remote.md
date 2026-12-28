@@ -77,16 +77,16 @@ Every successful `put`, `set` and `unset` from a parent (also when it creates th
    - The hub consumes the invite atomically under a lock, so it is single use. Expired, used, cancelled or unknown codes all get a bare 401.
    - Tags or a stored inventory left under the same name by an earlier revoke are removed first. If they cannot be, or `tags.json` or `inventory.json` cannot be read, the hub answers 400 `enrollment failed`, its log names the file to repair, and the code stays unused; while such a file cannot be read, no machine can enroll.
    - The hub returns a long-lived per-child credential (32 random bytes; the hub stores only its hash).
-   - The child saves `<ENVMGR_HOME>/agent/parent.json` (0600) and starts the loop. Use `--no-run` to only enroll.
+   - The child saves `<ENVMGR_HOME>/agent/parent.json` (0600), starts the agent in the background and returns once it is connected ("The agent in the background" below). `--foreground` keeps the loop in this terminal, `--no-run` only enrolls.
    - If the parent fixed `--name`, the child cannot change it. Otherwise the child's `--name` is used, or a generated `agent-xxxxxx`.
-4. **Loop** (`envmgr agent run`, or the tail of `join`):
+4. **Loop** (`envmgr agent run`; `join` and `agent start` run it in the background):
    - `envmgr agent run --home <dir>` takes the same flag as `parent serve` (step 1), with the same default; the binding is then `<dir>/agent/parent.json`. `join` has no `--home`: it uses `ENVMGR_HOME`.
    - It pings, then long-polls `GET /v1/agent/poll` (held about 25 s).
    - It runs only allow-listed operations, validating every name, and POSTs `/v1/agent/result/{id}`.
    - Network errors reconnect with capped exponential backoff (1 s up to 60 s).
    - A 401 means revoked: the child pings again half a second later and stops, telling the user, only when that is refused too (a ping that passes keeps the loop going; an older parent on Windows could refuse a healthy child for a moment while it rewrote its state). So the hub sends 401 only when it has read its state and the credential is not in it. When it cannot read the state it denies with 503, which the child retries and which does not count towards the lockout.
    - A refused answer is posted once more: when the parent answers a result post with 401 and the confirming ping half a second later passes, the child posts the same answer again. A second 401 is checked the same way: a refused ping stops the loop as revoked, a passing one drops the answer with a log line that names only the operation. A 404 to either post means the parent stopped waiting, and the answer is dropped quietly. There is never a third post.
-   - Ctrl+C or SIGTERM (a systemd or launchd stop, a plain `kill`) stops it cleanly. SIGHUP is not handled, so `nohup` keeps working.
+   - Ctrl+C or SIGTERM (a systemd or launchd stop, a plain `kill`) stops it cleanly. SIGHUP is not handled, so `nohup` keeps working. `envmgr agent stop` stops it the same way from another terminal.
 5. **Parent operations** go through the hub, which relays them to the child and waits about 15 s for its answer:
 
    ```text
@@ -188,13 +188,28 @@ The admin API is not served on the public listener. The admin panel's web listen
 | Resource exhaustion | 1 MiB request body limit, 64 KiB headers, server timeouts (ReadHeader 10 s, Read 30 s, Write 45 s, Idle 90 s), client response limit 8 MiB, per-child job queue of 8. |
 | Secret leakage | Logs carry agent name, operation and profile name, never values, secrets or tokens. Failed auth logs only IP and path. `parent show` masks values (`********`, length hidden) unless `--reveal`. Listings never print secrets. |
 
+## The agent in the background
+
+`envmgr join` and `envmgr agent start` run `envmgr agent run --background` (a hidden flag) without a terminal, wait up to 15 s for the connection and return. Unreleased (after `v1.0.0-beta.15`). Code: `internal/agentproc`, `commands/envmgr/agent/background.go`.
+
+- **One agent per envmgr home.** The running agent, in a terminal, in the background or as a service, holds a lock on `<home>/agent/agent-run.lock` while it lives, so a killed agent never looks alive. A second one says that an agent runs already and ends without an error, so systemd and launchd do not start it again and again: stop the background agent before you start the service by hand. An agent of `v1.0.0-beta.15` or older takes no lock and is not seen.
+- **State**: `agent-run.json` (0600) holds the pid, version, start time, whether it runs in the background and the connection (`starting`, `connected`, `disconnected`, `stopped`, `failed` with the reason). `envmgr agent status` prints it as `running:`.
+- **Stop**: `envmgr agent stop` writes `agent-stop` with the random id of that instance; the agent looks four times a second and stops as on Ctrl+C. No process is killed, so it works the same on Windows, and a request for an earlier instance is ignored. `agent leave` stops the agent too, and `join --force` replaces it.
+- **Log**: `agent.log` (0600), moved to `agent.log.1` at 1 MiB. It holds what the terminal showed before: connection changes and the operations with their names, never values. The trace of a crash goes to `agent-crash.log`, which the next background agent empties.
+- **Environment**: the agent starts without the profile that is active in the terminal, so the values of that profile do not stay in its memory.
+- **Windows**: the process gets a console that is never shown, so the programs it starts open no window. It leaves the terminal's job when the job allows that. Under a job that does not (some ssh servers and IDE terminals), closing the terminal can still end it.
+- **Linux and macOS**: the process gets a session of its own. A systemd setting `KillUserProcesses=yes` still ends it at logout; use `agent service install` with lingering there.
+- It keeps the rights of the terminal that started it: started elevated or as root, it can edit the hosts file and refuses dotfiles and package jobs.
+- It does not survive a restart of the machine: see `agent service install` below. After `envmgr update` it runs the old version until `agent stop` and `agent start`; the update says so.
+
 ## Background service
 
 `envmgr parent service install|uninstall|status` and `envmgr agent service install|uninstall|status` install the hub or agent as a background service (`envmgr-parent-serve`, `envmgr-agent-run`). On `main` both `service` groups are built but not attached to the CLI (the commands do not run); the phase D fix round on branch `phase-d` attached them.
 
 - Linux: a systemd user unit, enabled but not started by `install` (it starts with the next login, or with `systemctl --user start envmgr-parent-serve`, or `envmgr-agent-run` for the agent); `loginctl enable-linger $USER` keeps it running after logout.
-- macOS: a launchd agent, loaded and started by `install`.
-- Windows: a scheduled task that runs at logon (`--mode task`, the default; `install` does not start it). `--mode service` registers a Windows service (needs elevation), but envmgr does not answer the Windows service manager yet, so that mode is untried.
+- macOS: a launchd agent, loaded and started by `install`. launchd starts the agent again only after an error, so `envmgr agent stop` holds until the next login (after `v1.0.0-beta.15`; a hub, and an agent service installed before, is always restarted). `install` stops a background agent first.
+- Windows, agent (after `v1.0.0-beta.15`): `--mode login`, the default, writes the value `envmgr-agent-run` under the user's own `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`; it runs `envmgr agent start --no-wait` at sign-in (a console window may show for a moment). No administrator rights. `install` also starts the agent now, and ends and removes a scheduled task an earlier version made. `uninstall` leaves a running agent alone and says so. The agent has no `--mode task` any more: on 2026-12-27 Microsoft Defender took the started task for malware (`Behavior:Win32/Execution.A!ml`) and quarantined `envmgr.exe`, and Windows ends such a task after 72 hours and on battery.
+- Windows, parent: a scheduled task that runs at logon (`--mode task`, the default; `install` does not start it), with those same limits. `--mode service` registers a Windows service (needs elevation), but envmgr does not answer the Windows service manager yet, so that mode is untried.
 - Home: when `ENVMGR_HOME` is set at install time, every platform and mode (the systemd unit, the launchd agent, the Windows task and `--mode service`) runs the service with `--home <that home, made absolute>`; `install` makes it absolute because the service starts in another folder. With `ENVMGR_HOME` unset nothing about the home is written, and the service uses the default home of the account it runs as.
 - Logs: the launchd agent writes its output to `<home>/parent/service.log` or `<home>/agent/service.log` (the agent service never uses the parent folder); the systemd unit's output goes to the journal; the Windows task or service writes no log file (its output is not kept).
 - The hub service runs `parent serve --no-setup` (admin panel phase G, decision G4-19): a Windows scheduled task keeps no stderr and a launchd log file is world-readable by default, so a first-run setup code printed there would be lost or exposed. Create the admin with `envmgr parent admin init` before you rely on the panel of a service hub (`.claude/instructions/admin-init.md`). A service installed before phase G keeps its old command line until `service uninstall` and `install` run again.
@@ -205,10 +220,11 @@ The admin API is not served on the public listener. The admin panel's web listen
   - Windows: the binary in double quotes, then each argument quoted by the Microsoft C runtime rules that Go's `os.Args` follows.
 - Known limits:
   - Task Scheduler and the Windows service manager expand `%NAME%` (an environment variable's name between percent signs) in the stored command line when they start it, and there is no escape for it: a binary path or home holding such a sequence runs with that variable's value in its place.
-  - `schtasks` refuses a `/TR` command line longer than 261 characters (the quoted binary path, `parent serve` or `agent run`, and `--home <dir>` together), so a long binary path or home makes the task install fail.
+  - `schtasks` refuses a `/TR` command line longer than 261 characters (the quoted binary path, `parent serve` and `--home <dir>` together), so a long binary path or home makes the task install fail. The sign-in entry of the agent has the same kind of limit (260), which `install` checks.
+  - The Windows releases are not signed, so an antivirus program can still take envmgr for malware.
   - launchd does not create the log file's folder. That matters for a service installed before its role ever ran on the machine (`<home>/parent` or `<home>/agent` does not exist yet): create the folder, or run `envmgr parent serve` or `envmgr join` once first.
   - With `ENVMGR_HOME` unset, `--mode service` runs on the default home of the service account, not the one of the user who installed it.
-  - Nothing has run against a real systemd, launchd, `schtasks` or `sc`. The generated unit, plist and command lines are checked by tests (on Windows also read back with `CommandLineToArgvW`), and the install commands run against a fake manager; no test installs a real service.
+  - Nothing but the scheduled task above has run against a real systemd, launchd, `schtasks` or `sc`, and the sign-in entry has not been tried through a real sign-in. The generated unit, plist and command lines are checked by tests (on Windows also read back with `CommandLineToArgvW`), and the install commands run against a fake manager; no test installs a real service.
 
 ## Inventory
 

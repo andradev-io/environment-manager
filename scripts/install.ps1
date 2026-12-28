@@ -96,8 +96,11 @@ try {
   $dest = Join-Path $installDir 'envmgr.exe'
   # A running envmgr.exe cannot be overwritten but can be renamed (the tray may be running).
   if (Test-Path $dest) {
-    Remove-Item "$dest.old" -Force -ErrorAction SilentlyContinue
-    Rename-Item $dest 'envmgr.exe.old' -Force
+    # One that still runs (the background agent) cannot be removed: take the next name.
+    Remove-Item "$dest.old*" -Force -ErrorAction SilentlyContinue
+    $old = 'envmgr.exe.old'
+    for ($n = 1; Test-Path (Join-Path $installDir $old); $n++) { $old = "envmgr.exe.old$n" }
+    Rename-Item $dest $old -Force
   }
   Copy-Item $exe $dest -Force
   Say "installed envmgr $version to $dest"

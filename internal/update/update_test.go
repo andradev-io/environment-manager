@@ -388,6 +388,24 @@ func TestReplaceKeepsModeAndHandlesSymlink(t *testing.T) {
 	}
 }
 
+// An old executable that a program still runs from cannot be removed: the next
+// update takes another name. A folder with a file in it stands in for it.
+func TestOldNameInUse(t *testing.T) {
+	tgt := filepath.Join(t.TempDir(), "envmgr.exe")
+	if got := freeOldName(tgt); got != tgt+".old" {
+		t.Fatalf("first: %s", got)
+	}
+	if err := os.MkdirAll(filepath.Join(tgt+".old", "used"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(tgt+".old1", nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := freeOldName(tgt); got != tgt+".old1" {
+		t.Fatalf("with .old in use: %s", got)
+	}
+}
+
 func TestReplaceOnAnyOS(t *testing.T) {
 	dir := t.TempDir()
 	tgt := filepath.Join(dir, "envmgr")

@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"errors"
 	"fmt"
 	"runtime"
 
+	"github.com/andradev-io/environment-manager/internal/agentproc"
 	"github.com/andradev-io/environment-manager/internal/buildinfo"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
 	"github.com/andradev-io/environment-manager/internal/service"
@@ -29,7 +31,7 @@ func createServiceCommand(_ *context.EnvContext, parent *cobra.Command) *cobra.C
 var newServiceManager = func() service.Manager { return service.NewManager("") }
 
 func newAgentServiceInstallCmd() *cobra.Command {
-	var mode string
+	mode := string(service.ModeLogin) // windows only; the others ignore it
 	cmd := &cobra.Command{
 		Use:          "install",
 		Short:        "Install envmgr agent run as a background service",
@@ -37,6 +39,13 @@ func newAgentServiceInstallCmd() *cobra.Command {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if !service.Supported(runtime.GOOS) {
 				return fmt.Errorf("service install is not supported on %s", runtime.GOOS)
+			}
+			switch service.Mode(mode) {
+			case service.ModeLogin, service.ModeService:
+			case service.ModeTask:
+				return errors.New("the agent no longer runs as a scheduled task, which antivirus programs can block: leave --mode out")
+			default:
+				return fmt.Errorf("unknown --mode %q: login or service", mode)
 			}
 			// The log goes to the agent folder, never the parent folder.
 			dir, err := remote.AgentDir()
@@ -48,6 +57,12 @@ func newAgentServiceInstallCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if runtime.GOOS == "darwin" {
+				// launchd starts its own agent at once, and only one runs.
+				if s, err := agentproc.Stop(dir, stopWait); err != nil && !errors.Is(err, agentproc.ErrNotRunning) {
+					return stopError(s, err)
+				}
+			}
 			mgr := newServiceManager()
 			if err := mgr.Install(cfg); err != nil {
 				return err
@@ -56,6 +71,14 @@ func newAgentServiceInstallCmd() *cobra.Command {
 			if runtime.GOOS == "linux" {
 				fmt.Fprintln(cmd.ErrOrStderr(), "note: run 'loginctl enable-linger $USER' to keep the service running after logout")
 			}
+			if runtime.GOOS == "windows" && cfg.Mode == service.ModeLogin {
+				fmt.Fprintln(cmd.ErrOrStderr(), "the agent starts in the background when you sign in to Windows")
+				if _, err := remote.LoadBinding(dir); err == nil {
+					if err := startIn(cmd.ErrOrStderr(), dir, false, startWait); err != nil {
+						return err
+					}
+				}
+			}
 			if buildinfo.IsDev() {
 				fmt.Fprintln(cmd.ErrOrStderr(), "warning: this is a dev build; the service will stop working when the binary moves")
 			}
@@ -63,7 +86,7 @@ func newAgentServiceInstallCmd() *cobra.Command {
 		},
 	}
 	if runtime.GOOS == "windows" {
-		cmd.Flags().StringVar(&mode, "mode", "task", "task or service")
+		cmd.Flags().StringVar(&mode, "mode", string(service.ModeLogin), "login (start in the background at sign-in) or service (untried)")
 	}
 	return cmd
 }
@@ -83,6 +106,11 @@ func newAgentServiceUninstallCmd() *cobra.Command {
 				return err
 			}
 			fmt.Fprintf(cmd.ErrOrStderr(), "uninstalled %s\n", name)
+			if dir, err := remote.AgentDir(); err == nil {
+				if _, running, err := agentproc.Read(dir); err == nil && running {
+					fmt.Fprintln(cmd.ErrOrStderr(), "the agent still runs; stop it with: envmgr agent stop")
+				}
+			}
 			return nil
 		},
 	}
@@ -109,6 +137,15 @@ func newAgentServiceStatusCmd() *cobra.Command {
 				return nil
 			}
 			state := "stopped"
+			if s.Mode == service.ModeLogin {
+				dir, err := remote.AgentDir()
+				if err != nil {
+					return err
+				}
+				if _, s.Running, err = agentproc.Read(dir); err != nil {
+					return err
+				}
+			}
 			if s.Running {
 				state = "running"
 			}

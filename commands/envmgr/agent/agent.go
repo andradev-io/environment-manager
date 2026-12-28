@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/agentproc"
+	"github.com/andradev-io/environment-manager/internal/buildinfo"
 	"github.com/andradev-io/environment-manager/internal/profile"
 	"github.com/andradev-io/environment-manager/internal/prompt"
 	remote "github.com/andradev-io/environment-manager/internal/remote"
@@ -65,7 +67,8 @@ func (c *commandDefinition) defineSubCommands() {
 		return command
 	}
 	var runHome string
-	run := leaf("run", "Connect to the parent and serve its requests (foreground; Ctrl+C stops)", func(cmd *cobra.Command, args []string) error {
+	var background bool
+	run := leaf("run", "Connect to the parent in this terminal (Ctrl+C stops; `agent start` runs it in the background)", func(cmd *cobra.Command, args []string) error {
 		// First, before anything reads the home: the installed service
 		// passes --home (a Windows task has no environment).
 		if err := service.UseHome(runHome); err != nil {
@@ -79,8 +82,27 @@ func (c *commandDefinition) defineSubCommands() {
 		if err != nil {
 			return err
 		}
-		return runLoopIn(cmd, dir, b)
+		if !background {
+			return runLoopIn(cmd, dir, b, false)
+		}
+		// No terminal shows what this agent prints, so it goes to the log,
+		// the final error included.
+		logFile, err := agentproc.OpenLog(dir)
+		if err != nil {
+			return err
+		}
+		defer logFile.Close()
+		cmd.SetErr(logFile)
+		agentproc.KeepCrashes(dir)
+		err = runLoopIn(cmd, dir, b, true)
+		if err != nil {
+			fmt.Fprintf(logFile, "envmgr agent: ended: %s\n", prompt.Printable(err.Error()))
+		}
+		return err
 	})
+	run.Flags().BoolVar(&background, backgroundFlag, false, "")
+	_ = run.Flags().MarkHidden(backgroundFlag) // for `agent start`
+	c.defineBackgroundCommands()
 	run.Flags().StringVar(&runHome, service.HomeFlag, "", service.HomeFlagUsage)
 	leaf("status", "Show the parent this machine is bound to, what it may do and whether it accepts us", c.runStatus)
 	leaf("leave", "Forget the parent (deletes the local credential and allowances; tells the parent best-effort)", c.runLeave)
@@ -104,9 +126,9 @@ func (c *commandDefinition) runStatus(cmd *cobra.Command, args []string) error {
 	if len(b.Caps) > 0 {
 		caps = strings.Join(b.Caps, ",")
 	}
-	fmt.Fprintf(out, "parent:      %s (%s)\nname:        %s\nrole:        %s\ncaps:        %s\nallowed:     %s\nfingerprint: %s\nenrolled:    %s\n",
+	fmt.Fprintf(out, "parent:      %s (%s)\nname:        %s\nrole:        %s\ncaps:        %s\nallowed:     %s\nfingerprint: %s\nenrolled:    %s\nrunning:     %s\n",
 		prompt.Printable(b.Parent), prompt.Printable(b.Addr), prompt.Printable(b.Name), prompt.Printable(string(b.Role)),
-		prompt.Printable(caps), allowedText(b), b.Fingerprint, b.EnrolledAt.Local().Format("2006-01-02 15:04"))
+		prompt.Printable(caps), allowedText(b), b.Fingerprint, b.EnrolledAt.Local().Format("2006-01-02 15:04"), runningLine(dir))
 	a, err := remote.NewAgent(b, nil, nil)
 	if err != nil {
 		return err
@@ -170,6 +192,12 @@ func (c *commandDefinition) runLeave(cmd *cobra.Command, args []string) error {
 			return &leaveBusyError{told: told}
 		}
 		return err
+	}
+	// Its credential is gone, so a running agent has nothing left to do.
+	if s, err := agentproc.Stop(dir, stopWait); err == nil {
+		fmt.Fprintf(stderr, "stopped the running agent (pid %d)\n", s.PID)
+	} else if !errors.Is(err, agentproc.ErrNotRunning) {
+		fmt.Fprintf(stderr, "the running agent did not stop yet (%s); it ends once the parent refuses it\n", prompt.Printable(err.Error()))
 	}
 	if len(b.Allowed) > 0 {
 		fmt.Fprintf(stderr, "left parent %s; the local allowances (%s) went with the binding\n", quoted(b.Parent), allowedCaps(b))
@@ -291,7 +319,32 @@ func RunLoop(cmd *cobra.Command, b *remote.Binding) error {
 	if err != nil {
 		return err
 	}
-	return runLoopIn(cmd, dir, b)
+	return runLoopIn(cmd, dir, b, false)
+}
+
+// printGrantNotes says what the grants allowed on this machine (dotfiles,
+// packages) mean for an agent that runs privileged or not.
+func printGrantNotes(stderr io.Writer, b *remote.Binding, privileged bool) {
+	if b.Allows(remote.CapDotfiles) {
+		switch {
+		case privileged:
+			fmt.Fprintln(stderr, "dotfiles control is allowed here, but this agent runs as root, elevated or as a service, so it refuses every dotfiles job")
+		case b.Role == remote.RoleReadWrite:
+			fmt.Fprintln(stderr, "this parent may check, pull, link and unlink the registered dotfiles repository (`envmgr agent deny dotfiles` to undo)")
+		default: // read-only: every dotfiles job but the status is refused
+			fmt.Fprintln(stderr, "this parent may only check the registered dotfiles repository, as the binding is read-only (`envmgr agent deny dotfiles` to undo)")
+		}
+	}
+	if b.Allows(remote.CapPackages) {
+		switch {
+		case privileged:
+			fmt.Fprintln(stderr, "package requests are allowed here, but this agent runs as root, elevated or as a service, so it refuses every package request")
+		case b.Role == remote.RoleReadWrite:
+			fmt.Fprintln(stderr, "this parent may ask this machine for packages; nothing is installed until you approve a request here with `envmgr packages pending approve` (`envmgr agent deny packages` to undo)")
+		default: // read-only: options are answered, every request is refused
+			fmt.Fprintln(stderr, "this parent may only see the package groups and catalog names here, as the binding is read-only; it cannot ask for packages (`envmgr agent deny packages` to undo)")
+		}
+	}
 }
 
 // runLoopIn is RunLoop for the binding b read from the agent folder dir. The
@@ -305,8 +358,32 @@ func RunLoop(cmd *cobra.Command, b *remote.Binding) error {
 // Everything goes to stderr. The parent's texts (its label and the address
 // in the connect line; whatever the agent logs or reports, which can hold an
 // error text the parent answered) are escaped with prompt.Printable.
-func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding) error {
+//
+// One agent runs per envmgr home (agentproc): a second one is refused, and
+// `envmgr agent stop` ends this one as Ctrl+C does.
+func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding, background bool) (err error) {
 	stderr := cmd.ErrOrStderr()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	self, err := agentproc.Acquire(dir, background, buildinfo.Version)
+	if errors.Is(err, agentproc.ErrRunning) {
+		// Not an error: systemd and launchd start a failed agent again and
+		// again, and that one would take over right after `agent stop`.
+		s, _, _ := agentproc.Read(dir)
+		fmt.Fprintf(stderr, "the agent is already running (%s); to run it here, stop it first with: envmgr agent stop\n", runningText(s))
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			self.Release(errors.New("it crashed"))
+			panic(p)
+		}
+		self.Release(err)
+	}()
 	store, err := profile.NewStore()
 	if err != nil {
 		return err
@@ -317,37 +394,32 @@ func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding) error {
 	}
 	a.BindingDir = dir
 	a.Privileged = detectPrivileged()
-	a.OnState = func(s string) { fmt.Fprintf(stderr, "envmgr agent: %s\n", prompt.Printable(s)) }
+	a.OnState = func(s string) {
+		self.Report(s)
+		fmt.Fprintf(stderr, "envmgr agent: %s\n", prompt.Printable(s))
+	}
 	base := cmd.Context()
 	if base == nil {
 		base = ctx.Background()
 	}
 	sigCtx, release := stopOnSignals(base)
 	defer release()
-	fmt.Fprintf(stderr, "connecting to parent %s (%s) as %s, role %s; Ctrl+C stops\n", quoted(b.Parent), prompt.Printable(b.Addr), quoted(b.Name), prompt.Printable(string(b.Role)))
+	how := "Ctrl+C"
+	if background {
+		how = "`envmgr agent stop`"
+	}
+	fmt.Fprintf(stderr, "connecting to parent %s (%s) as %s, role %s; %s stops\n", quoted(b.Parent), prompt.Printable(b.Addr), quoted(b.Name), prompt.Printable(string(b.Role)), how)
 	if remote.HasCap(b.Caps, remote.CapHosts) {
 		fmt.Fprintf(stderr, "this parent may edit the envmgr block of the hosts file %s\n", a.HostsFile)
 	}
-	if b.Allows(remote.CapDotfiles) {
-		switch {
-		case a.Privileged:
-			fmt.Fprintln(stderr, "dotfiles control is allowed here, but this agent runs as root, elevated or as a service, so it refuses every dotfiles job")
-		case b.Role == remote.RoleReadWrite:
-			fmt.Fprintln(stderr, "this parent may check, pull, link and unlink the registered dotfiles repository (`envmgr agent deny dotfiles` to undo)")
-		default: // read-only: every dotfiles job but the status is refused
-			fmt.Fprintln(stderr, "this parent may only check the registered dotfiles repository, as the binding is read-only (`envmgr agent deny dotfiles` to undo)")
+	printGrantNotes(stderr, b, a.Privileged)
+	go func() {
+		select {
+		case <-self.StopRequested(sigCtx.Done()): // `envmgr agent stop`
+			release()
+		case <-sigCtx.Done():
 		}
-	}
-	if b.Allows(remote.CapPackages) {
-		switch {
-		case a.Privileged:
-			fmt.Fprintln(stderr, "package requests are allowed here, but this agent runs as root, elevated or as a service, so it refuses every package request")
-		case b.Role == remote.RoleReadWrite:
-			fmt.Fprintln(stderr, "this parent may ask this machine for packages; nothing is installed until you approve a request here with `envmgr packages pending approve` (`envmgr agent deny packages` to undo)")
-		default: // read-only: options are answered, every request is refused
-			fmt.Fprintln(stderr, "this parent may only see the package groups and catalog names here, as the binding is read-only; it cannot ask for packages (`envmgr agent deny packages` to undo)")
-		}
-	}
+	}()
 	if err := runAgent(sigCtx, a); err != nil {
 		return err
 	}
