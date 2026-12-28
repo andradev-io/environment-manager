@@ -316,7 +316,10 @@ const powershellProfile = `Set-StrictMode -Version Latest; $ErrorActionPreferenc
 	`$env:WINS = 'from rc'; $env:SAME = 'same'; $env:ONLY_RC = 'rc'; $env:GONE = $null; ` +
 	`function Set-Item { throw 'mine' }; function Remove-Item { throw 'mine' }`
 
-const powershellDump = `foreach ($e in [Environment]::GetEnvironmentVariables().GetEnumerator()) { 'ENV:' + $e.Key + '=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($e.Value)) }
+// powershellDump prints an empty line first: pwsh on Linux and macOS writes a
+// terminal code in front of a command's first line, which would hide a variable
+// (a random one, as .NET lists them in no fixed order).
+const powershellDump = `''; foreach ($e in [Environment]::GetEnvironmentVariables().GetEnumerator()) { 'ENV:' + $e.Key + '=' + [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($e.Value)) }
 exit 7
 `
 
