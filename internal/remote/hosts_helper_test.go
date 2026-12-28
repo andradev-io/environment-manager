@@ -63,7 +63,7 @@ func TestHostsHelperEditsForTheAgent(t *testing.T) {
 	if r := ExecuteJob(target, dry); !r.OK || !r.Hosts.Changed || !strings.Contains(r.Hosts.Diff, "api.dev.local") || strings.Contains(read(t, own.HostsFile), "api.dev.local") {
 		t.Fatalf("dry run: %+v", r)
 	}
-	if r := ExecuteJob(target, addJob); !r.OK || r.Hosts.Path != own.HostsFile || !strings.Contains(read(t, own.HostsFile), "api.dev.local") {
+	if r := ExecuteJob(target, addJob); !r.OK || !samePath(r.Hosts.Path, own.HostsFile) || !strings.Contains(read(t, own.HostsFile), "api.dev.local") {
 		t.Fatalf("add: %+v", r)
 	}
 	remove := Job{ID: "2", Op: OpHostsRemove, Args: JobArgs{Hostnames: []string{"api.dev.local"}}}
