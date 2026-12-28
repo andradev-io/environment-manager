@@ -7,7 +7,7 @@ How to let a parent ask a child machine for packages, how to send a request from
 - The child is joined to the parent (`connect-a-child.md`) with the read-write role. A read-only child can only show its options and cancel; it refuses requests (`read_only`).
 - For groups, the child has a package file (`.envmgr.packages.yaml`, `packages.md`) that is its own: a file that is someone else's needs a review there first (`needs_review`). Names from the built-in catalog need no file.
 - Both machines run an envmgr with phase F. The panel tells you to update envmgr on a machine that reports a version below `MIN_PACKAGES_VERSION`.
-- The child's agent runs as the person: not as root, not elevated, not as a LocalSystem service (`privileged` otherwise). A Windows service under a normal user account is not detected, but its `PATH` may differ from a terminal's, and approvals then end `plan_changed`; `envmgr agent run` in the person's own session works best.
+- The child's agent runs as the person: not as root, not as a LocalSystem service (`privileged` otherwise). Up to `v1.0.0-beta.16` also not elevated; later versions drop administrator rights by themselves. A Windows service under a normal user account is not detected, but its `PATH` may differ from a terminal's, and approvals then end `plan_changed`; `envmgr agent run` in the person's own session works best.
 - To send a request you need a panel session and your TOTP app. An API token with `packages:request` can read options, create held drafts and cancel; only a session sends a draft (`admin-tokens-webhooks.md`).
 
 ## 1. Allow it on the child
@@ -91,7 +91,7 @@ envmgr packages pending reject <id>
 | --- | --- |
 | `not_granted` | step 1 on the machine |
 | `read_only` | revoke and invite again without `--read-only`, join with `--force` and allow again |
-| `privileged` | run `envmgr agent run` as the person, not as root, elevated or a LocalSystem service |
+| `privileged` | run the agent as the person, not as root or a LocalSystem service; on Windows with `v1.0.0-beta.16` or older, not elevated either |
 | `request_open` | wait until the open request ends, or cancel it |
 | `rate_limited` | 20 requests per machine (or 20 drafts per token) in 24 hours; wait |
 | `planner_busy` | an earlier plan is still stopping; try again in a moment |

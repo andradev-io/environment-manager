@@ -67,7 +67,7 @@ func (c *commandDefinition) defineSubCommands() {
 		return command
 	}
 	var runHome string
-	var background bool
+	var how loopMode
 	run := leaf("run", "Connect to the parent in this terminal (Ctrl+C stops; `agent start` runs it in the background)", func(cmd *cobra.Command, args []string) error {
 		// First, before anything reads the home: the installed service
 		// passes --home (a Windows task has no environment).
@@ -82,8 +82,15 @@ func (c *commandDefinition) defineSubCommands() {
 		if err != nil {
 			return err
 		}
-		if !background {
-			return runLoopIn(cmd, dir, b, false)
+		if how.helper != "" {
+			// The run that runSplit started: never split again.
+		} else if ran, err := runSplit(cmd, b, how.background); ran {
+			return err
+		} else {
+			how.kept = err
+		}
+		if !how.background {
+			return runLoopIn(cmd, dir, b, how)
 		}
 		// No terminal shows what this agent prints, so it goes to the log,
 		// the final error included.
@@ -94,14 +101,16 @@ func (c *commandDefinition) defineSubCommands() {
 		defer logFile.Close()
 		cmd.SetErr(logFile)
 		agentproc.KeepCrashes(dir)
-		err = runLoopIn(cmd, dir, b, true)
+		err = runLoopIn(cmd, dir, b, how)
 		if err != nil {
 			fmt.Fprintf(logFile, "envmgr agent: ended: %s\n", prompt.Printable(err.Error()))
 		}
 		return err
 	})
-	run.Flags().BoolVar(&background, backgroundFlag, false, "")
+	run.Flags().BoolVar(&how.background, backgroundFlag, false, "")
 	_ = run.Flags().MarkHidden(backgroundFlag) // for `agent start`
+	run.Flags().StringVar(&how.helper, helperFlag, "", "")
+	_ = run.Flags().MarkHidden(helperFlag) // for runSplit
 	c.defineBackgroundCommands()
 	run.Flags().StringVar(&runHome, service.HomeFlag, "", service.HomeFlagUsage)
 	leaf("status", "Show the parent this machine is bound to, what it may do and whether it accepts us", c.runStatus)
@@ -126,9 +135,9 @@ func (c *commandDefinition) runStatus(cmd *cobra.Command, args []string) error {
 	if len(b.Caps) > 0 {
 		caps = strings.Join(b.Caps, ",")
 	}
-	fmt.Fprintf(out, "parent:      %s (%s)\nname:        %s\nrole:        %s\ncaps:        %s\nallowed:     %s\nfingerprint: %s\nenrolled:    %s\nrunning:     %s\n",
+	fmt.Fprintf(out, "parent:      %s (%s)\nname:        %s\nrole:        %s\ncaps:        %s\nallowed:     %s\nfingerprint: %s\nenrolled:    %s\nrunning:     %s\n%s",
 		prompt.Printable(b.Parent), prompt.Printable(b.Addr), prompt.Printable(b.Name), prompt.Printable(string(b.Role)),
-		prompt.Printable(caps), allowedText(b), b.Fingerprint, b.EnrolledAt.Local().Format("2006-01-02 15:04"), runningLine(dir))
+		prompt.Printable(caps), allowedText(b), b.Fingerprint, b.EnrolledAt.Local().Format("2006-01-02 15:04"), runningLine(dir), hostsLine(dir, b))
 	a, err := remote.NewAgent(b, nil, nil)
 	if err != nil {
 		return err
@@ -319,7 +328,18 @@ func RunLoop(cmd *cobra.Command, b *remote.Binding) error {
 	if err != nil {
 		return err
 	}
-	return runLoopIn(cmd, dir, b, false)
+	ran, err := runSplit(cmd, b, false)
+	if ran {
+		return err
+	}
+	return runLoopIn(cmd, dir, b, loopMode{kept: err})
+}
+
+// loopMode is how runLoopIn's agent was started.
+type loopMode struct {
+	background bool
+	helper     string // helperEdits or helperReadOnly: stdin and stdout lead to the hosts helper (runSplit)
+	kept       error  // why administrator rights could not be dropped
 }
 
 // printGrantNotes says what the grants allowed on this machine (dotfiles,
@@ -361,12 +381,12 @@ func printGrantNotes(stderr io.Writer, b *remote.Binding, privileged bool) {
 //
 // One agent runs per envmgr home (agentproc): a second one is refused, and
 // `envmgr agent stop` ends this one as Ctrl+C does.
-func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding, background bool) (err error) {
-	stderr := cmd.ErrOrStderr()
+func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding, mode loopMode) (err error) {
+	stderr, stdout := cmd.ErrOrStderr(), cmd.OutOrStdout()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	self, err := agentproc.Acquire(dir, background, buildinfo.Version)
+	self, err := agentproc.Acquire(dir, mode.background, buildinfo.Version)
 	if errors.Is(err, agentproc.ErrRunning) {
 		// Not an error: systemd and launchd start a failed agent again and
 		// again, and that one would take over right after `agent stop`.
@@ -384,6 +404,11 @@ func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding, background boo
 		}
 		self.Release(err)
 	}()
+	helperPID := 0
+	if mode.helper != "" {
+		helperPID = os.Getppid()
+	}
+	self.SetHosts(helperPID, false) // before anything can fail: `agent start` finds this agent by it
 	store, err := profile.NewStore()
 	if err != nil {
 		return err
@@ -394,6 +419,13 @@ func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding, background boo
 	}
 	a.BindingDir = dir
 	a.Privileged = detectPrivileged()
+	mayEdit := remote.HasCap(b.Caps, remote.CapHosts)
+	canEdit := mayEdit && canEditHosts(a.HostsFile)
+	if mode.helper != "" {
+		a.HostsHelper = remote.NewHostsHelper(cmd.InOrStdin(), stdout)
+		canEdit = mayEdit && mode.helper == helperEdits
+	}
+	self.SetHosts(helperPID, canEdit)
 	a.OnState = func(s string) {
 		self.Report(s)
 		fmt.Fprintf(stderr, "envmgr agent: %s\n", prompt.Printable(s))
@@ -405,14 +437,30 @@ func runLoopIn(cmd *cobra.Command, dir string, b *remote.Binding, background boo
 	sigCtx, release := stopOnSignals(base)
 	defer release()
 	how := "Ctrl+C"
-	if background {
+	if mode.background {
 		how = "`envmgr agent stop`"
 	}
 	fmt.Fprintf(stderr, "connecting to parent %s (%s) as %s, role %s; %s stops\n", quoted(b.Parent), prompt.Printable(b.Addr), quoted(b.Name), prompt.Printable(string(b.Role)), how)
-	if remote.HasCap(b.Caps, remote.CapHosts) {
+	if mayEdit {
 		fmt.Fprintf(stderr, "this parent may edit the envmgr block of the hosts file %s\n", a.HostsFile)
+		if !canEdit {
+			fmt.Fprintln(stderr, hostsOffHint)
+		}
 	}
+	noteKeptRights(stderr, mode.kept)
 	printGrantNotes(stderr, b, a.Privileged)
+	if a.HostsHelper != nil {
+		go func() {
+			select {
+			case <-a.HostsHelper.Gone(): // killed: `agent start` can replace this agent
+				self.SetHosts(0, false)
+				if mayEdit {
+					fmt.Fprintln(stderr, "the part of this agent that edits the hosts file has ended; "+hostsOffHint)
+				}
+			case <-sigCtx.Done():
+			}
+		}()
+	}
 	go func() {
 		select {
 		case <-self.StopRequested(sigCtx.Done()): // `envmgr agent stop`

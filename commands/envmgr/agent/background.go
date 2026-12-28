@@ -111,6 +111,11 @@ func startIn(w io.Writer, dir string, replace bool, wait time.Duration) error {
 	if err != nil {
 		return err
 	}
+	// An administrator terminal can give a running agent what it lacks.
+	if running && !replace && !s.HostsEdits && s.HelperPID == 0 && canDrop() && remote.HasCap(b.Caps, remote.CapHosts) {
+		fmt.Fprintf(w, "starting the agent again (pid %d ran without the rights to edit the hosts file)\n", s.PID)
+		replace = true
+	}
 	if running && !replace {
 		fmt.Fprintf(w, "already running (%s)\n", runningText(s))
 		return nil
@@ -137,9 +142,9 @@ func startIn(w io.Writer, dir string, replace bool, wait time.Duration) error {
 	if err != nil {
 		return fmt.Errorf("the background agent did not start: %w (`envmgr agent run` runs it in this terminal)", err)
 	}
-	printGrantNotes(w, b, detectPrivileged())
+	printGrantNotes(w, b, agentPrivileged())
 	if wait <= 0 {
-		fmt.Fprintf(w, "started in the background (pid %d)\n", child.PID)
+		fmt.Fprintln(w, "started in the background; see `envmgr agent status`")
 		return nil
 	}
 	return waitConnected(w, dir, b, child, s.Instance, wait)
@@ -155,7 +160,9 @@ func waitConnected(w io.Writer, dir string, b *remote.Binding, child *agentproc.
 	defer tick.Stop()
 	mine := func() (agentproc.State, bool) {
 		s, _, err := agentproc.Read(dir)
-		return s, err == nil && s.PID == child.PID && s.Instance != before
+		// An agent that dropped its administrator rights is another process,
+		// and the one launched here is its hosts helper (runSplit).
+		return s, err == nil && (s.PID == child.PID || s.HelperPID == child.PID) && s.Instance != before
 	}
 	for {
 		select {
@@ -172,7 +179,10 @@ func waitConnected(w io.Writer, dir string, b *remote.Binding, child *agentproc.
 			return fmt.Errorf("the background agent ended: %s (log: %s)", detail, filepath.Join(dir, agentproc.LogFile))
 		case <-tick.C:
 			if s, ok := mine(); ok && s.Phase == agentproc.PhaseConnected {
-				fmt.Fprintf(w, "connected to parent %s as %s; it keeps running in the background (pid %d), so you can close this terminal\n", quoted(b.Parent), quoted(b.Name), child.PID)
+				fmt.Fprintf(w, "connected to parent %s as %s; it keeps running in the background (pid %d), so you can close this terminal\n", quoted(b.Parent), quoted(b.Name), s.PID)
+				if remote.HasCap(b.Caps, remote.CapHosts) && !s.HostsEdits {
+					fmt.Fprintln(w, hostsOffHint)
+				}
 				fmt.Fprintln(w, "  envmgr agent status   see the connection\n  envmgr agent stop     stop it")
 				return nil
 			}
@@ -181,7 +191,7 @@ func waitConnected(w io.Writer, dir string, b *remote.Binding, child *agentproc.
 			if s, ok := mine(); ok && s.Detail != "" {
 				why = ": " + prompt.Printable(s.Detail)
 			}
-			fmt.Fprintf(w, "not connected yet%s\nit keeps trying in the background (pid %d); see `envmgr agent status`\n", why, child.PID)
+			fmt.Fprintf(w, "not connected yet%s\nit keeps trying in the background; see `envmgr agent status`\n", why)
 			return nil
 		}
 	}
@@ -217,4 +227,17 @@ func runningLine(dir string) string {
 		return "no (it ended without a word: killed, or a crash, see " + agentproc.CrashFile + " in " + dir + "); start it with: envmgr agent start"
 	}
 	return "no; start it with: envmgr agent start"
+}
+
+// hostsLine is the hosts line of `agent status`, for a running agent whose
+// parent may edit the hosts file.
+func hostsLine(dir string, b *remote.Binding) string {
+	s, running, err := agentproc.Read(dir)
+	if err != nil || !running || !remote.HasCap(b.Caps, remote.CapHosts) {
+		return ""
+	}
+	if s.HostsEdits {
+		return "hosts edits: on\n"
+	}
+	return "hosts edits: off: " + hostsOffHint + "\n"
 }

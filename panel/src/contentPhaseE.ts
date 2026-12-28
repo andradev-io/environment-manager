@@ -21,7 +21,7 @@ const CHECK_STATUS = 'Time limit hit; part may be done; check status.'
 const codes: Record<DotfilesErrorCode, string> = {
   not_granted: `Dotfiles control is off for this machine (run \`${ALLOW_DOTFILES_COMMAND}\` on it).`,
   read_only: 'This machine is read-only for this parent.',
-  privileged: 'The agent there runs as root, elevated or as a service; dotfiles control is off (hosts editing needs that mode).',
+  privileged: 'The agent there runs as administrator or root, so dotfiles control is off.',
   no_repository: 'No dotfiles repository is registered there.',
   repo_refused: 'The registered folder breaks a safety rule; register another there.',
   manifest_invalid: "The repository's .dotfiles.config.json is missing or invalid.",
@@ -167,7 +167,7 @@ export const contentPhaseE = {
     noRepository: 'No dotfiles repository is registered there. Register or clone one there with `envmgr dotfiles`.',
     repoRefused: 'The registered folder breaks a safety rule; register another there with `envmgr dotfiles register`.',
     readOnly: 'This machine is read-only for this parent: only Check status is available.',
-    privileged: 'The agent there runs as root, elevated or as a service, so dotfiles control is off. Remote hosts editing needs exactly that, so one machine cannot use both.',
+    privileged: 'The agent there runs as administrator or root, so dotfiles control is off. On Windows, update envmgr there (newer than 1.0.0-beta.16) and start the agent again: hosts editing and dotfiles then work together. On Linux and macOS, run the agent without sudo; hosts editing is off then.',
     busy: TRY_AGAIN,
     parentOld: codes.not_implemented,
   },

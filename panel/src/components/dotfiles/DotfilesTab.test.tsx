@@ -223,7 +223,7 @@ describe('DotfilesTab banners', () => {
 
 		fireEvent.click(button('Check status'))
 
-		expect(await screen.findByText(/runs as root, elevated or as a service, so dotfiles control is off\. Remote hosts editing needs exactly that, so one machine cannot use both/)).toBeInTheDocument()
+		expect(await screen.findByText(/runs as administrator or root, so dotfiles control is off\. On Windows, update envmgr there .* hosts editing and dotfiles then work together/)).toBeInTheDocument()
 		expect(screen.queryByRole('button', { name: 'Show plan / Link' })).not.toBeInTheDocument()
 	})
 
@@ -249,7 +249,7 @@ describe('DotfilesTab banners', () => {
 	// The failure's own line is left out: the banner explains the refusal
 	// (for not_implemented the banner is that very line).
 	it.each([
-		['privileged', 409, 'The agent there runs as root, elevated or as a service; dotfiles control is off (hosts editing needs that mode).', 0],
+		['privileged', 409, 'The agent there runs as administrator or root, so dotfiles control is off.', 0],
 		['not_implemented', 501, 'This parent does not serve remote dotfiles yet; update envmgr on the parent.', 1],
 		['no_repository', 409, 'No dotfiles repository is registered there.', 0],
 		['read_only', 403, 'This machine is read-only for this parent.', 0],
@@ -277,12 +277,12 @@ describe('DotfilesTab banners', () => {
 		})
 		renderTab()
 		fireEvent.click(button('Check status'))
-		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		expect(await screen.findByText(/hosts editing and dotfiles then work together/)).toBeInTheDocument()
 
 		fireEvent.click(button('Check status'))
 
 		expect(await screen.findAllByText('The machine is busy with another dotfiles change or other jobs; try again.')).toHaveLength(1)
-		expect(screen.getByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		expect(screen.getByText(/hosts editing and dotfiles then work together/)).toBeInTheDocument()
 	})
 
 	// A lasting refusal holds until a call succeeds: a later failure that
@@ -307,13 +307,13 @@ describe('DotfilesTab banners', () => {
 		renderTab()
 
 		fireEvent.click(button('Check status'))
-		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		expect(await screen.findByText(/hosts editing and dotfiles then work together/)).toBeInTheDocument()
 
 		fireEvent.click(button('Check status'))
 		await waitFor(() => expect(callsTo(STATUS)).toHaveLength(2))
 		await waitFor(() => expect(button('Check status')).toBeEnabled())
 
-		expect(screen.getByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		expect(screen.getByText(/hosts editing and dotfiles then work together/)).toBeInTheDocument()
 		for (const name of ['Pull', 'Show plan / Link', 'Unlink']) {
 			expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
 		}
@@ -332,11 +332,11 @@ describe('DotfilesTab banners', () => {
 		renderTab()
 
 		fireEvent.click(button('Check status'))
-		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		expect(await screen.findByText(/hosts editing and dotfiles then work together/)).toBeInTheDocument()
 		fireEvent.click(button('Check status'))
 
 		expect(await screen.findByText(/register another there with `envmgr dotfiles register`/)).toBeInTheDocument()
-		expect(screen.queryByText(/Remote hosts editing needs exactly that/)).not.toBeInTheDocument()
+		expect(screen.queryByText(/hosts editing and dotfiles then work together/)).not.toBeInTheDocument()
 		expect(screen.queryByRole('button', { name: 'Pull' })).not.toBeInTheDocument()
 	})
 
@@ -348,12 +348,12 @@ describe('DotfilesTab banners', () => {
 		renderTab()
 
 		fireEvent.click(button('Check status'))
-		expect(await screen.findByText(/Remote hosts editing needs exactly that/)).toBeInTheDocument()
+		expect(await screen.findByText(/hosts editing and dotfiles then work together/)).toBeInTheDocument()
 
 		privileged = false
 		fireEvent.click(button('Check status'))
 		expect(await screen.findByText('3 entries: 1 in place, 2 not in place')).toBeInTheDocument()
-		expect(screen.queryByText(/Remote hosts editing needs exactly that/)).not.toBeInTheDocument()
+		expect(screen.queryByText(/hosts editing and dotfiles then work together/)).not.toBeInTheDocument()
 		expect(button('Pull')).toBeEnabled()
 	})
 })
