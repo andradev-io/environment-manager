@@ -204,7 +204,7 @@ The admin API is not served on the public listener. The admin panel's web listen
 
 ## Administrator rights on Windows
 
-Since the release after `v1.0.0-beta.16`. An agent started as administrator splits in two (`commands/envmgr/agent/split.go`, `internal/lowrights`, `internal/remote/hosts_helper.go`):
+Since `v1.0.0-beta.17`. An agent started as administrator splits in two (`commands/envmgr/agent/split.go`, `internal/lowrights`, `internal/remote/hosts_helper.go`):
 
 - **The agent** is a second process, `envmgr agent run --hosts-helper` (a hidden flag), with the normal rights of the same user: the administrator group only denies, the extra privileges are gone, the integrity level is medium, and its files belong to the user. It holds the connection and runs every job. So git, the dotfiles links and the package queries never run as administrator: they work on files any program of the user can change, and would otherwise hand such a program administrator rights.
 - **The helper** is the process that was started. It holds no connection. It answers one kind of request, hosts edits, as one JSON line over the agent's stdin and stdout, and runs each through `ExecuteJob` with the grant and role it read itself, so it repeats every check (critical names, protected groups, the `--allow-hosts` grant). It ends with the agent. When it is killed alone, the agent goes on without hosts edits, `agent status` says so, and `agent start` from an administrator terminal replaces the agent.
