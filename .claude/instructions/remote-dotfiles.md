@@ -7,7 +7,7 @@ How to let a parent check, pull, plan, link and unlink a child's dotfiles reposi
 - The child is joined to the parent (`connect-a-child.md`) with the read-write role. A read-only child can only be checked.
 - The child has a dotfiles repository registered with `envmgr dotfiles clone` or `register` (`dotfiles.md`). A parent can never clone or register one.
 - Both machines run an envmgr with phase E. The panel tells you to update envmgr on a machine that reports an older version than `MIN_DOTFILES_VERSION`.
-- The child's agent runs as the user whose home holds the dotfiles: not as root and not elevated (a Windows service running as LocalSystem counts as elevated). Such an agent refuses every dotfiles job (`privileged`). A Windows service under a normal user account is not detected and takes the jobs for that account's home. An agent that edits the hosts file needs that mode, so one machine cannot have both.
+- The child's agent runs as the user whose home holds the dotfiles: not as root and not elevated (a Windows service running as LocalSystem counts as elevated). Such an agent refuses every dotfiles job (`privileged`). A Windows service under a normal user account is not detected and takes the jobs for that account's home. On Linux and macOS an agent that edits the hosts file needs root, so one machine cannot have both. On Windows (after `v1.0.0-beta.16`) it can: an agent started as administrator does everything but the hosts file with normal rights, and links then need Developer Mode.
 - For a link you need a panel session and your TOTP app. Status, plan, pull and unlink also work with an API token that has `dotfiles:write` (`admin-tokens-webhooks.md`).
 
 ## 1. Allow it on the child
@@ -49,7 +49,7 @@ After a pull, link or unlink the tab reloads the machine for up to 45 s until th
 | --- | --- | --- |
 | `not_granted` | the child does not allow dotfiles control | step 1 on the child |
 | `read_only` | the binding is read-only: only status works | revoke and invite again without `--read-only`, then join with `--force` and allow again |
-| `privileged` | the agent runs as root or elevated (a Windows service as LocalSystem counts) | run `envmgr agent run` as the user instead |
+| `privileged` | the agent runs as root or elevated (a Windows service as LocalSystem counts) | run the agent as the user instead; on Windows with `v1.0.0-beta.16` or older, update envmgr there and run `envmgr agent start` |
 | `offline` | the machine has no open connection; nothing was sent | start its agent |
 | `busy` | a dotfiles job is running there, or its job queue is full | wait and try again |
 | `locked` | another dotfiles change runs there (a local `link` or `unlink`, or an `allow` that did not finish), or the machine could not read its `parent.json` (see the agent log) | wait and try again; if it stays, read the agent log on the machine |

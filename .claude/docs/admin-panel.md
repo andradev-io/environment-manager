@@ -156,7 +156,7 @@ POST /api/v1/machines/{machine}/dotfiles/unlink   {"dryRun": true|false}        
   | 409 | `offline` | the machine is offline; nothing was sent |
   | 409 | `busy` | the machine is busy with a dotfiles change; try again (a dotfiles job in hand), or the neutral `the machine is busy; try again` (the machine's queue of 8 is full) |
   | 409 | `locked` | another dotfiles change is running on the machine; try again (the dotfiles lock is held, an `allow` there did not finish within 3 s, or the machine could not read its own allowance) |
-  | 409 | `privileged` | the agent there runs as root, elevated or as a service |
+  | 409 | `privileged` | the agent there runs as root or as a system service, or elevated with `v1.0.0-beta.16` or older |
   | 409 | `no_repository`, `repo_refused`, `manifest_invalid`, `plan_too_large`, `repo_dirty`, `not_git`, `no_upstream`, `git_missing`, `remote_refused`, `hooks_dir_not_empty`, `unknown_operation` | the state of the machine refuses it; `unknown_operation` means the machine runs an older envmgr |
   | 409 | `plan_changed` | link only: the plan id no longer matches; nothing was written, and the body adds `plan` (the plan answer's shape) with the new plan and id |
   | 502 | `git_failed`, `git_timeout`, `invalid_answer`, `failed` | git failed (its output is in the agent log), git did not finish (a deadline that fires as git exits answers this too, so a `git_timeout` pull may have completed: check status; `dotfiles.md`, "Remote limits"), the machine's answer failed the hub's check, or an unknown code |
@@ -216,7 +216,7 @@ GET  /api/v1/machines/{machine}/packages/requests/{id}          the request obje
   | 404 | `not_found` | `machine not found` (unknown or revoked) or `package request not found` |
   | 409 | `offline` | `agent is offline`; nothing was sent |
   | 409 | `busy` | `the machine is busy; try again` (its queue of 8 is full), or the machine is busy with a dotfiles change |
-  | 409 | `privileged` | the agent runs as root, elevated or as a service; package requests need it to run as the person |
+  | 409 | `privileged` | the agent runs as root or as a system service, or elevated with `v1.0.0-beta.16` or older; package requests need it to run as the person |
   | 409 | `request_open` | this machine already has an open package request; wait until it ends or cancel it first |
   | 409 | `planner_busy` | the machine is still finishing an earlier plan; try again in a moment |
   | 409 | `drafts_full` | this machine already has 5 held requests; send or cancel one first |

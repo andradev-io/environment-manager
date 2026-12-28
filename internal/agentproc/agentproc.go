@@ -59,6 +59,12 @@ type State struct {
 	// Detail is the reason of a disconnect or a failure. It can hold text the
 	// parent answered: escape it before printing.
 	Detail string `json:"detail,omitempty"`
+	// HelperPID is the process that edits the hosts file for this agent, when
+	// the agent dropped its administrator rights.
+	HelperPID int `json:"helperPid,omitempty"`
+	// HostsEdits is true when the parent may edit the hosts file and this
+	// agent can write it, itself or through the helper.
+	HostsEdits bool `json:"hostsEdits,omitempty"`
 }
 
 // ErrRunning is returned by Acquire when another agent of this home runs.
@@ -129,6 +135,14 @@ func (i *Instance) Set(phase, detail string) {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	i.state.Phase, i.state.Detail = phase, detail
+	_ = i.write()
+}
+
+// SetHosts records how this agent edits the hosts file (State).
+func (i *Instance) SetHosts(helperPID int, edits bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.state.HelperPID, i.state.HostsEdits = helperPID, edits
 	_ = i.write()
 }
 

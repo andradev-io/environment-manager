@@ -672,6 +672,10 @@ type Target struct {
 	// HostsFile is the child's own hosts file, resolved locally (never from
 	// the network).
 	HostsFile string
+	// HostsHelper, when set, edits the hosts file for this agent, which runs
+	// without administrator rights (hosts_helper.go). It is asked only after
+	// the checks here, and repeats them.
+	HostsHelper *HostsHelper
 
 	// Allowance reports whether the person at this machine allowed the
 	// child-local capability cap (one of LocalCaps) for the running binding:
@@ -745,6 +749,9 @@ func ExecuteJobContext(ctx context.Context, t Target, j Job) Result {
 	}
 	if j.Mutates() && t.Role != RoleReadWrite {
 		return readOnlyRefusal()
+	}
+	if t.HostsHelper != nil && j.needsHostsHelper() {
+		return t.HostsHelper.do(j)
 	}
 	if j.Op == OpHostsApplyProfile || j.Op == OpHostsUnapply {
 		return executeApplyProfile(t, j)
@@ -954,7 +961,7 @@ func hostsFail(err error) Result {
 		return Result{Error: fmt.Sprintf("refusing to shadow the critical name %q: critical names (localhost, broadcasthost, ip6-*) cannot be set from a parent", ce.Name)}
 	case errors.As(err, &pe):
 		return Result{Code: CodePermissionDenied, Error: fmt.Sprintf(
-			"the child cannot write its hosts file %s: permission denied; run `envmgr agent run` on the child from an elevated shell (Windows) or with sudo (Linux/macOS)", pe.Path)}
+			"the child cannot write its hosts file %s: permission denied; on the child run `envmgr agent start` from an administrator terminal (Windows), or `envmgr agent stop` and then `envmgr agent run` with sudo (Linux/macOS)", pe.Path)}
 	case errors.Is(err, profile.ErrNotFound):
 		return Result{Error: "profile not found on the child", NotFound: true}
 	case errors.Is(err, hosts.ErrNotFound), errors.Is(err, hosts.ErrGroupNotFound):

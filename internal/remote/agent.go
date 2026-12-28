@@ -252,6 +252,9 @@ type Agent struct {
 	// (default: hosts.ResolvePath, i.e. $ENVMGR_HOSTS_FILE or the system file).
 	// It is never taken from the network.
 	HostsFile string
+	// HostsHelper edits the hosts file for an agent that dropped its
+	// administrator rights (Target.HostsHelper); nil: this process does.
+	HostsHelper *HostsHelper
 	// HomeDir is the envmgr home directory for inventory collection
 	// (NewAgent sets it to the store's folder).
 	HomeDir string
@@ -385,15 +388,16 @@ func DetectPrivileged() bool {
 func (a *Agent) target() Target {
 	dir, cred := a.BindingDir, a.b.Credential
 	return Target{
-		Store:      a.store,
-		Role:       a.b.Role,
-		Caps:       a.b.Caps,
-		HostsFile:  a.HostsFile,
-		Allowance:  func(c string) (bool, error) { return allowanceSettled(dir, cred, c) },
-		Privileged: a.Privileged,
-		Dotfiles:   a.dotfiles,
-		Packages:   a.packagesState(),
-		BindingID:  a.packagesBindingID,
+		Store:       a.store,
+		Role:        a.b.Role,
+		Caps:        a.b.Caps,
+		HostsFile:   a.HostsFile,
+		HostsHelper: a.HostsHelper,
+		Allowance:   func(c string) (bool, error) { return allowanceSettled(dir, cred, c) },
+		Privileged:  a.Privileged,
+		Dotfiles:    a.dotfiles,
+		Packages:    a.packagesState(),
+		BindingID:   a.packagesBindingID,
 	}
 }
 

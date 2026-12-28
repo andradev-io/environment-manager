@@ -308,7 +308,7 @@ func TestHostsPermissionDeniedIsStructured(t *testing.T) {
 	if res.OK {
 		t.Skip("this OS/user ignores read-only permissions (running as root?)")
 	}
-	if res.Code != CodePermissionDenied || !strings.Contains(res.Error, "elevated") {
+	if res.Code != CodePermissionDenied || !strings.Contains(res.Error, "administrator terminal") {
 		t.Fatalf("%+v", res)
 	}
 }

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime/debug"
@@ -21,6 +22,10 @@ import (
 func init() {
 	launch = func(string, []string) (*agentproc.Child, error) {
 		return nil, errors.New("a test started a program")
+	}
+	canDrop = func() bool { return false } // CI runs the tests as administrator
+	lowCommand = func(string, ...string) (*exec.Cmd, func(), error) {
+		return nil, nil, errors.New("a test started a program")
 	}
 }
 

@@ -73,7 +73,7 @@ Hosts editing is a separate grant; a normal invite does not allow it.
    2. invite again with `--allow-hosts`;
    3. on the child, `envmgr join <code> --force`.
 2. On the child, run the agent with rights to write its hosts file:
-   - **Windows**: an elevated terminal, `envmgr join <code>`, later `envmgr agent start`. An agent that already runs without those rights must be stopped first (`envmgr agent stop`).
+   - **Windows**: an elevated terminal, `envmgr join <code>`, later `envmgr agent start`. `envmgr agent start` there also replaces an agent that runs without those rights (up to `v1.0.0-beta.16`, stop it first). `envmgr agent status` then says `hosts edits: on`. After you sign in again the agent has normal rights: run `envmgr agent start` in an administrator terminal once more.
    - **Linux/macOS**: `sudo env ENVMGR_HOME="$HOME/.config/envmgr" envmgr join <code>`, later `sudo env ENVMGR_HOME="$HOME/.config/envmgr" envmgr agent start`. Keep the same `ENVMGR_HOME`, so root uses this user's binding.
    - `join` and `agent run` print that the parent may edit the hosts file and which file. `envmgr agent status` shows `caps: hosts`.
 3. On the parent:
@@ -92,7 +92,7 @@ Hosts editing is a separate grant; a normal invite does not allow it.
 - Error messages:
   - "not granted ... --allow-hosts": the child was invited without the grant;
   - "read-only": the child is `ro` (only `list` works);
-  - "permission denied ... run `envmgr agent run` ... elevated": the child process cannot write its hosts file.
+  - "permission denied ... run `envmgr agent start` from an administrator terminal ...": the child process cannot write its hosts file.
 - Each change is logged by the child's agent (`agent.log` in the background, else stderr; parent label, op, hostnames) and in the hub log. The child keeps its own backups next to its hosts file. Restoring them is local only: `envmgr hosts restore` on the child.
 
 ## Remote trial on one machine (temp files only)

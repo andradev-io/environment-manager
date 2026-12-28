@@ -330,7 +330,8 @@ describe('ProfileDetail', () => {
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
 		expect(await screen.findByText('NEW_VAR set on laptop.')).toBeInTheDocument()
 
-		fireEvent.click(screen.getByRole('button', { name: 'Unset API_KEY on laptop' }))
+		// The page stays hidden from role queries until the dialog has closed.
+		fireEvent.click(await screen.findByRole('button', { name: 'Unset API_KEY on laptop' }))
 
 		expect(await screen.findByText('agent did not answer in time')).toBeInTheDocument()
 		expect(screen.queryByText('NEW_VAR set on laptop.')).not.toBeInTheDocument()
@@ -398,7 +399,7 @@ describe('ProfileDetail', () => {
 		// The read after the write (still the old inventory) does not take it
 		// off again.
 		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
-		expect(screen.getByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
+		expect(await screen.findByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
 		expect(screen.getByRole('button', { name: 'Reveal NEW_VAR on laptop' })).toBeInTheDocument()
 		expect(screen.queryByRole('button', { name: /NEW_VAR on old-box/ })).not.toBeInTheDocument()
 		// Listed in the hub's (sorted) order.
@@ -535,7 +536,7 @@ describe('ProfileDetail', () => {
 		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'v' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
 		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
-		expect(screen.getByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
+		expect(await screen.findByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
 
 		// The unset times out: it may or may not have landed, so the set laid
 		// over the reads goes and the page shows what the hub reads.
@@ -564,7 +565,7 @@ describe('ProfileDetail', () => {
 		fireEvent.change(within(dialog).getByLabelText('Value'), { target: { value: 'v' } })
 		fireEvent.click(within(dialog).getByRole('button', { name: 'Apply' }))
 		expect(await screen.findByText('3 hosts entries')).toBeInTheDocument()
-		expect(screen.getByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
+		expect(await screen.findByRole('button', { name: 'Unset NEW_VAR on laptop' })).toBeInTheDocument()
 
 		// The delete times out: the machine's card stays as the hub reads it,
 		// without the set laid over it.

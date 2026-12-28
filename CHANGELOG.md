@@ -4,6 +4,9 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+- **Changed (Windows):** one machine can offer hosts editing, dotfiles and package requests together. An agent started from an administrator terminal now runs with your normal rights, and only a small part of it keeps administrator rights, for the hosts file. Before, such an agent refused dotfiles and package jobs. Linking dotfiles there needs Developer Mode, as in any normal terminal.
+- **New:** `envmgr agent status` says whether the running agent can edit the hosts file, and `envmgr agent start` from an administrator terminal gives a running agent that ability.
+
 ## 1.0.0-beta.16
 
 `envmgr join` gives the terminal back. From `1.0.0-beta.4` or later use `envmgr update`.

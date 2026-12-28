@@ -267,9 +267,9 @@ describe('PackagesTab banners', () => {
 		expect(await within(dialog).findByText(contentPhaseF.codes.privileged)).toBeInTheDocument()
 		expect(within(dialog).queryByRole('tab')).not.toBeInTheDocument()
 		expect(within(dialog).getByRole('button', { name: 'Ask the machine' })).toBeDisabled()
-		// The banner sits behind the open dialog: outside it, the same text
+		// The banner sits behind the open dialog and says what to do about it
 		// (text queries also see what the dialog hides).
-		expect(screen.getAllByText(contentPhaseF.banners.privileged)).toHaveLength(2)
+		expect(screen.getAllByText(contentPhaseF.banners.privileged)).toHaveLength(1)
 		expect(onChanged).not.toHaveBeenCalled()
 
 		privileged = false

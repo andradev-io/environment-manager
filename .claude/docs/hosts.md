@@ -118,7 +118,7 @@ Editing hosts remotely lets a parent redirect any name on the child, which amoun
   - The admin API rejects unknown JSON fields (400).
   - The child ignores unknown fields and always uses its own hosts file: the system default, or its local `ENVMGR_HOSTS_FILE`.
 - **No `--force` remotely**: critical names are always refused for a parent.
-- **Child without write rights**: it answers with `code: permission_denied` and a message telling the user to run `envmgr agent run` elevated or with sudo on the child.
+- **Child without write rights**: it answers with `code: permission_denied` and a message telling the user to run `envmgr agent start` from an administrator terminal (Windows) or the agent with sudo on the child.
 - **Audit**:
   - the child logs every hosts operation on stderr: parent label, op, profile, group, hostnames, dry run, ok, error;
   - the hub logs agent name, op, profile, group, hostnames, dry run and ok.
@@ -135,7 +135,7 @@ Editing hosts remotely lets a parent redirect any name on the child, which amoun
 
 ## Privileges per OS
 
-- **Windows**: the hosts file is writable only by Administrators. Run the terminal "as administrator". For remote edits, the child's `envmgr agent run` must run elevated. Antivirus tools sometimes lock or revert hosts edits.
+- **Windows**: the hosts file is writable only by Administrators. Run the terminal "as administrator". For remote edits, start the child's agent from such a terminal (`envmgr agent start`): only its hosts part keeps the administrator rights (`remote.md`, "Administrator rights on Windows"). Antivirus tools sometimes lock or revert hosts edits.
 - **Linux/macOS**: `/etc/hosts` is owned by root. Use `sudo envmgr hosts ...`. `sudo` usually resets the environment, so pass `--file` explicitly when testing with sudo, or use `sudo -E` / `sudo env ENVMGR_HOSTS_FILE=... envmgr ...`. For remote edits, the child's `agent run` must run as root, with the same `ENVMGR_HOME` (`sudo env ENVMGR_HOME=$HOME/.config/envmgr envmgr agent run`). macOS may need `sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder` to drop cached answers.
 - Reading (`list`, `path`, every `--dry-run`) never needs elevation.
 
