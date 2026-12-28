@@ -45,6 +45,12 @@ func (m *launchdManager) writePlist(cfg Config) error {
 func plistContent(cfg Config) string {
 	args := append([]string{cfg.BinaryPath}, cfg.command()...)
 	logFile := xmlEscape(cfg.LogFile)
+	keepAlive := "<true/>"
+	if cfg.Role == RoleAgent {
+		// An agent that ended without an error was stopped on purpose
+		// (`envmgr agent stop`), or another one runs already.
+		keepAlive = "<dict><key>SuccessfulExit</key><false/></dict>"
+	}
 	return fmt.Sprintf(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -53,12 +59,12 @@ func plistContent(cfg Config) string {
     <key>ProgramArguments</key>
     <array>%s</array>
     <key>RunAtLoad</key><true/>
-    <key>KeepAlive</key><true/>
+    <key>KeepAlive</key>%s
     <key>StandardOutPath</key><string>%s</string>
     <key>StandardErrorPath</key><string>%s</string>
 </dict>
 </plist>
-`, xmlEscape(cfg.Name), arrayXML(args), logFile, logFile)
+`, xmlEscape(cfg.Name), arrayXML(args), keepAlive, logFile, logFile)
 }
 
 func arrayXML(items []string) string {

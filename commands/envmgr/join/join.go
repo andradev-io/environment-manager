@@ -15,6 +15,9 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// startBackground is a variable only so a test starts no program.
+var startBackground = agentcmd.StartBackground
+
 type commandDefinition struct {
 	cmd           *cobra.Command
 	context       *context.EnvContext
@@ -22,6 +25,7 @@ type commandDefinition struct {
 	name          string
 	force         bool
 	noRun         bool
+	foreground    bool
 }
 
 func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error {
@@ -40,10 +44,16 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		fmt.Fprintln(cmd.ErrOrStderr(), "this parent was granted hosts editing: it may change the envmgr block of this machine's hosts file (`envmgr agent leave` to undo)")
 	}
 	if c.noRun {
-		fmt.Fprintln(cmd.ErrOrStderr(), "start the connection later with: envmgr agent run")
+		fmt.Fprintln(cmd.ErrOrStderr(), "start the connection later with: envmgr agent start")
 		return nil
 	}
-	return agentcmd.RunLoop(cmd, b)
+	if c.foreground {
+		return agentcmd.RunLoop(cmd, b)
+	}
+	if err := startBackground(cmd); err != nil {
+		return fmt.Errorf("this machine joined, but it is not connected: %w", err)
+	}
+	return nil
 }
 
 // joinedLine is the line join prints once enrolled. The parent's label and
@@ -63,8 +73,11 @@ func (c *commandDefinition) createCommandDefinition() *cobra.Command {
 The code is single-use and expires. The parent's certificate is pinned from the code;
 any other certificate is refused. A machine has exactly one parent.
 
-After joining, the connection runs in the foreground (Ctrl+C stops; resume with
-` + "`envmgr agent run`" + `) unless --no-run is given.`,
+After joining, the connection keeps running in the background and the terminal is
+free again: ` + "`envmgr agent status`" + ` shows it, ` + "`envmgr agent stop`" + ` and ` + "`envmgr agent start`" + ` stop
+and start it. --foreground keeps it in this terminal instead (Ctrl+C stops), and
+--no-run only enrolls. After a restart of the machine, run ` + "`envmgr agent start`" + ` again, or
+have it start by itself with ` + "`envmgr agent service install`" + `.`,
 		Args:         cobra.ExactArgs(1),
 		SilenceUsage: true,
 		RunE:         c.runCommand,
@@ -83,7 +96,9 @@ func (c *commandDefinition) defineFlags() {
 	f := c.cmd.Flags()
 	f.StringVar(&c.name, "name", "", "name to register as (ignored when the parent fixed the name in the invite)")
 	f.BoolVar(&c.force, "force", false, "replace an existing parent binding")
-	f.BoolVar(&c.noRun, "no-run", false, "only enroll; do not start the connection loop")
+	f.BoolVar(&c.noRun, "no-run", false, "only enroll; do not start the connection")
+	f.BoolVar(&c.foreground, "foreground", false, "keep the connection in this terminal (Ctrl+C stops)")
+	c.cmd.MarkFlagsMutuallyExclusive("no-run", "foreground")
 }
 
 // CreateCommand builds `envmgr join` and attaches it to parentCommand.

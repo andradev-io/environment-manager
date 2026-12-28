@@ -7,13 +7,15 @@ import (
 	"time"
 )
 
-// windowsManager manages Scheduled Tasks or Windows Services.
+// windowsManager manages sign-in entries, Scheduled Tasks or Windows Services.
 type windowsManager struct{}
 
 func (m *windowsManager) Install(cfg Config) error {
 	switch cfg.Mode {
 	case ModeService:
 		return m.installService(cfg)
+	case ModeLogin:
+		return m.installLogin(cfg)
 	default:
 		return m.installTask(cfg)
 	}
@@ -106,6 +108,9 @@ func (m *windowsManager) installService(cfg Config) error {
 }
 
 func (m *windowsManager) Uninstall(name string) error {
+	if had, err := uninstallLogin(name); had || err != nil {
+		return err
+	}
 	// Try task first.
 	out, err := exec.Command("schtasks", "/Delete", "/TN", name, "/F").CombinedOutput()
 	if err == nil {
@@ -128,6 +133,12 @@ func (m *windowsManager) Uninstall(name string) error {
 
 func (m *windowsManager) Status(name string) (Status, error) {
 	s := Status{}
+	if _, ok, err := loginValues.Get(name); err != nil {
+		return s, fmt.Errorf("sign-in entry: %w", err)
+	} else if ok {
+		// Whether the agent runs is not known here: see internal/agentproc.
+		return Status{Installed: true, Mode: ModeLogin}, nil
+	}
 	// Check scheduled task.
 	out, err := exec.Command("schtasks", "/Query", "/TN", name, "/FO", "LIST", "/V").CombinedOutput()
 	if err == nil && !strings.Contains(string(out), "does not exist") {

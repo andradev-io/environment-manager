@@ -4,6 +4,10 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+- **Changed:** `envmgr join` gives the terminal back. Once the machine is connected, the agent keeps running in the background; `--foreground` keeps it in the terminal as before. **A script that relied on `join` staying in the foreground needs `--foreground`.**
+- **New:** `envmgr agent start` and `envmgr agent stop`, and `envmgr agent status` says whether the agent runs. One agent runs per envmgr home: a second `agent run` is refused. `envmgr agent leave` stops the running agent.
+- **Changed (Windows):** `envmgr agent service install` starts the agent in the background when you sign in, through an entry of your own user, instead of a scheduled task. Microsoft Defender blocked that task on one machine and quarantined `envmgr.exe`, and Windows ends such tasks after 72 hours and on battery. `envmgr parent service install` still uses a scheduled task.
+
 ## 1.0.0-beta.15
 
 Invite machines from the admin panel. From `1.0.0-beta.4` or later use `envmgr update`.

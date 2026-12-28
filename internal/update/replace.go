@@ -23,8 +23,36 @@ func TargetPath() (string, error) {
 	return filepath.EvalSymlinks(exe)
 }
 
-// CleanupOld removes the .old file a previous Windows update left behind.
-func CleanupOld(target string) { _ = os.Remove(target + ".old") }
+// CleanupOld removes the .old files earlier Windows updates left behind. One
+// that a program still runs from (the background agent, the tray) stays.
+func CleanupOld(target string) {
+	for n := range maxOld {
+		_ = os.Remove(oldName(target, n))
+	}
+}
+
+// maxOld bounds how many old executables can be in use at once.
+const maxOld = 20
+
+// oldName is target+".old", then target+".old1", ".old2"...
+func oldName(target string, n int) string {
+	if n == 0 {
+		return target + ".old"
+	}
+	return fmt.Sprintf("%s.old%d", target, n)
+}
+
+// freeOldName is the first old name that is free, once those nobody uses are
+// removed.
+func freeOldName(target string) string {
+	CleanupOld(target)
+	for n := range maxOld {
+		if _, err := os.Lstat(oldName(target, n)); errors.Is(err, os.ErrNotExist) {
+			return oldName(target, n)
+		}
+	}
+	return oldName(target, 0)
+}
 
 // SelfTest runs the new binary's `version --short` and checks it reports want:
 // it catches a wrong architecture or a corrupt file before anything is replaced.
@@ -49,7 +77,7 @@ func SelfTest(newPath, want string) error {
 // Replace puts newPath in place of target. The new file takes target's mode.
 // On unix it renames over the target (atomic, fine while the old binary runs);
 // on Windows a running exe cannot be overwritten but can be renamed, so the old
-// one is moved to target+".old" first and moved back if the swap fails.
+// one is moved to target+".old" (or .old1...: freeOldName) first and moved back if the swap fails.
 func Replace(target, newPath string) error {
 	mode := os.FileMode(0o755)
 	if fi, err := os.Stat(target); err == nil {
@@ -64,8 +92,7 @@ func Replace(target, newPath string) error {
 		}
 		return nil
 	}
-	old := target + ".old"
-	_ = os.Remove(old)
+	old := freeOldName(target)
 	if err := os.Rename(target, old); err != nil {
 		return permHint(target, err)
 	}

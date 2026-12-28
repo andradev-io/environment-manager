@@ -35,10 +35,14 @@ envmgr parent invite --name laptop --addr-public parent.example.lan:7777
 ## 3. On the child: join
 
 ```sh
-envmgr join <code>                 # enroll, then stay connected (Ctrl+C stops)
+envmgr join <code>                 # enroll and connect; keeps running in the background
+envmgr join <code> --foreground    # keep it in this terminal instead (Ctrl+C stops)
 envmgr join <code> --no-run        # only enroll
-envmgr agent run                   # (re)connect later using the saved binding
-envmgr agent status                # parent, role, local allowances, fingerprint, still accepted?
+envmgr agent stop                  # stop the background agent
+envmgr agent start                 # start it again, for example after a restart of the machine
+envmgr agent service install       # start it by itself when you sign in
+envmgr agent run                   # run it in this terminal
+envmgr agent status                # parent, role, local allowances, fingerprint, running, still accepted?
 envmgr agent allow dotfiles        # phase E (branch phase-e): let the parent control this machine's dotfiles; asks first
 envmgr agent deny dotfiles         # take that back (removed here first, then the parent is told)
 envmgr agent allow packages        # phase F (branch phase-f): let the parent ask this machine for packages; asks first
@@ -52,6 +56,8 @@ envmgr agent deny config           # take that back (sources it already set stay
 
 - `agent allow config` (phase G) works the same way. A source the parent sets fetches nothing until you accept the profile with `envmgr config accept <profile>` and store a key for exactly its server, app and env with `envmgr config login --profile <profile>`; `$ENVMGR_CONFIG_API_KEY` and a server-wide key are never used for it. Steps: `config-source-from-panel.md`.
 
+- Up to `v1.0.0-beta.15`, `join` stays in the terminal and there is no `agent start` or `agent stop`. Do not use `agent service install` on Windows with those versions: Microsoft Defender can block the scheduled task it makes and remove `envmgr.exe`. Remove such a task with `envmgr agent service uninstall`.
+- What the background agent prints is in `<envmgr home>/agent/agent.log`.
 - If the parent did not fix `--name`, the child may choose one: `envmgr join <code> --name laptop`.
 - A child that already has a parent refuses to join; add `--force` to switch parents.
 - A fingerprint mismatch means stop: it is not the parent that issued the code, or the parent's identity changed.

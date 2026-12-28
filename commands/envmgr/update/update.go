@@ -8,7 +8,9 @@ import (
 	"strings"
 
 	"github.com/andradev-io/environment-manager/helpers"
+	"github.com/andradev-io/environment-manager/internal/agentproc"
 	"github.com/andradev-io/environment-manager/internal/buildinfo"
+	"github.com/andradev-io/environment-manager/internal/remote"
 	iupdate "github.com/andradev-io/environment-manager/internal/update"
 	"github.com/andradev-io/environment-manager/types/context"
 	"github.com/spf13/cobra"
@@ -58,6 +60,12 @@ func (c *commandDefinition) runCommand(cmd *cobra.Command, args []string) error 
 		fmt.Fprintf(out, "updated envmgr %s -> %s (%s)\n", res.Current, res.Latest, res.Replaced)
 		if n := strings.TrimSpace(res.Release.URL); n != "" {
 			fmt.Fprintf(out, "release notes: %s\n", n)
+		}
+		// A program that runs already stays on the old version.
+		if dir, err := remote.AgentDir(); err == nil {
+			if _, running, err := agentproc.Read(dir); err == nil && running {
+				fmt.Fprintln(out, "the agent still runs the old version; restart it: envmgr agent stop, then envmgr agent start")
+			}
 		}
 	case c.check:
 		if res.Newer {

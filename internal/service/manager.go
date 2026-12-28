@@ -2,7 +2,8 @@
 // keep `envmgr parent serve` or `envmgr agent run` running across reboots.
 //
 // Each OS has its own Manager implementation (systemd user unit on Linux,
-// launchd agent on macOS, scheduled task or Windows service on Windows).
+// launchd agent on macOS; sign-in entry, scheduled task or Windows service on
+// Windows).
 // Tests use FakeManager; no test ever calls real OS service APIs.
 package service
 
@@ -22,7 +23,10 @@ const (
 type Mode string
 
 const (
-	// ModeTask installs a Scheduled Task (default, no elevation).
+	// ModeLogin starts the agent in the background at sign-in (the agent's
+	// default; no elevation; login.go).
+	ModeLogin Mode = "login"
+	// ModeTask installs a Scheduled Task (the parent's default).
 	ModeTask Mode = "task"
 	// ModeService installs a Windows Service (requires elevation).
 	ModeService Mode = "service"

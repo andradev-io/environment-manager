@@ -21,7 +21,7 @@ Flow (`update.Run`):
 7. Run the new binary with `version --short`; it must report the expected version (catches a wrong architecture or a corrupt file) before anything is replaced.
 8. Replace the target, then delete temp files.
 
-Replacement (`internal/update/replace.go`): the target is the running executable with symlinks resolved, so an install reached through a link (`~/.local/bin/envmgr -> /opt/envmgr/envmgr`) updates the real file and the link keeps working. On unix it renames over the target (atomic, fine while running). On Windows a running exe cannot be overwritten but can be renamed: the old file becomes `envmgr.exe.old` (deleted by the next update) and is moved back if the swap fails. The new file keeps the old file's permission bits. An unwritable install directory gives a hint; envmgr never elevates itself.
+Replacement (`internal/update/replace.go`): the target is the running executable with symlinks resolved, so an install reached through a link (`~/.local/bin/envmgr -> /opt/envmgr/envmgr`) updates the real file and the link keeps working. On unix it renames over the target (atomic, fine while running). On Windows a running exe cannot be overwritten but can be renamed: the old file becomes `envmgr.exe.old` (deleted by the next update; while a program such as the background agent still runs from it, the next update uses `envmgr.exe.old1` and so on) and is moved back if the swap fails. The new file keeps the old file's permission bits. An unwritable install directory gives a hint; envmgr never elevates itself.
 
 ## Trust and limits
 
