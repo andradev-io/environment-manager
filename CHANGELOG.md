@@ -4,7 +4,17 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
-- **New:** the admin panel invites machines: **Invite machine** on the Machines page asks for a name, what the parent may do and an authenticator code, then shows the `envmgr join` command once. Open invites are listed there and can be cancelled.
+## 1.0.0-beta.15
+
+Invite machines from the admin panel. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
+
+**Tested:** automated tests on Windows, Linux and macOS in CI; by hand on one Windows machine, an invite made in the panel, joined from the command line, and another one cancelled. Read-only access and inventory collection through a panel invite ran in automated tests only.
+
+### Changes
+
+- **New:** the admin panel invites machines: **Invite machine** on the Machines page asks for a name, what the parent may do and an authenticator code, then shows the `envmgr join` command once. Open invites are listed there and can be cancelled. API tokens cannot use it.
 - **New:** `envmgr parent serve --addr-public <host:port>` sets the address every new invite tells a machine to connect to, for a hub behind a DNS name or a port forward.
 
 ## 1.0.0-beta.14

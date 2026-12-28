@@ -2,7 +2,7 @@
 
 Owner request (2026-12-05): one management interface that every machine connects to, showing everything configured on each machine and changing it from a web UI and an HTTP API with webhooks. Design: `../plans/admin-panel.md`; phase plans and status: `admin-panel-phase-*.md` and `admin-panel-progress.md` in `../plans/`.
 
-Status (2026-12-24): phases A to D are merged on `main`; phase D (with the C10 fixes) merged through pull request 17 and first shipped in `v1.0.0-beta.6` (latest release: `v1.0.0-beta.14`). Phases E (remote dotfiles), F (package requests with local approval) and G (admin username, the panel layout, config-server sources, the first-run setup page) were built on branches `phase-e`, `phase-f` and `phase-g`, each with its formal code and security review done and the findings fixed, reviewed once more as a whole on 2026-12-24 and merged through pull request 36. They were first released in `v1.0.0-beta.12`; `v1.0.0-beta.6` to `v1.0.0-beta.11` shipped without them.
+Status (2026-12-24): phases A to D are merged on `main`; phase D (with the C10 fixes) merged through pull request 17 and first shipped in `v1.0.0-beta.6` (latest release: `v1.0.0-beta.15`). Phases E (remote dotfiles), F (package requests with local approval) and G (admin username, the panel layout, config-server sources, the first-run setup page) were built on branches `phase-e`, `phase-f` and `phase-g`, each with its formal code and security review done and the findings fixed, reviewed once more as a whole on 2026-12-24 and merged through pull request 36. They were first released in `v1.0.0-beta.12`; `v1.0.0-beta.6` to `v1.0.0-beta.11` shipped without them.
 
 ## Architecture
 
@@ -275,7 +275,7 @@ Merged through pull request 39, first released in `v1.0.0-beta.12`. Design and d
 
 ### Invite a machine
 
-Not released yet. The panel's own `envmgr parent invite`, `invites` and `cancel` (`internal/web/api_invites.go`, `panel/src/components/invites/`).
+First released in `v1.0.0-beta.15`. The panel's own `envmgr parent invite`, `invites` and `cancel` (`internal/web/api_invites.go`, `panel/src/components/invites/`).
 
 - **Invite machine** on the Machines page asks for a name, read and write or read only, how long the code works (15 minutes, 1 hour or 24 hours), whether to collect the inventory (on) and allow hosts changes (off), and a TOTP code. It then shows `envmgr join <code>` once, with a Copy button. **Open invites** above the machines lists the unused ones with their expiry; Cancel invite stops a code at once. Nothing polls (that would keep an idle session alive): Refresh, or closing the dialog, reads both lists again.
 - **The address** in the code is the hub's, never the request's: `parent serve --addr-public <host:port>`, else the listen address. A hub that listens on `0.0.0.0` or `::` without the flag has none, and the panel says to set it; a loopback address gets a warning.

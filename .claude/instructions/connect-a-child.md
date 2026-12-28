@@ -20,7 +20,7 @@ envmgr parent serve --addr 192.168.1.10:7777
 
 ## 2. On the parent: create a join code
 
-With the admin panel (after `v1.0.0-beta.14`): Machines, **Invite machine**, copy the command it shows once, and go on with step 3. Or on the command line:
+With the admin panel (`v1.0.0-beta.15` or later): Machines, **Invite machine**, copy the command it shows once, and go on with step 3. Or on the command line:
 
 ```sh
 envmgr parent invite --name laptop                 # read-write, valid 15 minutes
