@@ -4,6 +4,20 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+## 1.0.0-beta.17
+
+One Windows machine can offer hosts editing, dotfiles and package requests together. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
+
+**Tested:** automated tests on Windows, Linux and macOS in CI; by hand on one Windows machine from an administrator terminal: the agent ran without administrator rights, could not write the system hosts file, and a hosts edit from a test hub still arrived. A real dotfiles or package job on an agent started that way was not tried.
+
+**After the update on Windows,** run `envmgr agent start` in an administrator terminal on a machine whose hosts file a parent may edit. Run it again after each sign-in: the sign-in entry starts the agent with normal rights, which leaves hosts editing off.
+
+**Linux and macOS are unchanged:** an agent that runs as root still refuses dotfiles and package jobs.
+
+### Changes
+
 - **Changed (Windows):** one machine can offer hosts editing, dotfiles and package requests together. An agent started from an administrator terminal now runs with your normal rights, and only a small part of it keeps administrator rights, for the hosts file. Before, such an agent refused dotfiles and package jobs. Linking dotfiles there needs Developer Mode, as in any normal terminal.
 - **New:** `envmgr agent status` says whether the running agent can edit the hosts file, and `envmgr agent start` from an administrator terminal gives a running agent that ability.
 
