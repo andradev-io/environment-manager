@@ -4,6 +4,14 @@ Versions follow [Semantic Versioning](https://semver.org/). Each release section
 
 ## Unreleased
 
+## 1.0.0-beta.18
+
+Tab completion for more than profile names. From `1.0.0-beta.4` or later use `envmgr update`.
+
+**This is still a beta.** Commands, flags and file formats may change before 1.0.0, and releases are not signed yet.
+
+**Tested:** automated tests on Windows, Linux and macOS in CI. The new completions were not tried by pressing Tab in a real shell.
+
 ### Changes
 
 - **New:** Tab completes more than profile and config server names: variable names, hosts entries, `<app>/<env>` for `config logout`, open package request ids and, on a parent, child, profile and variable names, invites, API tokens and webhooks. `envmgr parent` commands no longer offer file names where they expect a name.
